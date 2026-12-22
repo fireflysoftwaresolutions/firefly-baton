@@ -1059,11 +1059,11 @@ Live                                                                            
 │      (🔒 Dataset: sales.orders)  (⧗ 3 Fees by country)  Waits for you, first since 10:31 · Answer in your inbox │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (LP) Lea Park (you)   Payments lead, writing ──────────────────────────────────────────────────────────────── ⋯ ┐
-│ ●  (LP🤖) Claude Cowork connector  ▥ Pricing › EU fee report.docx      Drafting 3 Fees by country         1 min │
+│ ●  (LP🤖) Claude Cowork            ▥ Pricing › EU fee report.docx      Drafting 3 Fees by country         1 min │
 │      (🔒 2 Market size)  (🔒 3 Fees by country)                                                                 │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (AR) Ana Ruiz   Payments team, research ───────────────────────────────────────────────────────────────────── ⋯ ┐
-│ ●  (AR🤖) Claude connector         ▯ EU fee benchmarks                 Fact check, step 6 of 8              now │
+│ ●  (AR🤖) Claude in claude.ai      ▯ EU fee benchmarks                 Fact check, step 6 of 8              now │
 │      (🔒 Question: eu-fees-de)  (✎ Topic: interchange-caps)  (3 findings)                                       │
 │ ○  (AR🤖) Claude Code on ana-mbp   ⇄ Pricing share › drafts/           No activity for 18 min, holds nothing  10:24 │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1086,7 +1086,7 @@ Live                                                                            
   ●  Codex on ben-xps        ⑂ acme/payments › feat/fees            Waits for src/api/users.py, first      now
 (LP) Lea Park (you)   Payments lead, writing
   ●  Claude Code on lea-mbp  ⑂ acme/payments › feat/export-paging   Page the ledger export, step 2 of 4    now
-  ●  Claude connector        ▥ acme/payments › docs/architecture.md Reviewing the refunds plan           2 min
+  ●  Claude in claude.ai     ▥ acme/payments › docs/architecture.md Reviewing the refunds plan           2 min
 (AR) Ana Ruiz   Payments team, research
   ●  Claude Code on ana-mbp  ⑂ acme/payments › feat/refunds         Write tests, step 3 of 5               now
   ○  Codex on ana-mbp        ⑂ acme/payments › feat/refunds         No activity for 18 min, holds nothing 10:24
@@ -1101,8 +1101,8 @@ card borders and the pills.
 - **People cards** (group by Person, the default): one card per person, with their mark, their name (a heading,
   `h3`), their team and what they do, and the row menu (⋯). Under it, one row per agent session, every row of every
   card on one column template: the state mark (dot or ring, with its label for screen readers), **Agent** (the agent
-  mark with its person's initials, then the agent and where it runs, **Codex on ben-xps** or **Claude Cowork
-  connector**), **Working in** (the source's icon, the source and its part: **Pricing › EU fee report.docx**,
+  mark with its person's initials, then the agent and where it runs, **Codex on ben-xps**; a chat agent by its app, **Claude Cowork** or
+  **Claude in claude.ai**, never as a connector), **Working in** (the source's icon, the source and its part: **Pricing › EU fee report.docx**,
   **acme-analytics › sales.orders**; a branch only where the work is a repository, **acme/fee-engine ›
   feat/eu-fee-caps**), **Doing** (the current activity or step, **Fact check, step 6 of 8**, or **No activity for 18
   min, holds nothing**) and **Last seen**. The session's claims follow under the row as pills of every kind
@@ -1227,31 +1227,30 @@ moment), `GET /v1/claims/{id}`, `GET /v1/claims/{id}/queue`. **Acts:** `POST /v1
 Prototype: [`prototypes/claims.html`](prototypes/claims.html).
 
 The map leads with the source and its part, never a branch: **one card per source**, its header the source's icon
-tile, its name and its kind (**Pricing**, **SharePoint library; claims here are advisory**), and its body a tree of the
-parts people claim (a document and its sections; a corpus's questions and topics; a dataset's tables; a folder's
-paths; a repository's paths), each part one row of three columns: the part (a twisty for a part with parts under it,
-its kind icon, its name as a person names it, keys in monospace), its holders as pills (amber for an exclusive
-holder, violet for who waits, dashed for intent and parked), and its last change (**10:41, Lea Park**). A part with a
+tile, its name and its kind (**Pricing**, **SharePoint library; edits in other apps are not stopped**), and its body
+the parts in use, flat, one row each (a document's sections; a corpus's questions and topics; a dataset's tables; a
+folder's paths; a repository's paths), each part one row of three columns: the part (its kind icon, then its name as
+a person names it, file › part for a part of a file, **EU fee report.docx › 2 Market size** (D266, AC-353), keys in
+monospace; screen readers hear **Section 2 Market size of EU fee report.docx**), its holders as pills (amber for an exclusive
+holder, violet for who waits, dashed for intent and parked), and its last change (**10:04, Lea Park**). A part with a
 claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **In use 6**, **6 things in use in 4
 sources; Ben waits for 3 Fees by country** (a count of the parts it lists, principle 1), the time control and the view switch All parts | Someone waits. A search field finds a
 part; the note beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
 
 ```text
 Live · In use                                                [⟲ Now ▾] [All parts|Someone waits]
-6 things in use in 4 sources; Ben Okafor waits for 3 Fees by country
+6 things in use in 4 sources; Ben waits for 3 Fees by country
 [ Find a part, like 3 Fees or sales.orders ]        Built from claims and saves of the last 30 days…
-┌ (▥) Pricing · SharePoint library; claims here are advisory ─────────────────────────────────┐
-│ ▾ (doc) EU fee report.docx           3 claims below                          10:41, Lea Park │
-│     2 Market size                    (🔒 Lea Park)                          10:38, Lea Park │
-│     3 Fees by country                (🔒 Lea Park) (⧗ Ben waits)            10:41, Lea Park │
-│     1 Summary                        Not claimed                       Yesterday, Lea Park │
+┌ (▥) Pricing · SharePoint library; edits in other apps are not stopped ───────────────────────┐
+│ (doc) EU fee report.docx › 2 Market size       (🔒 Lea Park)                10:04, Lea Park  │
+│ (doc) EU fee report.docx › 3 Fees by country   (🔒 Lea Park) (⧗ Ben waits)  10:31, Ben Okafor │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ (▤) EU fee benchmarks · Research corpus, version 3, 14 entries ──────────────────────────────┐
-│   Question: eu-fees-de               (🔒 Ana Ruiz)                         now, Ana's Claude │
-│   Topic: interchange-caps            (✎ Ana Ruiz, intent)                10:20, Ana's Claude │
+┌ (▤) EU fee benchmarks · Research corpus, version 3 ──────────────────────────────────────────┐
+│ (?) Question: eu-fees-de                       (🔒 Ana Ruiz)                10:17, Ana Ruiz  │
+│ (#) Topic: interchange-caps                    (✎ Ana Ruiz, intent)         10:22, Ana Ruiz  │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (⛁) acme-analytics · BigQuery dataset ────────────┐  ┌ (⑂) acme/fee-engine · GitHub repository ┐
-│   Dataset: sales.orders (🔒 Ben)    10:40, v13   │  │   src/fees/caps/** (🔒 Cara Lind) ⚠ lapses at 10:43 │
+│ Dataset: sales.orders (🔒 Ben)  10:02, Ben Okafor │  │ src/fees/caps/** (🔒 Cara Lind) ⚠ lapses at 10:43  10:31, Cara Lind │
 └───────────────────────────────────────────────────┘  └─────────────────────────────────────────┘
 ```
 
@@ -1296,12 +1295,12 @@ Live · In use                             [⟲ Now ▾]                 Source 
 Built from claims and edits of the last 30 days, grouped by source. Claims on documents, data and folders are
 advisory: baton keeps agents that ask from colliding, but it cannot stop an edit made in another app.
 ┌ Pricing · SharePoint library · 3 claims ──────────────────────┬ fee-model.xlsx › Summary!B2:D40 ─────────┐
-│ ▾ EU fee report.docx                         edited 09:48 · Lea │ (🔒 Exclusive) cell range · advisory      │
-│     3 Fees by country  (🔒 Lea · section · in a handoff to Ben until 01:50) │ held by                   │
-│ ▾ fee-model.xlsx                     saved 10:36 · ana-mbp ⚠   │ Ben Okafor · Claude Cowork (connector)  │
-│     Summary!B2:D40  (🔒 Ben · cell range · until 11:41)         │ Since 10:12 · until 11:41, 60 min after │
-│ ▾ Pricing review.pptx                                          │   its last call; at the latest 18:12    │
-│     EU summary  (✎ Ben · slide · until 11:41)                  │ ⚠ Saved outside baton while Ben held it │
+│ EU fee report.docx › 3 Fees by country       edited 09:48 · Lea │ (🔒 Exclusive) cell range · advisory      │
+│   (🔒 Lea · section · in a handoff to Ben until 01:50)          │ held by                                 │
+│ fee-model.xlsx › Summary!B2:D40      saved 10:36 · ana-mbp ⚠   │ Ben Okafor · Claude Cowork (connector)  │
+│   (🔒 Ben · cell range · until 11:41)                           │ Since 10:12 · until 11:41, 60 min after │
+│ Pricing review.pptx › EU summary                               │   its last call; at the latest 18:12    │
+│   (✎ Ben · slide · until 11:41)                                │ ⚠ Saved outside baton while Ben held it │
 ├ Pricing share · folder, syncs Pricing · 1 claim ──────────────┤   10:36 · Ana Ruiz · person or unattri- │
 │ ▾ drafts/                                                     │   buted process on ana-mbp, watched     │
 │     de-interviews.md  (🔒 Ben · until 11:41)                    │   folder (Observed). A watched save is  │
@@ -1314,8 +1313,8 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 └───────────────────────────────────────────────────────────────┴─────────────────────────────────────────┘
 ```
 
-- **Documents** list under their source, each a tree node with its parts as children; a claim on the whole
-  document sits on the document node. A part's node is its readable name (heading path, sheet and range, slide
+- **Documents** list under their source as flat rows, one per part in use, file › part (**EU fee report.docx › 3 Fees
+  by country**, D266); a claim on the whole document is a row of its own, **EU fee report.docx**. A part's row is its readable name (heading path, sheet and range, slide
   title or number, pages), never the provider id, which the claim sheet shows under **Address**. Parts of one
   document sort in document order when the claims carry it, otherwise by name.
 - **Folder sources** show their relative paths as a file tree, like a git source, with **syncs Pricing** in the group
@@ -1645,13 +1644,24 @@ Milestones, all four as tabs under one header with **Add work item** as its prim
   1100 px up; Esc closes it (`closedby="closerequest"`, with an Esc handler where `closedBy` is missing) and focus
   returns to the card's title.
 - **The dialog**, one for cards, items and a plan's steps: the title **Give Fee cap tests for DE and NL to…**; **Who
-  does it next**, the people as option rows two to a line, each with their open work (**Cara Lind, 2 of 4 open**), an
-  away date in warning ink for someone away (**1 of 5 open, away until Jan 6**), and the current responsible shown but not
-  selectable (**Raj Mehta, Has it now**, at full contrast); once a person is chosen, the consequences appear under the
+  does it next**, the people first under the heading **People**, by name, as option rows two to a line, each with
+  their open work (**Cara Lind, 2 of 4 open**), an away date in warning ink for someone away (**1 of 5 open, away until
+  Jan 6**), and the current responsible shown but not selectable (**Raj Mehta, Has it now**, at full contrast); then
+  the project's teams under their own heading **Teams** (D278: R54 allows a team as responsible), each with its size
+  and its lane (**Payments team, 3 people, 1 open in its lane**; **Ledger team, 2 people, nothing in its lane**). The
+  headings are the labels of two groups of one radio group (`role="group"`). When the project has more than 8 people,
+  a search field, **Find a person** (its placeholder and accessible name), sits above the headings and takes the focus
+  when the dialog opens; it filters people and teams by any part of the name as you type, keeps the chosen row in view,
+  hides a heading with nothing under it, says the count in a polite status under the field (**1 team matches**, **2
+  people and 1 team match**), and with no match says **Nobody in EU fee launch matches “Mara K”. Search by first or
+  last name, or by team.**; the list then scrolls under the field (at most 24 rem, half the screen on a phone), so
+  the reason and the buttons stay in view. Once a person or a team is chosen, the consequences appear under the
   choice (a polite live region): **Raj Mehta is away until Jan 6 and sees your reason when back.** (not away: **Raj
   Mehta is told, with your reason.**; nobody had it: no line; a team: **It leaves the Payments team's lane.**) and
-  **Cara Lind finds it in the inbox. Cara has 2 of 4 open, 3 after this.**; the reason, **Why, shown to Raj and Cara**
-  (before a choice: **Why, shown to Raj and the person you choose**); **Keep it with Raj** (nobody had it: **Cancel**)
+  **Cara Lind finds it in the inbox. Cara has 2 of 4 open, 3 after this.** (a team: **It goes to the Payments
+  team's lane: the first of its 3 people to take it holds it.**, the primary **Give it to the Payments team**, the
+  toast **Given to the Payments team.**); the reason, **Why, shown to Raj and Cara**
+  (before a choice: **Why, shown to Raj and the person you choose**); **Keep it with Raj** (nobody had it: **Cancel**; a team had it: **Keep it with the Payments team**)
   and the primary **Give it to Cara**, which reads **Give it** and is disabled until a person is chosen. Toast:
   **Given to Cara Lind. Raj sees your reason when back.** The copy names no pronoun, so it reads the same for every
   person. The Move to menu's **Give to** group opens this dialog with its person chosen.
@@ -1733,7 +1743,7 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
 | Filters match nothing | **Raj Mehta has no blocked work** **Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it.** [Remove Blocked] |
 | No work yet | **Add the first piece of work** **A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.** with **Open the plans**; the header's **Add work item** stays the primary. Last, in `--muted`: **Work kept in devkit comes over with its import, `baton import devkit`.** |
 | Loading | Column heads and cards in the skeleton tone at their real size; the context line **Loading the work board…** is the polite status |
-| Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and the live board still shows who works where.** [Retry] |
+| Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and Live still shows who works now.** [Retry] |
 | Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** **“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings.** [Open settings]; cards are not draggable and have no Move to |
 | A past moment | The time control's banner; the board as it was, no moves |
 | My work | Title **My work**, context **2 open items for you and Claude Cowork in EU fee launch, and 1 done**, one lane |
@@ -2600,7 +2610,8 @@ their labels shown at every width. Each opens the **Connect an agent** sheet on 
 - The sheet's foot: **Done**.
 
 Its context line counts chats first: **3 agents act for you: 1 in your chats and 2 on your computers; 2 are working
-now**; the list's **Runs on** reads **In your chats** for a connector and the computer's name otherwise. With none:
+now**; the list's **Runs on** reads **In your chats** for a connector and the computer's name otherwise, never **Claude
+connector**, and a phone keeps it under the agent's name. With none:
 **No agent acts for you yet** **Connect Claude in your chats, or Claude Code or Codex on a computer, and its work
 shows under your name.** with the same two buttons. Prototype:
 [`prototypes/modules/agents.html`](prototypes/modules/agents.html) (`?open=sheet-connect&path=computer` opens the

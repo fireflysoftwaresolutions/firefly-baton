@@ -41,7 +41,7 @@
     <a href="work.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg>Board</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg>Plans<span class="count">3</span></a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg>Milestones<span class="count">2</span></a>
   </nav>
 
-  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the work of EU fee launch</b><span>Nothing changed. Your agents keep working, and Live still shows who works where.</span></div><button class="btn" type="button">Try again</button></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the work of EU fee launch</b><span>Nothing changed. Your agents keep working, and Live still shows who works now.</span></div><button class="btn" type="button">Try again</button></div>
 
   <section class="region" aria-labelledby="board-t" data-state="full">
     <h2 class="vh" id="board-t">Work board, by person</h2>
@@ -70,7 +70,9 @@
 <dialog id="dlg-give" aria-labelledby="gv-t">
   <form class="dlg give-dlg" method="dialog">
     <h1 id="gv-t" data-give-q></h1>
-    <fieldset class="choice give-list"><legend>Who does it next</legend><div data-give-list></div></fieldset>
+    <fieldset class="choice give-list"><legend>Who does it next</legend>
+      <div class="give-find" data-give-find hidden><label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="vh">Find a person</span><input type="search" placeholder="Find a person" autocomplete="off" data-give-q-input aria-describedby="gv-found"></label><p class="give-found muted" id="gv-found" role="status" data-give-found></p></div>
+      <div class="give-scroll" data-give-list></div></fieldset>
     <ul class="consequences" data-give-lines aria-live="polite"></ul>
     <label class="field"><span data-give-why>Why</span><textarea data-give-reason></textarea></label>
     <div class="actions"><button class="btn" value="cancel" data-give-keep></button><button class="btn primary" value="go" data-give-go disabled></button></div>
@@ -114,36 +116,86 @@
   let giving = null;
   const first = n => n.split(' ')[0];
   const holder = it => it.who.person ? P[it.who.person] : null;
+  // A project of more than 8 people (people=many adds the 7 who have no card on this board) gets Find a person.
+  const more = new URLSearchParams(location.search).get('people') === 'many' ? {
+    omar: {name: 'Omar Haddad', ini: 'OH', team: 'Payments', load: [2, 5]}, ida: {name: 'Ida Novak', ini: 'IN', team: 'Ledger', load: [1, 4]},
+    tom: {name: 'Tom Nguyen', ini: 'TN', team: 'Payments', load: [3, 4]}, mara: {name: 'Mara Costa', ini: 'MC', team: 'Payments', load: [3, 5]},
+    jonas: {name: 'Jonas Weber', ini: 'JW', team: 'Ledger', load: [2, 4]}, priya: {name: 'Priya Nair', ini: 'PN', team: 'Payments', load: [0, 3]},
+    sofia: {name: 'Sofia Marin', ini: 'SM', team: 'Payments', load: [4, 5], away: 'Jan 8'},
+  } : {};
+  const everyone = {...P, ...more};
+  // Teams follow the people under their own heading (D278: R54 allows a team as responsible).
+  const teams = {payments: {name: 'Payments team', ini: 'PA'}, ledger: {name: 'Ledger team', ini: 'LE'}};
+  for (const [k, t] of Object.entries(teams)) {
+    t.size = Object.values(everyone).filter(p => p.team.toLowerCase() === k).length;
+    t.open = W.items.filter(i => W.isOpen(i) && i.who.team === k).length;
+  }
+  const pick = k => k.startsWith('team:') ? {...teams[k.slice(5)], isTeam: true} : everyone[k];
+  const label = t => t.isTeam ? `the ${t.name}` : t.name;
+  const short = t => t.isTeam ? `the ${t.name}` : first(t.name);
   const open = it => {
     const now = holder(it);
+    const nowTeam = it.who.team;
     document.querySelector('[data-give-q]').textContent = `Give ${it.title} to…`;
-    document.querySelector('[data-give-list]').innerHTML = Object.entries(P).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, p]) => {
-      const has = now === p;
-      const room = `${p.load[0]} of ${p.load[1]} open`;
-      return `<label class="opt"><input type="radio" name="give-to" value="${k}"${has ? ' disabled' : ''}><b>${p.name}${p.you ? ' (you)' : ''}</b><span class="explain${p.away && !has ? ' warn-text' : ''}">${has ? 'Has it now' : p.away ? `${room}, away until ${p.away}` : room}</span></label>`;
+    const opt = (k, title, explain, has, warn) => `<label class="opt"><input type="radio" name="give-to" value="${k}"${has ? ' disabled' : ''}><b>${title}</b><span class="explain${warn ? ' warn-text' : ''}">${explain}</span></label>`;
+    const people = Object.entries(everyone).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, p]) => {
+      const has = now === p, room = `${p.load[0]} of ${p.load[1]} open`;
+      return opt(k, p.name + (p.you ? ' (you)' : ''), has ? 'Has it now' : p.away ? `${room}, away until ${p.away}` : room, has, p.away && !has);
     }).join('');
+    const teamRows = Object.entries(teams).map(([k, t]) => {
+      const has = nowTeam === k;
+      return opt(`team:${k}`, t.name, has ? 'Has it now' : `${t.size} people, ${t.open ? `${t.open} open in its lane` : 'nothing in its lane'}`, has, false);
+    }).join('');
+    document.querySelector('[data-give-list]').innerHTML = `<div class="give-group" role="group" aria-labelledby="gv-people"><p class="give-head" id="gv-people">People</p><div class="give-opts">${people}</div></div>`
+      + `<div class="give-group" role="group" aria-labelledby="gv-teams"><p class="give-head" id="gv-teams">Teams</p><div class="give-opts">${teamRows}</div></div>`
+      ;
+    const many = Object.keys(everyone).length > 8;
+    const find = document.querySelector('[data-give-find]');
+    find.hidden = !many;
+    document.querySelector('[data-give-q-input]').value = '';
+    document.querySelector('[data-give-found]').textContent = '';
+    document.querySelector('[data-give-list]').classList.toggle('many', many);
     document.querySelector('[data-give-lines]').innerHTML = '';
     document.querySelector('[data-give-why]').textContent = now ? `Why, shown to ${first(now.name)} and the person you choose` : 'Why, shown to the person you choose';
     document.querySelector('[data-give-reason]').value = '';
-    document.querySelector('[data-give-keep]').textContent = now ? `Keep it with ${first(now.name)}` : 'Cancel';
+    document.querySelector('[data-give-keep]').textContent = now ? `Keep it with ${first(now.name)}` : nowTeam ? `Keep it with the ${teams[nowTeam].name}` : 'Cancel';
     const go = document.querySelector('[data-give-go]');
     go.textContent = 'Give it'; go.disabled = true;
     document.getElementById('dlg-give').showModal();
-    document.querySelector('[data-give-list] input:not(:disabled)')?.focus();
+    (many ? document.querySelector('[data-give-q-input]') : document.querySelector('[data-give-list] input:not(:disabled)'))?.focus();
   };
+  // Find a person filters people and teams by any part of the name as you type; the chosen one stays in view.
+  const filter = q => {
+    const words = q.trim().toLowerCase();
+    let people = 0, teamsShown = 0;
+    for (const g of document.querySelectorAll('[data-give-list] .give-group')) {
+      let shown = 0;
+      for (const o of g.querySelectorAll('.opt')) {
+        const hit = !words || o.querySelector('b').textContent.toLowerCase().includes(words) || o.querySelector('input').checked;
+        o.hidden = !hit; if (hit) shown++;
+      }
+      g.hidden = !shown;
+      if (g.getAttribute('aria-labelledby') === 'gv-people') people = shown; else teamsShown = shown;
+    }
+    const found = [people && `${people} ${people === 1 ? 'person' : 'people'}`, teamsShown && `${teamsShown} ${teamsShown === 1 ? 'team' : 'teams'}`].filter(Boolean);
+    document.querySelector('[data-give-found]').textContent = !words ? '' : found.length
+      ? `${found.join(' and ')} ${people + teamsShown === 1 ? 'matches' : 'match'}` : `Nobody in EU fee launch matches “${q.trim()}”. Search by first or last name, or by team.`;
+  };
+  document.addEventListener('input', e => { if (e.target.matches('[data-give-q-input]')) filter(e.target.value); });
   const choose = (it, k) => {
-    const to = P[k], now = holder(it);
+    const to = pick(k), now = holder(it);
     const lines = [];
     if (now) lines.push(now.away ? `${now.name} is away until ${now.away} and sees your reason when back.` : `${now.name} is told, with your reason.`);
-    else if (it.who.team) lines.push('It leaves the Payments team’s lane.');
-    lines.push(`${to.name} finds it in the inbox. ${first(to.name)} has ${to.load[0]} of ${to.load[1]} open, ${to.load[0] + 1} after this.`);
+    else if (it.who.team) lines.push(`It leaves the ${teams[it.who.team].name}’s lane.`);
+    lines.push(to.isTeam ? `It goes to the ${to.name}’s lane: the first of its ${to.size} people to take it holds it.`
+      : `${to.name} finds it in the inbox. ${first(to.name)} has ${to.load[0]} of ${to.load[1]} open, ${to.load[0] + 1} after this.`);
     document.querySelector('[data-give-lines]').innerHTML = lines.map(l => `<li>${l}</li>`).join('');
-    document.querySelector('[data-give-why]').textContent = now ? `Why, shown to ${first(now.name)} and ${first(to.name)}` : `Why, shown to ${first(to.name)}`;
+    document.querySelector('[data-give-why]').textContent = now ? `Why, shown to ${first(now.name)} and ${short(to)}` : `Why, shown to ${short(to)}`;
     const r = document.querySelector('[data-give-reason]');
     if (!r.value && it.id === 'F-ii8w0fqy8nb2' && k === 'cara') r.value = 'Raj is away until Jan 6 and the tests are due Jan 12.';
     const go = document.querySelector('[data-give-go]');
-    go.textContent = `Give it to ${first(to.name)}`; go.disabled = false;
-    go.dataset.toast = `Given to ${to.name}.${now ? ` ${first(now.name)} ${now.away ? 'sees your reason when back' : 'is told'}.` : ''}`;
+    go.textContent = `Give it to ${short(to)}`; go.disabled = false;
+    go.dataset.toast = `Given to ${label(to)}.${now ? ` ${first(now.name)} ${now.away ? 'sees your reason when back' : 'is told'}.` : ''}`;
   };
   document.addEventListener('change', e => { if (e.target.name === 'give-to' && giving) choose(giving, e.target.value); });
   document.addEventListener('click', e => {
@@ -161,6 +213,8 @@
       way.hidden = !it.blocked; way.textContent = it.blocked ? `Blocked by ${it.blocked}.` : '';
     }
   });
+  const g0 = new URLSearchParams(location.search).get('give');
+  if (g0 && byId[g0]) { giving = byId[g0]; open(giving); const q = new URLSearchParams(location.search).get('find'); if (q) { document.querySelector('[data-give-q-input]').value = q; filter(q); } }
   const c = W.count();
   for (const el of document.querySelectorAll('[data-count="board"]')) el.textContent = `${c.open} open items and ${c.done} done in EU fee launch; ${c.nobody} ${c.nobody === 1 ? 'has' : 'have'} nobody on them`;
 })();

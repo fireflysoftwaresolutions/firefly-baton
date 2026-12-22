@@ -75,6 +75,8 @@
 /* Live in All projects: one row a project, with who works and the first wait. */
 .all-live .row-item{--cols:minmax(12rem,1.4fr) minmax(10rem,1fr) minmax(12rem,1.6fr)}
 .all-live .place-tile{width:28px;height:28px;font:var(--type-label)}
+/* Live, In use: on a phone the part reads whole on its own line (file › part), its holders and last change under it. */
+@media (max-width:759px){.in-use .row-item > .cell:first-child{grid-column:1/-1}.in-use .row-item > .cell:nth-child(2){grid-column:1}.in-use .row-item > .cell:nth-child(3){grid-column:2;grid-row:2}}
 @media (max-width:759px){.all-live .row-item{--cols:minmax(0,1fr) auto}.all-live .hide-phone{display:none}}
 
 /* History: results newest first. */
@@ -85,6 +87,8 @@
 .mine-list .row-item{--cols:minmax(14rem,2fr) 8rem minmax(10rem,1fr) 6rem}
 .agents-list .row-item{--cols:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 8rem}
 .org-people .row-item{--cols:minmax(12rem,1.4fr) minmax(8rem,1fr) minmax(10rem,1fr) 7rem}
+/* My agents on a phone: where each agent runs stays, under its name (In your chats, lea-mbp), with Now beside the name. */
+@media (max-width:759px){.agents-list .row-item > .runs{grid-column:1;grid-row:2}.agents-list .row-item > .cell:last-child{grid-column:2;grid-row:1}}
 @media (max-width:759px){.mine-list .row-item,.agents-list .row-item,.org-people .row-item{--cols:minmax(0,1fr) auto}.mine-list .hide-phone,.agents-list .hide-phone,.org-people .hide-phone{display:none}}
 
 /* The Connect an agent sheet: two equal choices side by side, then the chosen path's steps. */
@@ -103,9 +107,18 @@
 .settings-form section{display:grid;gap:var(--space-3)}
 .settings-form h2{font:var(--type-title)}
 
-/* Give to…: one dialog; the people as option rows with their open work, two columns from 600 px. */
+/* Give to…: one dialog; the people as option rows with their open work, two columns from 600 px, then the teams
+   under their own heading. More than 8 people adds Find a person above, and the list scrolls under it. */
 .give-dlg{width:min(36rem,100%)}
-.give-list > div{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--space-2)}
+.give-scroll{display:grid;gap:var(--space-4)}
+.give-scroll.many{max-height:min(24rem,50dvh);overflow-y:auto;overscroll-behavior:contain;padding-inline-end:var(--space-1)}
+.give-group{display:grid;gap:var(--space-2)}
+.give-head{font:var(--type-label);color:var(--muted)}
+.give-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--space-2)}
+.give-find{display:grid;gap:var(--space-1);margin-bottom:var(--space-3)}
+.give-find .search{flex:none;min-width:0}
+.give-found{font:var(--type-caption)}
+.give-list .opt[hidden],.give-group[hidden]{display:none}
 .give-list .opt b{font:var(--type-body)}
 .give-list .opt:has(input:disabled){cursor:default;background:var(--sunken)}
 /* A repository name in a card's meta line stays on its one line and is cut with the tooltip. */
