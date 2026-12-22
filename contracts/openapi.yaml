@@ -2574,7 +2574,6 @@ paths:
         schema:
           type: string
           pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -2584,13 +2583,13 @@ paths:
               schema: {$ref: '#/components/schemas/WorkToHandOver'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'Past team moves need grant and team member history (D218); a past preview answers 422'}
       x-baton-authorization:
         scopes: [read]
         roles: 'an admin, or a lead of both teams'
@@ -3059,7 +3058,6 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/P_memberId'}
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -3069,13 +3067,13 @@ paths:
               schema: {$ref: '#/components/schemas/WorkToHandOver'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'Past grants and team roles have no history yet (D218); a past preview answers 422'}
       x-baton-authorization:
         scopes: [read]
         roles: maintainer or admin

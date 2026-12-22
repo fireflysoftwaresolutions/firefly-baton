@@ -1031,13 +1031,13 @@ class Operations(Transport):
         ).json()
 
     def preview_project_move(
-        self, project_id: str, *, team: str, as_of: str | None = None, min_position: int | str | None = None
+        self, project_id: str, *, team: str, min_position: int | str | None = None
     ) -> WorkToHandOver:
         """Who loses their role if a project moves to another team, and their open work (R58.3) (``GET /v1/projects/{projectId}:move-preview``)."""
         return self.request(
             "GET",
             f"/v1/projects/{segment(project_id)}:move-preview",
-            params={"team": team, "as_of": as_of},
+            params={"team": team},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -1182,13 +1182,12 @@ class Operations(Transport):
         return None
 
     def preview_project_grant_revoke(
-        self, project_id: str, member_id: str, *, as_of: str | None = None, min_position: int | str | None = None
+        self, project_id: str, member_id: str, *, min_position: int | str | None = None
     ) -> WorkToHandOver:
         """A member's open work that moves if their project grant is revoked or lowered to viewer (D201) (``GET /v1/projects/{projectId}/grants/{memberId}:revoke-preview``)."""
         return self.request(
             "GET",
             f"/v1/projects/{segment(project_id)}/grants/{segment(member_id)}:revoke-preview",
-            params={"as_of": as_of},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 

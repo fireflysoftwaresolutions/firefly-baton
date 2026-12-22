@@ -12702,8 +12702,6 @@ export interface operations {
         parameters: {
             query: {
                 team: string;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -12720,7 +12718,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -13181,10 +13178,7 @@ export interface operations {
     };
     previewProjectGrantRevoke: {
         parameters: {
-            query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
-                as_of?: components["parameters"]["AsOf"];
-            };
+            query?: never;
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
                 "Baton-Min-Position"?: components["parameters"]["MinPosition"];
@@ -13201,7 +13195,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
