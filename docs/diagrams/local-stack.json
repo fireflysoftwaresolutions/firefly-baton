@@ -1,0 +1,93 @@
+{
+  "kind": "flow",
+  "name": "local-stack",
+  "title": "What runs on your machine",
+  "desc": "Your browser and the baton command reach one baton server on 127.0.0.1:8000, which serves both the console and the API. The server keeps its data in PostgreSQL 17 and leaves sign-in to Keycloak; both run in Docker from deploy/compose.",
+  "nodes": [
+    {
+      "id": "browser",
+      "label": "You, in a browser",
+      "sub": "the console",
+      "shape": "actor",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "id": "cli",
+      "label": "baton command",
+      "sub": "your terminal",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "server",
+      "label": "baton-server",
+      "sub": "127.0.0.1:8000, console and API",
+      "emphasis": true,
+      "span": [
+        2,
+        1
+      ],
+      "col": 0,
+      "row": 1
+    },
+    {
+      "id": "idp",
+      "label": "Keycloak 26.8",
+      "sub": "localhost:8080",
+      "family": "steel",
+      "col": 0,
+      "row": 2
+    },
+    {
+      "id": "db",
+      "label": "PostgreSQL 17",
+      "sub": "127.0.0.1:5432",
+      "shape": "store",
+      "family": "slate",
+      "col": 1,
+      "row": 2
+    }
+  ],
+  "groups": [
+    {
+      "id": "docker",
+      "title": "Docker",
+      "nodes": [
+        "idp",
+        "db"
+      ],
+      "dashed": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "browser",
+      "to": "server",
+      "label": "console and API",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "cli",
+      "to": "server",
+      "label": "API, device token",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "server",
+      "to": "idp",
+      "label": "sign-in",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "server",
+      "to": "db",
+      "label": "SQL as baton_app",
+      "from_side": "bottom",
+      "to_side": "top"
+    }
+  ]
+}

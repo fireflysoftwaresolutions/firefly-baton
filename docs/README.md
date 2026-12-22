@@ -5,7 +5,8 @@ of you.
 
 ## Guides
 
-- [Getting started](getting-started.md): run baton on your machine with a demo team, sign in, and look around.
+- [Getting started](getting-started.md): run baton on your machine with a demo team, sign in to the console and
+  the terminal, and open your first work item.
 - [Connect Claude](connect-claude.md): use baton from claude.ai, Claude Desktop, Cowork, and Claude Code.
 - [Connect ChatGPT](connect-chatgpt.md): use baton from ChatGPT and Codex.
 - [Work together](work-together.md): plan who does what, take and distribute work, claim parts, and hand work over.

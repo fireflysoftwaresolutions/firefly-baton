@@ -144,7 +144,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"kept {path.relative_to(ROOT)} (use --force to replace it)")
     print("PostgreSQL: postgresql://baton@127.0.0.1:5432/baton, password POSTGRES_PASSWORD in .runtime/postgres.env")
     print(f"Keycloak: {KEYCLOAK_URL}, user admin, password KC_BOOTSTRAP_ADMIN_PASSWORD in .runtime/keycloak.env")
-    print("baton server: set -a; . deploy/compose/.runtime/server.env; set +a; then start it with uv run baton-server")
+    print(
+        "baton server: prepare the database with uv run python tools/compose_database.py, then"
+        " set -a; . deploy/compose/.runtime/server.env; . deploy/compose/.runtime/database.env; set +a"
+        " and start it with PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server"
+    )
     return 0
 
 

@@ -1,11 +1,21 @@
 # Getting started
 
-In this tutorial, you run baton on your own machine, fill it with a demo team, sign in as a team lead, and see who
-works on which part of the EU fee report. It takes about 25 minutes.
+In this tutorial, you run baton on your own machine, fill it with a demo team, sign in to the console as the team
+lead, connect the `baton` command, and open the team's market research item. It takes about 15 minutes. Once the
+downloads are on your machine, the commands themselves run in about 5.
 
 The demo organization is Acme. Its first project, **EU fee launch**, is research, writing, and data analysis. Ana
-Ruiz researches EU card fees, Ben Okafor analyzes the `sales.orders` dataset, and Lea Park, the team lead, writes
-the EU fee report with Claude Cowork. A second project, **Payments**, is code.
+Ruiz researches what card acquirers charge in each EU country, in the market research item **EU fee benchmarks**.
+Ben Okafor analyzes the `sales.orders` dataset, and Lea Park, the team lead, writes the EU fee report with Claude
+Cowork. A second project, **Payments**, is code.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/local-stack-dark.svg">
+  <img src="images/diagrams/local-stack-light.svg" alt="Your browser and the baton command reach one baton server on 127.0.0.1:8000, which serves both the console and the API. The server keeps its data in PostgreSQL 17 and leaves sign-in to Keycloak; both run in Docker from deploy/compose." width="100%">
+</picture>
+
+PostgreSQL and Keycloak run in Docker, and the baton server runs beside them. The server serves the console and the
+API on one address, `http://127.0.0.1:8000`, so your browser and the `baton` command talk to the same place.
 
 ## Before you begin
 
@@ -15,12 +25,18 @@ You need:
 - [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), `openssl`, and Docker with Compose. On macOS,
   `colima start` or Docker Desktop provides Docker.
 - [Node.js](https://nodejs.org/) 26 with npm, to build the console.
+- About 2 GB free on Docker's disk. The PostgreSQL and Keycloak images take about 1.5 GB.
 - The ports 5432 (PostgreSQL), 8080 (Keycloak), 8000 (baton), and 9090 (baton's health port) free on `127.0.0.1`.
+
+On macOS with Colima, clone the repository inside your home folder. By default, Colima shares only your home folder
+with Docker: from anywhere else, Keycloak starts without the `baton` realm, and the seed in step 6 fails.
 
 Everything stays on your machine. PostgreSQL and Keycloak listen on `127.0.0.1` only, and the secrets go to
 `deploy/compose/.runtime/`, which git ignores.
 
 ## 1. Get the code
+
+This step gives you the baton server, the `baton` command, and the demo seed in one Python environment.
 
 ```bash
 git clone https://github.com/fireflysoftwaresolutions/firefly-baton.git
@@ -28,21 +44,25 @@ cd firefly-baton
 uv sync
 ```
 
-`uv sync` installs Python 3.13 if you lack it, the server, the `baton` command, and the demo seed's tools.
+`uv sync` installs Python 3.13 if you lack it, then baton's packages into `.venv/`.
 
 ## 2. Start PostgreSQL and Keycloak
+
+PostgreSQL keeps baton's data, and Keycloak signs people in.
 
 ```bash
 uv run python tools/compose_secrets.py
 docker compose -f deploy/compose/compose.yaml up --detach --wait
 ```
 
-The first command writes random passwords and client secrets to `deploy/compose/.runtime/`. The second starts
-PostgreSQL 17 and Keycloak, which imports the `baton` realm, and returns when both are healthy.
+The first command writes random passwords and client secrets to `deploy/compose/.runtime/`. Its last line names a
+command that starts the server: skip it for now, because step 5 starts the server with the database's settings as
+well. The second command starts PostgreSQL 17 and Keycloak, which imports the `baton` realm, and returns when both
+are healthy: about 15 seconds once the images are on your machine.
 
 ## 3. Prepare the database
 
-baton's database needs its roles, schemas, and extensions, then its migrations. One command does it:
+The server needs its roles, schemas, and tables in place before it starts. One command makes them:
 
 ```bash
 uv run python tools/compose_database.py
@@ -51,28 +71,37 @@ uv run python tools/compose_database.py
 It runs `deploy/postgres/install.sql` as the database's superuser, gives the login roles `baton_owner` (runs the
 migrations) and `baton_app` (what the server connects as) their own passwords, keeps the two connection URLs in
 `deploy/compose/.runtime/database.env`, and runs the migrations as `baton_owner`. It ends with a line such as
-`migrated (44 ran): Running upgrade 0043 -> 0044, …`, then the command that starts the server. It is safe to run
-again: after you pull new migrations, or after a failure, once you fix what its message names. The
+`migrated (44 ran): Running upgrade 0043 -> 0044, …`, then a `next:` line with the command that starts the server.
+
+It is safe to run again: after you pull new migrations, or after a failure, once you fix what its message names. A
+second run keeps the passwords and says `the database already has the newest migration`. The
 [local stack's guide](../deploy/compose/README.md#database) lists its messages and what to do about each.
 
 ## 4. Build the console
 
-The server serves the console from its build in `console/dist/`:
+The server serves the console itself, from this build, on the same address as the API.
 
 ```bash
 (cd console && npm ci && npm run build)
 ```
 
+npm may print `npm warn deprecated` lines; they do not affect the build. The build ends with
+`Output location: …/console/dist/console`.
+
 ## 5. Start the server
 
-Open a second terminal in the `firefly-baton` folder, and start the server with the settings of the stack:
+This is baton itself: the API, the console, and the MCP endpoint, on `http://127.0.0.1:8000`.
+
+Open a second terminal in the `firefly-baton` folder, and start the server with the settings of the stack and the
+database:
 
 ```bash
 set -a; . deploy/compose/.runtime/server.env; . deploy/compose/.runtime/database.env; set +a
 PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server
 ```
 
-Leave it running. Back in the first terminal, check that it answers:
+It is ready in a few seconds, when its log shows `server_started` with `port=8000`. Leave it running. Back in the
+first terminal, check that it answers:
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/meta
@@ -83,10 +112,10 @@ organization yet.
 
 ## 6. Seed the demo world
 
-The seed creates the demo people's accounts in Keycloak, creates the organization Acme with
-`baton-server bootstrap` and Omar Haddad as its first admin, invites everyone else, and then builds the work
-through baton's API as each person: teams, projects and their sources, a plan, a board, claims on two sections of
-the report, a handoff, and requests in Lea's inbox.
+The seed gives you a team with work in progress, so the console has something to show. It creates the demo people's
+accounts in Keycloak, creates the organization Acme with `baton-server bootstrap` and Omar Haddad as its first
+administrator, invites everyone else, and then builds the work through baton's API as each person: teams, projects
+with their sources, a plan, a board, claims on two sections of the report, a handoff, and requests in Lea's inbox.
 
 ```bash
 set -a; . deploy/compose/.runtime/keycloak.env; . deploy/compose/.runtime/database.env; set +a
@@ -95,8 +124,9 @@ uv run python -m e2e.harness.seed --server-url=http://127.0.0.1:8000 \
   --keycloak-admin-password="$KC_BOOTSTRAP_ADMIN_PASSWORD" --realm=baton --allow-deployment-realm --quiet
 ```
 
-It ends with a count such as `created 117, already there 16, refused 0`. The seed is idempotent: a second run changes nothing and
-says so. Write each option with `=`, as in the command: a generated password can start with `-`.
+It takes about 25 seconds and ends with a count such as `created 117, already there 16, refused 0`. The seed is
+idempotent: a second run prints `nothing changed: the demo world was already complete`. Write each option with `=`,
+as in the command: a generated password can start with `-`.
 
 The demo people sign in with their first name in lowercase (`lea`, `ana`, `ben`, `omar`) and a random password the
 seed keeps in `~/.local/state/baton-demo/passwords.json`, readable by you only. Print Lea's:
@@ -105,31 +135,45 @@ seed keeps in `~/.local/state/baton-demo/passwords.json`, readable by you only. 
 uv run python -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/state/baton-demo/passwords.json")))["baton"]["lea"])'
 ```
 
-## 7. Sign in as Lea
+## 7. Sign in to the console as Lea
 
-1. Open `http://127.0.0.1:8000` in your browser.
-2. Select **Sign in**, then sign in to Keycloak as `lea` with the password from the last step.
-3. The console opens on the **Board**: the people of EU fee launch, their agents and sessions, and the claims they
-   hold. Lea's Claude Cowork holds the sections **2 Market size** and **3 Fees by country** of EU fee report.docx.
+Here you see the team's work the way its lead does.
 
-Look around:
+1. Open `http://127.0.0.1:8000` in your browser. The page says **Sign in to Acme**.
+2. Select **Sign in**. Keycloak's page, **Sign in to your account**, opens on `localhost:8080`. Sign in as `lea`
+   with the password from the last step.
+3. The console opens on the **Board**: "4 people and 7 agent sessions in Acme," what each session works in, and the
+   claims it holds. Lea's Claude Cowork holds the sections **2 Market size** and **3 Fees by country** of EU fee
+   report.docx. At the top of the page, **Needs you** shows the newest requests for Lea.
 
-- **Work** shows the EU fee launch work board, where **In progress** holds 4 cards, over its limit of 3.
-- **Inbox** holds a handoff from Ana: her Claude Code passes the `drafts/` folder of Pricing share to Lea.
+Look around, in the menu on the left:
+
+- **Work**, under **EU fee launch**, shows the project's work board. **In progress** holds 4 cards, over its limit
+  of 3; one of them is Ana's market research item, **EU fee benchmarks**.
+- **Inbox** holds 4 things for Lea. Among them, Ana's Claude Code hands her the `drafts/` folder of Pricing share,
+  and Ana asks to take **Source review for FR fees**.
 - **Plans**, then **EU fee launch plan**, shows who does what: the responsible and the accountable person of each
-  item, and Ana's request to take **Source review for FR fees**.
+  item, and Ana's request under **Needs you**, with **Accept** and **Decline…**.
 
-## 8. Sign in from the terminal
+## 8. Connect the baton command
 
-The `baton` command signs a device in with a code that you approve in the console:
+The `baton` command reaches baton from a terminal, for you and for your agents' hooks. It signs a device in with a
+code that you approve in the console:
 
 ```bash
 uv run baton login --url http://127.0.0.1:8000
 ```
 
-It prints the page `http://127.0.0.1:8000/device` and a code such as `DZWC-MQBT`, then waits. Open the page, enter
-the code, select **Continue**, check that the page shows this device's request, and select **Approve the device**.
-The command ends with `Signed in to Acme at http://127.0.0.1:8000 (device …)`.
+It prints `To sign in, open http://127.0.0.1:8000/device and enter the code` and a code such as `DZWC-MQBT`, then
+waits. The code expires in 10 minutes.
+
+1. Open `http://127.0.0.1:8000/device` in the browser where Lea is signed in.
+2. Enter the code, and select **Continue**.
+3. Check that the page shows the same code, then select **Approve** followed by the device's name, such as
+   **Approve macos device 3**. You can change the name first; your team sees it next to your sessions.
+
+The page says the device is signed in, and the command ends with
+`Signed in to Acme at http://127.0.0.1:8000 (device …)`.
 
 Then read the board by person:
 
@@ -138,14 +182,45 @@ uv run baton board --project acme/eu-fee-launch --by person
 ```
 
 The first line counts the cards per column, `EU fee launch: Backlog 1 · Ready 4 · In progress 4 of 3 (over its
-limit) …`, and each following line is one card with its responsible person.
+limit) …`. Each following line is one card: its column, its responsible person, its id, and its title. Ana's market
+research item reads like this, with an id of its own:
+
+```text
+In progress  Ana Ruiz    RS-iiag8vspj005   EU fee benchmarks
+```
+
+## 9. Open your first work item
+
+A work item is one piece of the team's work, with the people on it. Open the market research item
+**EU fee benchmarks**: copy its id from the board, the `RS-` id on its line (`RS` marks a research item, and each
+seed makes new ids). Then show it:
+
+```bash
+uv run baton task show ITEM_ID
+```
+
+Replace `ITEM_ID` with the id you copied. The command prints the item on one line: its id, its state
+`in_progress`, its bucket `now`, and its title. Add `--json` to see every field.
+
+To see the whole item, go back to the console, open **Work**, and select the card **EU fee benchmarks**. Its page
+shows Ana's lock on the item, the research question under **What it is** ("What do card acquirers charge for EU
+payments, by country?"), the sessions' results, **Who does what**, and **Details** such as its priority and
+milestone.
 
 You now have a running baton with a mixed team. [Connect Claude](connect-claude.md) to work in it from a chat or
-from Claude Code.
+from Claude Code, or read [Work together](work-together.md) to plan, take, and hand over work.
 
 ## Stop and clean up
 
-Stop the server with Ctrl+C in its terminal. Then stop the stack:
+Sign the device out first, while the server still runs. The command revokes the device's token, removes it from
+your credential store, and prints `Signed out of http://127.0.0.1:8000.`:
+
+```bash
+uv run baton logout
+```
+
+Close the console's browser tab, then stop the server with Ctrl+C in its terminal. The server waits for the
+console's live connection to close before it stops. Then stop the stack:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml down
@@ -157,6 +232,14 @@ The data stays in Docker volumes for next time. To delete it, and the demo passw
 docker compose -f deploy/compose/compose.yaml down --volumes
 rm ~/.local/state/baton-demo/passwords.json
 ```
+
+## If a step fails
+
+| What you see | What to do |
+| --- | --- |
+| The seed stops with `404 Not Found` for `http://localhost:8080/admin/realms/baton/users`. | Keycloak has no `baton` realm, because Docker could not read the realm file: on Colima, the clone is outside your home folder. In that clone, run `docker compose -f deploy/compose/compose.yaml down --volumes`. Then clone the repository again inside your home folder, and start from step 1. |
+| `tools/compose_database.py` stops with a message. | The [local stack's guide](../deploy/compose/README.md#database) says what each message means and what to do. |
+| Ctrl+C does not stop the server. | Close the console's browser tab: the server stops once the console's live connection closes. |
 
 ## See also
 
