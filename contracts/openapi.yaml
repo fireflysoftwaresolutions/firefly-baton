@@ -14812,8 +14812,8 @@ components:
           - {$ref: '#/components/schemas/AssigneeRef'}
           - {type: 'null'}
           description: null when the unit stays as it is
-        why: {type: string, maxLength: 300, description: 'Fixed words: "has research; free capacity 3", "No available
-            agent has code: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it."'}
+        why: {type: string, maxLength: 300, description: 'Fixed words: "has research; free capacity 3", "No one with
+            code has free capacity: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it."'}
         offered: {type: boolean, description: 'False for work the preview never changes (started, in review, under a lock)'}
         candidates:
           type: array

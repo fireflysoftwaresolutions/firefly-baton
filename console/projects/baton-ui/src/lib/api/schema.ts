@@ -5740,7 +5740,7 @@ export interface components {
             current: components["schemas"]["AssigneeRef"] | null;
             /** @description null when the unit stays as it is */
             proposed: components["schemas"]["AssigneeRef"] | null;
-            /** @description Fixed words: "has research; free capacity 3", "No available agent has code: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it." */
+            /** @description Fixed words: "has research; free capacity 3", "No one with code has free capacity: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it." */
             why: string;
             /** @description False for work the preview never changes (started, in review, under a lock) */
             offered: boolean;
