@@ -1,0 +1,102 @@
+import type {ItemType, PlaybookSummary, SchemaVersion} from 'baton-ui';
+import {doneNeeds, fromWords, playbookSteps, playbooksContext, refParts, typeFacts, typesContext, versionRows} from './definitions-model';
+
+const type = (key: string, overrides: Partial<ItemType> = {}): ItemType =>
+  ({
+    key,
+    name: key.charAt(0).toUpperCase() + key.slice(1),
+    prefix: key.slice(0, 2).toUpperCase(),
+    built_in: true,
+    hidden: false,
+    template: `baton:item-type/${key}@1`,
+    fields: [],
+    sections: [],
+    required_checks: [],
+    required_approvals: [],
+    result_kinds: [],
+    procedure: 'baton:playbook/single-step@1',
+    version: 1,
+    ...overrides,
+  }) as ItemType;
+const playbook = (name: string, namespace: 'baton' | 'org', version = 1): PlaybookSummary =>
+  ({ref: `${namespace}:playbook/${name}@${version}`, namespace, name, version, title: name, description: '', item_type: 'research', steps: 4, capabilities: []}) as PlaybookSummary;
+const now = new Date('2026-12-21T09:42:05Z');
+const zone = 'Europe/Madrid';
+
+describe('definitions model', () => {
+  it('counts the kinds of work, built in and the organization’s own', () => {
+    const brief = type('market-brief', {name: 'Market brief', built_in: false, template: 'org:item-type/market-brief@3', version: 3});
+    expect(typesContext([type('research'), type('task'), brief], 'Acme')).toBe('3 kinds of work: 2 built in and 1 of Acme’s');
+    expect(typesContext([type('research'), type('task')], 'Acme')).toBe('Acme uses the 2 built-in kinds of work');
+    expect(playbooksContext([playbook('market-research', 'baton'), playbook('vendor-due-diligence', 'org', 2)], 'Acme')).toBe('2 playbooks: 1 built in and 1 of Acme’s');
+  });
+
+  it('says what done needs from the template’s checks and approvals, or its criteria when it asks for none', () => {
+    expect(doneNeeds(type('research', {required_checks: [{kind: 'fact_check', on: 'finding', min: 1}]}))).toBe('A fact check of each finding');
+    expect(doneNeeds(type('document', {required_checks: [{kind: 'peer_review', on: 'document_version', min: 1}], required_approvals: [{count: 1, role: 'maintainer'}]}))).toBe(
+      'A peer review of each document version and 1 approval by a maintainer',
+    );
+    expect(doneNeeds(type('task'))).toBe('Its done-when criteria');
+  });
+
+  it('names where a definition comes from: built in, or the organization’s with its version, and hidden ones', () => {
+    expect(fromWords(type('research'), 'Acme')).toBe('Built in');
+    expect(fromWords(type('market-brief', {built_in: false, version: 3}), 'Acme')).toBe('Acme, version 3');
+    expect(fromWords(type('spike', {hidden: true}), 'Acme')).toBe('Built in, hidden');
+    expect(refParts('org:playbook/vendor-due-diligence@2')).toEqual({namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: 2});
+    expect(refParts('not a ref')).toBeNull();
+  });
+
+  it('lists what a type asks for in the template’s order, the procedure named by its playbook', () => {
+    const research = type('research', {
+      fields: [{name: 'due', label: 'Due', value_kind: 'date', required: false}],
+      sections: [
+        {name: 'question', label: 'Question', required: true},
+        {name: 'scope', label: 'Scope', required: false},
+      ],
+      required_checks: [{kind: 'fact_check', on: 'finding', min: 1}],
+      result_kinds: ['finding', 'report'],
+    } as Partial<ItemType>);
+    expect(typeFacts(research, {description: 'Answer a question from sources (R41.3).', doneWhen: ['Every finding has a citation.']}, 'Single step')).toEqual([
+      {label: 'For', value: 'Answer a question from sources.'},
+      {label: 'Done needs', value: 'A fact check of each finding'},
+      {label: 'Done when', value: 'Every finding has a citation.'},
+      {label: 'Fields', value: 'Due, a date'},
+      {label: 'Sections', value: 'Question (required), Scope'},
+      {label: 'Results', value: 'finding, report'},
+      {label: 'Procedure', value: 'Single step'},
+    ]);
+  });
+
+  it('reads a playbook’s steps in order: who does each, what closes it and where each outcome leads', () => {
+    const document = {
+      steps: [
+        {key: 'frame', name: 'Frame the question', performer: {role: 'requester'}, approvals: [{count: 1, role: 'maintainer'}], transitions: [{on: 'done', to: 'collect'}]},
+        {key: 'collect', name: 'Collect sources', performer: {capability: 'research'}, optional: true, results: [{kind: 'finding', min: 1}], transitions: [{on: 'done', to: 'check'}]},
+        {key: 'check', name: 'Fact check', performer: {capability: 'review'}, checks: [{kind: 'fact_check', on: 'finding', min: 1}], transitions: [{on: 'done', to: 'end'}, {on: 'changes_requested', to: 'collect'}]},
+      ],
+    };
+    expect(playbookSteps(document)).toEqual([
+      {number: 1, name: 'Frame the question', who: 'The requester', optional: false, closes: '1 approval by a maintainer', next: 'Done, then 2. Collect sources'},
+      {number: 2, name: 'Collect sources', who: 'Someone who does research, optional', optional: true, closes: 'At least 1 finding', next: 'Done, then 3. Fact check'},
+      {number: 3, name: 'Fact check', who: 'Someone who reviews', optional: false, closes: 'A fact check of each finding', next: 'Done ends the run · Changes requested, back to 2. Collect sources'},
+    ]);
+    expect(playbookSteps({})).toEqual([]);
+  });
+
+  it('lists versions newest first: the current one, and a withdrawn one with its fix and reason', () => {
+    const version = (number: number, overrides: Partial<SchemaVersion> = {}) =>
+      ({ref: `org:playbook/vendor-due-diligence@${number}`, namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: number, title: 'Vendor due diligence', digest: 'd', published_at: '2026-12-20T09:00:00Z', published_by: {id: 'mbr_omar', display_name: 'Omar Haddad'}, ...overrides}) as SchemaVersion;
+    const rows = versionRows(
+      [version(2), version(1, {published_at: '2026-12-12T09:00:00Z', withdrawn_at: '2026-12-20T10:00:00Z', withdrawn_by: 'org:playbook/vendor-due-diligence@2', withdraw_reason: {text: 'Step 4 asked for a legal review.', author: {id: 'mbr_omar', display_name: 'Omar Haddad'}}})],
+      2,
+      now,
+      zone,
+    );
+    expect(rows).toEqual([
+      {version: 2, label: 'Version 2', state: 'current', line: 'Omar Haddad, Dec 20'},
+      {version: 1, label: 'Version 1', state: 'withdrawn', line: 'Fixed by version 2 on Dec 20: “Step 4 asked for a legal review.”'},
+    ]);
+    expect(versionRows([version(1, {namespace: 'baton', published_by: null})], 1, now, zone)[0].line).toBe('baton, Dec 20');
+  });
+});

@@ -66,6 +66,13 @@ ul {
   padding: var(--space-4);
   color: var(--muted);
 }
+.new {
+  padding: var(--space-1);
+  border-top: 1px solid var(--line);
+}
+.new .project {
+  font: var(--type-strong);
+}
 :host {
   display: block;
   min-width: 0;

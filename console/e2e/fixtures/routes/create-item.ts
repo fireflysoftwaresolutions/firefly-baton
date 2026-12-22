@@ -16,7 +16,7 @@ const TYPES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../con
 const LAUNCH = 'prj_eu_fee_launch';
 const TODAY = '2026-12-21';
 
-interface TemplateDocument {
+export interface TemplateDocument {
   ref: string;
   title: string;
   description: string;
@@ -57,9 +57,10 @@ const MARKET_BRIEF: TemplateDocument = {
   procedure: 'baton:playbook/single-step@1',
 };
 
-const DOCUMENTS = [...BUILT_IN, MARKET_BRIEF];
+/** Every item type document of Acme's registry, built in first; the Types and playbooks pages read them too. */
+export const DOCUMENTS = [...BUILT_IN, MARKET_BRIEF];
 
-function typeOf(document: TemplateDocument): ItemType {
+export function typeOf(document: TemplateDocument): ItemType {
   return {
     key: document.key,
     name: document.title,

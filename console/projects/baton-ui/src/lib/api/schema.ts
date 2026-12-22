@@ -6404,6 +6404,7 @@ export interface components {
             recorded_at: string;
             subject: {
                 type: string;
+                /** @description The subject's TypeID of its type (clm_..., itm_..., ses_...), as every other id in this API and the live stream's subject (ADR 0020, D232); the hashed entry holds the bare UUID, which verifyJournal recomputes */
                 id: string;
             };
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */

@@ -103,10 +103,18 @@
   </section>
 } @else if (newOrganization()) {
   <section class="empty" aria-labelledby="board-start">
-    <h2 id="board-start">How to get started</h2>
-    <p>Add a project and its sources, or import a devkit handoff repository. Sessions appear here when an agent works in one of its sources.</p>
-    <bt-command command="baton import devkit <path>" />
+    <h2 id="board-start">Add a project and its sources</h2>
+    <p>Then connect Claude or an agent to work in them. Sessions appear here when an agent works in a source of a project.</p>
+    <div class="page-actions">
+      @if (mayCreateProject()) {
+        <button type="button" class="btn primary" (click)="newProject.open()"><bt-icon name="folder-plus" />New project</button>
+      }
+      <a class="btn" [class.primary]="!mayCreateProject()" routerLink="/devices" [queryParams]="{connect: 'claude'}">Connect Claude</a>
+    </div>
+    <p class="muted">Coming from devkit? This brings its projects and their history:</p>
+    <bt-command command="baton import devkit <handoff repository>" />
   </section>
+  <bt-new-project-dialog #newProject />
 } @else {
   @if (needs().rows.length && !time.active()) {
     <section class="region" aria-labelledby="needs-t">
@@ -135,8 +143,13 @@
         }
       </div>
     </section>
+  } @else if (report() && !time.active() && needsLoaded() && noAgent()) {
+    <bt-banner class="region" tone="info" icon="plug" live="none" [heading]="'You have no agent in ' + scopeName() + ' yet'">
+      Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.
+      <a actions class="btn" routerLink="/devices" [queryParams]="{connect: 'claude'}">Connect Claude</a>
+    </bt-banner>
   } @else if (report() && !time.active() && needsLoaded()) {
-    <p class="region muted">Nothing waits for you. <a routerLink="/inbox" [queryParams]="{state: 'done'}">See what you answered today</a></p>
+    <p class="region muted">Nothing waits for you. <a routerLink="/inbox" [queryParams]="{tab: 'done'}">See what you answered today</a></p>
   }
 
   @if (!rows().length && filtered()) {

@@ -11,13 +11,14 @@ const mbp: Device = {id: 'dev_lea_mbp', member: {id: 'mbr_lea', display_name: 'L
 
 const claude: Device = {id: 'dev_claude', member: {id: 'mbr_lea', display_name: 'Lea Park'}, kind: 'connector', name: 'Claude', platform: 'connector', connector_host: 'claude.ai', status: 'active', created_at: '2026-12-20T09:00:00Z', version: 1};
 
-async function render(role: 'admin' | 'member', connectors: boolean, devices: readonly Device[] = [mbp]) {
+async function render(role: 'admin' | 'member', connectors: boolean, devices: readonly Device[] = [mbp], connect?: string) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
   const signedIn = session.load();
   answer('/v1/me', me(role));
   await signedIn;
   const fixture = TestBed.createComponent(DevicesPage);
+  if (connect) fixture.componentRef.setInput('connect', connect);
   for (let round = 0; round < 5; round++) {
     await fixture.whenStable();
     answer('/v1/devices', {items: devices, next_cursor: null});
@@ -61,6 +62,18 @@ describe('DevicesPage', () => {
     expect(visibleText(element.querySelector('.empty .page-actions'))).toBe('See the steps');
     expect(visibleText(element.querySelector('.empty .muted'))).toBe('For coding agents on a computer, sign in from its terminal with baton login.');
     expect(element.querySelector('.empty bt-command')).toBeNull();
+  });
+
+  it('opens the Connect Claude steps from a link, with the full tool set’s address as the other choice', async () => {
+    const element = await render('member', true, [], 'claude');
+    const sheet = element.querySelector('bt-sheet')!;
+    expect(sheet.querySelector('dialog')!.open).toBe(true);
+    expect(visibleText(sheet)).toContain('Open Customize, then Connectors, then Add custom connector.');
+    const addresses = [...sheet.querySelectorAll('bt-command code')].map((code) => visibleText(code));
+    expect(addresses).toEqual([`${location.origin}/mcp`, `${location.origin}/mcp/all`]);
+    const all = sheet.querySelector('section[aria-labelledby="all-tools-t"]')!;
+    expect(visibleText(all.querySelector('h3'))).toBe('Every tool in your chats');
+    expect(visibleText(all.querySelector('p'))).toContain('To plan, add work and run playbooks from your chats too, paste this address in step 2 instead');
   });
 
   it('drops Connect Claude once a chat connector acts for the reader', async () => {

@@ -161,6 +161,12 @@ const assignments: RouteModule = async ({path, method, url, reader, scenario, js
     const found = all.filter((request) => (sent ? request.from.member?.id === me : request.to.member?.id === me) && (!wanted || request.state === wanted));
     return (json(200, {items: found, next_cursor: null}), true);
   }
+  // One take request, as its decider's inbox reads it (getRequest).
+  const one = /^\/v1\/requests\/([^/:]+)$/.exec(path);
+  if (one && method === 'GET') {
+    const found = world.requests.find((request) => request.id === one[1]);
+    if (found) return (json(200, found), true);
+  }
   const answer = /^\/v1\/requests\/([^/:]+):(answer|decline|withdraw)$/.exec(path);
   if (answer && method === 'POST') {
     const request = world.requests.find((one) => one.id === answer[1]);
@@ -179,6 +185,8 @@ const assignments: RouteModule = async ({path, method, url, reader, scenario, js
       request.state = 'withdrawn';
     }
     if (unit) unit.take_requests_open = world.requests.filter((one) => one.subject === unit.unit && one.state === 'open').length;
+    // An answered request leaves its decider's inbox (Done).
+    for (const item of core.inbox) if (item.ref === request.id && !item.done_at) item.done_at = new Date().toISOString();
     emit(`request.${request.state}`, `request:${request.id}`, LAUNCH_PROJECT);
     return (json(200, request), true);
   }

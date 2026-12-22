@@ -1,0 +1,53 @@
+<header bt-page-header heading="Types and playbooks" [context]="context()" [busy]="!loaded() && !failure()"></header>
+<bt-definition-tabs [current]="tab()" [types]="types()?.length ?? null" [playbooks]="playbooks()?.length ?? null" />
+
+@if (failure() && !loaded()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not load types and playbooks">
+    Types and playbooks in use keep working. Try again in a moment.
+    <button actions type="button" class="btn" (click)="load()">Retry</button>
+  </bt-banner>
+} @else if (!loaded()) {
+  <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" btSkeleton>
+    <div class="row-list lined">
+      @for (row of [1, 2, 3, 4]; track row) {
+        <div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+      }
+    </div>
+  </section>
+} @else {
+  @if (!session.isAdmin()) {
+    <bt-banner class="region" tone="info" live="none" heading="You can read every type and playbook">
+      {{ organization() }}’s admins add types and publish templates; maintainers publish playbooks for their projects.
+    </bt-banner>
+  }
+  @if (tab() === 'types') {
+    <section class="card list defs" aria-label="Work item types">
+      <div class="row-head" aria-hidden="true"><span>Type</span><span>Prefix</span><span>Done needs</span><span>From</span></div>
+      <div class="row-list lined" btRows>
+        @for (type of types(); track type.key) {
+          <div class="row-item" [class.is-read]="type.hidden">
+            <span class="cell"><bt-icon [name]="typeIcon(type)" /><a class="row-link" [routerLink]="['/definitions/types', type.key]">{{ type.name }}</a></span>
+            <span class="cell key" data-label="Prefix">{{ type.prefix }}</span>
+            <span class="cell" data-label="Done needs"><span class="trunc">{{ doneNeeds(type) }}</span></span>
+            <span class="cell" [class.quiet]="type.built_in" data-label="From"><span class="trunc">{{ from(type) }}</span></span>
+          </div>
+        }
+      </div>
+    </section>
+  } @else {
+    <section class="card list defs-pb" aria-label="Playbooks">
+      <div class="row-head" aria-hidden="true"><span>Playbook</span><span>Serves</span><span>Steps</span><span>From</span></div>
+      <div class="row-list lined" btRows>
+        @for (playbook of playbooks(); track playbook.ref) {
+          <div class="row-item">
+            <span class="cell"><bt-icon name="route" /><a class="row-link" [routerLink]="['/definitions/playbooks', playbook.namespace, playbook.name]">{{ playbook.title }}</a></span>
+            <span class="cell" data-label="Serves"><span class="trunc">{{ serves(playbook) }}</span></span>
+            <span class="cell" data-label="Steps"><span class="trunc">{{ playbook.steps }} {{ playbook.steps === 1 ? 'step' : 'steps' }}</span></span>
+            <span class="cell" [class.quiet]="playbook.namespace === 'baton'" data-label="From"><span class="trunc">{{ playbookFrom(playbook) }}</span></span>
+          </div>
+        }
+      </div>
+      <footer><span class="meta">Start one from your agent, or with <span class="key">baton playbook start</span> and its name.</span></footer>
+    </section>
+  }
+}

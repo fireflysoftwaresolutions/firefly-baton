@@ -1,6 +1,6 @@
 import {createRequire} from 'node:module';
 import type {Page} from '@playwright/test';
-import {expect, realServer, signIn, test} from './support.ts';
+import {expect, realServer, settled, signIn, test} from './support.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
  * keeps that rule.
  */
 async function expectAccessible(page: Page): Promise<void> {
+  await settled(page);
   await page.addScriptTag({path: require.resolve('axe-core/axe.min.js')});
   const violations = await page.evaluate(async () => {
     const axe = (window as unknown as {axe: {run: (context: unknown, options: unknown) => Promise<{violations: {id: string; nodes: {target: string[]}[]}[]}>}}).axe;

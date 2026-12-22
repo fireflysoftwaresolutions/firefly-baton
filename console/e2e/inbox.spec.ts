@@ -18,13 +18,14 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('Market sizing/Europe in EU fee study.docx');
   });
 
-  test('lists what waits by what is due first, then what is for information', async ({page, world, consoleErrors}) => {
+  test('lists what waits, newest first, then what is for information', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
-    await expect(page.locator('.answer')).toHaveText(/^8 things wait for you; .+ ends first, at 12:00$/);
+    await expect(page.locator('.answer')).toHaveText(/^9 things wait for you; .+ ends first, at 12:00$/);
     await expect(page.locator('.card.list h2')).toHaveText(['Waiting for you', 'For your information']);
     const waiting = page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link');
-    await expect(waiting).toHaveCount(8);
+    await expect(waiting).toHaveCount(9);
+    await expect(waiting.first()).toHaveAttribute('href', '/inbox/inb_eu_request');
     await expectAccessible(page);
     expect(consoleErrors).toEqual([]);
   });
@@ -49,7 +50,9 @@ test.describe('Inbox', () => {
     await pick.getByRole('radio', {name: /Claude Code on lea-mbp/}).check();
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
-    await expect(detail.getByText('You accepted it at')).toBeVisible();
+    // The sheet moves on to the next item that waits (D167), its heading focused so a screen reader names it.
+    await expect(page).toHaveURL(/\/inbox\/inb_approval$/);
+    await expect(detail.locator('#detail-title')).toBeFocused();
   });
 
   test('declines a handoff with a reason and says where the claims go', async ({page, world, isMobile}) => {
@@ -78,7 +81,45 @@ test.describe('Inbox', () => {
     await options.getByRole('radio', {name: /Round half up/}).check();
     await detail.getByRole('button', {name: 'Decide'}).click();
     await expect(page.locator('bt-toasts').getByRole('status')).toHaveText('Decided: A.');
-    await expect(detail.getByText('You decided A at')).toBeVisible();
+    await expect(page).toHaveURL(/\/inbox\/inb_request$/);
+    await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeFocused();
+  });
+
+  test('answers a request to take work from the board’s Needs you, then opens the next ask', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/board?project=acme/eu-fee-launch');
+    const card = page.getByRole('region', {name: 'Needs you'}).locator('article').filter({hasText: 'Ana asks to take Source review for FR fees'});
+    await card.getByRole('link', {name: 'Answer'}).click();
+    await expect(page).toHaveURL(/\/inbox\/inb_eu_take$/);
+    const detail = page.locator('dialog.sheet');
+    await expect(detail.getByRole('heading', {name: 'Ana Ruiz asks to take Source review for FR fees'})).toBeVisible();
+    await expect(detail.locator('.facts')).toContainText('You own its plan');
+    await expectAccessible(page);
+    await detail.getByRole('button', {name: 'Decline…'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Decline Ana Ruiz’s request to take Source review for FR fees?'});
+    await dialog.getByLabel('Why are you declining? Ana sees this.').fill('Raj starts the FR review on Monday.');
+    await dialog.getByRole('button', {name: 'Decline the request'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'Declined.'})).toHaveText('Declined. Ana Ruiz sees your reason in the inbox.');
+    await expect(page).toHaveURL(/\/inbox\/inb_eu_decision$/);
+    await expect(detail.locator('#detail-title')).toBeFocused();
+    await expect(page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link[href="/inbox/inb_eu_take"]')).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('closes the sheet after the last answer and says nothing else waits', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/inbox/inb_team');
+    const detail = page.locator('dialog.sheet');
+    await expect(detail.getByRole('button', {name: 'Take it'})).toBeVisible();
+    // The team assignment is the newer of Ben's two asks; the handoff under it is the one left.
+    await detail.getByRole('button', {name: 'Take it'}).click();
+    await expect(page).toHaveURL(/\/inbox\/inb_study$/);
+    await detail.getByRole('button', {name: 'Accept handoff'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('Nothing else waits for you.');
+    await expect(detail).toBeHidden();
+    await expect(page).toHaveURL(/\/inbox$/);
+    // Focus comes back to the list, on its first row.
+    await expect(page.locator('.inbox-lists a.row-link').first()).toBeFocused();
   });
 
   test('hands a claim over to the member who asked for it', async ({page, world, isMobile}) => {

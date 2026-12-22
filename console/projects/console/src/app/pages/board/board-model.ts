@@ -1,4 +1,4 @@
-import {count, possessive, type Claim, type IconName, type Session, type WhoReport} from 'baton-ui';
+import {count, possessive, type Claim, type Device, type IconName, type Session, type WhoReport} from 'baton-ui';
 
 export interface SessionRow {
   readonly session: Session;
@@ -179,7 +179,7 @@ export function changeSummary(change: BoardChange): string | null {
 
 export interface NeedsInput {
   readonly id: string;
-  readonly kind: 'contention' | 'handoff' | 'request' | 'decision' | 'approval';
+  readonly kind: 'contention' | 'handoff' | 'request' | 'take' | 'question' | 'decision' | 'approval';
   /** The ask, as the card's title: "Ben waits for 3 Fees by country", "Include NL in the summary?". */
   readonly title: string;
   /** Who asks and when: "Ben Okafor, 1st in line since 10:31". */
@@ -201,7 +201,22 @@ export interface NeedsInput {
   readonly project?: string | null;
 }
 
-const NEEDS_ORDER: Record<NeedsInput['kind'], number> = {contention: 0, handoff: 1, request: 2, decision: 2, approval: 2};
+/** What acts for the reader: their sessions on the board, and their devices and connectors. */
+export interface ReaderAgents {
+  readonly sessions: readonly Session[];
+  /** listDevices with member=me: a device token and a connector each belong to one of these. */
+  readonly devices: readonly Device[];
+}
+
+/**
+ * True while something acts for the reader: a live session of theirs, or an active device or connector of theirs.
+ * Without one, the board offers Connect Claude where Needs you would say that nothing waits.
+ */
+export function readerHasAgent(readerId: string | null, agents: ReaderAgents): boolean {
+  if (!readerId) return true;
+  if (agents.sessions.some((session) => session.member?.id === readerId && session.state !== 'ended')) return true;
+  return agents.devices.some((device) => device.member?.id === readerId && device.status === 'active');
+}
 
 /** A waiting inbox item, for the overflow line of Needs you. */
 export interface WaitingItem {
@@ -211,9 +226,10 @@ export interface WaitingItem {
 }
 
 /**
- * Needs you: at most three action cards, the board's own project first, then the reader's conflicts, handoffs to
- * the reader, and the rest by what is due first. Then the count of every waiting inbox item not shown, so it agrees
- * with the inbox count (F1): "5 more in your inbox".
+ * Needs you: at most three action cards, the first asks of the reader's inbox in the inbox's own order (D217: the
+ * server's, newest first, until the inbox carries when each ask waits since and ends), the board's own project
+ * first and the reader's own conflict before the rest. Then the count of every waiting inbox item not shown, so it
+ * agrees with the inbox count (F1): "5 more in your inbox".
  */
 export function needsStrip(
   items: readonly NeedsInput[],
@@ -221,14 +237,9 @@ export function needsStrip(
   scopeProject: string | null = null,
 ): {rows: readonly NeedsInput[]; more: string | null} {
   const inScope = (item: NeedsInput) => (scopeProject && item.project !== scopeProject ? 1 : 0);
-  const sorted = [...items].sort(
-    (a, b) =>
-      inScope(a) - inScope(b) ||
-      NEEDS_ORDER[a.kind] - NEEDS_ORDER[b.kind] ||
-      (a.due ?? '\uffff').localeCompare(b.due ?? '\uffff') ||
-      a.createdAt.localeCompare(b.createdAt) ||
-      a.id.localeCompare(b.id),
-  );
+  const conflict = (item: NeedsInput) => (item.kind === 'contention' ? 0 : 1);
+  // A stable sort: within the same project and kind of ask, the items keep the order the inbox gave them.
+  const sorted = [...items].sort((a, b) => inScope(a) - inScope(b) || conflict(a) - conflict(b));
   const rows = sorted.slice(0, 3);
   const shown = new Set(rows.map((row) => row.id));
   const order = new Map(sorted.map((row, index) => [row.id, index]));

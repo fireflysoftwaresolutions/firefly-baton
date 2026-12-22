@@ -248,6 +248,90 @@
         </bt-reason-dialog>
       }
     }
+    @case ('take') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">
+            {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks to take ' + loaded.work.title : 'You asked to take ' + loaded.work.title }}
+          </h2>
+          @if (chip('request', loaded.request.state); as state) {
+            <bt-state-chip [group]="state.group" [state]="state.state" />
+          }
+        </div>
+        <p class="sub">
+          Request to take work · {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
+          sent <bt-time [at]="loaded.request.created_at" /> · open until <bt-time [at]="loaded.request.due_at" />
+        </p>
+        @if (loaded.request.text.text) {
+          <bt-authored-text [text]="loaded.request.text" [at]="loaded.request.created_at" />
+        }
+        <dl class="facts">
+          <dt>The work</dt>
+          <dd>
+            @if (loaded.work.link; as link) {
+              <a [routerLink]="link">{{ loaded.work.title }}</a>
+            } @else {
+              {{ loaded.work.title }}
+            }
+          </dd>
+          @if (loadWords(loaded.request); as load) {
+            <dt>{{ loaded.mine ? possessiveName(firstName(loaded.request.from.member?.display_name ?? 'Their')) + ' load' : 'Your load' }}</dt>
+            <dd>{{ load }}</dd>
+          }
+          @if (loaded.mine) {
+            <dt>Who decides</dt>
+            <dd>{{ deciderWords(loaded.request) }}</dd>
+          }
+        </dl>
+        @if (loaded.request.state === 'answered') {
+          <bt-banner tone="info">{{ loaded.request.answered_by?.member?.id === readerId() ? 'You' : loaded.request.answered_by?.member?.display_name ?? 'Someone' }} accepted it{{ loaded.request.answered_at ? ' at ' + time(loaded.request.answered_at) : '' }}.</bt-banner>
+        } @else if (loaded.request.state === 'expired') {
+          <bt-banner tone="info">This request ran out at {{ time(loaded.request.due_at) }}.</bt-banner>
+        } @else if (loaded.request.state === 'declined' || loaded.request.state === 'withdrawn') {
+          <bt-banner tone="info">This request was {{ loaded.request.state }}.</bt-banner>
+        } @else {
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          @if (loaded.mine) {
+            <div class="actions">
+              <button type="button" class="btn" [disabled]="busy()" (click)="openRequestDecline()">Decline…</button>
+              <button type="button" class="btn primary" [disabled]="busy()" [attr.aria-busy]="busy() ? 'true' : null" (click)="acceptTake()">Accept</button>
+            </div>
+          } @else {
+            <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
+          }
+        }
+      </section>
+      <bt-reason-dialog
+        #requestDeclineDialog
+        [heading]="'Decline ' + possessiveName(loaded.request.from.member?.display_name ?? 'this') + ' request to take ' + loaded.work.title + '?'"
+        [reasonLabel]="'Why are you declining? ' + firstName(loaded.request.from.member?.display_name ?? 'They') + ' sees this.'"
+        safeLabel="Keep it open"
+        actionLabel="Decline the request"
+        busyLabel="Declining…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="declineRequest($event)"
+      >
+        <ul class="consequences">
+          <li>{{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
+          <li>{{ loaded.work.title }} stays with whoever has it now.</li>
+        </ul>
+      </bt-reason-dialog>
+      <bt-reason-dialog
+        #withdrawDialog
+        heading="Withdraw your request?"
+        safeLabel="Keep it"
+        actionLabel="Withdraw request"
+        busyLabel="Withdrawing…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="withdraw()"
+      >
+        <ul class="consequences"><li>The request closes; {{ loaded.request.to.member?.display_name ?? 'its decider' }} no longer sees it waiting.</li></ul>
+      </bt-reason-dialog>
+    }
     @case ('decision') {
       <section class="detail" aria-labelledby="detail-title">
         <div class="head">

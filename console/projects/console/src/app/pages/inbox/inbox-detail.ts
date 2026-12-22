@@ -1,4 +1,4 @@
-import {Component, ElementRef, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
+import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -45,6 +45,7 @@ import {
   claimTargets,
   declineLines,
   isCodingSession,
+  isWaiting,
   sessionName,
   type AcceptFacts,
 } from './inbox-model';
@@ -56,6 +57,7 @@ export type InboxSelection = {readonly kind: 'item'; readonly item: InboxItem} |
 type Loaded =
   | {readonly kind: 'handoff'; readonly item: InboxItem | null; readonly handoff: Handoff; readonly mine: boolean; readonly sessions: readonly Session[]; readonly waiters: readonly Claim[]; readonly items: readonly string[]; readonly runs: readonly string[]; readonly senderLive: boolean; readonly maxHoldHours: number; readonly connectorLeaseMinutes: number}
   | {readonly kind: 'request'; readonly item: InboxItem | null; readonly request: Request; readonly mine: boolean; readonly claim: Claim | null; readonly askerSession: Session | null; readonly windowHours: number; readonly plan: {readonly id: string; readonly version: number | null} | null}
+  | {readonly kind: 'take'; readonly item: InboxItem | null; readonly request: Request; readonly mine: boolean; readonly work: {readonly title: string; readonly link: readonly string[] | null}}
   | {readonly kind: 'decision'; readonly item: InboxItem; readonly decision: Decision}
   | {readonly kind: 'approval'; readonly item: InboxItem; readonly result: Result}
   | {readonly kind: 'team'; readonly item: InboxItem; readonly title: string | null}
@@ -78,7 +80,8 @@ export function planSubject(subject: string | null | undefined): {id: string; ve
 /**
  * One inbox item in detail, with what the reader can do about it (console.md, Inbox): accept or decline a handoff
  * with "Give the claims to", decide, approve a result against its checks, answer, decline or hand over for a request,
- * take a team assignment, mark a notice done.
+ * accept or decline a request to take work, take a team assignment, mark a notice done. After an answer to something
+ * that waited, the page opens the next waiting item (D167).
  */
 /** The record a selection names, whatever object carries it. */
 function selectionKey(selection: InboxSelection): string {
@@ -95,6 +98,8 @@ export class InboxDetail {
   readonly selection = input.required<InboxSelection>();
   /** The list or the inbox count should read again: something was answered here. */
   readonly changed = output<void>();
+  /** An item that waited for the reader was answered here, with the toast that says so: the page moves on (D167). */
+  readonly answered = output<string>();
 
   private readonly api = inject(BatonApi);
   private readonly reader = inject(ConsoleSession);
@@ -135,7 +140,7 @@ export class InboxDetail {
 
   protected readonly project = computed<Project | null>(() => {
     const loaded = this.loaded();
-    const id = loaded?.kind === 'handoff' ? loaded.handoff.project : loaded?.kind === 'request' ? loaded.request.project : null;
+    const id = loaded?.kind === 'handoff' ? loaded.handoff.project : loaded?.kind === 'request' || loaded?.kind === 'take' ? loaded.request.project : null;
     return id ? this.projects.byId(id) ?? null : null;
   });
   protected readonly projectName = computed(() => this.project()?.name ?? 'the project');
@@ -234,9 +239,24 @@ export class InboxDetail {
 
   private shownKey: string | null = null;
 
-  /** Focuses the detail's heading, as opening an item from the list does. */
+  private readonly injector = inject(Injector);
+  /** The heading should take focus once the record the detail shows next has loaded. */
+  private focusPending = false;
+
+  /**
+   * Focuses the detail's heading, as opening an item from the list does: after the next render when the record is
+   * there, otherwise as soon as it loads, so moving to another item focuses that item's heading, never the old one.
+   */
   focusHeading(): void {
-    this.heading()?.nativeElement.focus();
+    this.focusPending = true;
+    afterNextRender(() => this.flushFocus(), {injector: this.injector});
+  }
+
+  private flushFocus(): void {
+    const heading = this.heading();
+    if (!this.focusPending || !heading || !this.loaded()) return;
+    this.focusPending = false;
+    heading.nativeElement.focus();
   }
 
   protected async load(selection: InboxSelection, quiet = false): Promise<void> {
@@ -244,6 +264,7 @@ export class InboxDetail {
       const loaded = await this.read(selection);
       if (this.selection() !== selection) return;
       this.loaded.set(loaded);
+      if (this.focusPending) afterNextRender(() => this.flushFocus(), {injector: this.injector});
       if (!quiet) {
         this.actionKey = newIdempotencyKey();
         if (loaded.kind === 'handoff') this.target.set(this.targets().preselected);
@@ -326,6 +347,7 @@ export class InboxDetail {
   private async readRequest(id: string, item: InboxItem | null): Promise<Loaded> {
     const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: id}}));
     const mine = request.from.member?.id !== this.readerId();
+    if (request.kind === 'take') return {kind: 'take', item, request, mine, work: await this.workOf(request, item)};
     const claimId = request.kind === 'handoff' && request.subject?.startsWith('claim:') ? request.subject.slice('claim:'.length) : null;
     const [claim, askerSession, policy] = await Promise.all([
       claimId ? firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : Promise.resolve(null),
@@ -335,6 +357,20 @@ export class InboxDetail {
       request.project ? firstValueFrom(this.api.get('/v1/projects/{projectId}/policy', {path: {projectId: request.project}})).catch(() => null) : Promise.resolve(null),
     ]);
     return {kind: 'request', item, request, mine, claim, askerSession, windowHours: policy?.effective.handoff_window_hours ?? 16, plan: request.kind === 'approval' ? planSubject(request.subject) : null};
+  }
+
+  /** The work a take request asks for: an item by its title, a step by the inbox's words ("Asked to take …"). */
+  private async workOf(request: Request, item: InboxItem | null): Promise<{title: string; link: readonly string[] | null}> {
+    const unit = request.take?.unit ?? request.subject ?? '';
+    const named = item?.summary.replace(/^Asked to take\s+/, '') || null;
+    if (unit.startsWith('item:')) {
+      const itemId = unit.slice('item:'.length);
+      const title = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}}))
+        .then((found) => found.title)
+        .catch(() => named ?? itemId);
+      return {title, link: ['/items', itemId]};
+    }
+    return {title: named ?? 'this step', link: null};
   }
 
   private async acknowledge(handoffId: string): Promise<void> {
@@ -351,15 +387,28 @@ export class InboxDetail {
     return failure.problem ? problemSentence(failure.problem, {project: this.projectName(), organization: this.reader.me()?.organization.name, now: this.clock.now(), zone: this.zone}) : fallback;
   }
 
+  /**
+   * After an action succeeded: an item that waited for the reader is answered, so the page shows the toast and opens
+   * the next waiting item (D167); anything else stays open here, read again.
+   */
+  private async done(toast: string): Promise<void> {
+    const selection = this.selection();
+    if (selection.kind === 'item' && isWaiting(selection.item)) {
+      this.answered.emit(toast);
+      return;
+    }
+    this.toasts.show(toast);
+    this.changed.emit();
+    await this.load(selection, true);
+  }
+
   private async act(run: () => Promise<unknown>, toast: string | (() => string), fallback: string, onError?: (failure: ApiError) => string | null): Promise<boolean> {
     this.busy.set(true);
     this.actionError.set(null);
     try {
       await run();
-      this.toasts.show(typeof toast === 'string' ? toast : toast());
       this.actionKey = newIdempotencyKey();
-      this.changed.emit();
-      await this.load(this.selection(), true);
+      await this.done(typeof toast === 'string' ? toast : toast());
       return true;
     } catch (error) {
       const failure = toApiError(error);
@@ -414,9 +463,7 @@ export class InboxDetail {
     try {
       await firstValueFrom(this.api.post('/v1/handoffs/{handoffId}:decline', {path: {handoffId: loaded.handoff.id}, body: {reason: result.reason}, idempotencyKey: this.actionKey}));
       this.declineDialog()?.close();
-      this.toasts.show(loaded.senderLive ? `Declined. The claims went back to ${possessive(this.senderName())} session.` : 'Declined. The claims were released.');
-      this.changed.emit();
-      await this.load(this.selection(), true);
+      await this.done(loaded.senderLive ? `Declined. The claims went back to ${possessive(this.senderName())} session.` : 'Declined. The claims were released.');
     } catch (error) {
       this.dialogError.set(this.sentence(toApiError(error), 'baton did not answer, so the handoff is still waiting. Try again in a moment.'));
     } finally {
@@ -439,7 +486,7 @@ export class InboxDetail {
       if (loaded.kind === 'handoff') {
         await firstValueFrom(this.api.post('/v1/handoffs/{handoffId}:withdraw', {path: {handoffId: loaded.handoff.id}, body: {}, idempotencyKey: this.actionKey}));
         this.toasts.show('Withdrawn. The claims came back to your session if it is live.');
-      } else if (loaded.kind === 'request') {
+      } else if (loaded.kind === 'request' || loaded.kind === 'take') {
         await firstValueFrom(this.api.post('/v1/requests/{requestId}:withdraw', {path: {requestId: loaded.request.id}, body: {}, idempotencyKey: this.actionKey}));
         this.toasts.show('Withdrawn. The request is closed.');
       }
@@ -519,9 +566,7 @@ export class InboxDetail {
     try {
       await firstValueFrom(this.api.post('/v1/results/{resultId}:reject', {path: {resultId: loaded.result.id}, body: {reason: result.reason, covers_version: loaded.result.version}, idempotencyKey: this.actionKey}));
       this.rejectDialog()?.close();
-      this.toasts.show(`Rejected ${this.resultName(loaded.result)}.`);
-      this.changed.emit();
-      await this.load(this.selection(), true);
+      await this.done(`Rejected ${this.resultName(loaded.result)}.`);
     } catch (error) {
       const failure = toApiError(error);
       this.dialogError.set(failure.problem && problemSlug(failure.problem) === 'self-approval' ? 'You cannot approve work done on your own behalf. Ask another maintainer.' : this.sentence(failure, 'baton could not record the rejection. Try again in a moment.'));
@@ -562,15 +607,13 @@ export class InboxDetail {
 
   protected async declineRequest(result: ReasonDialogResult): Promise<void> {
     const loaded = this.loaded();
-    if (loaded?.kind !== 'request') return;
+    if (loaded?.kind !== 'request' && loaded?.kind !== 'take') return;
     this.busy.set(true);
     this.dialogError.set(null);
     try {
       await firstValueFrom(this.api.post('/v1/requests/{requestId}:decline', {path: {requestId: loaded.request.id}, body: {reason: result.reason}, idempotencyKey: this.actionKey}));
       this.requestDeclineDialog()?.close();
-      this.toasts.show(`Declined. ${loaded.request.from.member?.display_name ?? 'The asker'} sees your reason in the inbox.`);
-      this.changed.emit();
-      await this.load(this.selection(), true);
+      await this.done(`Declined. ${loaded.request.from.member?.display_name ?? 'The asker'} sees your reason in the inbox.`);
     } catch (error) {
       this.dialogError.set(this.sentence(toApiError(error), 'baton could not decline the request. Try again in a moment.'));
     } finally {
@@ -606,9 +649,7 @@ export class InboxDetail {
       );
       this.handOverDialog()?.close();
       const asker = loaded.request.from.member.display_name;
-      this.toasts.show(`Handed over. ${asker} gets ${claimPattern(claim)} when ${firstName(asker)} accepts.`);
-      this.changed.emit();
-      await this.load(this.selection(), true);
+      await this.done(`Handed over. ${asker} gets ${claimPattern(claim)} when ${firstName(asker)} accepts.`);
     } catch (error) {
       const failure = toApiError(error);
       if (failure.problem && problemSlug(failure.problem) === 'carried-elsewhere') {
@@ -620,6 +661,36 @@ export class InboxDetail {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Accepts a request to take work: the asker becomes responsible, with the request as the reason (R56.4). */
+  protected async acceptTake(): Promise<void> {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'take') return;
+    const asker = loaded.request.from.member?.display_name ?? 'The asker';
+    await this.act(
+      () => firstValueFrom(this.api.post('/v1/requests/{requestId}:answer', {path: {requestId: loaded.request.id}, body: {accept: true}, idempotencyKey: this.actionKey})),
+      `Accepted. ${asker} is responsible for ${loaded.work.title}; ${firstName(asker)} is told, with the request as the reason.`,
+      'baton did not answer, so the request is still open. Try again in a moment.',
+    );
+  }
+
+  /** Who decides a take request, and why the reader: "You own its plan". */
+  protected deciderWords(request: Request): string {
+    switch (request.take?.decider_basis) {
+      case 'accountable':
+        return 'You are its accountable';
+      case 'maintainer':
+        return `You maintain ${this.projectName()}`;
+      default:
+        return 'You own its plan';
+    }
+  }
+
+  /** "4 of 5 open, 5 after this". */
+  protected loadWords(request: Request): string | null {
+    const load = request.take?.requester_load;
+    return load ? `${load.open} of ${load.capacity} open, ${load.open + 1} after this` : null;
   }
 
   protected async take(): Promise<void> {

@@ -9,8 +9,11 @@ test.describe('Live board', () => {
     await expect(page.getByRole('heading', {level: 1, name: 'Board'})).toBeVisible();
     await expect(page.locator('.page-head .context')).toHaveText('4 people and 5 agent sessions in EU fee launch');
     const needs = page.getByRole('region', {name: 'Needs you'});
-    await expect(needs.getByRole('heading', {level: 3})).toHaveText(['Ben waits for 3 Fees by country', 'Include NL in the summary?', 'Approve step 5, desk research']);
-    await expect(needs.locator('article > footer .btn')).toHaveText(['Hand it over', 'Answer', 'Review the step']);
+    // The first three asks of the reader's inbox in this project, in the inbox's order (D217: newest first).
+    await expect(needs.getByRole('heading', {level: 3})).toHaveText(['Ben waits for 3 Fees by country', 'Approve step 5, desk research', 'Ana asks to take Source review for FR fees']);
+    await expect(needs.locator('article > footer .btn')).toHaveText(['Hand it over', 'Review the step', 'Answer']);
+    await expect(needs.locator('article').nth(2)).toContainText('“I have the FR sources open already from the benchmarks.”');
+    await expect(needs.getByRole('link', {name: '6 more in your inbox'})).toBeVisible();
     // People in someone's way first, then by name; never by activity or output.
     const people = page.getByRole('region', {name: 'People'});
     await expect(people.locator('article > header h3')).toHaveText(['Ben Okafor', 'Lea Park (you)', 'Ana Ruiz', 'Cara Lind']);
@@ -19,6 +22,25 @@ test.describe('Live board', () => {
     await expect(people.getByRole('img', {name: 'Codex, working for Ben Okafor'})).toBeVisible();
     await expect(people.getByText('No heartbeat for 9 min; its claim lapses at 10:43')).toBeVisible();
     await expectAccessible(page);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('offers Connect Claude where Needs you would be to a member with no agent yet, and opens its steps', async ({page, world, consoleErrors}) => {
+    await world('full', 'tom');
+    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await expect(page.getByRole('region', {name: 'People'})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
+    const banner = page.locator('bt-banner').filter({hasText: 'You have no agent in EU fee launch yet'});
+    await expect(banner).toContainText('Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.');
+    await expectAccessible(page);
+    await banner.getByRole('link', {name: 'Connect Claude'}).click();
+    await expect(page).toHaveURL(/\/devices\?connect=claude$/);
+    const sheet = page.getByRole('dialog', {name: 'Connect Claude'});
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('bt-command code')).toHaveText([/\/mcp$/, /\/mcp\/all$/]);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(/\/devices$/);
     expect(consoleErrors).toEqual([]);
   });
 

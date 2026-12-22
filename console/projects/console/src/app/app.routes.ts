@@ -21,6 +21,8 @@ export const routes: Routes = [
   {path: 'sign-in', title: 'Sign in · baton', loadComponent: () => import('./sign-in/sign-in').then((m) => m.SignIn)},
   {path: 'choose-organization', title: 'Choose an organization · baton', loadComponent: () => import('./sign-in/choose-organization').then((m) => m.ChooseOrganization)},
   {path: 'step-up-done', title: 'Signed in again · baton', loadComponent: () => import('./pages/step-up-done/step-up-done').then((m) => m.StepUpDone)},
+  // A gate like sign-in, behind sign-in: the code to compare and nothing of the console around it to click away to.
+  {path: 'device', title: 'Sign in a device · baton', canActivate: [signedIn], loadComponent: () => import('./pages/device/device').then((m) => m.DevicePage)},
   {
     path: '',
     component: Shell,
@@ -53,10 +55,9 @@ export const routes: Routes = [
         canDeactivate: [(page: {confirmLeave?: () => Promise<boolean> | boolean}) => page.confirmLeave?.() ?? true],
       },
       {path: 'data-requests', title: 'Data requests · baton', loadComponent: () => import('./pages/data-requests/data-requests').then((m) => m.DataRequestsPage)},
-      // routes: inbox, approve a device and lessons
+      // routes: inbox, confirm a request and lessons
       {path: 'inbox', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
       {path: 'inbox/:id', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
-      {path: 'device', title: 'Sign in a device · baton', loadComponent: () => import('./pages/device/device').then((m) => m.DevicePage)},
       {path: 'confirm/:id', title: 'Confirm a request · baton', loadComponent: () => import('./pages/confirm/confirm').then((m) => m.ConfirmPage)},
       {path: 'p/:owner/:repo/lessons', title: 'Lessons to confirm · baton', loadComponent: () => import('./pages/lessons/lessons').then((m) => m.LessonsPage)},
       // routes: devices and members
@@ -64,6 +65,11 @@ export const routes: Routes = [
       {path: 'teams/:team', title: 'Team · baton', loadComponent: () => import('./pages/teams/team').then((m) => m.TeamPage)},
       {path: 'members', title: 'Members · baton', loadComponent: () => import('./pages/members/members').then((m) => m.MembersPage)},
       {path: 'devices', title: 'Devices and connectors · baton', loadComponent: () => import('./pages/devices/devices').then((m) => m.DevicesPage)},
+      // routes: types and playbooks, read only (the publishing editor waits)
+      {path: 'definitions', title: 'Types and playbooks · baton', data: {tab: 'types'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
+      {path: 'definitions/playbooks', title: 'Playbooks · baton', data: {tab: 'playbooks'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
+      {path: 'definitions/types/:key', title: 'Work item type · baton', data: {kind: 'type'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
+      {path: 'definitions/playbooks/:namespace/:name', title: 'Playbook · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
       {path: '**', title: 'Not found · baton', loadComponent: () => import('./pages/not-found/not-found').then((m) => m.NotFoundPage)},
     ],
   },

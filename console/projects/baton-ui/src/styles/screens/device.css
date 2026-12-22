@@ -1,17 +1,24 @@
 /* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
-   Approve a device (DESIGN.md, Forms and gates; docs/design/prototypes/device.html): one centered column of 440 px,
-   the code to compare large and letter-spaced, the page size for its title. Inside the console's shell, so the
-   column sits under the header instead of filling the window. Role tokens and the --space-* scale only. */
-:host{display:block}
-.gate-card{display:grid;gap:var(--space-6);width:100%;max-width:440px;margin-inline:auto;padding-block:var(--space-8)}
-.gate-card > *{min-width:0}
-.stack{display:grid;gap:var(--space-4)}
-h1.page{font:var(--type-page);letter-spacing:var(--tracking-title)}
-.code{margin:0;padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font:600 28px/36px var(--font-mono);letter-spacing:0.12em;text-align:center}
-.code-input{font:var(--type-code);letter-spacing:0.1em;text-transform:uppercase}
-.done-mark{display:flex;align-items:center;gap:var(--space-3);color:var(--success-ink);font:var(--type-page)}
-.done-mark:focus{outline:none}
-.error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
-.restored{align-items:center}
-.stepup{padding-inline:0}
-@media (max-width:759px){.actions .btn{min-height:var(--layout-target-touch)}}
+   Approve a device (DESIGN.md, Forms and gates; docs/design/prototypes/device.html): a gate like sign-in, one
+   centered column of 440 px with the lockup, the code to compare large and letter-spaced, the page size for its
+   title. Global, as the other gates, because the lockup follows the theme from :root; every rule here is scoped to
+   the page. Role tokens and the --space-* scale only. */
+@import './gates.css';
+bt-device-page{display:block;background:var(--canvas)}
+/* The column starts at the top, not the middle: its height changes as the sign-in loads and is answered, and a
+   vertically centered column would move everything above the change (a layout shift of 0.23 on a phone). */
+bt-device-page .gate{place-items:start center;padding-top:var(--space-12)}
+bt-device-page .code{margin:0}
+bt-device-page .code-input{text-transform:uppercase}
+bt-device-page .done-mark:focus{outline:none}
+bt-device-page .error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
+bt-device-page .restored{align-items:center}
+bt-device-page .stepup{padding-inline:0}
+@media (max-width:759px){bt-device-page .actions .btn{min-height:var(--layout-target-touch)}}
+/* Loading: the ready page's parts in the skeleton tone (DESIGN.md, Skeleton loading), the same height as what comes. */
+bt-device-page .skeleton :is(h1,p,dt,dd,.hint,.btn,.field > span:first-child){color:transparent;background:var(--skeleton-tone);border-radius:var(--radius-xs);border-color:transparent;width:fit-content;max-width:100%}
+bt-device-page .skeleton .code{width:auto;border-color:transparent;border-radius:var(--radius-md)}
+bt-device-page .skeleton .field{display:grid;gap:var(--space-1)}
+bt-device-page .skeleton .input{display:block;height:var(--layout-control,32px);border-radius:var(--radius-sm);background:var(--skeleton-tone)}
+@media (max-width:759px){bt-device-page .skeleton .input{height:var(--layout-target-touch)}}
+@media (forced-colors:active){bt-device-page .skeleton{--skeleton-tone:GrayText}bt-device-page .skeleton :is(h1,p,dt,dd,.hint,.btn){forced-color-adjust:none}}

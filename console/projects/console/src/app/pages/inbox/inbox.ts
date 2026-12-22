@@ -1,4 +1,4 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
@@ -11,6 +11,7 @@ import {
   Sheet,
   Skeleton,
   Time,
+  Toasts,
   chipFor,
   inboxKind,
   type Handoff,
@@ -27,6 +28,8 @@ import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
 import {type InboxRowView, type RowFacts, inboxAnswer, isWaiting, sortRows} from './inbox-model';
 
 const RETRY_MS = 10_000;
+/** Navigation state: the list takes focus once it loads, after the last waiting item was answered (D167). */
+const FOCUS_LIST = 'inboxFocusList';
 
 type Tab = 'to-you' | 'sent' | 'done';
 
@@ -67,6 +70,11 @@ export class InboxPage {
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly router = inject(Router);
   private readonly count = inject(InboxCount);
+  private readonly toasts = inject(Toasts);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  /** Set when this page opens after the last answer: the list takes focus once it loads. */
+  private focusList = this.router.currentNavigation()?.extras.state?.[FOCUS_LIST] === true;
   private readonly detail = viewChild(InboxDetail);
 
   protected readonly items = signal<readonly InboxItem[] | null>(null);
@@ -77,6 +85,8 @@ export class InboxPage {
   /** Every item seen on this page, so an item answered here stays open while it moves to Done. */
   private readonly known = signal<ReadonlyMap<string, InboxItem>>(new Map());
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the reader answered on this page, so moving on never reopens it before the list reads it as done. */
+  private readonly answeredHere = new Set<string>();
 
   protected readonly current = computed<Tab>(() => (this.tab() === 'sent' ? 'sent' : this.tab() === 'done' ? 'done' : 'to-you'));
   protected readonly rows = computed<InboxRowView[]>(() =>
@@ -158,6 +168,10 @@ export class InboxPage {
       await this.readFacts(page.items);
       this.items.set(page.items);
       this.remember(page.items);
+      if (this.focusList) {
+        this.focusList = false;
+        afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('.inbox-lists a.row-link, #inbox-empty')?.focus(), {injector: this.injector});
+      }
       this.failure.set(null);
       void this.count.refresh();
       if (this.sent()) void this.loadSent();
@@ -191,8 +205,8 @@ export class InboxPage {
       }
       case 'request': {
         const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
-        const noun = request.kind === 'handoff' ? 'request' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
-        const label = request.kind === 'handoff' ? 'Handoff request' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
+        const noun = request.kind === 'handoff' ? 'request' : request.kind === 'take' ? 'request to take work' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
+        const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take work' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
         return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun};
       }
       case 'decision': {
@@ -267,6 +281,30 @@ export class InboxPage {
 
   protected onChanged(): void {
     void this.load();
+  }
+
+  /**
+   * After an answer to something that waited (D167): the sheet opens the next item of Waiting for you, its heading
+   * focused so it is announced; after the last one the sheet closes, focus goes back to the list, and the toast adds
+   * that nothing else waits.
+   */
+  protected async onAnswered(toast: string): Promise<void> {
+    const answered = this.id();
+    if (answered) this.answeredHere.add(answered);
+    const waiting = this.sorted().waiting.map((row) => row.item.id);
+    const at = waiting.indexOf(answered ?? '');
+    // The next one down the list, else one above it; never one answered here already while the list catches up.
+    const next = [...waiting.slice(at + 1), ...waiting.slice(0, Math.max(at, 0))].find((id) => !this.answeredHere.has(id));
+    if (next) {
+      this.toasts.show(toast);
+      await this.router.navigateByUrl(this.href(next));
+      queueMicrotask(() => this.detail()?.focusHeading());
+      void this.load();
+      return;
+    }
+    this.toasts.show(`${toast} Nothing else waits for you.`);
+    // /inbox is its own route, so the list belongs to the page the router makes next: it takes focus once loaded.
+    await this.router.navigate(['/inbox'], {state: {[FOCUS_LIST]: true}});
   }
 
 }

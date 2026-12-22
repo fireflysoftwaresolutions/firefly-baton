@@ -6,3 +6,6 @@
 .inbox-lists > .region + .region {
   margin-top: 0;
 }
+
+/* Focus comes back here after the last answer; the heading is a target, not a control. */
+#inbox-empty:focus{outline:none}

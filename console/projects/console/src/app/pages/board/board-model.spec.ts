@@ -1,4 +1,4 @@
-import type {WhoReport} from 'baton-ui';
+import type {Device, WhoReport} from 'baton-ui';
 import {ana, ben, claim, holder, lea, session} from 'baton-ui/testing';
 import {
   boardChange,
@@ -10,6 +10,7 @@ import {
   liveRows,
   needsStrip,
   personMeta,
+  readerHasAgent,
   sessionDoing,
   sessionPlace,
   sharedHolders,
@@ -75,7 +76,7 @@ describe('board model', () => {
     expect(ida.tally).toBe('No live session · 2 claims parked for their next session in Payments');
   });
 
-  it('orders Needs you: the board’s project first, then conflicts, handoffs and what is due first, three cards and a count of the rest', () => {
+  it('orders Needs you as the inbox lists its asks: the board’s project first, then the reader’s conflict, three cards and a count of the rest', () => {
     const item = (id: string, kind: NeedsInput['kind'], due: string | null, project = 'prj_payments'): NeedsInput => ({
       id,
       kind,
@@ -89,15 +90,27 @@ describe('board model', () => {
       short: id,
       project,
     });
-    const items = [item('decision', 'decision', null), item('request', 'request', '2026-12-21T11:00:00Z'), item('handoff', 'handoff', '2026-12-22T01:00:00Z'), item('conflict', 'contention', null)];
-    const waiting = ['approval', 'decision', 'handoff', 'request', 'conflict'].map((id) => ({id, short: id}));
+    // The inbox's order, newest first: the console keeps it and sorts nothing by kind or due time (D217).
+    const items = [item('decision', 'decision', null), item('take', 'take', '2026-12-22T10:12:00Z'), item('request', 'request', '2026-12-21T11:00:00Z'), item('handoff', 'handoff', '2026-12-22T01:00:00Z'), item('conflict', 'contention', null)];
+    const waiting = ['decision', 'take', 'request', 'handoff', 'question'].map((id) => ({id, short: id}));
     const strip = needsStrip(items, waiting);
-    expect(strip.rows.map((row) => row.id)).toEqual(['conflict', 'handoff', 'request']);
-    // Every waiting item not shown is counted, so it agrees with the inbox count.
-    expect(strip.more).toBe('2 more in your inbox');
-    const scoped = needsStrip([...items, item('fees', 'request', null, 'prj_eu_fee_launch')], waiting, 'prj_eu_fee_launch');
-    expect(scoped.rows.map((row) => row.id)).toEqual(['fees', 'conflict', 'handoff']);
+    expect(strip.rows.map((row) => row.id)).toEqual(['conflict', 'decision', 'take']);
+    // Every waiting item not shown is counted, so it agrees with the inbox count; the conflict is a card, not an inbox ask.
+    expect(strip.more).toBe('3 more in your inbox');
+    const scoped = needsStrip([...items, item('fees', 'question', null, 'prj_eu_fee_launch')], waiting, 'prj_eu_fee_launch');
+    expect(scoped.rows.map((row) => row.id)).toEqual(['fees', 'conflict', 'decision']);
     expect(needsStrip([item('a', 'handoff', null)], [{id: 'a', short: 'x'}]).more).toBeNull();
+  });
+
+  it('says the reader has an agent while a session of theirs is live, or a device or connector of theirs is active', () => {
+    const device = (overrides: Partial<Device>) => ({id: 'dev_1', kind: 'connector', status: 'active', member: lea, ...overrides}) as Device;
+    const mine = session({id: 'ses_mine', member: lea});
+    expect(readerHasAgent('mem_lea', {sessions: [], devices: []})).toBe(false);
+    expect(readerHasAgent('mem_lea', {sessions: [mine], devices: []})).toBe(true);
+    // Someone else's session or device, an ended session and a revoked or lost device act for nobody here.
+    expect(readerHasAgent('mem_lea', {sessions: [session({id: 'ses_ben', member: ben}), session({id: 'ses_old', member: lea, state: 'ended'})], devices: [device({status: 'revoked'}), device({status: 'lost'}), device({member: ben})]})).toBe(false);
+    expect(readerHasAgent('mem_lea', {sessions: [], devices: [device({kind: 'local'})]})).toBe(true);
+    expect(readerHasAgent('mem_lea', {sessions: [], devices: [device({})]})).toBe(true);
   });
 
   it('names where a session works by its source and part, and a coding session by its repository and branch', () => {

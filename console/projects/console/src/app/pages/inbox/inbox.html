@@ -34,7 +34,7 @@
         @if (sorted().waiting.length || sorted().information.length) {
           @if (sorted().waiting.length) {
             <section class="card list inbox-list region" aria-labelledby="wait-t">
-              <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">From every project, the one that ends first on top</p></div></header>
+              <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">From every project, the newest on top</p></div></header>
               <div class="row-list lined">
                 @for (row of sorted().waiting; track row.item.id) {
                   <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [due]="row.facts.due" [dueWord]="row.facts.dueWord" [label]="row.facts.label" />
@@ -54,7 +54,7 @@
           }
         } @else {
           <section class="empty" aria-labelledby="inbox-empty">
-            <h2 id="inbox-empty">What arrives here</h2>
+            <h2 id="inbox-empty" tabindex="-1">What arrives here</h2>
             <p>Handoffs, requests to take work, decisions and approvals addressed to you appear here, from every project.</p>
           </section>
         }
@@ -111,7 +111,7 @@
   <bt-sheet [open]="!!selection() || missing()" (closed)="close()">
     <span sheet-title>{{ missing() ? 'Not in your inbox' : sheetTitle() }}</span>
     @if (selection(); as selection) {
-      <bt-inbox-detail [selection]="selection" (changed)="onChanged()" />
+      <bt-inbox-detail [selection]="selection" (changed)="onChanged()" (answered)="onAnswered($event)" />
     } @else if (missing()) {
       <p>It was answered, it expired, or it belongs to someone else.</p>
     }

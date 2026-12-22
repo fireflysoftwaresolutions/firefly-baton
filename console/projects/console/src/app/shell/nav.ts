@@ -57,6 +57,7 @@ export class ConsoleNav {
         {label: 'Members', icon: 'users', link: '/members'},
         {label: 'Devices and connectors', icon: 'laptop', link: '/devices'},
         {label: 'Data requests', icon: 'file-lock', link: '/data-requests'},
+        {label: 'Types and playbooks', icon: 'layers', link: '/definitions'},
       ],
     });
     return groups;

@@ -29,6 +29,7 @@ export const organization: Organization = {
   slug: 'acme',
   name: 'Acme',
   default_team: 'team_payments',
+  time_zone: 'Europe/Madrid',
   retention_months: 13,
   legal_hold: false,
   stale_end_minutes: 60,
@@ -546,6 +547,7 @@ export function buildWorld(reader: Person = 'lea'): World {
       ? [
           {id: 'inb_eu_request', kind: 'request', ref: 'req_ben_fees', project: {id: launch.id, key: launch.key}, summary: 'Ben Okafor waits for 3 Fees by country of EU fee report.docx, first in line since 10:31.', created_at: at(-11), actions: ['open', 'answer', 'decline']},
           {id: 'inb_eu_approval', kind: 'approval', ref: 'res_desk_research', project: {id: launch.id, key: launch.key}, summary: 'Approve step 5, desk research. Ana Ruiz, EU fee benchmarks, due 17:00.', created_at: at(-24), actions: ['open', 'done']},
+          {id: 'inb_eu_take', kind: 'request', ref: 'req_01jfb0q4z6x8n2m4k6h8g0take1', project: {id: launch.id, key: launch.key}, summary: 'Asked to take Source review for FR fees', created_at: at(-30), actions: ['open', 'accept', 'decline']},
           {id: 'inb_eu_decision', kind: 'decision', ref: 'dec_nl', project: {id: launch.id, key: launch.key}, summary: 'Ana Ruiz asks you to decide: include NL in the summary?', created_at: at(-32), actions: ['open', 'decide']},
           {id: 'inb_conflict', kind: 'contention', ref: 'claim:clm_lea_cursor', project: {id: payments.id, key: payments.key}, summary: 'Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor holds it, as part of src/**/*.sql, until 11:10.', created_at: at(-1), actions: ['open', 'done']},
           {id: 'inb_handoff', kind: 'handoff', ref: 'hof_refunds', project: {id: payments.id, key: payments.key}, summary: 'Ana Ruiz handed you “Refunds API” with 2 claims. It expires at 02:00 (in 15 h).', created_at: at(-42), actions: ['open', 'accept', 'decline']},

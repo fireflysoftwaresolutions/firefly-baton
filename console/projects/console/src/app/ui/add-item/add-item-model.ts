@@ -81,8 +81,8 @@ const CHECKS: Record<string, string> = {fact_check: 'fact check', peer_review: '
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 const words = (key: string) => key.replace(/[_-]+/g, ' ');
 
-/** What done needs, in plain words: "It needs a peer review and 1 approval." Null when it needs nothing. */
-export function needsLine(type: ItemType): string | null {
+/** What done needs, each in plain words: "a peer review of each document version", "1 approval by a maintainer". */
+export function needsList(type: Pick<ItemType, 'required_checks' | 'required_approvals'>): string[] {
   const needs: string[] = [];
   for (const check of type.required_checks) {
     const name = CHECKS[check.kind] ?? words(check.kind);
@@ -94,6 +94,12 @@ export function needsLine(type: ItemType): string | null {
     const by = approval.role === 'maintainer' || approval.role === 'lead' ? ` by ${article(approval.role)} ${approval.role}` : '';
     needs.push(`${count(approval.count, 'approval')}${by}`);
   }
+  return needs;
+}
+
+/** What done needs, in plain words: "It needs a peer review and 1 approval." Null when it needs nothing. */
+export function needsLine(type: ItemType): string | null {
+  const needs = needsList(type);
   return needs.length ? `It needs ${listOf(needs)}.` : null;
 }
 

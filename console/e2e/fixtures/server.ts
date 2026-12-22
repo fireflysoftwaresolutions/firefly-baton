@@ -204,7 +204,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
 
   if (path === '/v1/me') return json(response, 200, meOf(reader, state.scenario === 'old-sign-in' && !state.steppedUp ? 'old' : state.steppedUp ? 'now' : 'recent'));
   if (path === '/v1/organization') return json(response, 200, organization);
-  if (path === '/v1/projects') return json(response, 200, {items: world.projects, next_cursor: null});
+  if (path === '/v1/projects' && method === 'GET') return json(response, 200, {items: world.projects, next_cursor: null});
   if (path === '/v1/teams') return json(response, 200, {items: teams, next_cursor: null});
   if (path === '/v1/stream') {
     response.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive'});
@@ -220,7 +220,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (path === '/v1/inbox') {
     const done = url.searchParams.get('done');
     const wanted = (item: (typeof world.inbox)[number]) => (done === 'false' ? !item.done_at : done === 'true' ? Boolean(item.done_at) : true);
-    return json(response, 200, {items: world.inbox.filter(wanted), next_cursor: null});
+    // listInbox's order (x-baton-sort): the newest first, the id last.
+    const items = world.inbox.filter(wanted).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+    return json(response, 200, {items, next_cursor: null});
   }
   if (path === '/v1/reports/who') {
     if (state.scenario === 'error') return problem(response, 500, 'unavailable');
@@ -357,8 +359,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
   const requestMatch = /^\/v1\/requests\/([^/:]+)$/.exec(path);
   if (requestMatch && method === 'GET') {
+    // A request the core does not hold may be an area's (a take request of the plan): its route module answers it.
     const found = world.requests.find((one) => one.id === requestMatch[1]);
-    return found ? json(response, 200, found) : problem(response, 404, 'not-found');
+    if (found) return json(response, 200, found);
   }
   const decisionMatch = /^\/v1\/decisions\/([^/:]+)$/.exec(path);
   if (decisionMatch && method === 'GET') {

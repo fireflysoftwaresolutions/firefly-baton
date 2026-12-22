@@ -22,15 +22,12 @@ export interface InboxRowView {
   readonly waiting: boolean;
 }
 
-/** Waiting items first by what expires or is due first, then For your information, newest first. */
+/**
+ * Waiting for you, then For your information, each in the inbox's own order: listInbox answers newest first, and
+ * the console sorts nothing itself (D217) until the inbox carries when each ask waits since and ends.
+ */
 export function sortRows(rows: readonly InboxRowView[]): {waiting: InboxRowView[]; information: InboxRowView[]} {
-  const waiting = rows
-    .filter((row) => row.waiting)
-    .sort((a, b) => (a.facts.due ?? '￿').localeCompare(b.facts.due ?? '￿') || a.item.created_at.localeCompare(b.item.created_at) || a.item.id.localeCompare(b.item.id));
-  const information = rows
-    .filter((row) => !row.waiting)
-    .sort((a, b) => b.item.created_at.localeCompare(a.item.created_at) || a.item.id.localeCompare(b.item.id));
-  return {waiting, information};
+  return {waiting: rows.filter((row) => row.waiting), information: rows.filter((row) => !row.waiting)};
 }
 
 export function isWaiting(item: InboxItem): boolean {
@@ -44,7 +41,8 @@ export function isWaiting(item: InboxItem): boolean {
 export function inboxAnswer(waiting: readonly InboxRowView[], now: Date, zone: string): string {
   if (!waiting.length) return 'Nothing waits for you';
   const head = `${count(waiting.length, 'thing')} ${waiting.length === 1 ? 'waits' : 'wait'} for you`;
-  const first = waiting.find((row) => row.facts.due);
+  // What ends first, wherever the list shows it.
+  const first = waiting.filter((row) => row.facts.due).sort((a, b) => a.facts.due!.localeCompare(b.facts.due!))[0];
   if (!first?.facts.due) return head;
   const time = absoluteTime(new Date(first.facts.due), now, zone);
   const whose = first.facts.noun === 'handoff' ? `the handoff from ${first.facts.who ?? 'someone'}` : `${first.facts.who ? possessive(first.facts.who) : 'a'} ${first.facts.noun}`;

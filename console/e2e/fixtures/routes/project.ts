@@ -3,7 +3,7 @@
 // and grants), the overview report, its settings, and archiving, refused while work is live (D145).
 import type {Milestone, Note, NoteGenerated, Project, ProjectOverview} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, RouteContext, Scenario} from '../server.ts';
-import {members, ref, type Person} from '../world.ts';
+import {members, ref, teams, type Person} from '../world.ts';
 import {itemsState} from '../worlds/items.ts';
 import {buildProjectWorld, projectState} from '../worlds/project.ts';
 import {workState} from '../worlds/work.ts';
@@ -116,6 +116,41 @@ const project: RouteModule = async (context) => {
     return (json(200, {}), true);
   }
 
+  // New project (createProject, D186): a team's leads for their team and the admins for any; never a repository.
+  if (path === '/v1/projects' && method === 'POST') {
+    const input = await body();
+    const team = teams.find((one) => one.id === (input['team'] ?? teams[0].id));
+    if (!team) return (problem(404, 'not-found'), true);
+    const lead = (team.members ?? []).some((one) => one.member.id === members[reader].id && one.role === 'lead');
+    if (!lead && members[reader].org_role !== 'admin') return (problem(403, 'forbidden'), true);
+    const key = String(input['key'] ?? '');
+    const name = String(input['name'] ?? '').trim();
+    const errors = [
+      ...(/^[a-z0-9._-]+(\/[a-z0-9._-]+){1,6}$/.test(key) ? [] : [{pointer: '/key', message: 'Use lowercase letters, digits, dots, dashes and underscores.'}]),
+      ...(name && name.length <= 200 ? [] : [{pointer: '/name', message: 'Name it in 1 to 200 characters.'}]),
+      ...['remote_url', 'default_branch'].filter((field) => field in input).map((field) => ({pointer: `/${field}`, message: 'A repository is a source: add it on the Sources page.'})),
+    ];
+    if (errors.length) return (problem(422, 'validation', {errors}), true);
+    if (world.projects.some((one) => one.key === key)) return (problem(409, 'conflict', {detail: `${key} is taken.`}), true);
+    const created = {
+      id: `prj_${key.split('/').slice(1).join('_').replace(/[^a-z0-9]+/g, '_')}`,
+      key,
+      name,
+      team: {id: team.id, name: team.name},
+      visibility: input['visibility'] === 'team' ? 'team' : 'organization',
+      status: 'active',
+      priority: 'normal',
+      tags: [],
+      your_role: 'maintainer',
+      time_zone: String(input['time_zone'] ?? 'Europe/Madrid'),
+      default_item_type: String(input['default_item_type'] ?? 'task'),
+      open_to_take_default: input['open_to_take_default'] === true,
+      version: 1,
+    } as Project;
+    world.projects.push(created);
+    emit('project.created', `project:${created.id}`, created.id);
+    return (json(201, created), true);
+  }
   const match = /^\/v1\/projects\/([^/:]+)(\/note|\/sources|\/milestones|\/grants(?:\/([^/]+))?|:archive|:unarchive)?$/.exec(path);
   if (!match) return false;
   const found = world.projects.find((one) => one.id === match[1] || one.key === match[1]) as (Project & {archived?: Project['archived']}) | undefined;

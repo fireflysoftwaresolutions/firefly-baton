@@ -1,0 +1,94 @@
+<dialog #dialog class="new-project" [attr.aria-labelledby]="id + '-heading'" (cancel)="onCancel($event)">
+  <form class="dlg" novalidate (submit)="submit($event)">
+    <h1 [id]="id + '-heading'">{{ heading() }}</h1>
+
+    @if (picksTeam()) {
+      <div class="field">
+        <label [for]="id + '-team'">Team</label>
+        <select [id]="id + '-team'" [value]="chosenTeam() ?? ''" (change)="chosenTeam.set($any($event.target).value)">
+          @for (one of teams(); track one.id) {
+            <option [value]="one.id" [selected]="one.id === chosenTeam()">{{ one.name }}</option>
+          }
+        </select>
+      </div>
+    }
+
+    <div class="field">
+      <label [for]="id + '-name'">Name</label>
+      <input type="text" maxlength="200" autocomplete="off" autofocus [id]="id + '-name'" [value]="name()" (input)="setName($any($event.target).value)" />
+    </div>
+
+    <div class="field">
+      <label [for]="id + '-key'">Key</label>
+      <input
+        type="text"
+        maxlength="200"
+        autocomplete="off"
+        spellcheck="false"
+        autocapitalize="off"
+        class="key-input"
+        [id]="id + '-key'"
+        [value]="key()"
+        [attr.aria-invalid]="keyError() ? 'true' : null"
+        [attr.aria-describedby]="keyError() ? id + '-key-error ' + id + '-key-hint' : id + '-key-hint'"
+        (input)="setKey($any($event.target).value)"
+        (blur)="keyLeft.set(true)"
+      />
+      @if (keyError(); as error) {
+        <span class="error" [id]="id + '-key-error'"><bt-icon name="circle-x" [size]="14" /><span>{{ error }}</span></span>
+      }
+      <span class="hint" [id]="id + '-key-hint'">In its links and commands, such as <span class="key">baton board --project {{ key() }}</span>. It cannot change later.</span>
+    </div>
+
+    <fieldset class="choice">
+      <legend>Who sees it</legend>
+      <label class="opt">
+        <input type="radio" [name]="id + '-visibility'" value="organization" [checked]="visibility() === 'organization'" (change)="visibility.set('organization')" />
+        <span>Everyone in {{ organization() }}</span>
+        <span class="explain">Anyone in the organization reads it; {{ target() ? 'the ' + target()!.name + ' team' : 'its team' }} works in it</span>
+      </label>
+      <label class="opt">
+        <input type="radio" [name]="id + '-visibility'" value="team" [checked]="visibility() === 'team'" (change)="visibility.set('team')" />
+        <span>Only {{ target() ? 'the ' + target()!.name + ' team' : 'its team' }}</span>
+        <span class="explain">Nobody else sees its board, its work or its claims</span>
+      </label>
+    </fieldset>
+
+    <div class="row2">
+      <div class="field">
+        <label [for]="id + '-zone'">Time zone</label>
+        <select [id]="id + '-zone'" (change)="timeZone.set($any($event.target).value)">
+          @for (zone of zones(); track zone.value) {
+            <option [value]="zone.value" [selected]="zone.value === timeZone()">{{ zone.label }}</option>
+          }
+        </select>
+      </div>
+      <div class="field">
+        <label [for]="id + '-type'">New work items are</label>
+        <select [id]="id + '-type'" (change)="itemType.set($any($event.target).value)">
+          @for (type of offeredTypes(); track type.key) {
+            <option [value]="type.key" [selected]="type.key === itemType()">{{ type.name }}</option>
+          } @empty {
+            <option value="task" selected>Task</option>
+          }
+        </select>
+      </div>
+    </div>
+
+    <label class="check">
+      <input type="checkbox" [checked]="openToTake()" (change)="openToTake.set($any($event.target).checked)" />
+      <span>New plans start open to take: anyone here takes their unassigned work at once</span>
+    </label>
+
+    <p class="lead">{{ maintainers() }} Add its sources next: a document library, a dataset, a folder or a repository.</p>
+
+    @if (failure(); as failure) {
+      <p class="failed" role="alert"><bt-icon name="circle-x" [size]="14" /><span>{{ failure }}</span></p>
+    }
+
+    <div class="actions">
+      <button type="button" class="btn" (click)="close()">Cancel</button>
+      <button type="submit" class="btn primary" [disabled]="!ready() || busy()" [attr.aria-busy]="busy() ? 'true' : null">{{ busy() ? 'Creating…' : 'Create project' }}</button>
+    </div>
+  </form>
+</dialog>

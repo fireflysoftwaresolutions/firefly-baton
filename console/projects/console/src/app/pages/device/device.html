@@ -1,4 +1,9 @@
+<main class="gate" id="main">
 <div class="gate-card">
+  <span class="lockup">
+    <img class="light" src="/brand/logos/firefly-baton-compact-color.svg" alt="firefly baton" width="206" height="36" />
+    <img class="dark" src="/brand/logos/firefly-baton-compact-reversed.svg" alt="firefly baton" width="206" height="36" />
+  </span>
   @switch (stage().kind) {
     @case ('entry') {
       <div class="stack">
@@ -20,9 +25,15 @@
       </div>
     }
     @case ('loading') {
-      <div class="stack">
-        <h1 class="page">Sign in a device</h1>
-        <p class="muted" role="status" aria-busy="true">Reading the sign-in…</p>
+      <!-- The ready page's parts at their real size, so nothing in the centered column moves when the sign-in arrives. -->
+      <p class="vh" role="status">Reading the sign-in…</p>
+      <div class="stack skeleton" aria-busy="true" aria-hidden="true" inert>
+        <h1 class="page">Sign in a device?</h1>
+        <p>Approve only if you just ran baton login and your terminal shows this code:</p>
+        <p class="code"><span>XXXX-XXXX</span></p>
+        <div class="field"><span>Device name</span><span class="input"></span><span class="hint">Others see it next to your sessions. You can change it.</span></div>
+        <dl class="facts"><dt>Platform</dt><dd>A platform</dd><dt>Asked</dt><dd>A time, from a place</dd><dt>Ends</dt><dd>A time</dd><dt>Account</dt><dd>A person, in an organization</dd></dl>
+        <div class="actions"><span class="btn">Deny</span><span class="btn">Approve the device</span></div>
       </div>
     }
     @case ('ready') {
@@ -157,3 +168,4 @@
     }
   }
 </div>
+</main>

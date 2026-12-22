@@ -122,6 +122,70 @@ test.describe('Work board, teams and choosing an organization', () => {
     await expectAccessible(page);
   });
 
+  test('a team’s lead makes a new project for the team, with no repository, and lands on its overview', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/teams/team_payments');
+    const projects = page.getByRole('region', {name: 'Projects'});
+    await projects.getByRole('button', {name: 'New project'}).click();
+    const dialog = page.getByRole('dialog', {name: 'New project for the Payments team'});
+    await expect(dialog.getByRole('button', {name: 'Create project'})).toBeDisabled();
+    await dialog.getByLabel('Name').fill('Fee pricing study 2026');
+    await expect(dialog.getByLabel('Key')).toHaveValue('acme/fee-pricing-study-2026');
+    await expect(dialog.getByLabel('Time zone')).toHaveValue('Europe/Madrid');
+    await expect(dialog.getByRole('radio', {name: /^Everyone in Acme/})).toBeChecked();
+    await expect(dialog.getByText(/remote|branch/i)).toHaveCount(0);
+    await expectAccessible(page);
+    const created = page.waitForRequest((request) => request.url().endsWith('/v1/projects') && request.method() === 'POST');
+    await dialog.getByRole('button', {name: 'Create project'}).click();
+    const body = (await created).postDataJSON() as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['default_item_type', 'key', 'name', 'open_to_take_default', 'team', 'time_zone', 'visibility']);
+    await expect(page).toHaveURL(/\/p\/acme\/fee-pricing-study-2026$/);
+    await expect(page.getByRole('status').filter({hasText: 'Created'})).toHaveText('Created Fee pricing study 2026. Add its sources next, on its Sources page.');
+    await expect(page.getByRole('heading', {level: 1})).toContainText('Fee pricing study 2026');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('the empty board of a new organization offers New project to an admin, who picks the team', async ({page, world}) => {
+    await world('new-org', 'lea');
+    await signIn(page, '/board');
+    const empty = page.getByRole('region', {name: 'Add a project and its sources'});
+    await expect(empty.getByRole('link', {name: 'Connect Claude'})).toHaveAttribute('href', '/devices?connect=claude');
+    await expect(empty.locator('code')).toHaveText('baton import devkit <handoff repository>');
+    await expectAccessible(page);
+    await empty.getByRole('button', {name: 'New project'}).click();
+    const dialog = page.getByRole('dialog', {name: 'New project'});
+    await expect(dialog.getByLabel('Team', {exact: true})).toHaveValue('team_ledger');
+    await dialog.getByLabel('Team', {exact: true}).selectOption({label: 'Payments'});
+    await dialog.getByLabel('Name').fill('Vendor review');
+    await dialog.getByRole('button', {name: 'Create project'}).click();
+    await expect(page).toHaveURL(/\/p\/acme\/vendor-review$/);
+  });
+
+  test('the project switcher ends with New project for an admin, and opens the dialog where the reader is', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await page.getByRole('button', {name: /^Project: EU fee launch/}).click();
+    const panel = page.getByRole('dialog', {name: 'Projects'});
+    await expect(panel.getByRole('button').last()).toHaveText('New project');
+    await panel.getByRole('button', {name: 'New project'}).click();
+    const dialog = page.getByRole('dialog', {name: 'New project'});
+    await expect(dialog.getByLabel('Team', {exact: true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/board\?project=acme(%2F|\/)eu-fee-launch$/);
+  });
+
+  test('a member who leads no team sees no New project', async ({page, world}) => {
+    await world('full', 'tom');
+    await signIn(page, '/teams/team_payments');
+    await expect(page.getByRole('heading', {level: 1, name: 'Payments team'})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'Projects'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'New project'})).toHaveCount(0);
+    await page.getByRole('button', {name: /^(Project: |Choose a project)/}).click();
+    await expect(page.getByRole('dialog', {name: 'Projects'}).getByRole('button', {name: 'Payments'})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: 'Projects'}).getByRole('button', {name: 'New project'})).toHaveCount(0);
+  });
+
   test('chooses an organization after signing in, and says when a membership is not active', async ({page, world}) => {
     await world('full', 'lea');
     // A sign-in that names no organization of the person's several leaves a pending sign-in and its CSRF cookie.

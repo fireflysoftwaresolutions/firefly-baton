@@ -2,7 +2,7 @@ import {Component, signal} from '@angular/core';
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
-import {ToastOutlet, Toasts, type Claim, type Handoff, type Session} from 'baton-ui';
+import {ToastOutlet, Toasts, type Claim, type Handoff, type InboxItem, type Request, type Session} from 'baton-ui';
 import {ana, claim, expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -44,9 +44,11 @@ const claudeAi: Session = session({
   last_seen_at: '2026-12-21T09:42:00Z',
 });
 
-@Component({imports: [InboxDetail, ToastOutlet], template: `<bt-inbox-detail [selection]="selection()" /><bt-toasts />`})
+@Component({imports: [InboxDetail, ToastOutlet], template: `<bt-inbox-detail [selection]="selection()" (answered)="answered.set($event)" /><bt-toasts />`})
 class Host {
   readonly selection = signal<InboxSelection>({kind: 'sent-handoff', id: 'hof_rollout'});
+  /** The toast of an answer the page moves on from (D167). */
+  readonly answered = signal<string | null>(null);
 }
 
 async function serve(fixture: ComponentFixture<Host>, record: Handoff, sessions: Session[], posts: {url: string; body: unknown}[]): Promise<void> {
@@ -81,7 +83,59 @@ async function render(record: Handoff, sessions: Session[]) {
   return {fixture, element: fixture.nativeElement as HTMLElement, posts};
 }
 
+const takeItem: InboxItem = {id: 'inb_take', kind: 'request', ref: 'req_take', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Asked to take Source review for FR fees', created_at: '2026-12-21T09:12:00Z', actions: ['open', 'accept', 'decline']};
+const takeRequest = {
+  id: 'req_take',
+  kind: 'take',
+  project: 'prj_payments',
+  subject: 'item:RS-ii8w0b7qnv5c',
+  from: {member: ana, agent: null, device: null, session: null, trust: 'console', at: '2026-12-21T09:12:00Z'},
+  to: {member: lea, team: null, agent: null},
+  text: {text: 'I have the FR sources open already from the benchmarks.', author: ana},
+  due_at: '2026-12-22T09:12:00Z',
+  state: 'open',
+  created_at: '2026-12-21T09:12:00Z',
+  version: 1,
+  take: {unit: 'item:RS-ii8w0b7qnv5c', for: 'person', requester_load: {open: 4, capacity: 5}, decider_basis: 'plan_owner', passed_over: []},
+} as unknown as Request;
+
+/** Answers the take request's reads and records the posts. */
+async function serveTake(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[]): Promise<void> {
+  for (let round = 0; round < 8; round++) {
+    for (const request of http().match(() => true) as TestRequest[]) {
+      const url = request.request.url;
+      if (request.request.method === 'POST') posts.push({url, body: request.request.body});
+      if (url === '/v1/requests/req_take') request.flush(takeRequest);
+      else if (url === '/v1/items/RS-ii8w0b7qnv5c') request.flush({id: 'RS-ii8w0b7qnv5c', title: 'Source review for FR fees'});
+      else if (url === '/v1/requests/req_take:answer') request.flush({...takeRequest, state: 'answered'});
+      else request.flush({items: [], next_cursor: null});
+    }
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
 describe('InboxDetail', () => {
+  it('shows a request to take work with the asker’s load and why the reader decides, and accepts it, moving on', async () => {
+    const {fixture} = await render(handoff([users]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: takeItem});
+    const posts: {url: string; body: unknown}[] = [];
+    await serveTake(fixture, posts);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('#detail-title'))).toBe('Ana Ruiz asks to take Source review for FR fees');
+    const facts = [...element.querySelectorAll('.facts dt, .facts dd')].map((cell) => visibleText(cell));
+    expect(facts).toEqual(['The work', 'Source review for FR fees', 'Ana’s load', '4 of 5 open, 5 after this', 'Who decides', 'You own its plan']);
+    expect(element.querySelector('.facts a')?.getAttribute('href')).toBe('/items/RS-ii8w0b7qnv5c');
+    expect([...element.querySelectorAll('.detail .actions button')].map((button) => visibleText(button))).toEqual(['Decline…', 'Accept']);
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+    await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('.detail .actions button')].find((button) => visibleText(button) === 'Accept')!);
+    await serveTake(fixture, posts);
+    expect(posts.find((post) => post.url === '/v1/requests/req_take:answer')?.body).toEqual({accept: true});
+    // It waited for the reader, so the page shows the toast and opens the next waiting item (D167).
+    expect(fixture.componentInstance.answered()).toBe('Accepted. Ana Ruiz is responsible for Source review for FR fees; Ana is told, with the request as the reason.');
+    expect(TestBed.inject(Toasts).message()).toBeNull();
+  });
+
   it('splits a mixed handoff when only a chat is live, and accepts it without naming a session', async () => {
     const record = handoff([users, section]);
     const {fixture, element, posts} = await render(record, [claudeAi]);

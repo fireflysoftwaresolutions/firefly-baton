@@ -83,6 +83,8 @@ export class DevicesPage {
   /** Query parameters. */
   readonly view = input<string | undefined>(undefined);
   readonly device = input<string | undefined>(undefined);
+  /** `claude` opens the Connect Claude sheet, as the board's Connect Claude does. */
+  readonly connect = input<string | undefined>(undefined);
 
   private readonly api = inject(BatonApi);
   protected readonly session = inject(ConsoleSession);
@@ -131,6 +133,8 @@ export class DevicesPage {
   protected readonly liveOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id && session.state !== 'ended');
   protected readonly connectorsOn = computed(() => this.organization()?.surfaces.claude_connectors ?? true);
   protected readonly mcpUrl = computed(() => this.session.meta()?.auth.mcp_resource ?? `${location.origin}/mcp`);
+  /** The full tool set's address (D209): the same server, with every tool listed in a chat. */
+  protected readonly mcpAllUrl = computed(() => `${this.mcpUrl().replace(/\/+$/, '')}/all`);
   protected readonly active = computed(() =>
     (this.devices() ?? []).filter((device) => device.status === 'active').sort((a, b) => (a.member?.display_name ?? '').localeCompare(b.member?.display_name ?? '') || a.name.localeCompare(b.name)),
   );
@@ -206,6 +210,10 @@ export class DevicesPage {
       untracked(() => void this.load());
     });
     effect(() => {
+      // A link from the board opens the steps at once.
+      if (this.connect() === 'claude') untracked(() => this.openConnect());
+    });
+    effect(() => {
       // A new device sheet starts without a rename in progress.
       this.device();
       untracked(() => {
@@ -271,6 +279,7 @@ export class DevicesPage {
   }
 
   protected closeConnect(): void {
+    if (this.connect()) this.sheets.close('connect');
     this.connectOpen.set(false);
     this.tokenForm.set(false);
     this.secret.set(null);

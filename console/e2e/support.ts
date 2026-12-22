@@ -51,8 +51,21 @@ export async function emitLive(page: Page, type: string, subject = '', project: 
   await page.request.post(`${FIXTURE}/__fixture/emit`, {data: {type, subject, project}});
 }
 
+/**
+ * Waits until no finite CSS transition or animation runs. A control revealed on hover or focus fades in over 150 ms
+ * and a sheet slides in over 200 ms; axe measures the contrast of whatever opacity it finds, so a check during the
+ * fade reports text that is never shown that way at rest. Endless animations (a live dot's pulse) never settle and
+ * are not waited for.
+ */
+export async function settled(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity),
+  );
+}
+
 /** Runs axe-core in the page and fails with the violations it finds (WCAG 2.2 AA rules). */
 export async function expectAccessible(page: Page, include?: string): Promise<void> {
+  await settled(page);
   await page.addScriptTag({path: require.resolve('axe-core/axe.min.js')});
   const violations = await page.evaluate(async (selector) => {
     const axe = (window as unknown as {axe: {run: (context: unknown, options: unknown) => Promise<{violations: {id: string; nodes: {target: string[]}[]}[]}>}}).axe;

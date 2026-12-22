@@ -11,11 +11,12 @@ const cara = {id: 'mbr_cara', display_name: 'Cara Lind'};
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
 const payments = {id: 'prj_payments', key: 'acme/payments'};
 const item = (id: string, kind: InboxItem['kind'], ref: string, summary: string, created: string): InboxItem => ({id, kind, ref, project: payments, summary, created_at: created, actions: ['open']});
+// listInbox's order: the newest first.
 const items = [
-  item('inb_handoff', 'handoff', 'hof_refunds', 'Ana Ruiz handed you “Refunds API” with 2 claims.', '2026-12-21T09:00:00Z'),
-  item('inb_request', 'request', 'req_export', 'Cara Lind asks you to hand over src/ledger/export.py.', '2026-12-21T09:20:00Z'),
+  item('inb_handoff', 'handoff', 'hof_refunds', 'Ana Ruiz handed you “Refunds API” with 2 claims.', '2026-12-21T09:20:00Z'),
+  item('inb_new', 'mention', 'T-1#cmt_2', 'Ben Okafor mentioned you in Refunds API.', '2026-12-21T09:10:00Z'),
+  item('inb_request', 'request', 'req_export', 'Cara Lind asks you to hand over src/ledger/export.py.', '2026-12-21T09:00:00Z'),
   item('inb_old', 'mention', 'T-1#cmt_1', 'Ana Ruiz mentioned you in Refunds API.', '2026-12-20T09:00:00Z'),
-  item('inb_new', 'mention', 'T-1#cmt_2', 'Ben Okafor mentioned you in Refunds API.', '2026-12-21T08:00:00Z'),
 ];
 const handoff = {id: 'hof_refunds', sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'}, receiver: {kind: 'member', member: lea}, expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
 const request = {id: 'req_export', kind: 'handoff', from: {member: cara}, to: {kind: 'member', member: lea}, due_at: '2026-12-21T11:00:00Z', subject: 'claim:clm_lea_export'} as unknown as Request;
@@ -51,13 +52,14 @@ async function render(inbox: InboxItem[] | 'error') {
 }
 
 describe('InboxPage', () => {
-  it('answers with what is due first and lists waiting items before those for information, newest first', async () => {
+  it('answers with what ends first and lists waiting items before those for information, each newest first', async () => {
     const {element} = await render(items);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 things wait for you; Cara Lind’s request ends first, at 12:00');
     expect([...element.querySelectorAll('.card.list h2')].map((heading) => visibleText(heading))).toEqual(['Waiting for you', 'For your information']);
+    expect(visibleText(element.querySelector('.card.list .meta'))).toBe('From every project, the newest on top');
     const lists = [...element.querySelectorAll('.card.list .row-list')];
-    expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_request', '/inbox/inb_handoff']);
-    expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Cara Lind, Handoff request', 'Ana Ruiz, Handoff']);
+    expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_handoff', '/inbox/inb_request']);
+    expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Ana Ruiz, Handoff', 'Cara Lind, Handoff request']);
     expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_new', '/inbox/inb_old']);
     await expectNoAxeViolations(element);
   });

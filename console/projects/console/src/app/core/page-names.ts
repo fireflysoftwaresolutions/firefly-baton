@@ -18,6 +18,7 @@ export function pageName(path: string): string {
     [/^\/members/, 'Members'],
     [/^\/devices/, 'Devices and connectors'],
     [/^\/data-requests/, 'Data requests'],
+    [/^\/definitions/, 'Types and playbooks'],
     [/^\/device/, 'the device sign-in'],
   ];
   return rules.find(([rule]) => rule.test(clean))?.[1] ?? 'the board';

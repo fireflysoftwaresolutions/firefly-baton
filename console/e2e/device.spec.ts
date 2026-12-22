@@ -7,6 +7,9 @@ test.describe('Approve a device', () => {
     await world('full', 'lea');
     await signIn(page, '/device?code=wdjb-mjht');
     await expect(page.getByRole('heading', {level: 1})).toHaveText('Sign in a device?');
+    // A gate, like sign-in: the lockup over one column, and no console around it to click away to.
+    await expect(page.locator('main.gate .gate-card .lockup img:visible')).toHaveAttribute('alt', 'firefly baton');
+    await expect(page.getByRole('navigation')).toHaveCount(0);
     await expect(page.locator('.code > [aria-hidden="true"]')).toHaveText('WDJB-MJHT');
     await expect(page.getByText('Code W D J B, M J H T')).toBeAttached();
     const buttons = page.locator('main .gate-card .actions button');

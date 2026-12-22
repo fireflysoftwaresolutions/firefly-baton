@@ -1,0 +1,172 @@
+import {capitalize, count, listOf, possessive, type IconName, type ItemType, type PlaybookSummary, type SchemaVersion} from 'baton-ui';
+import {needsList, type TemplateWords} from '../../ui/add-item/add-item-model';
+
+/** The kinds of work by their key, with an icon: the non-code ones first in the registry's own order. */
+const TYPE_ICONS: Record<string, IconName> = {
+  analysis: 'chart-column',
+  bug: 'circle-alert',
+  data: 'database',
+  decision: 'circle-question-mark',
+  deliverable: 'package',
+  document: 'file-type',
+  feature: 'rocket',
+  research: 'text-quote',
+  review: 'scan-eye',
+  spike: 'lightbulb',
+  task: 'list-checks',
+};
+
+export function typeIcon(type: Pick<ItemType, 'key'>): IconName {
+  return TYPE_ICONS[type.key] ?? 'layers';
+}
+
+/** "12 kinds of work: 11 built in and 1 of Acme’s", or "Acme uses the 11 built-in kinds of work". */
+export function typesContext(types: readonly ItemType[], organization: string): string {
+  const own = types.filter((type) => !type.built_in).length;
+  const builtIn = types.length - own;
+  if (!own) return `${organization} uses the ${builtIn} built-in ${builtIn === 1 ? 'kind' : 'kinds'} of work`;
+  return `${count(types.length, 'kind')} of work: ${builtIn} built in and ${own} of ${possessive(organization)}`;
+}
+
+/** "7 playbooks: 6 built in and 1 of Acme’s". */
+export function playbooksContext(playbooks: readonly PlaybookSummary[], organization: string): string {
+  const own = playbooks.filter((one) => one.namespace === 'org').length;
+  const builtIn = playbooks.length - own;
+  if (!own) return `${organization} uses the ${builtIn} built-in ${builtIn === 1 ? 'playbook' : 'playbooks'}`;
+  return `${count(playbooks.length, 'playbook')}: ${builtIn} built in and ${own} of ${possessive(organization)}`;
+}
+
+/** What done needs for a type, as one phrase: "A fact check of each finding"; its criteria when it asks for nothing. */
+export function doneNeeds(type: Pick<ItemType, 'required_checks' | 'required_approvals'>): string {
+  const needs = needsList(type);
+  return needs.length ? capitalize(listOf(needs)) : 'Its done-when criteria';
+}
+
+/** "Built in", "Acme, version 3", "Built in, hidden". */
+export function fromWords(type: Pick<ItemType, 'built_in' | 'version' | 'hidden'>, organization: string): string {
+  const from = type.built_in ? 'Built in' : `${organization}, version ${type.version}`;
+  return type.hidden ? `${from}, hidden` : from;
+}
+
+/** A registry reference's parts: "org:playbook/vendor-due-diligence@2". */
+export function refParts(ref: string): {namespace: 'baton' | 'org'; kind: string; name: string; version: number} | null {
+  const found = /^(baton|org):([a-z-]+)\/([a-z][a-z0-9_-]*)@(\d+)$/.exec(ref);
+  return found ? {namespace: found[1] as 'baton' | 'org', kind: found[2], name: found[3], version: Number(found[4])} : null;
+}
+
+const VALUE_KINDS: Record<string, string> = {
+  text: 'a text',
+  long_text: 'a text',
+  number: 'a number',
+  date: 'a date',
+  choice: 'a choice',
+  member: 'a person',
+  uri: 'a link',
+  boolean: 'yes or no',
+  source: 'a source',
+};
+
+/** Drops the requirement references a template's own words carry for its authors: "(R41.3)". */
+const plain = (text: string) => text.replace(/\s*\((?:R\d+(?:\.\d+)*(?:,\s*)?)+\)/g, '').trim();
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** What a type asks for, in the template's order (console.md, a type's page). */
+export function typeFacts(type: ItemType, words: TemplateWords | null, procedure: string): {label: string; value: string}[] {
+  const facts: {label: string; value: string}[] = [];
+  if (words?.description) facts.push({label: 'For', value: sentence(plain(words.description))});
+  facts.push({label: 'Done needs', value: doneNeeds(type)});
+  if (words?.doneWhen.length) facts.push({label: 'Done when', value: words.doneWhen.map((one) => sentence(plain(one))).join(' ')});
+  if (type.fields.length) facts.push({label: 'Fields', value: type.fields.map((field) => `${field.label}${field.required ? ' (required)' : ''}, ${VALUE_KINDS[field.value_kind] ?? field.value_kind.replace(/_/g, ' ')}`).join('; ')});
+  if (type.sections.length) facts.push({label: 'Sections', value: type.sections.map((section) => `${section.label}${section.required ? ' (required)' : ''}`).join(', ')});
+  if (type.result_kinds.length) facts.push({label: 'Results', value: type.result_kinds.map((kind) => kind.replace(/_/g, ' ')).join(', ')});
+  facts.push({label: 'Procedure', value: procedure});
+  return facts;
+}
+
+/** One step of a playbook as its page lists it. */
+export interface StepRow {
+  readonly number: number;
+  readonly name: string;
+  /** "The requester", "Someone who does research, optional". */
+  readonly who: string;
+  readonly optional: boolean;
+  /** What it closes with: "At least 1 finding", "A fact check of each finding", "Its criteria". */
+  readonly closes: string;
+  /** "Done, then 3. Collect sources · Changes requested, back to 5. Extract findings with citations". */
+  readonly next: string;
+}
+
+interface StepDocument {
+  readonly key?: string;
+  readonly name?: string;
+  readonly performer?: {readonly role?: string; readonly capability?: string};
+  readonly optional?: boolean;
+  readonly results?: readonly {readonly kind: string; readonly min?: number}[];
+  readonly checks?: readonly {readonly kind: string; readonly on?: string; readonly min?: number}[];
+  readonly approvals?: readonly {readonly count: number; readonly role: string}[];
+  readonly transitions?: readonly {readonly on: string; readonly to: string}[];
+}
+
+const ROLES: Record<string, string> = {requester: 'The requester', maintainer: 'A maintainer', lead: 'A lead', contributor: 'A contributor'};
+const CAPABILITIES: Record<string, string> = {research: 'does research', review: 'reviews', writing: 'writes', analysis: 'analyzes data', software: 'writes software', data: 'works with data'};
+
+function performerWords(step: StepDocument): string {
+  const role = step.performer?.role;
+  const capability = step.performer?.capability;
+  const who = role ? (ROLES[role] ?? capitalize(role.replace(/_/g, ' '))) : capability ? `Someone who ${CAPABILITIES[capability] ?? `does ${capability.replace(/_/g, ' ')}`}` : 'Anyone in the project';
+  return step.optional ? `${who}, optional` : who;
+}
+
+function closesWords(step: StepDocument): string {
+  const results = (step.results ?? []).map((result) => `at least ${count(result.min ?? 1, result.kind.replace(/_/g, ' '))}`);
+  const needs = needsList({required_checks: [...(step.checks ?? [])], required_approvals: [...(step.approvals ?? [])] as ItemType['required_approvals']});
+  const all = [...results, ...needs];
+  return all.length ? capitalize(listOf(all)) : 'Its criteria';
+}
+
+/** A playbook's steps in their declared order, from its document (meta-schema baton:meta/playbook@1). */
+export function playbookSteps(document: Record<string, unknown> | null | undefined): StepRow[] {
+  const steps = (Array.isArray(document?.['steps']) ? document['steps'] : []) as StepDocument[];
+  const numbers = new Map(steps.map((step, index) => [step.key, {number: index + 1, name: step.name ?? step.key ?? ''}]));
+  return steps.map((step, index) => {
+    const outcomes = (step.transitions ?? []).map((transition, at) => {
+      const outcome = capitalize(transition.on.replace(/_/g, ' '));
+      if (transition.to === 'end') return `${outcome} ends the run`;
+      const target = numbers.get(transition.to);
+      if (!target) return outcome;
+      const back = target.number <= index + 1;
+      return `${outcome}${at === 0 && !back ? ', then' : back ? ', back to' : ', then'} ${target.number}. ${target.name}`;
+    });
+    return {number: index + 1, name: step.name ?? step.key ?? `Step ${index + 1}`, who: performerWords(step), optional: !!step.optional, closes: closesWords(step), next: outcomes.join(' · ')};
+  });
+}
+
+/** One version as the Versions card lists it. */
+export interface VersionRow {
+  readonly version: number;
+  readonly label: string;
+  readonly state: 'current' | 'withdrawn' | 'older';
+  readonly line: string;
+}
+
+const DAY: Intl.DateTimeFormatOptions = {month: 'short', day: 'numeric'};
+
+function day(iso: string, now: Date, zone: string): string {
+  const date = new Date(iso);
+  const options: Intl.DateTimeFormatOptions = Math.abs(now.getTime() - date.getTime()) > 365 * 24 * 3600 * 1000 ? {...DAY, year: 'numeric'} : DAY;
+  return new Intl.DateTimeFormat('en-US', {...options, timeZone: zone}).format(date);
+}
+
+/** The versions, newest first as listSchemaVersions answers: who published each and when, a withdrawn one with its fix. */
+export function versionRows(versions: readonly SchemaVersion[], current: number, now: Date, zone: string): VersionRow[] {
+  return versions.map((version) => {
+    if (version.withdrawn_at) {
+      const fixed = version.withdrawn_by ? refParts(version.withdrawn_by)?.version : null;
+      const reason = version.withdraw_reason?.text ? `: “${version.withdraw_reason.text}”` : '';
+      // The chip says Withdrawn; the line says when, by which fix and why.
+      return {version: version.version, label: `Version ${version.version}`, state: 'withdrawn', line: `${fixed ? `Fixed by version ${fixed}` : 'Withdrawn'} on ${day(version.withdrawn_at, now, zone)}${reason}`};
+    }
+    const by = version.published_by?.display_name ?? (version.namespace === 'baton' ? 'baton' : 'Someone');
+    return {version: version.version, label: `Version ${version.version}`, state: version.version === current ? 'current' : 'older', line: `${by}, ${day(version.published_at, now, zone)}`};
+  });
+}

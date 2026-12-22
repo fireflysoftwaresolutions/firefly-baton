@@ -49,22 +49,24 @@ const signIn = session({id: 'ses_lea_console', member: lea, host_kind: 'console'
 const ids = (choices: readonly ClaimTarget[]) => choices.map((one) => (one.kind === 'session' ? one.session.id : one.kind));
 
 describe('inbox model', () => {
-  it('lists what waits by what is due first, then what is for information, newest first', () => {
+  it('keeps the inbox’s own order, newest first, for what waits and for what is for information', () => {
+    // listInbox answers newest first (D217): the console sorts neither list by kind or due time.
     const sorted = sortRows([
-      row('handoff', 'handoff', '2026-12-22T01:00:00Z', 'Ana Ruiz', 'handoff'),
-      row('decision', 'decision', null, 'Ben Okafor', 'decision'),
-      row('request', 'request', '2026-12-21T11:00:00Z', 'Cara Lind', 'request'),
-      row('old', 'mention', null, 'Ben Okafor', 'mention', false, '2026-12-20T09:00:00Z'),
+      row('decision', 'decision', null, 'Ben Okafor', 'decision', true, '2026-12-21T09:30:00Z'),
       row('new', 'break', null, 'Omar Haddad', 'break', false, '2026-12-21T08:00:00Z'),
+      row('handoff', 'handoff', '2026-12-22T01:00:00Z', 'Ana Ruiz', 'handoff', true, '2026-12-21T09:10:00Z'),
+      row('request', 'request', '2026-12-21T11:00:00Z', 'Cara Lind', 'request', true, '2026-12-21T09:05:00Z'),
+      row('old', 'mention', null, 'Ben Okafor', 'mention', false, '2026-12-20T09:00:00Z'),
     ]);
-    expect(sorted.waiting.map((one) => one.item.id)).toEqual(['request', 'handoff', 'decision']);
+    expect(sorted.waiting.map((one) => one.item.id)).toEqual(['decision', 'handoff', 'request']);
     expect(sorted.information.map((one) => one.item.id)).toEqual(['new', 'old']);
   });
 
-  it('answers with the count and what is due first, then the handoff’s expiry', () => {
+  it('answers with the count and what ends first, wherever it sits in the list', () => {
     const waiting = sortRows([row('handoff', 'handoff', '2026-12-22T01:00:00Z', 'Ana Ruiz', 'handoff'), row('request', 'request', '2026-12-21T11:00:00Z', 'Cara Lind', 'request')]).waiting;
     expect(inboxAnswer(waiting, now, zone)).toBe('2 things wait for you; Cara Lind’s request ends first, at 12:00');
-    expect(inboxAnswer([waiting[1]], now, zone)).toBe('1 thing waits for you; the handoff from Ana Ruiz ends first, at Dec 22, 02:00');
+    expect(inboxAnswer([waiting[0]], now, zone)).toBe('1 thing waits for you; the handoff from Ana Ruiz ends first, at Dec 22, 02:00');
+    expect(inboxAnswer([row('decision', 'decision', null, 'Ben Okafor', 'decision')], now, zone)).toBe('1 thing waits for you');
     expect(inboxAnswer([], now, zone)).toBe('Nothing waits for you');
   });
 

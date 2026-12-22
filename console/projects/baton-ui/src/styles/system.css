@@ -218,6 +218,8 @@ button.pill:hover .lbl{text-decoration:underline;text-underline-offset:2px}
 .row-link:focus-visible{outline:none}
 .row-item :is(a,button,input,select):not(.row-link){position:relative;z-index:1}
 .cell{min-width:0;display:flex;align-items:center;gap:var(--space-2);overflow:hidden}
+/* A cell clips its width only: an agent badge and a focus ring sit past the cell's height, and a row never clips them. */
+@supports (overflow-x:clip){.cell{overflow:visible;overflow-x:clip}}
 .cell > .trunc,.trunc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cell bt-icon{color:var(--muted)}
 .cell.end,.row-head .end{justify-content:flex-end;text-align:right}
@@ -499,6 +501,7 @@ dialog.wide{max-width:min(760px,calc(100vw - 32px))}
 .form .why{font:var(--type-caption);color:var(--muted)}
 .savebar{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;gap:var(--space-3);margin:var(--space-8) calc(-1 * var(--margin)) 0;padding:var(--space-3) var(--margin);background:var(--surface);border-top:1px solid var(--line)}
 .savebar .grow{flex:1;min-width:0}
+@media (max-width:759px){.savebar{flex-wrap:wrap;row-gap:var(--space-2)}.savebar .grow{flex-basis:100%}.savebar .btn{flex:1}}
 .danger-zone{border-color:var(--claim-conflict-edge)}
 @media (max-width:759px){.form .row2{grid-template-columns:minmax(0,1fr)}}
 

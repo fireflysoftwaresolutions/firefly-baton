@@ -1,8 +1,9 @@
-import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {Component, ViewEncapsulation, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Clock, Icon, READER_TIME_ZONE, absoluteTime, problemSlug, relativeTime, type DeviceApprovalView} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {Preferences} from '../../core/preferences';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
 import {normalizeCode, platformWords, spokenCode} from './device-model';
@@ -21,13 +22,15 @@ type Stage =
 /**
  * Approve a device (console.md): the guard against a phished code. It shows what to compare (the code, the device,
  * where and when it asked), offers Deny first (C-FE-03), and for admin rights (`baton login --admin`) asks an admin
- * for a sign-in under 15 minutes old (ADR 0024).
+ * for a sign-in under 15 minutes old (ADR 0024). A gate like sign-in, behind sign-in, with no console around it.
  */
 @Component({
   selector: 'bt-device-page',
   imports: [Banner, Icon, RouterLink],
   templateUrl: './device.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/device.css',
+  // A gate outside the console's shell: the lockup follows the theme through :root rules, so its styles are global.
+  encapsulation: ViewEncapsulation.None,
 })
 export class DevicePage {
   /** Query parameter: the user code from the CLI's link. */
@@ -105,6 +108,8 @@ export class DevicePage {
   protected readonly needsStepUp = computed(() => this.admin() && !this.blocked() && !this.session.freshForAdmin());
 
   constructor() {
+    // The reader's theme, which the shell applies elsewhere: this gate has no shell around it.
+    inject(Preferences);
     effect(() => {
       const code = this.code();
       untracked(() => {

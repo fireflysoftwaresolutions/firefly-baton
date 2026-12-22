@@ -55,6 +55,16 @@ describe('DevicePage', () => {
     await expectNoAxeViolations(element);
   });
 
+  it('holds the ready page’s parts while the sign-in loads, so the centered column does not move, and says it is loading', async () => {
+    const {element} = await render('wdjb-mjht', () => undefined);
+    const skeleton = element.querySelector('.stack.skeleton')!;
+    expect(skeleton.getAttribute('aria-busy')).toBe('true');
+    expect(skeleton.hasAttribute('inert')).toBe(true);
+    expect([...skeleton.children].map((one) => one.className || one.tagName.toLowerCase())).toEqual(['page', 'p', 'code', 'field', 'facts', 'actions']);
+    expect(element.querySelector('[role="status"]')?.textContent).toBe('Reading the sign-in…');
+    http().match(() => true).forEach((request) => request.flush(view()));
+  });
+
   it('records a denial and says so', async () => {
     const posts: unknown[] = [];
     const reply = (request: TestRequest) => {

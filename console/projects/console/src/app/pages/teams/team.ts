@@ -1,10 +1,11 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Icon, PageHeader, Rows, Sheet, Skeleton, StateChip, chipFor, type TeamView} from 'baton-ui';
+import {AgentMark, Avatar, Banner, Icon, PageHeader, Rows, Sheet, Skeleton, StateChip, chipFor, type Team, type TeamView} from 'baton-ui';
 import {BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
+import {NewProjectDialog} from '../../ui/new-project/new-project-dialog';
 import {availabilityWords, canDo, loadWords, teamContext} from './teams-model';
 
 type Row = TeamView['rows'][number];
@@ -15,7 +16,7 @@ type Row = TeamView['rows'][number];
  */
 @Component({
   selector: 'bt-team-page',
-  imports: [AgentMark, Avatar, Banner, Icon, PageHeader, RouterLink, Rows, Sheet, Skeleton, StateChip],
+  imports: [AgentMark, Avatar, Banner, Icon, NewProjectDialog, PageHeader, RouterLink, Rows, Sheet, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/teams.css',
   template: `
     <header bt-page-header [heading]="heading()" [context]="context()" [busy]="!view() && !failure()"></header>
@@ -79,7 +80,11 @@ type Row = TeamView['rows'][number];
             <div class="row-item"><span class="cell quiet"><span class="trunc">No project yet</span></span></div>
           }
         </div>
+        @if (mayCreate()) {
+          <footer><button type="button" class="btn" (click)="newProject.open()"><bt-icon name="folder-plus" />New project</button></footer>
+        }
       </section>
+      <bt-new-project-dialog #newProject [team]="asTeam()" />
 
       <bt-sheet [open]="!!open()" (closed)="open.set(null)">
         @if (open(); as person) {
@@ -144,6 +149,13 @@ export class TeamPage {
   });
   protected readonly people = computed(() => [...(this.view()?.rows ?? [])].sort((a, b) => a.member.display_name.localeCompare(b.member.display_name)));
   protected readonly owned = computed(() => this.projects.all().filter((project) => project.team?.id === this.view()?.team.id));
+  /** A team's leads make its projects, and so do the organization's admins (R58.1, D186). */
+  protected readonly mayCreate = computed(() => this.session.isAdmin() || !!this.view()?.rows.some((row) => row.member.id === this.readerId() && row.role === 'lead'));
+  /** The team as the New project dialog names it, with who leads it. */
+  protected readonly asTeam = computed<Team | null>(() => {
+    const view = this.view();
+    return view ? ({id: view.team.id, name: view.team.name, archived: false, version: 1, members: view.rows.map((row) => ({member: row.member, role: row.role}))} as Team) : null;
+  });
 
   constructor() {
     effect(() => {

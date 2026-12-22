@@ -35,6 +35,7 @@ import {
   type InboxItem,
   type PersonStatus,
   type Presence,
+  type Device,
   type Session,
   type WhoReport,
 } from 'baton-ui';
@@ -50,6 +51,7 @@ import {SessionSheet} from '../../sessions/session-sheet';
 import {TimeControlButton} from '../../ui/time-control';
 import {WAITING_KINDS} from '../../core/inbox-count';
 import {receiverName} from '../../sessions/end-words';
+import {NewProjectDialog} from '../../ui/new-project/new-project-dialog';
 
 const withArticle = (noun: string) => (/^[aeiou]/.test(noun) ? `an ${noun}` : `a ${noun}`);
 import {
@@ -66,6 +68,7 @@ import {
   lastSeen,
   liveRows,
   needsStrip,
+  readerHasAgent,
   personMeta,
   sessionDoing,
   sessionPlace,
@@ -103,7 +106,7 @@ interface Team {
  */
 @Component({
   selector: 'bt-board-page',
-  imports: [AgentMark, Avatar, Banner, Card, ClaimPill, ClaimSheet, Command, Icon, PageHeader, RouterLink, Rows, SessionMark, SessionSheet, Skeleton, Tip, TimeControlButton],
+  imports: [AgentMark, Avatar, Banner, Card, ClaimPill, ClaimSheet, Command, Icon, NewProjectDialog, PageHeader, RouterLink, Rows, SessionMark, SessionSheet, Skeleton, Tip, TimeControlButton],
   templateUrl: './board.html',
   // The session rows are global classes of the design system, loaded with the board that uses them.
   styleUrls: ['./board.css', '../../../../../baton-ui/src/styles/screens/sessions.css'],
@@ -142,6 +145,15 @@ export class BoardPage {
   protected readonly waitingItems = signal<readonly WaitingItem[]>([]);
   protected readonly needs = computed(() => needsStrip(this.needsItems(), this.waitingItems(), this.scopeProject()?.id ?? null));
   protected readonly needsLoaded = signal(false);
+  /** The reader's devices and connectors; null until read, so the no-agent banner never flashes. */
+  private readonly readerDevices = signal<readonly Device[] | null>(null);
+  /** Nothing acts for the reader yet: the board offers Connect Claude where Needs you would say nothing waits. */
+  protected readonly noAgent = computed(() => {
+    const devices = this.readerDevices();
+    const report = this.report();
+    if (!devices || !report) return false;
+    return !readerHasAgent(this.readerId(), {sessions: report.sessions.map((row) => row.session), devices});
+  });
   /** The people's capabilities, for their card's meta line ("Payments team, data analysis"). */
   private readonly capabilities = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   protected readonly readerConflict = signal<ReaderConflict | null>(null);
@@ -262,6 +274,8 @@ export class BoardPage {
     return null;
   });
   protected readonly newOrganization = computed(() => this.projects.loaded() && this.projects.all().length === 0);
+  /** Admins and a team's leads make projects (R58.1, D186). */
+  protected readonly mayCreateProject = computed(() => this.reader.isAdmin() || this.teams().some((team) => team.members.some((one) => one.id === this.readerId() && one.lead)));
   protected readonly filterChips = computed(() => {
     const chips: {label: string; param: string; value?: string | null}[] = [];
     // All projects is a scope the switcher does not show: say it, and let the reader go back to the switcher's project.
@@ -323,6 +337,7 @@ export class BoardPage {
       this.live.reloads.subscribe(() => void this.load(true).then(() => this.live.caughtUp())),
     ];
     void this.loadNeeds();
+    void this.loadAgents();
     void this.loadTeams();
     void this.loadCapabilities();
     destroy.onDestroy(() => {
@@ -492,6 +507,16 @@ export class BoardPage {
     if (generation === this.generation) this.blockers.set(found);
   }
 
+  /** What acts for the reader besides their sessions: their devices and connectors. */
+  private async loadAgents(): Promise<void> {
+    try {
+      this.readerDevices.set((await firstValueFrom(this.api.get('/v1/devices', {query: {member: 'me', limit: 50}}))).items);
+    } catch {
+      // Unknown is not "none": without the answer the board shows no banner.
+      this.readerDevices.set(null);
+    }
+  }
+
   /** The Needs you strip and the reader's own conflict, from the reader's inbox and the records behind it. */
   private async loadNeeds(): Promise<void> {
     let items: readonly InboxItem[];
@@ -551,8 +576,23 @@ export class BoardPage {
             }
             case 'request': {
               const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
-              if (request.kind !== 'handoff' || request.state !== 'open') return null;
+              if (request.state !== 'open') return null;
               const from = request.from.member?.display_name ?? 'Someone';
+              if (request.kind === 'take') {
+                // The inbox names the work: "Asked to take Source review for FR fees".
+                const work = item.summary.replace(/^Asked to take\s+/, '');
+                return {
+                  row: {...base, kind: 'take', icon: 'hand', title: `${firstName(from)} asks to take ${work}`, meta: `${from}, open until ${at(request.due_at)}`, quote: request.text?.text || null, action: 'Answer', due: request.due_at, short: `${possessive(from)} request to take work`},
+                };
+              }
+              if (request.kind === 'question' || request.kind === 'review') {
+                const [question, ...rest] = request.text.text.split(/(?<=[?.])\s+/);
+                const title = request.kind === 'review' ? `${firstName(from)} asks for your review` : question;
+                return {
+                  row: {...base, kind: 'question', icon: 'circle-question-mark', title, meta: `${from} asks, due ${at(request.due_at)}`, quote: request.kind === 'review' ? request.text.text : rest.join(' ') || null, action: 'Answer', due: request.due_at, short: `${possessive(from)} ${request.kind === 'review' ? 'review request' : 'question'}`},
+                };
+              }
+              if (request.kind !== 'handoff') return null;
               const subject = request.subject ?? '';
               const claimId = subject.startsWith('claim:') ? subject.slice('claim:'.length) : null;
               const held = claimId ? await firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : null;

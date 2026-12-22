@@ -1,0 +1,171 @@
+import {TestBed, type ComponentFixture} from '@angular/core/testing';
+import {type TestRequest} from '@angular/common/http/testing';
+import type {ItemType, Playbook, PlaybookSummary, SchemaVersion} from 'baton-ui';
+import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {ConsoleSession} from '../../core/session';
+import {answer, consoleProviders, http, me} from '../../../testing/console-testing';
+import {DefinitionPage} from './definition';
+import {DefinitionsPage} from './definitions';
+
+const research = {
+  key: 'research',
+  name: 'Research',
+  prefix: 'RS',
+  built_in: true,
+  hidden: false,
+  template: 'baton:item-type/research@1',
+  fields: [{name: 'due', label: 'Due', value_kind: 'date', required: false}],
+  sections: [{name: 'question', label: 'Question', required: true}],
+  required_checks: [{kind: 'fact_check', on: 'finding', min: 1}],
+  required_approvals: [],
+  result_kinds: ['finding', 'report'],
+  procedure: 'baton:playbook/single-step@1',
+  version: 1,
+} as ItemType;
+const brief = {...research, key: 'market-brief', name: 'Market brief', prefix: 'MB', built_in: false, template: 'org:item-type/market-brief@3', required_checks: [], required_approvals: [{count: 1, role: 'lead'}], version: 3} as ItemType;
+const summary = (name: string, namespace: 'baton' | 'org', version: number, title: string): PlaybookSummary =>
+  ({ref: `${namespace}:playbook/${name}@${version}`, namespace, name, version, title, description: '', item_type: 'research', steps: 3, capabilities: ['research']}) as PlaybookSummary;
+const vendor: Playbook = {
+  summary: summary('vendor-due-diligence', 'org', 2, 'Vendor due diligence'),
+  digest: 'd',
+  document: {
+    description: 'Check a vendor before a contract.',
+    steps: [
+      {key: 'profile', name: 'Profile the vendor', performer: {capability: 'research'}, results: [{kind: 'finding', min: 1}], transitions: [{on: 'done', to: 'decide'}]},
+      {key: 'decide', name: 'Decide with the lead', performer: {role: 'requester'}, optional: true, approvals: [{count: 1, role: 'lead'}], transitions: [{on: 'approved', to: 'end'}, {on: 'changes_requested', to: 'profile'}]},
+    ],
+  },
+};
+const version = (ref: string, number: number, extra: Partial<SchemaVersion> = {}): SchemaVersion =>
+  ({ref, namespace: ref.split(':')[0], kind: 'playbook', name: 'n', version: number, title: 't', digest: 'd', published_at: '2026-12-20T09:12:00Z', published_by: {id: 'mbr_omar', display_name: 'Omar Haddad'}, ...extra}) as SchemaVersion;
+
+async function serve(fixture: ComponentFixture<unknown>, replies: Record<string, unknown>): Promise<void> {
+  for (let round = 0; round < 6; round++) {
+    for (const request of http().match(() => true) as TestRequest[]) {
+      const reply = replies[request.request.url];
+      if (reply === 404) request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
+      else request.flush((reply ?? {items: [], next_cursor: null}) as object);
+    }
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+async function signIn(role: 'admin' | 'member'): Promise<void> {
+  TestBed.configureTestingModule({providers: consoleProviders()});
+  const session = TestBed.inject(ConsoleSession);
+  const signedIn = session.load();
+  answer('/v1/me', me(role));
+  await signedIn;
+}
+
+const lists = {'/v1/item-types': [brief, research], '/v1/playbooks': {items: [summary('market-research', 'baton', 1, 'Market and desk research'), vendor.summary], next_cursor: null}};
+
+describe('Types and playbooks', () => {
+  it('lists the kinds of work with what done needs and where each comes from, read only for a member', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, lists);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 kinds of work: 1 built in and 1 of Acme’s');
+    expect([...element.querySelectorAll('nav.tabs a')].map((link) => visibleText(link))).toEqual(['Work item types 2', 'Playbooks 2']);
+    expect(visibleText(element.querySelector('bt-banner'))).toContain('You can read every type and playbook');
+    const rows = [...element.querySelectorAll('.defs .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
+    expect(rows).toEqual([
+      ['Market brief', 'MB', '1 approval by a lead', 'Acme, version 3'],
+      ['Research', 'RS', 'A fact check of each finding', 'Built in'],
+    ]);
+    expect(element.querySelector('.defs a.row-link')?.getAttribute('href')).toBe('/definitions/types/market-brief');
+    // Publishing waits for the editor (D187): no action on the page.
+    expect(element.querySelector('.btn.primary')).toBeNull();
+    await expectNoAxeViolations(element);
+  });
+
+  it('lists the playbooks with the kind of work each serves, and shows an admin no banner', async () => {
+    await signIn('admin');
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    fixture.componentRef.setInput('tab', 'playbooks');
+    await serve(fixture, lists);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 playbooks: 1 built in and 1 of Acme’s');
+    expect(element.querySelector('bt-banner')).toBeNull();
+    const rows = [...element.querySelectorAll('.defs-pb .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
+    expect(rows).toEqual([
+      ['Market and desk research', 'Research', '3 steps', 'Built in'],
+      ['Vendor due diligence', 'Research', '3 steps', 'Acme, version 2'],
+    ]);
+    expect(element.querySelectorAll('.defs-pb a.row-link')[1].getAttribute('href')).toBe('/definitions/playbooks/org/vendor-due-diligence');
+  });
+
+  it('says what still works when the lists cannot load', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, {'/v1/item-types': 404});
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('bt-banner'))).toContain('Types and playbooks in use keep working.');
+    expect(visibleText(element.querySelector('bt-banner button'))).toBe('Retry');
+  });
+
+  it('shows what a type asks for, its reference to copy and its versions', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'type');
+    fixture.componentRef.setInput('key', 'research');
+    await serve(fixture, {
+      '/v1/item-types/research': research,
+      '/v1/schemas/item-type/research/versions/1': {document: {description: 'Answer a question from sources (R41.3).', done_when: ['Every finding passed a fact check.']}},
+      '/v1/schemas/item-type/research/versions': {items: [version('baton:item-type/research@1', 1, {namespace: 'baton', published_by: null, published_at: '2026-11-02T09:00:00Z'})], next_cursor: null},
+      '/v1/playbooks/baton/single-step': {summary: summary('single-step', 'baton', 1, 'One step'), digest: 'd', document: {}},
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('h1'))).toBe('Research');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('A built-in type, prefix RS, version 1');
+    expect(visibleText(element.querySelector('.card .meta.key'))).toBe('baton:item-type/research@1');
+    expect(element.querySelector('.card header button')?.getAttribute('aria-label')).toBe('Copy the reference baton:item-type/research@1');
+    const facts = [...element.querySelectorAll('.facts dt')].map((cell) => visibleText(cell));
+    expect(facts).toEqual(['For', 'Done needs', 'Done when', 'Fields', 'Sections', 'Results', 'Procedure']);
+    expect(visibleText(element.querySelectorAll('.facts dd')[0])).toBe('Answer a question from sources.');
+    expect(visibleText(element.querySelector('.versions'))).toContain('Version 1 Current baton, Nov 2');
+    await expectNoAxeViolations(element);
+  });
+
+  it('lists a playbook’s steps with who does each and where each outcome leads, and a withdrawn version with its fix', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'playbook');
+    fixture.componentRef.setInput('namespace', 'org');
+    fixture.componentRef.setInput('name', 'vendor-due-diligence');
+    await serve(fixture, {
+      '/v1/playbooks/org/vendor-due-diligence': vendor,
+      '/v1/item-types/research': research,
+      '/v1/schemas/playbook/vendor-due-diligence/versions': {
+        items: [
+          version('org:playbook/vendor-due-diligence@2', 2),
+          version('org:playbook/vendor-due-diligence@1', 1, {withdrawn_at: '2026-12-20T09:12:00Z', withdrawn_by: 'org:playbook/vendor-due-diligence@2', withdraw_reason: {text: 'Step 2 asked for a legal review.', author: {id: 'mbr_omar', display_name: 'Omar Haddad'}}}),
+        ],
+        next_cursor: null,
+      },
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 steps, 1 of them optional, for research items; version 1 is withdrawn');
+    const steps = [...element.querySelectorAll('.steps-list .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
+    expect(steps).toEqual([
+      ['1 Profile the vendor', 'Someone who does research', 'At least 1 finding', 'Done, then 2. Decide with the lead'],
+      ['2 Decide with the lead', 'The requester, optional', '1 approval by a lead', 'Approved ends the run · Changes requested, back to 1. Profile the vendor'],
+    ]);
+    expect(visibleText(element.querySelector('.card footer bt-command code'))).toBe('baton playbook start vendor-due-diligence');
+    const versions = [...element.querySelectorAll('.versions .row-item')].map((row) => visibleText(row));
+    expect(versions).toEqual(['Version 2 Current Omar Haddad, Dec 20', 'Version 1 Withdrawn Fixed by version 2 on Dec 20: “Step 2 asked for a legal review.”']);
+  });
+
+  it('says there is no such type when the registry has none by that key', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'type');
+    fixture.componentRef.setInput('key', 'nothing');
+    await serve(fixture, {'/v1/item-types/nothing': 404});
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('bt-banner'))).toContain('No such type');
+    expect(element.querySelector('bt-banner a')?.getAttribute('href')).toBe('/definitions');
+  });
+});

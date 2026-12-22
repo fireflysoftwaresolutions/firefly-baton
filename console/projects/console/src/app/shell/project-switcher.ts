@@ -1,12 +1,16 @@
-import {Component, ElementRef, computed, inject, signal, viewChild} from '@angular/core';
+import {Component, ElementRef, ViewContainerRef, computed, inject, signal, viewChild, type ComponentRef} from '@angular/core';
 import {Router} from '@angular/router';
 import {Icon, StateChip, chipFor, type Project} from 'baton-ui/core';
 import {Projects} from '../core/projects';
+import {Directory} from '../core/directory';
+import {ConsoleSession} from '../core/session';
+import type {NewProjectDialog} from '../ui/new-project/new-project-dialog';
 
 /**
  * The header's project switcher: the projects the reader can see with their status, their own first, and a filter
  * field. Choosing one keeps the page: a project page opens the same page of the new project; the board and the
- * organization pages simply follow it.
+ * organization pages simply follow it. Its last line is New project for the people who make projects (D186); the
+ * dialog loads when it is first asked for, so the shell does not carry it.
  */
 @Component({
   selector: 'bt-project-switcher',
@@ -53,6 +57,9 @@ import {Projects} from '../core/projects';
       } @else {
         <p class="none">Loading your projects…</p>
       }
+      @if (mayCreate()) {
+        <div class="new"><button type="button" class="project" (click)="newProject()"><bt-icon name="folder-plus" />New project</button></div>
+      }
     </dialog>
   `,
   styleUrls: ['./popover.css', './project-switcher.css'],
@@ -61,6 +68,15 @@ export class ProjectSwitcher {
   private static next = 0;
   protected readonly projects = inject(Projects);
   private readonly router = inject(Router);
+  private readonly session = inject(ConsoleSession);
+  private readonly directory = inject(Directory);
+  private readonly container = inject(ViewContainerRef);
+  private dialog: ComponentRef<NewProjectDialog> | null = null;
+  /** Admins and a team's leads make projects (R58.1, D186). */
+  protected readonly mayCreate = computed(() => {
+    const reader = this.session.me()?.member.id;
+    return this.session.isAdmin() || this.directory.teams().some((team) => !team.archived && (team.members ?? []).some((one) => one.member.id === reader && one.role === 'lead'));
+  });
   protected readonly panelId = `bt-projects-${ProjectSwitcher.next++}`;
   protected readonly filterId = `${this.panelId}-filter`;
   protected readonly open = signal(false);
@@ -82,12 +98,22 @@ export class ProjectSwitcher {
     if (open) {
       this.filter.set('');
       this.filterField().nativeElement.focus();
+      // The teams say whether the reader leads one, for the New project line.
+      if (!this.session.isAdmin()) void this.directory.load();
     }
   }
 
   protected focusFirst(event: Event): void {
     event.preventDefault();
     this.panel().nativeElement.querySelector<HTMLButtonElement>('button.project')?.focus();
+  }
+
+  protected async newProject(): Promise<void> {
+    this.panel().nativeElement.hidePopover();
+    const {NewProjectDialog} = await import('../ui/new-project/new-project-dialog');
+    this.dialog ??= this.container.createComponent(NewProjectDialog);
+    this.dialog.changeDetectorRef.detectChanges();
+    this.dialog.instance.open();
   }
 
   protected async choose(project: Project): Promise<void> {
