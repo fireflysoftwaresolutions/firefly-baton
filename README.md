@@ -30,8 +30,10 @@ the fee model this week, or what changed while someone was away.
 
 ## Install
 
-baton runs as one server on PostgreSQL 17, with Keycloak to sign people in. You need git, [uv](https://docs.astral.sh/uv/),
-and Docker with Compose. These four commands start PostgreSQL and Keycloak on your machine:
+baton runs as one server on PostgreSQL 17. People sign in through your organization's identity provider, and Claude
+and ChatGPT connectors through a Keycloak realm; on your machine, Keycloak stands in for both. You need git,
+[uv](https://docs.astral.sh/uv/), and Docker with Compose. These four commands start PostgreSQL and Keycloak on your
+machine:
 
 ```bash
 git clone https://github.com/fireflysoftwaresolutions/firefly-baton.git && cd firefly-baton
@@ -73,7 +75,7 @@ research and her team lead Lea Park writes the EU fee report with Claude Cowork.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagrams/how-baton-works-dark.svg">
-  <img src="docs/images/diagrams/how-baton-works-light.svg" alt="People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; Keycloak signs people in." width="100%">
+  <img src="docs/images/diagrams/how-baton-works-light.svg" alt="People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; the organization's identity provider signs people in." width="100%">
 </picture>
 
 People use the console. Chat agents in Claude and ChatGPT call baton's tools over MCP. Claude Code and Codex run
@@ -103,14 +105,16 @@ unreachable, agents keep working and their events replay later.
 | Guide | For when you want to |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Run baton on your machine with a demo team, and sign in |
+| [Your first project](docs/tutorials/first-research-brief.md) | Write a research brief with a Claude agent and a ChatGPT agent, from plan to history |
 | [Connect Claude](docs/connect-claude.md) | Use baton from claude.ai, Claude Desktop, Cowork, and Claude Code |
 | [Connect ChatGPT](docs/connect-chatgpt.md) | Use baton from ChatGPT and Codex |
 | [Work together](docs/work-together.md) | Plan who does what, take and distribute work, claim parts, hand work over |
-| [Console](docs/console.md) | Find a console page and what it is for |
+| [Console](docs/console.md) | Find the console module and the page for a task |
 | [Command reference](docs/cli.md) | Look up a `baton` command, its options, and its exit codes |
 | [Import from devkit](docs/import-from-devkit.md) | Bring a devkit handoff repository into baton |
-| [Operations](docs/operations.md) | Configure, back up, upgrade, and monitor a deployment |
-| [Architecture overview](docs/architecture/overview.md) | Understand the design and its decisions |
+| [Operations](docs/operations.md) | Deploy, configure, back up, upgrade, and monitor a deployment |
+| [Concepts](docs/README.md#concepts) | Understand claims, handoffs, plans, the journal, and time travel |
+| [All documentation](docs/README.md) | Find every tutorial, guide, reference, and explanation |
 
 ## Credits and license
 

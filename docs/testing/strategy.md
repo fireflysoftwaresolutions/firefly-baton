@@ -40,8 +40,8 @@ scopes). The QA engineer (Mouse) owns `e2e/**` except `e2e/contract/devkit/` (Mi
   append-only journal guards on; never SQLite or an in-memory stand-in.
 - **Contract:** what crosses a boundary matches its written contract: REST answers, MCP tools, hook payloads.
 - **End-to-end:** the criterion holds for a person or agent using baton through the real server, PostgreSQL 17,
-  Keycloak, the CLI, the git hooks and the MCP client, with two members, three agents and two devices (R20.1).
-- **Live:** the real hosts load the baton plugins and obey the answers, on the developer's own plans (R40).
+  Keycloak, the CLI, the git hooks and the MCP client, with two members, three agents and two devices.
+- **Live:** the real hosts load the baton plugins and obey the answers, on the developer's own plans.
 
 ## The end-to-end harness
 
@@ -66,11 +66,31 @@ scopes). The QA engineer (Mouse) owns `e2e/**` except `e2e/contract/devkit/` (Mi
 
 `e2e/live/` adds the real `claude` and `codex` launchers; `tests/test_live_launch.py` proves the Codex hook overrides.
 
+### Organization sign-in
+
+`e2e/org_sign_in/` proves organization sign-in against Keycloak realms that stand in for each provider kind (ADR 0049 decision 15). It
+reuses the harness's PostgreSQL, Keycloak and server modules. Each scenario runs on a deployment of its own: a server
+on a clone of one migrated template database, whose deployment provider is the `operator` realm, so no scenario meets
+another's people, providers or domains. The rest of the suite keeps its server on the `baton` realm.
+
+| Module | Drives | Proven by |
+| --- | --- | --- |
+| `realms` | The five realm files of `deploy/keycloak/` imported with their placeholders filled; sign-in through the login and OTP forms; the provider's own changes (an account's groups, its second factor, removal, an ID token for another audience or already expired) | `test_realms.py`: each realm emits its provider's claims |
+| `txt_dns` | A DNS server on loopback that answers the TXT records an organization publishes, for `verifyDomain` | `test_txt_dns.py` |
+| `world` | The scenario's organizations by bootstrap and invitations; the admin's steps on the Sign-in page; links; device login | the scenarios |
+
+The sign-in server runs with the test profile's emulation settings: `baton.identity.emulation.entra-authority`
+(`<keycloak>/realms`), `baton.identity.emulation.google-issuer` (the `google` realm),
+`baton.identity.emulation.insecure-issuers` and `baton.identity.private-issuers` (the Keycloak host, plain http on
+loopback), and `baton.identity.dns.nameservers` (the TXT server). The prod profile refuses to start with any
+emulation setting.
+
 ## Running the suite
 
 ```bash
 uv run pytest e2e/harness/tests          # the harness proves itself (Docker for PostgreSQL and Keycloak)
 uv run pytest e2e/scenarios              # the scenarios; those waiting for a slice are strict expected failures
+uv run pytest e2e/org_sign_in            # organization sign-in: the stand-in realms and their scenarios
 uv run pytest e2e/scenarios --e2e-ignore-waits   # the raw failures of the waiting scenarios
 uv run pytest e2e/live --e2e-live        # the real hosts, on your own plans
 ```
@@ -105,58 +125,126 @@ that answers the framework's own 404, a file of another owner), the harness rais
 - Wait for conditions with `eventually`, bounded by the criterion's own limit; never sleep.
 - Check time bounds against the server's timestamps (`lease_end`, `recorded_at`), never the test machine's clock.
 - Fresh devices per scenario, revoked at the end; a policy change goes through the `policy` fixture, which restores it.
-- Read journal filters on a session with that session's member (D51).
+- Read journal filters on a session with that session's member.
 
 ## Acceptance criteria map
 
-The 39 criteria marked `[e2e]` in the requirements. **Written** tests exist and wait for the slices named in their
-`waits_for` marker; **planned** ones are the next scenarios the e2e step writes. The slice owner builds what the test
-needs; the QA engineer (Mouse) writes and keeps the test.
+The 76 criteria marked `[e2e]` in the requirements. **Written** tests exist and run; **written, waits** tests exist
+and wait for the slice named in their `waits_for` marker; **planned** ones are the next scenarios the e2e step
+writes; **missing** ones have no test yet, and the row says why: what the server does not do yet, or what the
+harness cannot drive yet. The slice owner builds what the test needs; the QA engineer (Mouse) writes and keeps the
+test.
 
-| Criterion | Rule | Test | Status | Slice owner |
-| --- | --- | --- | --- | --- |
-| AC-1 | R1.2 | `e2e/scenarios/test_contention.py::test_every_claim_carries_the_attribution_chain` | written | Backend engineer (Tank) |
-| AC-12 | R4.4, R7.2 | `e2e/scenarios/test_leases.py::test_an_unrenewed_lease_expires_and_the_next_waiter_is_granted`, `e2e/scenarios/test_leases.py::test_the_expiry_and_the_grant_reach_the_live_stream` | written | Backend engineer (Tank) |
-| AC-16 | R5.3 | `e2e/scenarios/test_contention.py::test_a_directory_claim_covers_its_files_and_new_ones` | written | Backend engineer (Tank) |
-| AC-22 | R6.1, R6.2, R12.1 | `e2e/scenarios/test_contention.py::test_an_enforced_conflict_denies_each_host_with_a_useful_answer`, `e2e/live/test_live_hosts.py::test_claude_code_is_stopped_before_editing_under_a_foreign_claim`, `e2e/live/test_live_hosts.py::test_codex_is_stopped_before_patching_under_a_foreign_claim` | written | Backend engineer (Tank), DevEx engineer (Kid) |
-| AC-26 | R35.6, R4.8 | `e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token` | written | Backend engineer (Tank) |
-| AC-30 | R7.7 | `e2e/scenarios/test_leases.py::test_a_lead_breaks_a_stale_claim` | written | Backend engineer (Tank) |
-| AC-40 | R8.10, R8.11 | `e2e/scenarios/test_fail_open.py::test_fail_open_allows_warns_once_and_replays_in_order` | written | DevEx engineer (Kid) |
-| AC-41 | R8.12 | `e2e/scenarios/test_fail_open.py::test_a_replay_never_grants_back_in_time` | written | Backend engineer (Tank) |
-| AC-43 | R9.3, R9.4 | `e2e/scenarios/test_journal_integrity.py::test_an_altered_entry_breaks_the_chain_at_that_entry` | written | Backend engineer (Tank) |
-| AC-51 | R10.3 | `e2e/scenarios/test_contention.py::test_three_agents_queue_in_arrival_order_with_growing_tokens` | written | Backend engineer (Tank) |
-| AC-53 | R11.3 | planned: `test_mcp.py`, MCP `baton_check` against `checkPaths` | planned | AI engineer (Rama-Kandra) |
-| AC-56 | R12.1, R29.4 | `e2e/live/test_live_hosts.py::test_claude_code_is_registered_and_briefed_at_start`; planned: `test_sessions.py` for both simulated hosts | written in part | Backend engineer (Tank), Senior engineer (Neo) |
-| AC-61 | R12.1, R12.10, R4.5 | `e2e/scenarios/test_leases.py::test_session_end_releases_the_sessions_claims` | written | Backend engineer (Tank) |
-| AC-62 | R17.4 | `e2e/scenarios/security/test_ab_09_lost_device_replay.py::test_a_lost_device_stops_working_within_five_seconds` | written | Backend engineer (Tank) |
-| AC-65 | R13.3 | `e2e/scenarios/test_git_hooks.py::test_a_commit_under_a_foreign_exclusive_claim_is_stopped_or_warned` | written | DevEx engineer (Kid) |
-| AC-66 | R13.4 | `e2e/scenarios/test_git_hooks.py::test_a_commit_is_recorded_with_its_session` | written | DevEx engineer (Kid), Backend engineer (Tank) |
-| AC-81 | R20.1, R20.2 | the suite as a required CI job | planned | Release engineer (Link) |
-| AC-92 | R24.1 | planned: `test_work_items.py` | planned | Senior engineer (Neo) |
-| AC-115 | R32.1, R32.2 | `e2e/contract/devkit/` | planned | Migration engineer (The Trainman) |
-| AC-128 | R35.1, R35.10 | `e2e/scenarios/test_handoffs.py::test_handing_off_to_ones_own_next_session` | written | Backend engineer (Tank) |
-| AC-140 | R10.3 | planned: `test_notices.py`, hook and MCP `status` | planned | Backend engineer (Tank), AI engineer (Rama-Kandra) |
-| AC-141 | R11.6 | planned: `test_mcp.py`; the client for both versions is proven in `e2e/harness/tests/test_mcp_client.py` | planned | AI engineer (Rama-Kandra) |
-| AC-144 | R12.8 | `e2e/scenarios/test_git_hooks.py::test_enforcement_holds_when_a_host_hook_fails` | written | DevEx engineer (Kid) |
-| AC-155 | R32.12, R32.8 | `e2e/contract/devkit/` | planned | Migration engineer (The Trainman) |
-| AC-159 | R38.2 | `e2e/scenarios/security/test_ab_54_token_for_another_audience.py::test_a_token_for_another_audience_gets_the_resource_challenge`; planned: the 403 `insufficient_scope` half | written in part | Security engineer (The Keymaker) |
-| AC-160 | R38.3, R38.4 | planned: `test_mcp_oauth.py`; PKCE through the real form is proven in `e2e/harness/tests/test_keycloak.py` | planned | Security engineer (The Keymaker) |
-| AC-161 | R38.5, R38.6 | planned: `test_mcp_oauth.py` | planned | AI engineer (Rama-Kandra) |
-| AC-165 | R38.9 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
-| AC-167 | R38.11 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
-| AC-173 | R39.2, R39.3 | planned: `test_platforms.py`, `platforms("windows")` | planned | DevEx engineer (Kid) |
-| AC-178 | R39.6 | planned: `test_platforms.py`, the simulator's `shell` for PowerShell 7, 5.1, cmd.exe and Git Bash | planned | DevEx engineer (Kid) |
-| AC-294 | R54.4, R54.5, R54.6 | `e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone` | written | Backend engineer (Tank) |
-| AC-298 | R55.1, R55.2, R55.3, R55.5 | `e2e/scenarios/test_who_does_what.py::test_a_distribution_by_capability_and_load_is_previewed_before_it_applies`, among people; planned: the same among agents of set capacity | written in part | Backend engineer (Tank) |
-| AC-302 | R56.3, R56.4, R56.9 | `e2e/scenarios/test_who_does_what.py::test_a_member_asks_to_take_work_and_the_accountable_accepts` | written | Backend engineer (Tank) |
-| AC-309 | R57.1, R57.2, R57.3, R57.5, R16.15 | `e2e/scenarios/test_who_does_what.py::test_the_board_shows_a_plans_items_by_state_with_a_lane_per_person` | written | Backend engineer (Tank), Frontend engineer (Trinity) |
-| AC-311 | R57.6 | `e2e/scenarios/test_who_does_what.py::test_a_wip_limit_warns_and_never_blocks` | written | Backend engineer (Tank) |
-| AC-324 | R59.2, R59.3 | `e2e/scenarios/test_who_does_what.py::test_a_lead_adds_a_member_from_the_console_and_her_agent_cannot`; planned: the console's sign-in again after 40 minutes (browser) | written in part | Backend engineer (Tank), Frontend engineer (Trinity) |
-| AC-327 | R31.6, R59.5, R59.6, R59.7 | `e2e/scenarios/test_who_does_what.py::test_the_team_view_shows_each_person_with_availability_and_load_the_reader_may_see`; planned: each row's agents with their surfaces and capabilities | written in part | Backend engineer (Tank) |
-| AC-329 | R24.2 | planned: `test_work_items.py`, a research item's lock renewed by its session's activity on the database clock | planned | Senior engineer (Neo) |
+| Criterion | Test | Status | Slice owner |
+| --- | --- | --- | --- |
+| AC-1 | [`e2e/scenarios/test_contention.py::test_every_claim_carries_the_attribution_chain`](../../e2e/scenarios/test_contention.py) | written | Backend engineer (Tank) |
+| AC-12 | [`e2e/scenarios/test_leases.py::test_an_unrenewed_lease_expires_and_the_next_waiter_is_granted`](../../e2e/scenarios/test_leases.py), [`e2e/scenarios/test_leases.py::test_the_expiry_and_the_grant_reach_the_live_stream`](../../e2e/scenarios/test_leases.py) | written | Backend engineer (Tank) |
+| AC-16 | [`e2e/scenarios/test_contention.py::test_a_directory_claim_covers_its_files_and_new_ones`](../../e2e/scenarios/test_contention.py) | written | Backend engineer (Tank) |
+| AC-22 | [`e2e/scenarios/test_contention.py::test_an_enforced_conflict_denies_each_host_with_a_useful_answer`](../../e2e/scenarios/test_contention.py), [`e2e/live/test_live_hosts.py::test_claude_code_is_stopped_before_editing_under_a_foreign_claim`](../../e2e/live/test_live_hosts.py), [`e2e/live/test_live_hosts.py::test_codex_is_stopped_before_patching_under_a_foreign_claim`](../../e2e/live/test_live_hosts.py) | written | Backend engineer (Tank), DevEx engineer (Kid) |
+| AC-26 | [`e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token`](../../e2e/scenarios/test_handoffs.py), [`e2e/scenarios/test_document_handoff.py::test_a_document_section_is_claimed_handed_off_and_accepted_in_the_receivers_chat_session`](../../e2e/scenarios/test_document_handoff.py) (the README quick start: a section of a SharePoint document, through two Claude connectors) | written | Backend engineer (Tank) |
+| AC-30 | [`e2e/scenarios/test_leases.py::test_a_lead_breaks_a_stale_claim`](../../e2e/scenarios/test_leases.py) | written | Backend engineer (Tank) |
+| AC-40 | [`e2e/scenarios/test_fail_open.py::test_fail_open_allows_warns_once_and_replays_in_order`](../../e2e/scenarios/test_fail_open.py) | written | DevEx engineer (Kid) |
+| AC-41 | [`e2e/scenarios/test_fail_open.py::test_a_replay_never_grants_back_in_time`](../../e2e/scenarios/test_fail_open.py) | written | Backend engineer (Tank) |
+| AC-43 | [`e2e/scenarios/test_journal_integrity.py::test_an_altered_entry_breaks_the_chain_at_that_entry`](../../e2e/scenarios/test_journal_integrity.py) | written | Backend engineer (Tank) |
+| AC-51 | [`e2e/scenarios/test_contention.py::test_three_agents_queue_in_arrival_order_with_growing_tokens`](../../e2e/scenarios/test_contention.py) | written | Backend engineer (Tank) |
+| AC-53 | planned: `test_mcp.py`, MCP `baton_check` against `checkPaths` | planned | AI engineer (Rama-Kandra) |
+| AC-56 | [`e2e/live/test_live_hosts.py::test_claude_code_is_registered_and_briefed_at_start`](../../e2e/live/test_live_hosts.py); planned: `test_sessions.py` for both simulated hosts | written in part | Backend engineer (Tank), Senior engineer (Neo) |
+| AC-61 | [`e2e/scenarios/test_leases.py::test_session_end_releases_the_sessions_claims`](../../e2e/scenarios/test_leases.py) | written | Backend engineer (Tank) |
+| AC-62 | [`e2e/scenarios/security/test_ab_09_lost_device_replay.py::test_a_lost_device_stops_working_within_five_seconds`](../../e2e/scenarios/security/test_ab_09_lost_device_replay.py) | written | Backend engineer (Tank) |
+| AC-65 | [`e2e/scenarios/test_git_hooks.py::test_a_commit_under_a_foreign_exclusive_claim_is_stopped_or_warned`](../../e2e/scenarios/test_git_hooks.py) | written | DevEx engineer (Kid) |
+| AC-66 | [`e2e/scenarios/test_git_hooks.py::test_a_commit_is_recorded_with_its_session`](../../e2e/scenarios/test_git_hooks.py) | written | DevEx engineer (Kid), Backend engineer (Tank) |
+| AC-81 | the suite as a required CI job | planned | Release engineer (Link) |
+| AC-92 | planned: `test_work_items.py` | planned | Senior engineer (Neo) |
+| AC-115 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |
+| AC-128 | [`e2e/scenarios/test_handoffs.py::test_handing_off_to_ones_own_next_session`](../../e2e/scenarios/test_handoffs.py) | written | Backend engineer (Tank) |
+| AC-140 | planned: `test_notices.py`, hook and MCP `status` | planned | Backend engineer (Tank), AI engineer (Rama-Kandra) |
+| AC-141 | planned: `test_mcp.py`; the client for both versions is proven in [`e2e/harness/tests/test_mcp_client.py`](../../e2e/harness/tests/test_mcp_client.py) | planned | AI engineer (Rama-Kandra) |
+| AC-144 | [`e2e/scenarios/test_git_hooks.py::test_enforcement_holds_when_a_host_hook_fails`](../../e2e/scenarios/test_git_hooks.py) | written | DevEx engineer (Kid) |
+| AC-155 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |
+| AC-159 | [`e2e/scenarios/security/test_ab_54_token_for_another_audience.py::test_a_token_for_another_audience_gets_the_resource_challenge`](../../e2e/scenarios/security/test_ab_54_token_for_another_audience.py); planned: the 403 `insufficient_scope` half | written in part | Security engineer (The Keymaker) |
+| AC-160 | planned: `test_mcp_oauth.py`; PKCE through the real form is proven in [`e2e/harness/tests/test_keycloak.py`](../../e2e/harness/tests/test_keycloak.py) | planned | Security engineer (The Keymaker) |
+| AC-161 | planned: `test_mcp_oauth.py` | planned | AI engineer (Rama-Kandra) |
+| AC-165 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
+| AC-167 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
+| AC-173 | planned: `test_platforms.py`, `platforms("windows")` | planned | DevEx engineer (Kid) |
+| AC-178 | planned: `test_platforms.py`, the simulator's `shell` for PowerShell 7, 5.1, cmd.exe and Git Bash | planned | DevEx engineer (Kid) |
+| AC-181 | missing: `test_connectors.py`; the server makes the token and its connector device, the scenario is not written yet | missing | Security engineer (The Keymaker), Frontend engineer (Trinity) |
+| AC-184 | [`e2e/scenarios/test_lessons.py::test_an_agents_lesson_reaches_only_its_author_until_a_person_confirms_it`](../../e2e/scenarios/test_lessons.py) | written | Senior engineer (Neo) |
+| AC-186 | missing: the step-up needs a console sign-in older than 15 minutes, which the harness cannot age yet; the console's heading lacks the final period | missing | Security engineer (The Keymaker), Frontend engineer (Trinity) |
+| AC-187 | missing: an admin token also carries `import` (for imports that map other members), so the criterion's two scopes no longer hold | missing | Security engineer (The Keymaker) |
+| AC-188 | [`e2e/scenarios/test_history_window.py::test_an_auditor_gives_a_reason_to_read_an_older_session_and_a_lead_is_told_why_not`](../../e2e/scenarios/test_history_window.py) (Ida Berg, and Cara Lind as the lead, D575; the session ends moved back by hand); the console's sentence in `console/e2e/trace.spec.ts` | written | Backend engineer (Tank) |
+| AC-190 | missing: `test_handoffs.py`, a connector session of `mcp:claude-ai` beside two host sessions; the server is built, the scenario is not written yet | missing | Backend engineer (Tank), AI engineer (Rama-Kandra) |
+| AC-193 | missing: the conflict text says `reserved for …'s next session in this project` where the criterion says `parked for … until his next session in Payments`; the briefing never names adopted claims | missing | Backend engineer (Tank) |
+| AC-194 | missing: neither the parked claim's warning nor its lapse reaches the inbox | missing | Backend engineer (Tank) |
+| AC-197 | missing: the import report gives no reach ("6 people") and does not split author-only lessons from placeholder ones | missing | Migration engineer (The Trainman) |
+| AC-201 | missing: the briefing lists no claim of the session's own member | missing | Senior engineer (Neo) |
+| AC-203 | missing: the watcher is built, the scenario is not written yet | missing | DevEx engineer (Kid) |
+| AC-206 | missing: a claim of the whole document waits behind Ana's section only, not behind Ben's own waiting claim | missing | Backend engineer (Tank) |
+| AC-209 | unit only: `ledger/domain/marks.py` `input_marks` names the newer version and its time, proven by `packages/server/tests/unit/ledger/test_findings_domain.py::test_an_analysis_of_an_older_dataset_version_shows_the_newer_one_and_its_time`; the end-to-end scenario is not written yet | missing | QA engineer (Mouse) |
+| AC-211 | [`e2e/scenarios/test_findings.py::test_a_changed_or_missing_source_fails_the_fact_check`](../../e2e/scenarios/test_findings.py) | written | Backend engineer (Tank) |
+| AC-212 | missing: the approver's own inputs are later (D630, D658); the rest of the criterion stays v1 and its scenario is not written yet | missing | QA engineer (Mouse) |
+| AC-214 | [`e2e/scenarios/test_playbook_routing.py::test_the_market_research_playbook_starts_with_its_steps_assigned_by_capability`](../../e2e/scenarios/test_playbook_routing.py) | written | Senior engineer (Neo) |
+| AC-218 | missing: `test_mcp.py`, the reference client doing research through MCP alone; the server is built, the scenario is not written yet | missing | AI engineer (Rama-Kandra) |
+| AC-219 | [`e2e/scenarios/test_watcher.py::test_a_save_under_someone_elses_claim_is_recorded_and_warned_within_ten_seconds`](../../e2e/scenarios/test_watcher.py) | written | DevEx engineer (Kid) |
+| AC-224 | missing: no operation changes a published version; a publication naming version 1 again answers 422 `validation`, the criterion says 409 | missing | Backend engineer (Tank) |
+| AC-228 | [`e2e/scenarios/test_journal_reads.py::test_two_replicas_answer_one_journal_list_alike`](../../e2e/scenarios/test_journal_reads.py) | written, waits: the journal refuses `as_of` and answers no `Baton-Journal-Position` | Backend engineer (Tank) |
+| AC-231 | [`e2e/scenarios/test_journal_reads.py::test_the_state_agrees_with_the_journal_and_a_changed_holder_is_found`](../../e2e/scenarios/test_journal_reads.py) | written | Backend engineer (Tank), Database engineer (Dozer) |
+| AC-232 | missing: `getItem` takes no `as_of`, so an item read before it existed answers today's item | missing | Senior engineer (Neo) |
+| AC-236 | missing: needs a replica killed between its claim and its commit, which the harness cannot do yet | missing | Backend engineer (Tank) |
+| AC-237 | missing: no e2e scenario; the server side is `packages/server/tests/web/test_runs_playbooks.py::test_a_step_its_ended_session_left_unverified_is_resumed_in_a_new_one` | missing | Senior engineer (Neo) |
+| AC-253 | missing: a resumed host session gets a new session token; nothing proves the held claim keeps its token after a restart | missing | DevEx engineer (Kid), Backend engineer (Tank) |
+| AC-258 | missing: the connector device is named `<host> connector` where the criterion says `connector · claude.ai`; the chat board needs a browser | missing | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-259 | missing: the briefing's first line names no adopted claim | missing | Backend engineer (Tank) |
+| AC-270 | missing: the inbox warning says "runs out in 10 minutes" and names no end time; the 60-minute lease is real time | missing | Backend engineer (Tank) |
+| AC-276 | later: the result and request run links and the approver's own inputs it shows are later (D630, D658) | later | Product owner (Councillor Hamann) |
+| AC-281 | missing: a run's fixed-by line is later (D630, D658); the rest of the criterion stays v1 and its scenario is not written yet | missing | QA engineer (Mouse) |
+| AC-294 | [`e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |
+| AC-298 | [`e2e/scenarios/test_who_does_what.py::test_a_distribution_by_capability_and_load_is_previewed_before_it_applies`](../../e2e/scenarios/test_who_does_what.py), among people; planned: the same among agents of set capacity | written in part | Backend engineer (Tank) |
+| AC-302 | [`e2e/scenarios/test_who_does_what.py::test_a_member_asks_to_take_work_and_the_accountable_accepts`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |
+| AC-309 | [`e2e/scenarios/test_who_does_what.py::test_the_board_shows_a_plans_items_by_state_with_a_lane_per_person`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-311 | [`e2e/scenarios/test_who_does_what.py::test_a_wip_limit_warns_and_never_blocks`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |
+| AC-324 | [`e2e/scenarios/test_who_does_what.py::test_a_lead_adds_a_member_from_the_console_and_her_agent_cannot`](../../e2e/scenarios/test_who_does_what.py); planned: the console's sign-in again after 40 minutes (browser) | written in part | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-327 | [`e2e/scenarios/test_who_does_what.py::test_the_team_view_shows_each_person_with_availability_and_load_the_reader_may_see`](../../e2e/scenarios/test_who_does_what.py); planned: each row's agents with their surfaces and capabilities | written in part | Backend engineer (Tank) |
+| AC-329 | planned: `test_work_items.py`, a research item's lock renewed by its session's activity on the database clock | planned | Senior engineer (Neo) |
+| AC-340 | [`e2e/scenarios/test_person_confirmation.py::test_a_device_cli_write_lands_once_after_its_person_approves`](../../e2e/scenarios/test_person_confirmation.py) | written | Security engineer (The Keymaker), Backend engineer (Tank) |
+| AC-373 | [`e2e/org_sign_in/test_entra_id.py::test_an_admin_turns_entra_id_on_only_after_a_passing_test`](../../e2e/org_sign_in/test_entra_id.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
+| AC-375 | [`e2e/org_sign_in/test_routing_and_links.py::test_sign_in_follows_the_emails_domain_and_lands_on_the_linked_member`](../../e2e/org_sign_in/test_routing_and_links.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
+| AC-378 | [`e2e/org_sign_in/test_group_mappings.py::test_mapped_groups_move_a_person_between_teams_and_hand_off_their_open_work`](../../e2e/org_sign_in/test_group_mappings.py), [`e2e/org_sign_in/test_group_mappings.py::test_a_mapping_never_takes_out_a_teams_last_lead`](../../e2e/org_sign_in/test_group_mappings.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
+| AC-380 | [`e2e/org_sign_in/test_required_sign_in.py::test_requiring_the_provider_keeps_a_break_glass_way_in`](../../e2e/org_sign_in/test_required_sign_in.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
+| AC-387 | [`e2e/org_sign_in/test_suspension.py::test_requiring_the_provider_moves_no_deadline_suspends_nobody_at_once_and_revives_nobody`](../../e2e/org_sign_in/test_suspension.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
+| AC-395 | [`e2e/org_sign_in/test_joining.py::test_an_identity_with_a_members_email_joins_nobody_and_is_pointed_to_a_link`](../../e2e/org_sign_in/test_joining.py) | written | Security engineer (The Keymaker), Database engineer (Dozer) |
 
 The same scenarios also prove AC-13 (old token rejected), AC-19 (one member's two sessions conflict) and AC-24
-(waiters in arrival order).
+(waiters in arrival order). Criteria without `[e2e]` that a scenario proves too: AC-423 (a maintainer ends a run, a contributor's 403 names no person) in `e2e/scenarios/test_run_ends.py`; AC-444, AC-445, AC-447 and AC-449 (whom to ask) in `e2e/scenarios/test_whom_to_ask.py`, played through Claude connectors, whose refusal is the ChatGPT app's; and AC-451 (erasure only after deactivation) in `e2e/scenarios/test_erasure.py`, with the criterion's Lea Park and Ben Okafor in an Acme of its own, where the console fixture's tests play Ada and Ana. The organization sign-in criteria AC-373 to AC-411, at every level, are mapped in
+[e2e/org_sign_in/acceptance.md](../../e2e/org_sign_in/acceptance.md).
+
+## Run, session, briefing and import criteria
+
+AC-452 to AC-468 (requirements v36 and v43) carry no `[e2e]`: the slices that built them prove them at the unit and
+integration levels, and a scenario where one already plays the rule. `e2e/harness/tests/test_traceability.py` keeps
+this table true: one row per criterion, every test named here exists, and every end-to-end test named here carries
+the criterion in its `criteria(...)` marker. **Proved**: the tests prove every part. **In part**: the gap says what no
+test proves yet. **Planned**: the rule waits for the slice the gap names.
+
+| Criterion | Requirements | Tests | Level | State | Gap |
+| --- | --- | --- | --- | --- | --- |
+| AC-452 | R54.12 | `packages/server/tests/unit/execution/test_runs_stay_in_their_project.py::test_a_session_starts_no_run_of_another_project_and_stores_nothing`, `packages/server/tests/unit/execution/test_runs_stay_in_their_project.py::test_a_session_starts_no_playbook_run_of_another_project_and_stores_nothing` | unit | proved | |
+| AC-453 | R54.12 | `packages/server/tests/unit/execution/test_runs_stay_in_their_project.py::test_the_console_starts_a_run_in_a_project_its_sign_in_is_not_in`, `packages/server/tests/unit/execution/test_runs_stay_in_their_project.py::test_the_console_starts_and_closes_its_persons_step_of_a_run_in_a_project`, `packages/server/tests/unit/execution/test_runs_stay_in_their_project.py::test_the_console_carries_no_run_into_a_session_of_hers_in_another_project`; `e2e/scenarios/test_run_ends.py::test_the_console_moves_a_step_of_a_run_in_another_project_than_a_session_works_in` | unit, e2e | proved | |
+| AC-454 | R17.8 | `packages/server/tests/integration/test_delegated_session.py::test_a_delegated_token_claims_in_the_session_it_opened_and_the_journal_names_that_session`, `packages/server/tests/integration/test_delegated_session.py::test_a_delegated_token_naming_its_members_laptop_session_is_refused_and_nothing_is_journaled`, `packages/server/tests/integration/test_delegated_session.py::test_rest_session_writes_refuse_a_delegated_token_naming_the_laptop_session`, `packages/server/tests/integration/test_handoff_accept_named_session.py::test_a_delegated_token_accepting_into_its_members_laptop_session_is_refused_and_the_handoff_stays_offered`, `packages/server/tests/unit/execution/test_session_service.py::test_a_delegated_token_cannot_pull_its_members_live_laptop_run_into_its_own_session`; `e2e/scenarios/test_session_ends.py::test_a_delegated_token_cannot_end_its_members_laptop_session_and_the_console_can` | integration, unit, e2e | proved | |
+| AC-455 | R17.8 | `packages/server/tests/unit/execution/test_session_service.py::test_a_service_token_without_a_member_cannot_open_a_session` | unit | in part | No test calls `baton_session` at `/mcp` with a service token or reads the refusal's text |
+| AC-456 | R17.8 | `packages/server/tests/unit/execution/test_session_service.py::test_the_console_still_carries_its_members_orphaned_run_into_her_laptop_session`, `packages/server/tests/unit/execution/test_session_service.py::test_the_console_still_moves_her_live_laptop_run_into_another_session_of_hers` | unit | in part | No test reads the carry entry's attribution (Lea through the console, not the session's agent) |
+| AC-457 | R17.9 | `packages/server/tests/unit/execution/test_session_service.py::test_an_admins_forced_end_is_the_persons_alone`, `packages/server/tests/integration/test_delegated_session.py::test_rest_session_writes_refuse_a_delegated_token_naming_the_laptop_session`, `packages/server/tests/web/test_execution_web.py::test_an_admin_in_the_console_ends_another_members_session_with_a_reason`; `e2e/scenarios/test_session_ends.py::test_an_admins_forced_stop_is_taken_only_from_the_console` | unit, integration, e2e | in part | No test reads the ended person's one inbox notice |
+| AC-458 | R29.11, R51.9 | `packages/server/tests/unit/knowledge/test_knowledge_services.py::test_a_read_of_the_briefing_shows_its_lesson_again_and_neither_marks_nor_journals_it`, `packages/server/tests/web/test_execution_web.py::test_the_briefing_refuses_a_past_moment_rather_than_answer_the_present` | unit | proved | |
+| AC-459 | R29.4 | `packages/server/tests/unit/knowledge/test_knowledge_services.py::test_the_briefing_lists_three_live_sessions_and_stays_within_16_kib_on_the_nfr6_shaped_lists` | unit | proved | The test has 5 other sessions, so the count it reads is 2 |
+| AC-460 | R32.18 | `packages/devkit-import/tests/test_importer.py::test_a_shared_repository_sends_only_the_audit_trails_the_map_names_and_reports_each_other_one`, `packages/devkit-import/tests/test_importer.py::test_an_import_that_maps_another_members_machine_sends_that_trail`, `packages/devkit-import/tests/test_importer.py::test_the_local_machines_are_devkits_machine_id_and_the_hostnames_it_carried`; `e2e/contract/devkit/test_import.py::test_an_admin_import_for_a_named_member_sends_that_members_audit_trail` | unit, e2e | proved | |
+| AC-461 | R32.19 | `packages/server/tests/integration/test_import_attribution.py::test_audit_records_naming_another_actor_are_their_machines_members_and_make_no_placeholder` | integration | proved | |
+| AC-462 | R8.12 | `packages/server/tests/unit/execution/test_execution_domain.py::test_a_session_born_offline_counts_its_outage_from_no_earlier_than_the_buffers_seven_days`, `packages/server/tests/unit/execution/test_execution_domain.py::test_a_session_born_offline_keeps_a_buffered_start_inside_the_buffers_seven_days` | unit | planned | The floor is proved; which edits are reported as found after an outage, and who is told, wait for the Backend engineer's replay outage conflict fix |
+| AC-463 | R9.12, NFR-11 | `packages/server/tests/integration/test_data_requests_flow.py::test_an_export_that_fails_five_passes_ends_failed_and_the_member_may_ask_again`, `packages/server/tests/unit/privacy/test_data_request_states.py::test_an_export_ends_failed_at_its_fifth_failed_try_and_is_no_longer_open` | integration, unit | proved | |
+| AC-464 | R46.9 | `console/projects/console/src/app/pages/devices/devices.spec.ts` ("lists the agents of a reader whose computer and connector are revoked under Place not known yet, never as no agent (D616)"), `console/projects/console/src/app/pages/devices/devices-model.spec.ts` ("counts an agent whose device the page does not list under Place not known yet: revoked, inactive or past the read (D616)") | unit | proved | |
+| AC-465 | R16.20 | `console/projects/console/src/app/pages/in-use/in-use-model.spec.ts` ("puts what needs the reader first: the claim that lapses first, then the first wait, then the count, now only (D695)"; "says when a stale holder’s claim lapses, except at a past moment"), `console/projects/console/src/app/pages/in-use/in-use.spec.ts` ("answers with the claimed parts in their sources, who waits for what, and the claim that lapses"), `console/e2e/claims-map.spec.ts` ("answers who holds which part and who waits for it, one card per source") | unit, browser | proved | Above the fold at 1440 px is `dev visual verify VF-iicpwjmz43t7`; at 390 px the clamp cuts the time (VF-iicszgmev6hn) |
+| AC-466 | R16.20 | `console/projects/baton-ui/src/lib/claim-bar/claim-model.spec.ts` ("names a document part after its document’s name, never by its address or provider id (D266)"; "names a question, a topic or a deliverable by its kind in words, then its key, as Live does (D266)"), `console/projects/baton-ui/src/lib/claim-pill/claim-pill.spec.ts` ("names each kind of resource the way a person does"), `console/projects/baton-ui/src/lib/claim-bar/claim-bar.spec.ts` ("names a question in plain words in the body face, and keeps the code face for a git path (D266)"), `console/projects/baton-ui/src/lib/session-pick/claim-targets.spec.ts` ("gives documents and questions to the latest Cowork session, and to a coding session when one is live"), `console/projects/live-board/src/app/live-board.spec.ts` ("accepts a handoff into the session picked, then says where the claims went and moves focus") | unit | in part | The inbox row reads the server's notice, which names no part (VF-iictiv9fsgfi, verified), where the criterion has the row's summary name both parts; no test reads the row |
+| AC-467 | R57.15 | `console/projects/console/src/app/pages/my-work/my-work-model.spec.ts` ("names a chat agent labelled only by its product by its app, in the row and the context line (D284)"); the layout: `dev visual verify VF-iicq5sp9jjbs` (verified, VC-iictbzwzhbqd at 1440 px) | unit, visual | in part | No test reads the column template or that Who does it shows whole; only the visual check proves it |
+| AC-468 | R16.20 | `console/projects/console/src/app/pages/in-use/in-use-model.spec.ts` ("lists in Needs attention the parts someone waits for and the parts of stale holders, not a live claim nobody waits for (AC-468)"; "leaves out of Needs attention a claim a handoff carries, a parked claim, and at a past moment every stale holder"), `console/projects/console/src/app/pages/in-use/in-use.spec.ts` ("lists in Needs attention Ben’s wait and Cara’s stale claim with when it lapses, not Raj’s live claim (AC-468)"; "says nothing needs attention once nobody waits and every holder’s session is live, and finds nothing there by name"), `console/e2e/claims-map.spec.ts` ("lists in Needs attention the waits and the stale holders, and says so once nothing needs attention (AC-468)") | unit, browser | proved | |
 
 ## Abuse case map
 
@@ -170,25 +258,25 @@ decision id, never as passed.
 | AB-02 | planned: `test_ab_02_frame_breaking.py` | planned | Backend engineer (Tank) |
 | AB-03 | planned: `test_ab_03_invisible_text.py` | planned | Backend engineer (Tank), Frontend engineer (Trinity) |
 | AB-04 | planned: `test_ab_04_unframed_fields.py` | planned | Backend engineer (Tank) |
-| AB-05 | planned: `test_ab_05_agent_lesson_needs_confirmation.py` (D47, `confirmLesson`) | planned | Senior engineer (Neo) |
+| AB-05 | planned: `test_ab_05_agent_lesson_needs_confirmation.py` (`confirmLesson`) | planned | Senior engineer (Neo) |
 | AB-06 | planned: `test_ab_06_long_handoff_context.py` | planned | Backend engineer (Tank) |
-| AB-07 | `e2e/scenarios/security/test_ab_07_foreign_session_handle.py::test_posting_events_to_another_members_session_answers_not_found`, `e2e/scenarios/security/test_ab_07_foreign_session_handle.py::test_claiming_through_mcp_with_another_members_handle_answers_not_found` | written | Backend engineer (Tank), AI engineer (Rama-Kandra) |
-| AB-08 | `e2e/scenarios/security/test_ab_08_foreign_tokens_in_pre_commit.py::test_a_pre_commit_with_bens_token_and_session_is_still_a_foreign_claim` | written | Backend engineer (Tank) |
-| AB-09 | `e2e/scenarios/security/test_ab_09_lost_device_replay.py::test_a_lost_device_stops_working_within_five_seconds` | written | Backend engineer (Tank) |
+| AB-07 | [`e2e/scenarios/security/test_ab_07_foreign_session_handle.py::test_posting_events_to_another_members_session_answers_not_found`](../../e2e/scenarios/security/test_ab_07_foreign_session_handle.py), [`e2e/scenarios/security/test_ab_07_foreign_session_handle.py::test_claiming_through_mcp_with_another_members_handle_answers_not_found`](../../e2e/scenarios/security/test_ab_07_foreign_session_handle.py) | written | Backend engineer (Tank), AI engineer (Rama-Kandra) |
+| AB-08 | [`e2e/scenarios/security/test_ab_08_foreign_tokens_in_pre_commit.py::test_a_pre_commit_with_bens_token_and_session_is_still_a_foreign_claim`](../../e2e/scenarios/security/test_ab_08_foreign_tokens_in_pre_commit.py) | written | Backend engineer (Tank) |
+| AB-09 | [`e2e/scenarios/security/test_ab_09_lost_device_replay.py::test_a_lost_device_stops_working_within_five_seconds`](../../e2e/scenarios/security/test_ab_09_lost_device_replay.py) | written | Backend engineer (Tank) |
 | AB-10 | planned: `test_ab_10_foreign_baton_url.py`, all three platforms | planned | DevEx engineer (Kid) |
 | AB-11 | planned: `test_ab_11_headers_helper_for_another_server.py` | planned | DevEx engineer (Kid) |
 | AB-12 | planned: `test_ab_12_copied_device_token.py` (another address through `X-Forwarded-For`) | planned | Backend engineer (Tank) |
-| AB-13 | `e2e/scenarios/security/test_ab_13_rotation_reuse.py::test_a_second_rotation_from_the_same_parent_revokes_the_family` | written | Backend engineer (Tank) |
-| AB-14 | `e2e/scenarios/security/test_ab_14_revoked_session_token_on_replicas.py::test_a_revoked_session_token_fails_on_every_replica` | written | Backend engineer (Tank) |
+| AB-13 | [`e2e/scenarios/security/test_ab_13_rotation_reuse.py::test_a_second_rotation_from_the_same_parent_revokes_the_family`](../../e2e/scenarios/security/test_ab_13_rotation_reuse.py) | written | Backend engineer (Tank) |
+| AB-14 | [`e2e/scenarios/security/test_ab_14_revoked_session_token_on_replicas.py::test_a_revoked_session_token_fails_on_every_replica`](../../e2e/scenarios/security/test_ab_14_revoked_session_token_on_replicas.py) | written | Backend engineer (Tank) |
 | AB-15 | planned: `test_ab_15_device_approval_page.py` (browser) | planned | Backend engineer (Tank), Frontend engineer (Trinity) |
 | AB-16 | planned: `test_ab_16_user_code_brute_force.py` | planned | Backend engineer (Tank) |
 | AB-17 | planned: `test_ab_17_device_code_flood.py` | planned | Backend engineer (Tank) |
-| AB-18 | `e2e/scenarios/security/test_ab_18_replay_with_foreign_installation.py::test_a_replay_with_another_installation_is_refused` | written | Backend engineer (Tank) |
+| AB-18 | [`e2e/scenarios/security/test_ab_18_replay_with_foreign_installation.py::test_a_replay_with_another_installation_is_refused`](../../e2e/scenarios/security/test_ab_18_replay_with_foreign_installation.py) | written | Backend engineer (Tank) |
 | AB-19 | planned: `test_ab_19_unverified_email_invitation.py` | planned | Backend engineer (Tank) |
 | AB-25 | planned: `test_ab_25_connector_header_token.py` | planned | Backend engineer (Tank) |
 | AB-26 | planned: `test_ab_26_step_up_for_privileged_operations.py` | planned | Backend engineer (Tank) |
 | AB-27 | planned: `test_ab_27_destructive_annotations.py` (`baton_release`, `baton_handoff`, `baton_handoff_respond`, `baton_session_end`) | planned | AI engineer (Rama-Kandra) |
-| AB-30 | `e2e/scenarios/test_fail_open.py::test_a_replay_never_grants_back_in_time` | written | Backend engineer (Tank), DevEx engineer (Kid) |
+| AB-30 | [`e2e/scenarios/test_fail_open.py::test_a_replay_never_grants_back_in_time`](../../e2e/scenarios/test_fail_open.py) | written | Backend engineer (Tank), DevEx engineer (Kid) |
 | AB-31 | planned: `test_ab_31_fail_closed.py`, all three platforms | planned | DevEx engineer (Kid) |
 | AB-32 | planned: `test_ab_32_slow_server_alert.py` (the proxy's `delay`) | planned | Backend engineer (Tank) |
 | AB-33 | planned: `test_ab_33_no_verify_bypass.py` | planned | Backend engineer (Tank), DevEx engineer (Kid) |
@@ -202,18 +290,24 @@ decision id, never as passed.
 | AB-41 | planned: `test_ab_41_planted_launchers.py`, Windows | planned | DevEx engineer (Kid) |
 | AB-42 | planned: `test_ab_42_kernel_keyring.py`, Linux | planned | DevEx engineer (Kid) |
 | AB-43 | planned: `test_ab_43_windows_paths.py`, Windows | planned | DevEx engineer (Kid) |
-| AB-52 | `e2e/scenarios/security/test_ab_52_cross_tenant.py::test_another_organizations_project_does_not_exist_for_acme`, `e2e/scenarios/security/test_ab_52_cross_tenant.py::test_acmes_project_does_not_exist_for_initech` | written | Backend engineer (Tank), Database engineer (Dozer) |
+| AB-52 | [`e2e/scenarios/security/test_ab_52_cross_tenant.py::test_another_organizations_project_does_not_exist_for_acme`](../../e2e/scenarios/security/test_ab_52_cross_tenant.py), [`e2e/scenarios/security/test_ab_52_cross_tenant.py::test_acmes_project_does_not_exist_for_initech`](../../e2e/scenarios/security/test_ab_52_cross_tenant.py) | written | Backend engineer (Tank), Database engineer (Dozer) |
 | AB-53 | planned: `test_ab_53_injection_probes.py` (fuzz) | planned | Backend engineer (Tank) |
-| AB-54 | `e2e/scenarios/security/test_ab_54_token_for_another_audience.py::test_a_token_for_another_audience_gets_the_resource_challenge` | written | Security engineer (The Keymaker) |
+| AB-54 | [`e2e/scenarios/security/test_ab_54_token_for_another_audience.py::test_a_token_for_another_audience_gets_the_resource_challenge`](../../e2e/scenarios/security/test_ab_54_token_for_another_audience.py) | written | Security engineer (The Keymaker) |
 | AB-60 | planned: `test_ab_60_surface_switches.py` | planned | AI engineer (Rama-Kandra) |
 | AB-61 | planned: `test_ab_61_log_scan.py` over the run's logs in the `artifacts` folder | planned | Backend engineer (Tank) |
 | AB-62 | planned: `test_ab_62_commit_author_email.py` | planned | Backend engineer (Tank) |
 | AB-63 | planned: `test_ab_63_erasure.py` | planned | Backend engineer (Tank), Database engineer (Dozer) |
 | AB-64 | planned: `test_ab_64_console_markup.py` (browser) | planned | Frontend engineer (Trinity) |
-| AB-65 | `e2e/contract/devkit/test_import.py::test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_an_audit_record_past_a_reported_break_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_a_member_cannot_map_another_persons_identity_to_themself` | written | Migration engineer (The Trainman) |
+| AB-65 | [`e2e/contract/devkit/test_import.py::test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in`](../../e2e/contract/devkit/test_import.py), [`e2e/contract/devkit/test_import.py::test_an_audit_record_past_a_reported_break_gets_nothing_in`](../../e2e/contract/devkit/test_import.py), [`e2e/contract/devkit/test_import.py::test_a_member_cannot_map_another_persons_identity_to_themself`](../../e2e/contract/devkit/test_import.py), [`e2e/contract/devkit/test_import.py::test_a_members_import_of_a_machine_it_does_not_map_gets_nothing_in`](../../e2e/contract/devkit/test_import.py) | written | Migration engineer (The Trainman) |
 | AB-66 | planned: `test_ab_66_self_approval.py` | planned | Senior engineer (Neo) |
-| AB-67 | `e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token` | written | Backend engineer (Tank) |
+| AB-67 | [`e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token`](../../e2e/scenarios/test_handoffs.py) | written | Backend engineer (Tank) |
 | AB-68 | planned: `test_ab_68_contributor_policy_and_break.py` | planned | Backend engineer (Tank) |
+| AB-71 | planned: `test_ab_71_watch_links.py` (a symbolic link and a junction out of a mapped folder; macOS, Linux, Windows) | planned | DevEx engineer (Kid) |
+| AB-72 | planned: `test_ab_72_notification_markup.py` (a display name with markup and a script in the notification; all three platforms) | planned | DevEx engineer (Kid) |
+| AB-74 | planned: `test_ab_74_cloud_placeholders.py` (a OneDrive placeholder and a dataless File Provider file; macOS, Windows) | planned | DevEx engineer (Kid) |
+| AB-75 | [`e2e/org_sign_in/test_browser_binding.py::test_a_deployment_callback_opened_in_another_browser_signs_nobody_in`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_a_callback_refused_in_another_browser_is_used_up_for_its_starter_too`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_an_entra_callback_opened_in_another_browser_signs_nobody_in`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_a_planted_callback_gives_the_victims_connector_no_token_of_the_attackers_member`](../../e2e/org_sign_in/test_browser_binding.py) | written | Security engineer (The Keymaker) |
+| AB-76 | [`e2e/org_sign_in/test_browser_binding.py::test_a_link_url_completed_in_another_persons_browser_links_nobody`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_a_link_url_completed_with_the_starters_login_cookie_in_another_persons_browser_links_nobody`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_a_provider_test_completed_in_another_persons_browser_records_nothing`](../../e2e/org_sign_in/test_browser_binding.py), [`e2e/org_sign_in/test_browser_binding.py::test_a_provider_test_completed_with_the_admins_login_cookie_in_another_persons_browser_records_nothing`](../../e2e/org_sign_in/test_browser_binding.py) | written | Security engineer (The Keymaker) |
+| AB-77 | [`e2e/org_sign_in/test_sign_in_start_limit.py::test_a_loopback_flood_naming_a_new_address_each_time_gets_429_on_the_21st_start`](../../e2e/org_sign_in/test_sign_in_start_limit.py) | written | Security engineer (The Keymaker) |
 
 `e2e/harness/tests/test_traceability.py` keeps both maps true: every listed test exists and names its id in
 `criteria(...)`, every `criteria(...)` id is in a map, and every e2e case of abuse-cases.md has a row.
@@ -224,10 +318,35 @@ decision id, never as passed.
   scenario signs people in. The harness accepts `BATON_E2E_KEYCLOAK_URL`; the job needs a native Keycloak (Java 21) or
   another way in.
 - **AB-07 names `session-not-found`.** The contract's `ProblemType` has `not-found`; the scenarios follow the contract.
-- **Timing bounds of AC-40.** "The next two within 50 ms" includes starting a Python process for each hook; the
-  scenario asserts it as written.
+- **Timing bounds of AC-40.** The scenario reads the hook's decision time from its `BATON_DEBUG` line (`answered in
+  N ms` from the hook's start) and holds it to 50 ms; the process start budget is held by
+  `packages/cli/tests/hook/test_start_time.py`, so the scenario keeps no whole-process bound (measured 45 to 61 ms
+  under an 18-core CPU load, decisions 23 to 30 ms).
 - **Lease time.** AC-12 runs with the policy's shortest lease (2 minutes): leases use database time, which a scenario
   cannot advance.
+- **The suspension window.** The window is days long and follows the database clock, which a scenario cannot
+  advance. `quiet_for` moves every identity's last accepted sign-in of a member back (the deployment provider's
+  counts too while the provider is not required), and `provider_on_for` moves the provider's turn on back with no
+  trigger (`turned_on_at` is tracked in history, whose row-level security admits only the organization's own unit).
+  Both use the database's own `now()`; they are the only state the sign-in scenarios write outside the API.
+- **The principal cache.** A resolved token is cached for 2 seconds per replica, so a token answers as it did until
+  then: the suspension scenarios wait those 2 seconds (`past_the_principal_cache`) before each read that follows a
+  change.
+- **Jobs on a schedule.** The hourly `sign_in.refusals_counted`, the window's 2-day notice, the expiry of links and
+  the daily domain check run on cron schedules a scenario cannot trigger. The scenarios prove what the jobs read (the
+  counts past 60 an hour); the entries the jobs write need a way to run a job now in the test profile.
+- **The CLI and the chats (AC-382).** `test_cli_sign_in.py` signs a new laptop in through the organization's
+  provider and approves its device code; a connector's sign-in through Keycloak's federation to baton's broker waits
+  for the broker and the federated `baton` realm (ADR 0049 decision 13).
+- **The once-a-day notice across replicas (AC-395).** It is kept in a per-process rate limiter: the restart scenario
+  shows a second notice the same day. It stays red until the server keeps the day in the database.
+- **A returning person's link (AC-401).** `createIdentityLinks` skips a member already linked to the provider, so a
+  reactivated member whose old identity is still linked gets no link for the new one: the contract and AC-401
+  disagree, and the scenario stays red until that is decided.
+- **The replay in three calls (AC-406).** It needs 1,200 buffered events over three calls; the harness has no way
+  yet to fill the CLI's outage buffer that fast.
+- **The real tenants (AC-384).** One sign-in with a real Entra ID tenant and one with a real Google Workspace are a
+  release check with their date, outside the suite.
 
 See also: [abuse cases](../security/abuse-cases.md), [controls](../security/controls.md),
 [hooks contract](../../contracts/hooks.md), [layout](../architecture/layout.md).

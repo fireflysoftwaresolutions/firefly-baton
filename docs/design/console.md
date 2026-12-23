@@ -27,18 +27,22 @@ playbooks and schemas in [`contracts/`](../../contracts/README.md), and the iden
 Every screen shows the same moment, 10:42:05 on Monday, December 21, 2026, in Acme. Its first project is **EU fee
 launch** (`acme/eu-fee-launch`), owned by the Payments team, with a mixed team and no assumption of code:
 
-- **People and their agents** (each agent always named with its person): Lea Park (lead of the Payments team, writing
-  and review, an organization admin in the prototypes) with Claude Cowork through her connector; Ana Ruiz (research)
-  with Claude in claude.ai and Claude Code on ana-mbp; Ben Okafor (data analysis) with Codex on ben-xps; Cara Lind
-  (lead of the Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6);
-  Tom Nguyen (a Payments member with no agent); Omar Haddad (admin); Ida Novak (auditor); and `ana@old-mac`, a
-  placeholder the devkit import made for a name it could not match.
+- **People and their agents** (each agent always named with its person, by its own label): Lea Park (lead of the
+  Payments team, writing and review, an organization admin in the prototypes) with **Claude Cowork**, her chat agent
+  through her Claude connector, and **Claude Code on lea-mbp**; her second computer, lea-studio, has run only her own
+  CLI, so it holds no agent. Ana Ruiz (research) with her chat agent, labelled only "Claude" and so named **Claude in
+  claude.ai**, and **Claude Code** and **Codex on ana-mbp**; ana-studio holds no agent. Ben Okafor (data analysis) with
+  **Codex on ben-xps** and **Claude Cowork** through his Claude connector in Claude Desktop. Cara Lind (lead of the
+  Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6); Tom
+  Nguyen (a Payments member with no agent); Omar Haddad (admin); Ida Novak (auditor); and `ana@old-mac`, a placeholder
+  the devkit import made for a name it could not match. The Payments team is Lea (its lead), Ana, Ben and Tom, and
+  owns EU fee launch, Fee pricing study, and Payments.
 - **Sources:** the SharePoint library **Pricing** (EU fee report.docx with the sections 1 Summary, 2 Market size,
   3 Fees by country and 4 Recommendation); the research corpus **EU fee benchmarks** (version 3, 14 entries, with the
   question `question:eu-fees-de` and the topic `topic:interchange-caps`); the BigQuery dataset `sales.orders` in
   acme-analytics (v12 of Dec 20 with 1,180,442 rows, and v13, recorded today at 10:40); the folder **Pricing share**,
   watched on ana-mbp and ben-xps; and the repository `acme/fee-engine`.
-- **Now:** 4 people and 5 agents, one session each; 6 things in use in 4 sources (7 claims with Ben's wait). Lea's
+- **Now:** 4 people and 6 agents in EU fee launch, one session each; 6 things in use in 4 sources (7 claims with Ben's wait). Lea's
   Cowork holds 2 Market size and 3 Fees by country, and Ben waits for 3 Fees by country, first in line since 10:31. Ana's Claude holds
   `question:eu-fees-de`; Ben's Codex holds `sales.orders`; Cara's stale session holds `src/fees/caps/**`, which lapses
   at 10:43.
@@ -49,9 +53,11 @@ launch** (`acme/eu-fee-launch`), owned by the Payments team, with a mixed team a
   count says what its screen lists, and open never includes Done (principle 1). The work is in the plan **EU fee
   launch plan** (owned by Lea, approved at version
   4) and the milestones Pricing proposal (due Jan 15, 2 of 10 done, 1 overdue) and Public launch (due Feb 2). In
-  progress holds 4, over its limit of 3. EU fee benchmarks (`RS-ii8vx2k4m9pq`, Ana with Claude) runs the playbook
-  Market and desk research at step 6 of 8, the fact check; its findings are DE fees (source changed), FR fees (source
-  missing) and NL fees (passed); Ben's analysis EU fee volumes read v12. Ana asks to take Source review for FR fees;
+  progress holds 4, over its limit of 3. EU fee benchmarks (`RS-ii8vx2k4m9pq`, Ana's item) runs the playbook
+  Market and desk research, a run of 8 steps that Ana's Claude in claude.ai session owns. Step 6, **Fact check**, is
+  running and given to **Ben Okafor · Claude Cowork**, and Ben's Claude Cowork session in EU fee launch runs it with
+  the activity **Fact check**; Ana's Claude works beside it on **Rechecks DE and FR fees for step 6**. Its findings
+  are DE fees (source changed), FR fees (source missing) and NL fees (passed); Ben's analysis EU fee volumes read v12. Ana asks to take Source review for FR fees;
   Lea decides. The deliverable EU fee report (`DLV-ii8vx3n5p7rs`) is for Lea, due Jan 8.
 - **Load:** Ana 4 of 5 open, Ben 3 of 5, Cara 2 of 4, Lea 4 of 5, Raj 1 of 5 and away until Jan 6.
 
@@ -61,9 +67,16 @@ handoff of Refunds API (`src/api/**`, `docs/refunds.md`, a run at 3 of 5 steps) 
 connectors, 6 with live sessions. States named `pay…` in the prototypes show Payments.
 
 Who owns a project, everywhere: **the team owns it, and its maintainers are named as Maintained by** (**Owned by the
-Payments team · Maintained by Lea Park**). No screen says a person owns a project. Every screen counts **agents**
-(**4 people and 5 agents**): one agent session is one agent on the reader's screen, and the word session stays in the
-session sheet and the API.
+Payments team · Maintained by Lea Park**). No screen says a person owns a project.
+
+What an agent is, everywhere (R46.9, D528): **one host acting for one person on one device or connector**. Ana's
+three Claude Code conversations on ana-mbp are one agent; Claude Code on lea-mbp and on lea-studio would be two; a
+device or connector on which no agent has run is no agent and counts none. An agent is **working now** while it has a
+live session, active or idle. Every screen counts **agents**, never devices or sessions, and each agent once
+(**4 people and 6 agents**); the word session stays in the session sheet and the API. Every screen names an agent by
+its own label, the same everywhere (**Lea Park · Claude Cowork**); a chat agent whose label is empty or only its
+host's product name ("Claude") is named by its app (**Claude in claude.ai**, D284), and a renamed agent keeps its
+place and its counts under the new name.
 
 ## Contents
 
@@ -94,6 +107,7 @@ session sheet and the API.
   - [Work: Plans and Who does what](#work-plans-and-who-does-what)
   - [Project settings: Agent lessons](#project-settings-agent-lessons)
   - [Inbox](#inbox)
+  - [My work](#my-work)
   - [Project settings: Claim rules](#project-settings-claim-rules)
   - [Organization: People, and Remove a member](#organization-people-and-remove-a-member)
   - [Organization: Teams and a team](#organization-teams-and-a-team)
@@ -123,7 +137,7 @@ the console to see the whole picture and to do the few things only a person shou
 | Writer (Lea, Ben) | Hold a section of the report; accept a section handed over; keep a lock while drafting in Word; hand a section back | Live, Inbox, In use, item, Work |
 | Data analyst (Ben) | See which dataset version an analysis read; wait for a section; take a team's work | In use, item, History, Work (plans) |
 | Developer (Cara, Raj) | See who holds a path; free a stuck claim; accept a code handoff; trace a commit | In use, Inbox, History, My agents |
-| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; create a team; publish a type or a playbook | Live, Organization: People, Teams, Agents and devices, Data requests, Work types |
+| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; create a team; publish a type or a playbook | Live, Organization: People, Teams, Agents and devices, Data requests, Work types, Sign-in |
 | Auditor (Ida) | Trace a result or a commit to the people, agents and sessions behind it, with a reason for older sessions; change nothing | History, Overview, Work |
 
 The one question each screen answers is written at the top of its section. If a screen cannot answer its question
@@ -132,7 +146,7 @@ in five seconds, its design is wrong.
 ## Principles
 
 1. **The answer comes first, in the layout.** Every screen answers its one question with what the reader sees first
-   under a short page header: a title and at most one line of context (**4 people and 5 agents in EU fee
+   under a short page header: a title and at most one line of context (**4 people and 6 agents in EU fee
    launch**), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). In Live the
    answer is the people with their amber pills; in the Inbox, what waits first. Every count in the context line is the count of what
    the screen lists under it. Details follow: a row or card, then the page, then a side sheet that keeps the list.
@@ -238,7 +252,7 @@ Has it now dimmed, and a loading skeleton that read as headings and rows). One i
 | **Live** | One project, or All projects | A team lead and every member: who and which agents work right now, what does each hold, and who waits? | Agent sessions, claims (the parts people hold, shown as the amber baton), waits | **Hand it over**, **Ask for a handoff**, **Break claim…** (on a row or a part), **End session…** (in its sheet) | People | People, In use (D263) |
 | **History** | One project, or All projects | An auditor, a lead, anyone after a result: what did the project produce, and who and what made each result? | Results (deliverables, documents and their sections, dataset versions, findings, commits), traces, the journal | **Look up** | Results, newest first | Results; a result's trace |
 | **Project settings** | One project | Maintainers change it, everyone reads it: how does this project work, who is in it, where does its work live, and what do its agents follow? | Name, team, time zone and state; members and roles; sources; claim rules; agent lessons | **Save changes** (only while a page has a change), **Connect a source**, **Confirm for the team** | General | General, Members, Sources, Claim rules, Agent lessons |
-| **Organization** | Acme | Admins change it, everyone reads it: who is in Acme, in which team, and what does every project share? | People, teams, every device and connector, work types and playbooks, data requests | **Remove a member…**, **New team**, **Revoke…**, **Publish version…**, **Approve the erasure** | People | People, Teams, Agents and devices, Work types, Data requests |
+| **Organization** | Acme | Admins change it, everyone reads it: who is in Acme, in which team, and what does every project share? | People, teams, every device and connector, work types and playbooks, data requests | **Remove a member…**, **New team**, **Revoke…**, **Publish version…**, **Approve the erasure** | People | People, Teams, Agents and devices, Work types, Data requests, Sign-in (admins) |
 
 What each module is not: Overview lists no people and no work (it links); Live assigns nothing (that is Work) and
 lists no inbox items (a wait shows on its own row); Work shows no live sessions (a card names its agent and links to
@@ -261,7 +275,7 @@ Every destination of today's console has one new home; nothing is left without o
 | Overview tab Sources (`/p/…/sources`), and Where the work lives | Project settings, Sources | `/projects/:org/:project/settings/sources` |
 | Overview tab Settings (`/p/…/settings`) | Project settings, General | `/projects/:org/:project/settings` |
 | Work (`/p/…/work`), the work list (`/p/…/items`) | Work, Board and List | `/projects/:org/:project/work`, `/projects/:org/:project/work/list` |
-| A work item (`/items/:id`), a run (`?run=`) | Work, its object pages | unchanged |
+| A work item (`/items/:id`), a run (`?run=`) | Work, its object pages; a run is its item's Run tab (D421) | `/items/:id`, `/items/:id/run`, `/runs/:run` |
 | Plans (`/p/…/plans`) | Work, Plans | `/projects/:org/:project/work/plans` |
 | A plan (`/plans/:id`, `/text`, `/changes`) | Work, its object page; its Needs you cards move to the Inbox | unchanged |
 | Claims map (`/p/…/claims`) | Live, In use | `/projects/:org/:project/live/in-use` |
@@ -357,9 +371,10 @@ The links, their icons (`tokens.icons.ui`, from `brand/icons/`) and who sees the
 | Organization | Agents and devices | `/org/devices` | `laptop` | admins |
 | Organization | Work types | `/org/work-types` | `layers` | everyone (read); admins publish types; maintainers publish their projects' playbooks |
 | Organization | Data requests | `/org/data-requests` | `file-lock` | admins |
+| Organization | Sign-in | `/org/sign-in` | `key-round` | admins |
 | Foot | Acme · Organization, or Back to the last project | `/org/people`, the project | `building-2`, `arrow-left` | everyone |
 | Person menu | Your data | `/my-data` | `file-lock` | everyone |
-| — | A run, a read-only sheet over its item (D94) | `/items/:id?run=:run`, also `/runs/:run` | `route` | as its item |
+| — | A run, the read-only Run tab of its item (D421) | `/items/:id/run` (a step: `?step=8`), also `/runs/:run` | `route` | as its item |
 | — | Sign in, Choose an organization (D160), Approve a device | `/sign-in`, `/choose-organization`, `/device?code=:userCode` | — | signed out, or signed in from the CLI's link |
 
 ### Screen anatomy
@@ -410,7 +425,7 @@ module shows what they mean.
 | --- | --- | --- | --- |
 | **Inbox** | What waits for me | Inbox, the board's and plans' Needs you | handoff: a row says who hands what to whom |
 | **My work** | What I and my agents are responsible for, in every project | My work's column board | — |
-| **My agents** | The agents that act for me and where they run | Devices and connectors (Yours) | connector: a chat app connected to baton |
+| **My agents** | The agents that act for me and where they run, each under its computer or my chats | Devices and connectors (Yours) | connector: a chat app connected to baton |
 | **Overview** | What this project is and where it stands | Overview | — |
 | **Work** | What has to be done, and who does each part | Work, Plans, the overview's Milestones | plan, milestone, step, each a view or a line of the work |
 | **Board** | The work in columns, a lane per person | The work board (Board now exists only here) | — |
@@ -429,7 +444,7 @@ module shows what they mean.
 | **Give to…** | The one action that changes who does a card, an item or a step | Reassign…, Move to's Give to, Assign… | — |
 | **asks to take** | The one name of a request to take work | Take requested, Ana asks, Asked to take, Request to take work | — |
 | **Owned by**, **Maintained by** | The team that owns a project, and the people who maintain it | Owned by Lea Park | — |
-| **agents** | What every count of agent sessions says on screen (**4 people and 5 agents**) | agent sessions | session: in the session sheet only |
+| **agents** | What every count of agents says on screen (**4 people and 6 agents**): one host acting for one person on one device or connector, counted once whatever its number of sessions; a device with no agent counts none (R46.9) | agent sessions, devices as agents | session: in the session sheet only |
 
 ### What each role sees first
 
@@ -466,7 +481,7 @@ or ask your agent.**
 ├─────────────────────────┬───────────────────────────────────────────────────────────────────────┤
 │ (LP) Lea Park           │   EU fee launch                                                       │
 │  ✉ Inbox              7 │   Live                                   [⟲ Now ▾]  [Filter]          │
-│  ☑ My work              │   4 people and 5 agents in EU fee launch                              │
+│  ☑ My work              │   4 people and 6 agents in EU fee launch                              │
 │  ⚙ My agents            │   [ People 4 | In use 6 ]                                             │
 │ ┌─────────────────────┐ │   ─────────────────────────────────────────────────────────────────   │
 │ │[EU] EU fee launch  ▾│ │   content                                                  ┌─sheet─┐  │
@@ -624,7 +639,7 @@ in EU fee launch**. In use: **At Dec 20, 17:00: 4 things in use; nobody waited**
 state: **At Dec 20, 17:00: 3 people and 4 agents in Payments**, with Ana Ruiz (Claude Code on ana-mbp,
 `src/api/refunds.py` exclusive since 16:20), Ben Okafor (Codex on ben-xps, `src/**/*.sql` exclusive since 15:40 and
 `src/billing/` intent since 14:10) and Lea Park (Claude Code on lea-mbp with `src/ledger/export.py` exclusive since
-16:05, and her Claude chat sharing `docs/architecture.md` since 16:30).
+16:05, and her Claude Cowork sharing `docs/architecture.md` since 16:30).
 
 | State | What the reader sees |
 | --- | --- |
@@ -688,7 +703,7 @@ waiting**.
 - **A parked claim** (R35.13) waits, with no token, for the next coding session of the person who accepted a handoff
   while none of their coding sessions was live. It uses the `parked` claim tokens (`handshake` icon, violet dashed
   outline, no fill): **Parked for Lea Park · until 18:42 · 1 waiting**. It blocks others as a granted claim of its mode,
-  and waiters keep their places. Its sheet says **Parked for Lea Park until her next session in Payments, until
+  and waiters keep their places. Its sheet says **Parked for Lea Park's next session in Payments, until
   18:42**, when it ends (**Payments' maximum hold counted from the acceptance**), and who gets it then.
 On a handoff, the pill moves to its new holder's row in 320 ms (`--motion-slow`); with reduced motion it changes in
 place (`tokens.motion.handoff`). The lease left is never drawn as a meter: the time in words is enough, and a
@@ -699,7 +714,8 @@ meter on a colored pill cannot keep its contrast.
 Documents, their parts, datasets, folder paths, questions, topics and deliverables are claimed like files (R43), so
 they use the same bar. Only the text inside the pill changes: it names the resource as a person would, the
 document's file name or title first, then the part after a `›` separator, in the sans face (D266). A named resource
-with only a key reads its kind in words first (**Question: eu-fees-de**); the monospace face is only for git paths,
+with only a key reads its kind in words first (**Question: eu-fees-de**), in a pill and in a sentence alike (an
+inbox summary, an outcome line, a toast); the monospace face is only for git paths,
 commits and cell addresses (`Summary!B2:D40`), which people type. The part kind follows the mode in the text after the
 pill, so the bar reads like a sentence.
 
@@ -761,18 +777,23 @@ started 09:58. Variants:
 | Case | Line |
 | --- | --- |
 | Local device | Ana Ruiz · Claude Code on ana-mbp |
-| Connector (R38.6) | Ana Ruiz · Claude (connector) |
-| Cloud session | Ben Okafor · Claude Code on the web (cloud) |
+| Connector (R38.6) | Ana Ruiz · Claude in claude.ai |
+| Cloud session | Ben Okafor · Claude Code on the web |
 | A person directly | Lea Park · in the console |
 | Service account on behalf of | forge, for Ana Ruiz |
 | Your other session (R6.4) | Your other session · Codex on ana-mbp, started 10:02 |
 | Erased member (R9.10) | Former member 7 |
 | Self-approval in a one-member organization (R33.8) | Ana Ruiz · self-approved (one-member organization) |
-| Chat or Cowork through the connector | Ben Okafor · Claude Cowork (connector) |
+| Chat or Cowork through the connector | Ben Okafor · Claude Cowork |
+| Chat agent labelled only with its product's name (D284) | Ana Ruiz · Claude in claude.ai, never Ana Ruiz · Claude |
 | Watched save, no session named it (R47.2, D76) | Ana Ruiz · person or unattributed process on ana-mbp, watched folder |
 | Watched save that a session reported or holds a claim on | Ben Okafor · Codex on ben-xps, watched folder (it holds a claim on `drafts/**`) |
 | Watched save while an office app had the file open | Ana Ruiz · Word or an agent driving it on ana-mbp, watched folder |
 | Watched change by a sync client | OneDrive on ana-mbp, watched folder: the file's details changed, not its contents |
+
+One agent has one name on every screen: My work, Live, Who does what, People on this plan, the trace, the inbox and
+the live board all name a chat agent the same way, by its own label (**Claude Cowork**) or, when the label is empty
+or only the word Claude, by its app (**Claude in claude.ai**, D284). The plan views follow the same rule.
 
 The device kind shows its icon (`deviceLocal`, `deviceCloud`, `deviceConnector`). The trust of a journal entry is a
 chip after the line when the reader needs it (trace, item changelog): Verified hook, Cloud runner, Self-reported,
@@ -828,9 +849,9 @@ project, coding sessions first, the latest active coding session preselected:
 
 ```text
 Give the claims to
- (•) Claude Code on lea-mbp · active now
+ (•) Claude Code on lea-mbp, active now
      Your latest coding session in Payments, on feat/export-paging.
- ( ) Claude (connector) · a chat, active 2 min ago
+ ( ) Claude in claude.ai, active 2 min ago
      A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.
 When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens, you become the
 assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/api/users.py, now behind you.
@@ -869,17 +890,17 @@ Ben accepts Lea's handoff in EU fee launch (his only live session there is Claud
 
 ```text
 Give the claims to
- (•) Claude Cowork (connector) · active now
+ (•) Claude Cowork, active now
      Your latest session in EU fee launch, and it can work on documents and questions.
  ( ) Your next session in EU fee launch
      baton parks them for you until 18:42 (EU fee launch's maximum hold of 8 hours).
-When you accept, your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with
-new tokens. They last 60 minutes after its last call to baton and renew while you use it: at 11:42 unless you use it
-again. Nobody waits for them.
+When you accept, your Cowork session holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de until
+11:42, and longer while it keeps working on them. No one waits for them.
 ```
 
 - **A coding session live too:** it is preselected, as for code, and the outcome line names it: **When you accept,
-  Codex on ben-xps holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with new tokens.**
+  Codex on ben-xps holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de until 11:42, and longer
+  while it keeps working on them.**
 - **Mixed handoff, only a chat live** (D96; AC-260's case, not the fixture's moment: a handoff in Payments carries
   `src/api/users.py` and the section Rollout/Plan of `rollout.docx`, and the receiver's only live session there is a
   claude.ai chat): the first choice splits by kind and is preselected:
@@ -889,7 +910,7 @@ again. Nobody waits for them.
    (•) Split them: code waits for your next coding session, the section goes to this chat
        src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan in
        rollout.docx goes to your claude.ai chat now.
-   ( ) Claude (connector) · claude.ai, active now
+   ( ) Claude in claude.ai, active now
        All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after
        its last call to baton.
   When you accept, your claude.ai chat holds Rollout/Plan in rollout.docx with a new token, and baton parks
@@ -901,7 +922,7 @@ again. Nobody waits for them.
 - **No live session at all:** the claims park for **your next session in EU fee launch, a chat or Cowork session
   included** (only the code claims of a mixed handoff wait for a coding session); the line says until when.
 - **Toasts** name the session and the parts: **Accepted. Your Cowork session holds 3 Fees by country in EU fee
-  study.docx and question:eu-fees-de now.**
+  study.docx and Question: eu-fees-de now.**
 - **The chat board** uses the same choices and lines, with **This Cowork session** or **This chat** for the session the
   board runs in.
 
@@ -975,7 +996,7 @@ DE fees                                                     (Source changed)  co
   Ana Ruiz · Claude Code on ana-mbp · today 09:20
   Cites  example.org/eu-fees/de · retrieved Dec 19, 16:02, as Ana's agent reported
          Quoted passage: "Card not present: 1.4% + €0.25 for merchants under…"  hash 4be1…09c2
-  Fact check  today 10:20 by Ben Okafor · Claude Cowork (connector): the passage changed.        [Trace]
+  Fact check  today 10:20 by Ben Okafor · Claude Cowork: the passage changed.                    [Trace]
 ```
 
 - **The statement** is authored text (`--type-reading`, up to 2,000 characters, folded after 6 lines). The title is
@@ -1050,20 +1071,22 @@ you** cards (D250): what waits for the reader is in the [Inbox](#inbox), the onl
 ```text
 EU fee launch
 Live                                                                             [⟲ Now ▾]  [⚲ Filter]
-4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country
+4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country
 [ People 4 | In use 6 ]
 
        Agent                         Working in                          Doing                          Last seen
-┌ (BO) Ben Okafor   Payments team, data analysis ───────────────────────────────────────────────────────────── ⋯ ┐
-│ ●  (BO🤖) Codex on ben-xps         ⛁ acme-analytics › sales.orders     Recompute EU volumes on v13          now │
-│      (🔒 Dataset: sales.orders)  (⧗ 3 Fees by country)  Waits for you, first since 10:31 · Answer in your inbox │
-└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (LP) Lea Park (you)   Payments lead, writing ──────────────────────────────────────────────────────────────── ⋯ ┐
 │ ●  (LP🤖) Claude Cowork            ▥ Pricing › EU fee report.docx      Drafting 3 Fees by country         1 min │
 │      (🔒 2 Market size)  (🔒 3 Fees by country)                                                                 │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (BO) Ben Okafor   Payments team, data analysis ───────────────────────────────────────────────────────────── ⋯ ┐
+│ ●  (BO🤖) Claude Cowork            ▯ EU fee benchmarks                 Fact check, step 6 of 8              now │
+│ ●  (BO🤖) Codex on ben-xps         ⛁ acme-analytics › sales.orders     Recompute EU volumes on v13          now │
+│      (🔒 Dataset: sales.orders)  (⧗ 3 Fees by country)  Waits for you, first in line                            │
+│                                                        since 10:31 · Answer in your inbox                      │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (AR) Ana Ruiz   Payments team, research ───────────────────────────────────────────────────────────────────── ⋯ ┐
-│ ●  (AR🤖) Claude in claude.ai      ▯ EU fee benchmarks                 Fact check, step 6 of 8              now │
+│ ●  (AR🤖) Claude in claude.ai      ▯ EU fee benchmarks                 Rechecks DE and FR fees for step 6   now │
 │      (🔒 Question: eu-fees-de)  (✎ Topic: interchange-caps)  (3 findings)                                       │
 │ ○  (AR🤖) Claude Code on ana-mbp   ⇄ Pricing share › drafts/           No activity for 18 min, holds nothing  10:24 │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1082,11 +1105,11 @@ Live                                                                            
 4 people and 6 agents in Payments
 [ People 4 | In use 7 ]
 
+(LP) Lea Park (you)   Payments lead, writing
+  ●  Claude Cowork           ▥ acme/payments › docs/architecture.md Reviewing the refunds plan           2 min
+  ●  Claude Code on lea-mbp  ⑂ acme/payments › feat/export-paging   Page the ledger export, step 2 of 4    now
 (BO) Ben Okafor   Payments team, data analysis
   ●  Codex on ben-xps        ⑂ acme/payments › feat/fees            Waits for src/api/users.py, first      now
-(LP) Lea Park (you)   Payments lead, writing
-  ●  Claude Code on lea-mbp  ⑂ acme/payments › feat/export-paging   Page the ledger export, step 2 of 4    now
-  ●  Claude in claude.ai     ▥ acme/payments › docs/architecture.md Reviewing the refunds plan           2 min
 (AR) Ana Ruiz   Payments team, research
   ●  Claude Code on ana-mbp  ⑂ acme/payments › feat/refunds         Write tests, step 3 of 5               now
   ○  Codex on ana-mbp        ⑂ acme/payments › feat/refunds         No activity for 18 min, holds nothing 10:24
@@ -1096,17 +1119,21 @@ Live                                                                            
 ```
 
 Each Payments person is a card like the ones above, with the claim pills under each row; the sketch leaves out the
-card borders and the pills.
+card borders and the pills. Lea's chat agent reads **Claude Cowork** here as in EU fee launch: an agent keeps its own
+label on every screen, whichever chat app its session runs in (R46.9).
 
 - **People cards** (group by Person, the default): one card per person, with their mark, their name (a heading,
-  `h3`), their team and what they do, and the row menu (⋯). Under it, one row per agent session, every row of every
-  card on one column template: the state mark (dot or ring, with its label for screen readers), **Agent** (the agent
-  mark with its person's initials, then the agent and where it runs, **Codex on ben-xps**; a chat agent by its app, **Claude Cowork** or
-  **Claude in claude.ai**, never as a connector), **Working in** (the source's icon, the source and its part: **Pricing › EU fee report.docx**,
+  `h3`), their team and what they do, and the row menu (⋯). Under it, one row per session: the chat agent first, then
+  each computer's agents, so the sessions of one agent sit together (Ana's three Claude Code conversations on ana-mbp
+  are three rows of one agent). Every row of every card is on one column template: the state mark (dot or ring, with
+  its label for screen readers), **Agent** (the agent mark with its person's initials, then the agent's own label and
+  where it runs, **Codex on ben-xps**; a chat agent by its label alone, **Claude Cowork**, or by its app when its label
+  is empty or only the word Claude, **Claude in claude.ai**; never as a connector, and the same name on every screen),
+  **Working in** (the source's icon, the source and its part: **Pricing › EU fee report.docx**,
   **acme-analytics › sales.orders**; a branch only where the work is a repository, **acme/fee-engine ›
-  feat/eu-fee-caps**), **Doing** (the current activity or step, **Fact check, step 6 of 8**, or **No activity for 18
-  min, holds nothing**) and **Last seen**. The session's claims follow under the row as pills of every kind
-  ([Claims of every kind](#claims-of-every-kind)), with at most one mark (**Input changed**) or count (**3
+  feat/eu-fee-caps**), **Doing** (the session's activity, with a run step only as the next bullet says: **Fact check,
+  step 6 of 8**, **Recompute EU volumes on v13**, or **No activity for 18 min, holds nothing**) and **Last seen**.
+  The session's claims follow under the row as pills of every kind ([Claims of every kind](#claims-of-every-kind)), with at most one mark (**Input changed**) or count (**3
   findings**). **Pill text is plain words, kind first** (D266): **Question: eu-fees-de**, **Topic:
   interchange-caps**, **Dataset: sales.orders**; a document or a part by its name (**3 Fees by country**); code type
   only for git paths and commits (`src/fees/caps/**`, `7e8f9a0`). `ResourceRef` carries no title for a named
@@ -1114,12 +1141,27 @@ card borders and the pills.
   no session today is not listed, unless claims are parked for them or wait in their pending handoff: then their
   card has one row, **No live session · 2 claims parked for their next session in EU fee launch**, or **No live
   session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills.
-- **Group by Device** (in the Filter popover, with Team) shows presence per device (R27.2): each device as the card
-  heading (**ana-mbp, Ana Ruiz's MacBook, 2 sessions**), then the same session rows, then the device's member-bound
-  locks.
-- **The context line** counts the people and agents listed below it (one agent session is one agent), never a
-  different set. It states no
-  other fact than the first wait, when one concerns the reader: **…; Ben waits for 3 Fees by country**.
+- **A run step on a row** (R16.24, D529, D531). A row names a step only when all three hold: the session runs the
+  step; the step is given to that session's agent, one of its lanes, or its person; and the run belongs to this
+  project. The row then reads the session's activity title, else the step's name, then `, step <n> of <m>` with the
+  run's number of steps: Ben's Claude Cowork runs step 6, which is given to **Ben Okafor · Claude Cowork**, so its row
+  reads **Fact check, step 6 of 8**. A session that runs more than one step names the lowest-numbered one and counts
+  the rest, **Page the ledger export, step 3 of 5 and 1 more**; the session sheet lists each lane with its own step.
+  Nothing else puts a step on a row: not owning the run, not holding its item, and not an activity title that
+  mentions a step. Ana's Claude owns the run, and its row reads **Rechecks DE and FR fees for step 6**, her title as
+  it is, with no step added; Ben's Codex works in the same project and names no step, because step 6 is given to his
+  Claude Cowork. This way Live, the Run view, the plan, and the item name the same person and agent on a running step.
+- **A running step that no live session of this project runs has no line on Live** (D531): no **not working now**,
+  no empty row, no step-only card. Live lists sessions and counts agents; someone who works on a step by hand in the
+  console has no session and may well be working; and the Run view, the plan and the item already name the step's
+  responsible. A session of another project never stands for this project's step, even when its agent is the step's.
+- **Group by Device** (in the Filter popover, with Team) shows presence per device (R27.2): each device or chat app as
+  the card heading with its agents counted, never its sessions (**ana-mbp, Ana Ruiz's MacBook: 2 agents** in Payments,
+  **Lea Park's chats: 1 agent**), then the same session rows, then the device's member-bound locks.
+- **The context line** counts the people listed below it and their agents, each agent once whatever its number of
+  sessions (R46.9): **4 people and 6 agents in EU fee launch**. It never counts rows, devices or a different set; Ana's
+  three Claude Code conversations add 3 rows and 1 agent. It states no other fact than the first wait, when one
+  concerns the reader: **…; Ben waits for 3 Fees by country**.
 - **Waits on a row:** a wait shows on the row of the session it concerns, after its pills, in the violet of **waits
   on a person** (`--request-open-ink`), never amber: on Ben's row, **Waits for you, first in line since 10:31 ·
   Answer in your inbox**, where the link opens that item in the Inbox; on someone else's, **Waits for Lea Park, since
@@ -1131,7 +1173,10 @@ card borders and the pills.
   **1 person and 2 agents match: Ana Ruiz in EU fee launch**.
 - **Rows open sheets:** a session row opens the [session sheet](#session-sheet-and-end-a-session); a pill opens the
   claim's popover, and from there the claim's sheet, the same one In use opens.
-- **Sort:** people with a conflict or a waiter first, then by name. Never by activity or output (principle 6).
+- **Sort** (D526): the reader's own person first, then people in someone's way, then by name. A person is in
+  someone's way when one of their sessions is in a conflict or a wait, whichever side they are on: in EU fee launch
+  Lea Park (you) comes first, then Ben Okafor, who waits for her, then Ana Ruiz and Cara Lind. Never by activity or
+  output (principle 6).
 - **Missing values** are written as words (**no claims**, **holds nothing**, **none**), never as a dash: a screen
   reader reads a dash as **em dash** and a sighted reader cannot tell a missing value from a loading one.
 
@@ -1141,7 +1186,7 @@ States:
 | --- | --- |
 | Full | As above |
 | Someone waits for the reader | The context line ends with the first wait (**…; Ben waits for 3 Fees by country**) and the waiter's row carries **Waits for you, first in line since 10:31 · Answer in your inbox** |
-| The reader has no agent yet (Tom Nguyen, a member who is not a developer) | Above the people, an info banner with the `plug` icon: **You have no agent in EU fee launch yet** **Connect Claude in your chats to see who works here and take your part of the work from a chat or Cowork. Nothing to install.** with **Connect in your chats** (secondary; it opens the Connect an agent sheet on My agents, on its chats steps). It shows while the reader has no live session, no connector and no device token; the people as above |
+| The reader has no agent yet (Tom Nguyen, a member who is not a developer) | Above the people, an info banner with the `plug` icon: **You have no agent in EU fee launch yet** **Connect Claude in your chats to see who works here and take your part of the work from a chat or Cowork. Nothing to install.** with **Connect in your chats** (secondary; it opens the Connect an agent sheet on My agents, on its chats steps). It shows while no agent acts for the reader: a device or connector on which no agent has run counts none (R46.9); the people as above |
 | Loading | The context line **Loading who works in EU fee launch…** (the polite status); two people cards in the skeleton tone at their real size, `aria-busy` and inert |
 | Empty: no sessions | Context **No one is working in EU fee launch right now**; under it, **How sessions get here**: **A session appears when an agent works in a source of EU fee launch: a document in Pricing, the dataset sales.orders, the corpus EU fee benchmarks, or the repository acme/fee-engine.** with **Connect in your chats** (the primary), **Connect on a computer** and **See the sources**; the prototype's empty state shows **Nobody works in EU fee launch right now** with **Open Work** |
 | Empty: no sessions, in Payments | The same title, then **A session appears when an agent works in acme/payments, the repository of Payments. To coordinate it, run `baton hooks install` in its folder.** with the command to copy, and **Connect Claude** |
@@ -1152,6 +1197,11 @@ States:
 | A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agents in EU fee launch**; wait notes without their links; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
 | Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Cowork session, which can accept them |
 | Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
+| One agent with three sessions (EC-150, Payments) | Ana runs three Claude Code conversations on ana-mbp: her card lists three **Claude Code on ana-mbp** rows, each with its own activity, then **Codex on ana-mbp**; the context still reads **4 people and 6 agents in Payments** |
+| A session runs two steps (EC-147, Payments) | Lea's Claude Code on lea-mbp runs steps 3 and 4 of its own run through two lanes: its row reads **Page the ledger export, step 3 of 5 and 1 more**; the session sheet names each lane with its own step |
+| The step's agent works in another project (AC-431) | Ben's only Claude Cowork session is in Fee pricing study. In EU fee launch Ben's card lists only **Codex on ben-xps**, no row reads **Fact check** or **step 6 of 8**, and the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**. In Fee pricing study his **Claude Cowork** row reads **Fact check**, with no step. The Run view still names **Ben Okafor · Claude Cowork** on step 6 |
+| A running step no live session runs (AC-432) | Step 8, **Review and approve**, is given to Lea as a person and waits for her approval in the console. No row or line reads **Review and approve** or **not working now**; Lea's **Claude Cowork** row reads **Drafting 3 Fees by country**, with no step; the approval is in her Inbox and on the Run view |
+| The step's session ends (EC-149) | Ben's Claude Cowork session ends before step 6 closes: its row leaves (the live region says **Ben Okafor's Claude Cowork session ended.**), the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**, and no line takes its place. The Run view shows step 6 unverified, and names its responsible and its last checkpoint |
 | Permission denied | **EU fee launch is visible to its team only. Ask Lea Park, its lead, for access.** (a project of visibility `team`) |
 | Empty: new organization | **Nothing to show yet.** **Add a project and its sources, then connect Claude or an agent to work in them.** with **New project** (admins and team leads) and **Connect Claude**; under them, quieter: **Coming from devkit? `baton import devkit <handoff repository>` brings its projects and their history.** |
 | Hooks inactive (Payments) | A session whose `hooks_state` is inactive shows **hooks off: edits are not checked** in `--warning-ink` with the `warning` icon (EC-36) |
@@ -1233,13 +1283,44 @@ folder's paths; a repository's paths), each part one row of three columns: the p
 a person names it, file › part for a part of a file, **EU fee report.docx › 2 Market size** (D266, AC-353), keys in
 monospace; screen readers hear **Section 2 Market size of EU fee report.docx**), its holders as pills (amber for an exclusive
 holder, violet for who waits, dashed for intent and parked), and its last change (**10:04, Lea Park**). A part with a
-claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **In use 6**, **6 things in use in 4
-sources; Ben waits for 3 Fees by country** (a count of the parts it lists, principle 1), the time control and the view switch All parts | Someone waits. A search field finds a
-part; the note beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
+claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **In use 6**, the answer line
+**Cara’s claim on src/fees/caps/\*\* lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources**
+(below), the time control and the view switch **All parts | Needs attention 2**. A search field finds a part; the note
+beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
+
+**The answer line puts what needs the reader first** (D669). Lea opens In use to free stuck work, so
+the line names, in this order, what she can act on before it is too late, then what is in use:
+
+1. A claim whose holder's session stopped sending heartbeats, the one that lapses first: **Cara’s claim on
+   src/fees/caps/\*\* lapses at 10:43**; two or more: **…, and 1 more lapses** / **…, and 2 more lapse**. Only now:
+   never at a past moment, never for a claim a handoff carries (it no longer depends on the session) or a parked one.
+2. The first wait: **Ben waits for 3 Fees by country**, with **, and 1 more waits** as today.
+3. The count: **6 things in use in 4 sources** (one source: **in Pricing**).
+
+The page head keeps its clamp (two lines below 760 px, one line beside an open sheet): the order makes the clamp cut
+the count, which the tab's badge already gives, and never the lapse time. At 390 px the first two clauses fill the two
+lines; with the sheet open at 1440 the stuck clause fits the one line. Nothing needs attention: **6 things in use in 4
+sources; nobody waits**. Parked claims keep their sentence (**…; 1 is parked for Ana Ruiz until their next session**).
+Nothing in use: **Nothing is in use in EU fee launch right now**.
+
+**Needs attention** (D669, D679) replaces the view **Someone waits**. It answers: which parts need me before they
+stall?
+
+| What | Design |
+| --- | --- |
+| Label | **Needs attention**, then the count as the tabs show theirs, **Needs attention 2**; no count when it is 0. Its accessible name: **Needs attention, 2 parts** |
+| What it lists | The parts someone waits for (a violet **Ben waits** pill), and the parts whose holder's session stopped sending heartbeats (the warning tag **lapses at 10:43**). Not a claim a handoff carries, not a parked claim: neither waits on a session. Each part once, in its source card and row template as All parts shows it; a tree opens to show the parts it lists |
+| Its count | The parts it lists; a part that has both a wait and a stopped holder counts once. In the fixture: 3 Fees by country and src/fees/caps/\*\* make 2 |
+| Its address | `?show=attention`, in place of `?show=waiting` (no redirect, as D267 sets for the old routes) |
+| Empty, now | **Nothing needs attention: nobody waits, and every holder's session is live.** with the link **Show all parts** |
+| Empty, with Find a part | **No part that needs attention matches “caps”.** |
+| At a past moment | It lists the waits of that moment only, as the answer line names no stuck claim then; empty: **Nobody waited for any part as of Dec 21, 10:05.** |
+| Phone | The segment stays inline after the time control, as Someone waits is today: **All parts** 79 px and **Needs attention 2** about 165 px fit the 358 px row with its 44 px targets |
+| Loading, error | As All parts: the skeleton rows, then the page's error banner |
 
 ```text
-Live · In use                                                [⟲ Now ▾] [All parts|Someone waits]
-6 things in use in 4 sources; Ben waits for 3 Fees by country
+Live · In use                                            [⟲ Now ▾] [All parts|Needs attention 2]
+Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources
 [ Find a part, like 3 Fees or sales.orders ]        Built from claims and saves of the last 30 days…
 ┌ (▥) Pricing · SharePoint library; edits in other apps are not stopped ───────────────────────┐
 │ (doc) EU fee report.docx › 2 Market size       (🔒 Lea Park)                10:04, Lea Park  │
@@ -1297,7 +1378,7 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 ┌ Pricing · SharePoint library · 3 claims ──────────────────────┬ fee-model.xlsx › Summary!B2:D40 ─────────┐
 │ EU fee report.docx › 3 Fees by country       edited 09:48 · Lea │ (🔒 Exclusive) cell range · advisory      │
 │   (🔒 Lea · section · in a handoff to Ben until 01:50)          │ held by                                 │
-│ fee-model.xlsx › Summary!B2:D40      saved 10:36 · ana-mbp ⚠   │ Ben Okafor · Claude Cowork (connector)  │
+│ fee-model.xlsx › Summary!B2:D40      saved 10:36 · ana-mbp ⚠   │ Ben Okafor · Claude Cowork              │
 │   (🔒 Ben · cell range · until 11:41)                           │ Since 10:12 · until 11:41, 60 min after │
 │ Pricing review.pptx › EU summary                               │   its last call; at the latest 18:12    │
 │   (✎ Ben · slide · until 11:41)                                │ ⚠ Saved outside baton while Ben held it │
@@ -1371,7 +1452,7 @@ Break Ana Ruiz's claim on src/api/**?
 | The claim ended meanwhile (409 `claim-no-longer-held`) | **This claim ended before you broke it: Ana released it at 10:44. Nothing was broken.** |
 | Not allowed (403) | **Only maintainers of Payments and organization admins can break claims.** |
 | Confirmation needed (409 `confirmation-required`) | **Ana's session became active. Check the box to break it anyway.** The box appears, focused |
-| Parked after a handoff | **6 things in use in Payments. 2 are parked for Lea Park until her next session in Payments; 1 has someone waiting.** The parked bars on `api/` and `refunds.md` |
+| Parked after a handoff | **6 things in use in Payments. 2 are parked for Lea Park's next session in Payments; 1 has someone waiting.** The parked bars on `api/` and `refunds.md` |
 | Empty map | **Nothing in use and no recent edits in Payments.** Paths appear here when an agent claims or edits them through baton. |
 | Source has no claims, others do | **No claims in github.com/acme/payments-docs. 3 claims in github.com/acme/payments.** [Show it] |
 | Loading, error, permission denied, stale | As People, with **In use** in the copy |
@@ -1417,7 +1498,7 @@ on. A toolbar holds the start (**A result, a document, a dataset version, an ite
 made it, Forward to what uses it, Both ways), Links (1 to 5) and the primary action **Look up**. The answer is one list
 card, a tree: the start on top in strong type with its kind (**Deliverable**), then one row per link, each with the link
 in caption type (**built on**, **cites**, **read**, **checked by**, **made in**, **approved by**), the kind icon, the record named
-with its person and agent (**Finding DE fees, by Ana Ruiz · Claude**), its state or mark as a chip, and **Trace from here**
+with its person and agent (**Finding DE fees, by Ana Ruiz · Claude in claude.ai**), its state or mark as a chip, and **Trace from here**
 on hover and focus. A row opens its journal entry in the side sheet (when, by whom with the agent and surface, the
 trust chip, the entry id and hash to copy). A record in a project the reader cannot see is one line, **1 record in a
 project you cannot see**.
@@ -1428,10 +1509,10 @@ EU fee report is built on 3 findings by Ana Ruiz and 1 analysis by Ben Okafor
 [⌖ EU fee report                         ]  Follow [Back to what made it ▾]  Links [3 ▾]  [Trace]
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
 │ (pkg) Deliverable  EU fee report                                     (In progress)        │
-│   built on   ≡ Finding DE fees, by Ana Ruiz · Claude                 (Source changed)     │
+│   built on   ≡ Finding DE fees, by Ana Ruiz · Claude in claude.ai    (Source changed)     │
 │      cites      example.org/eu-fees/de, retrieved Dec 19             Passage changed 09:12│
-│   built on   ≡ Finding FR fees, by Ana Ruiz · Claude                 (Source missing)     │
-│   built on   ≡ Finding NL fees, by Ana Ruiz · Claude                 (Passed)             │
+│   built on   ≡ Finding FR fees, by Ana Ruiz · Claude in claude.ai    (Source missing)     │
+│   built on   ≡ Finding NL fees, by Ana Ruiz · Claude in claude.ai    (Passed)             │
 │   built on   ▥ Analysis EU fee volumes, by Ben Okafor · Codex        (Input changed)      │
 │      read       sales.orders v12, 1,180,442 rows                     v13 since 10:40      │
 │   linked     1 record in a project you cannot see                                         │
@@ -1544,7 +1625,7 @@ closing with open items), the grant and revoke of roles (R2.10), `updateProject`
 
 **Where they are now (D244, D249):** the Overview is the project's front page and has no tabs. Its three answers
 lead into the modules that own them: **Where it stands** (the next milestone, **2 of 10 done**, **1 overdue:
-Interview two DE acquirers**, **Open Work**), **Right now** (**4 people and 5 agents**, **Ben waits for 3 Fees by
+Interview two DE acquirers**, **Open Work**), **Right now** (**4 people and 6 agents**, **Ben waits for 3 Fees by
 country, which you hold.**, **Open Live**) and **In the way** (blocked, overdue or over a limit, as a bulleted list,
 **Open Work**, which opens Work filtered to what is in the way, its accessible name **Open Work, showing what is in
 the way**), then the **Handoff note**. Each button names the module it opens. Its identity line reads **(Active) Owned
@@ -1667,8 +1748,8 @@ Milestones, all four as tabs under one header with **Add work item** as its prim
   person. The Move to menu's **Give to** group opens this dialog with its person chosen.
 
 **The question:** what is open in this project, who has it, and what is in the way?
-**Who:** everyone who can see the project; **My work** in the Now group is the same board scoped to the reader and
-their agents (`scope=mine`).
+**Who:** everyone who can see the project. The reader's own work across projects is [My work](#my-work), a list
+grouped by project, never this board.
 **Reads:** `GET /v1/board?project=…&by=person&…` (ADR 0045 decision 1: columns with counts and WIP limits, lanes with
 their cells, each card a `BoardCard` with its `moves`), `GET /v1/board/cards` for the rest of a cell.
 **Acts:** `POST /v1/items/{id}:move` (an event, a new responsible, a position, with `base_version`), which answers
@@ -1746,13 +1827,12 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
 | Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and Live still shows who works now.** [Retry] |
 | Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** **“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings.** [Open settings]; cards are not draggable and have no Move to |
 | A past moment | The time control's banner; the board as it was, no moves |
-| My work | Title **My work**, context **2 open items for you and Claude Cowork in EU fee launch, and 1 done**, one lane |
 
 ### Add work item
 
 **The question:** what is this piece of work, and where does it go?
 **Who:** contributors, maintainers and admins of the project; readers do not see the button. **Where:** the primary
-action of Work (board and list) and My work. **Reads:** the project's item types with their current template
+action of Work (board and list). **Reads:** the project's item types with their current template
 versions (`GET /v1/item-types`), its plans the reader may add to, its milestones, its team. **Acts:** `createItem`
 with `project`, `type`, `title`, the template's `fields` and description sections, `state` (`ready` or `backlog`),
 `priority`, `plan`, `milestone`, `due_date` and one of `assignee_member` or `assignee_team`. It creates; it never
@@ -1882,10 +1962,14 @@ session works there**, **Blocked by: Currency table migration (Done)**, **Childr
 the commit `c3d4e5f` (**Approved**, **Observed**, 2 checks passed) with **Trace**. Prototype:
 [`item.html`](prototypes/item.html) for the first state.
 
+- Tabs: **Details** (this layout), **Run** (the [Run view](run-view.md), D421) and **Changes**, under the header
+  (`/items/:id`, `/items/:id/run`, `/items/:id/changes`).
 - Hierarchy: an item with parents has a breadcrumb of them (at most 5 levels, R25.2) above its title; children are
   listed in Details with their state.
 - The context line says the kind and where the work is, then what done still needs (the **Done needs** rule below).
-  Who does it is in **Who does what**, with the person first and their agent after them.
+  Who does it is in **Who does what**, with the person first and their agent after them. **Answers for it** reads as
+  the plan does: the item's own accountable, else its plan's default with the source (**Lea Park, the plan's
+  default**); **Nobody yet** only when neither is set, so the item and its plan row never disagree.
 - The lock is a Details line in words: whose, how it renews, and when it lapses; on code work, on which branch. Its
   owner reads **Yours; it renews with any of your work on it**.
 - Time: the estimate; spent time follows the privacy rule (R36.2, EC-42): the total only when at least 3 people
@@ -1900,8 +1984,8 @@ the commit `c3d4e5f` (**Approved**, **Observed**, 2 checks passed) with **Trace*
   (resolved at write time, R25.4) and are never markup. The composer suggests members and teams after `@` as a
   listbox (combobox pattern), sends with **Comment**, and keeps the draft if sending fails. Own comments have **Edit**
   and **Delete** (**Delete your comment? The text is erased; the journal keeps that a comment was deleted.**).
-- The item's menu (⋯): **Show on the work board**, **Trace its results**, **See its changes** (the changelog in a
-  side sheet: each change as a line with its version, time, attribution line, change and reason) and **Copy the
+- The item's menu (⋯): **Show on the work board**, **Trace its results**, **See its changes** (the item's
+  **Changes** tab, D421: each change as a line with its version, time, attribution line, change and reason) and **Copy the
   command to change it**.
 - Editing the item itself is not in v1 (R16.6; D186 adds creating, not editing): the menu copies
   `baton task edit DOC-ii8w0c3fbyxa`, and an agent changes it the same way.
@@ -1916,7 +2000,7 @@ RS-ii8vx2k4m9pq · Research · template version 1                (In progress) (
 EU fee benchmarks
 Done needs a passed fact check of every finding: 1 of 3 passed. DE fees' source changed; FR fees' source is missing.
 Assignee Ana Ruiz · Due Dec 23 (in 2 days) · Lock Ana Ruiz, lapses 18:02 if no session works on it
-Run  Market and desk research, version 1 · step 6 of 8, Fact check (Running) · Ben Okafor   [Open the run]
+Run  Market and desk research, version 1 · step 6 of 8, Fact check (Running) · Ben Okafor · Claude Cowork   [Open the run]
 ──────── Question ───────────────────────────────────────────
 What do card and bank payments cost small merchants in Germany, France, the Netherlands, Italy and Spain?
 ──────── Scope ──────────────────────────────────────────────
@@ -1928,7 +2012,7 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
 ──────── Findings (3) ───────────────────────────────────────
  DE fees  (Source changed)     FR fees  (Source missing)     NL fees  (Passed)   … each as a finding block
 ──────── Results (1) ────────────────────────────────────────
- Analysis "EU fee volumes" (Input changed since the analysis) · Ben Okafor · Claude Cowork (connector) · 10:31
+ Analysis "EU fee volumes" (Input changed since the analysis) · Ben Okafor · Claude Cowork · 10:31
     Read sales.orders, region=eu, v12 (Dec 20, 1,180,442 rows). v13 was recorded at 10:40.    [Trace]
 ──────── Comments (1) ───────────── Changelog (9) ───────────
 ```
@@ -1958,7 +2042,7 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
   for Lea only, with **Waits for your approval.** and **Open it in your inbox**; others read **Waits for Lea Park's
   approval, asked Jan 7 at 15:31.** The console approves there, never on the item, so the marks and the evidence are
   always read first.
-- **The run line** names the playbook, its pinned version and the current step, and opens the [Run](#run) sheet. An
+- **The run line** names the playbook, its pinned version and the current step, and opens the item's [Run](#run) tab. An
   item without a playbook reads **Follows the research type's single-step procedure.** with no link.
 - In a past moment the item is as it was: fields, findings and marks of that journal position; no composer, no
   Watch.
@@ -1974,84 +2058,21 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
 
 ### Run
 
-**The question:** where does this run stand, what does each step still need, and who has it? (D94, R16.13, R45,
-R49, R52.8)
-**Reader:** Lea, who asked for the study, checking why the report has not started; Ana, the run's owner, after her
-session ended; Ida reading how a deliverable was made. **Reads:** `GET /v1/runs/{id}` (the run, its steps with
-`needs`, `outcomes`, `performer` and `last_checkpoint`), `GET /v1/steps/{id}/checkpoints`, the playbook version
-(`GET /v1/schemas/playbook/{name}/{version}`), `as_of` for a past moment. **Acts:** nothing. The console shows the
-commands that act, to copy (R16.13, AC-264).
+**The question:** where does this run stand, and who or what does it wait for now? (D94, D421, R16.13, R45, R49,
+R52.8)
 
-A sheet over the item (or the board, the trace or the inbox it was opened from), 440 px, full screen on phones:
+The Run view is the **Run** tab of its item's page in Work (`/items/:id/run`, a step at `?step=8`), and `/runs/:run`
+opens any run, with the run's own header when it has no item (D421). It is read-only: no step controls, the inbox to
+approve, Who does what to give a step to someone, and the command to copy for the person who may run it. Under the
+item's header come the status line (the run's state, **3 of 6 steps done · 2 skipped**, **Now 6. Fact check**), then
+the steps as an ordered list whose leading closed steps fold into one row (D422), with every open step expanded: who
+it waits for first, then **To start**, **To close**, its marks, **Closes as**, its approvals and its last checkpoint.
+A run that failed reads in words on its step, and a run ended before its steps closed gets the state **Ended** (D423).
 
-```text
-Run · EU fee benchmarks                                                (Running)    [⟲ Now ▾]  [×]
-Market and desk research, version 1 · pinned on Dec 18; version 1 is the latest
-For RS-ii8vx2k4m9pq · started by Lea Park on Dec 18, 14:10 · owner Ana Ruiz
-3 of 6 steps done · 2 skipped · now 6. Fact check
- ✓ 1. Frame the question            (Done)     Lea Park · Dec 18 · approved by Omar Haddad
- ⤼ 2. Plan the sources              (Skipped)  "The corpus EU fee benchmarks was planned before the run."
- ✓ 3. Collect sources               (Done)     Ana Ruiz · Claude Code on ana-mbp · Dec 19
- ⤼ 4. Screen sources                (Skipped)  "Every corpus entry was screened when it was added."
- ✓ 5. Extract findings with citations (Done)   Ana Ruiz · Claude Code on ana-mbp · today 09:40 · 3 findings
- ▾ 6. Fact check                     (Running)
-     Ben Okafor · Claude Cowork (connector) · can do research, data and review · since 10:05
-     To start   ✓ Extract findings with citations is closed
-     To close   ✗ A passed fact check of every finding by someone other than its author: 1 of 3 passed
-                  DE fees: source changed · FR fees: source missing
-     Closes as  Done, then 7. Write the report · Changes requested, back to 5. Extract findings with citations
-     Last checkpoint  today 10:20 · Ben Okafor wrote: "Checked 3 findings: NL unchanged, the DE passage
-                      changed, the FR page is gone. Asked Ana to recheck DE and FR."
- ○ 7. Write the report               (Pending)  Ana Ruiz's Claude Code agent (writing)
-     To start   ✗ Fact check is closed
- ○ 8. Review and approve             (Pending)  Lea Park, who asked for it
-     To close   ✗ A peer review of the report by someone other than its writer · ✗ 1 approval by Lea Park
-The console does not change runs. To work on a step, ask your agent, or use the CLI.
-```
-
-- **Header:** the run's goal as the title with the run state chip (`tokens.states.runs`); the playbook's name and the
-  version the run is pinned to (R49.2), and whether a newer one exists (**version 2 is published; this run stays on
-  version 1**); the item, who started it, when, and the owner; the progress line as `dev progress` writes it.
-- **Steps** are an ordered list (they are a sequence, so they carry numbers), each with its state chip
-  (`tokens.states.steps`), its assignee (a person, or an agent with its member and surface, and the capability the
-  step asked for), and one fact: when it closed, why it was skipped, or what it waits for. The running, blocked and
-  unverified steps are open (a `details` element); the others open on demand.
-- **Inside a step:** **To start** (entry criteria and inputs), **To close** (exit criteria, required results, checks and
-  approvals), each line marked met (`circle-check`, **Met:**) or missing (`circle-x`, **Missing:**); the icon
-  carries the color (`--item-done-ink`, `--danger-ink`) and the sentence stays in body ink, because an unmet
-  requirement is work left, not an error with the hidden word
-  before it, in the playbook's order (`needs`); **Closes as** lists the outcomes and where each leads; its results and
-  checks link to them; the last checkpoint with its time and resume note as authored text. A criterion a person
-  checks reads as its text: **The research questions and the scope are written in the item.**
-- **Instances:** a step with one instance per part (**Draft each section**) lists its instances under it, each with its
-  part, assignee and state: **Draft 3 Fees by country · Ben Okafor · Claude Cowork (Running)**.
-- **No step controls** (AC-264): no start, close, skip, resume or reassign button. Where the reader could act, the
-  sheet shows the command to copy, for the person who may run it.
-
-States:
-
-| State | What the reader sees |
-| --- | --- |
-| Running | As above |
-| A step unverified (R52.8, AC-264) | The step open: **Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed.** The last checkpoint and its note. **Its claims ended with the session; only a handoff carries claims.** To Ben: **Your next session in EU fee launch names this step in its briefing. Or resume it in a session now:** `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: **Or reassign it with a reason; the new assignee starts from the checkpoint:** `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
-| A step blocked | **Blocked: waits for Lea Park's decision 'Include Italy?', due 17:00.** with a link to it in Lea's inbox for Lea |
-| A step waits for an approval (D115, Jan 7) | Step 8 Running: **Met: A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)** then **Missing: 1 approval by Lea Park** under it. To Lea only, under the missing line: **Waits for your approval.** with **Open it in your inbox** (a link to her approval request, `/inbox/inb_…`). Everyone else: **Waits for Lea Park's approval, asked Jan 7 at 15:31.** The progress line: **5 of 6 steps done · 2 skipped · now 8. Review and approve** |
-| A step unassigned (R45.2) | **Nobody with the capability writing could take it when the run started.** To the owner and maintainers: `baton step reassign stp_… --to <member or agent> --reason "…"` [Copy] |
-| Entry criteria missing | The pending step's **To start** line marked missing (**Missing: Fact check is closed**), as for step 7 |
-| A newer playbook version | **Version 2 of Market and desk research is published; this run stays on version 1.** |
-| Its playbook version withdrawn (D114) | **Version 2 of Vendor due diligence was withdrawn on Dec 21 and fixed by version 3; this run keeps running on version 2.** No warning color: the run is safe |
-| No playbook | **This run follows the research type's single-step procedure: its template's criteria, checks and approvals.** One step |
-| Done | (Done) chip; **Done on Jan 7 at 16:12. Every step closed with its evidence.**; the steps closed |
-| Orphaned | (Orphaned) chip; **Its session ended on Dec 19. Ana Ruiz, its owner, can carry it into her next session: her agent offers it at the start.** |
-| A past moment (AC-265) | The banner **As of Dec 21, 10:05 (journal position 1,204,912). This run as it was then; nothing here can be changed.**; step 6 Running; no command to copy until Back to now |
-| The run did not exist then | **This run did not exist as of Dec 17, 17:00.** **It was started on Dec 18 at 14:10.** with **Show Dec 18, 14:10** |
-| Loading | **Loading the run…** with the steps as placeholder rows |
-| Error | **baton could not load this run. Its steps keep running; try again in a moment.** [Try again] |
-| Permission denied | **This run belongs to EU fee launch, which is visible to its team only. Ask Lea Park, its lead, for access.** |
-
-Keyboard and screen reader: the sheet's heading is the run's title; the steps are an `ol` whose items start with the
-number, the name and the state (**6, Fact check, running**); each **To start** and **To close** list is a `ul` with the
-met or missing word first. The commands are `bt-command` blocks with their Copy button.
+Its full design, with every state and its copy, the phone layout, the inbox's step approval of AC-276 and what the
+contract still needs, is in [run-view.md](run-view.md). Prototype: the Run sheet of
+[`item-research.html`](prototypes/item-research.html) shows the steps, their needs and the past-moment states; its
+440 px sheet form is replaced by the tab.
 
 ### Work: Plans and Who does what
 
@@ -2091,7 +2112,7 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
  Who does what (3) | The plan | Changes
 ┌ Work in this plan ─────────────────────────────────────────────┐ ┌ People on this plan ──────┐
 │ Work                      State        Responsible     Accountable│ │ (AR) Ana Ruiz       4 of 5 │
-│ ≡ EU fee benchmarks       (In progress) (AR🤖) Ana · Claude  Lea Park│ │ (BO) Ben Okafor     3 of 5 │
+│ ≡ EU fee benchmarks       (In progress) (AR🤖) Ana Ruiz · Cl… Lea Park│ │ (BO) Ben Okafor     3 of 5 │
 │   7 Draft the summary     (Pending)    ◌ Assign…        Lea Park │ │ (RM) Raj Mehta  ✈ Away     │
 │ ≡ Source review for FR…   (Ready)      ◌ Nobody (Ana asks) Lea Park│ └───────────────────────────┘
 │ ≡ 4 Recommendation        (Ready)      (PA) Payments team Lea Park│ ┌ Ana asks to take Source… ─┐
@@ -2102,12 +2123,15 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
 
 - **Rows:** one per item, with the steps of its run indented under it behind a step number tile. Work (kind icon and
   title, the row's button that opens the unit's sheet), State, Responsible (the mark, the person first: **Ana Ruiz ·
-  Claude**), Accountable, and a More menu on hover and focus (Reassign…, Hand back…, Who else is on it, Open the item).
-- **What the reader can do, in the Responsible cell:** nobody's work shows **Assign…** (the assignee picker) to who may
-  assign it, and **Ask to take it** to everyone else, which becomes **You asked** (a violet dashed chip) and a card **You
+  Claude**), Accountable, and a More menu (Who else is on it, Open the item).
+- **What the reader can do, in the Responsible cell:** every row and step shows the board's ⇄ button, named by its
+  unit (**Give Write the report to…**, tooltip **Give to…**), to who may give it, whoever holds it now; it opens the
+  board's Give dialog with the project's people and teams (D249: one dialog everywhere; a running step's dialog says
+  who has it and who is told). The reader's own work adds **Hand back…**. Nobody's work shows **Ask to take it** to
+  everyone else, which becomes **You asked** (a violet dashed chip) and a card **You
   asked to take step 7, Draft the summary** with **Lea Park decides; she owns the plan**, **It is open until she answers
   or until tomorrow at 10:40.** and Withdraw. A team's work shows **Take it** to its members, which takes it at once
-  (R56.1). Work under someone's lock or in a running step offers no take: its More menu says to ask for a handoff.
+  (R56.1). Work under someone's lock or in a running step offers no take to members: they ask for a handoff.
 - **People on this plan:** each person in name order with their load (**4 of 5**: open items and steps of what they
   take on at once), and **Away until Jan 6** in warning ink; never sorted by it (R59.6). Footer: Open the Payments team.
 - **Take requests** the reader decides sit under it as action cards: **Ana asks to take Source review for FR fees**,
@@ -2115,8 +2139,14 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
   Source review for FR fees?** with **The work stays with nobody, and Ana sees your reason.** and **Others can still ask
   to take it.**, a reason of 10 to 500 characters, **Keep the request** and the danger button **Decline the request**.
 - **The unit's sheet:** Who does what, four rows with the RACI chips (R Does it, A Answers for it, C Asked, I Told),
-  each with Change… or Add… for who may; **Consulted hear when it starts; informed hear when it changes. Approval
-  follows the item's type, not these roles.**; Now; History, each change with its reason.
+  each with Give to… (R), Change… (A) or Add… (C, I) for who may, one grid row per role at every width (chip, holder,
+  then the action sized to its text at the row's end); **Asked hear when it starts; told hear when it changes.
+  Approval follows the item's type, not these roles.**; Now; History, each change with its reason. The plan's column
+  headers keep Responsible and Accountable; the sheet and the item use the plain labels.
+- **Beside an open sheet:** from 1100 px the sheet sits beside the plan, and the Work in this plan card is a size
+  container: when it is narrower than 40rem its rows take the phone layout (title on the first line, state and
+  Responsible on the second, Accountable and More on the third), the selected row keeps its highlight, and People on
+  this plan is hidden until the sheet closes.
 - **Reassign:** **Give Fee cap tests for DE and NL to Cara Lind?**, **Raj Mehta is told, with your reason, when he is
   back on Jan 6.**, **Cara Lind finds it in her inbox. She has 2 of 4 open, 3 after this.**, the reason, **Keep it with
   Raj** and **Give it to Cara**. Setting a responsible where there was none needs no reason (R54.4).
@@ -2132,7 +2162,7 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
   work someone is doing changes hands only by a handoff.**); the reason, **Why, shown to the 3 people it changes**; and
   **Apply to 3 units**, which counts what it changes. A plan with nothing to assign says **This plan has no work to
   assign.** and offers no apply. A stale apply (412) keeps the dialog open with a warning banner, **Something changed
-  since this preview, so nothing was applied** **Ana Ruiz · Claude: capacity 3 → 1. The preview below is new; check
+  since this preview, so nothing was applied** **Ana Ruiz · Claude in claude.ai: capacity 3 → 1. The preview below is new; check
   it and apply again.** and the fresh preview. After applying: **Applied to 3 units. Ana Ruiz, Lea Park and Cara Lind
   each get one inbox entry with your reason.**
 - **The plan** tab: the approval as a success banner (**Approved at version 4 by Raj Mehta on Dec 19. Assigning work
@@ -2276,7 +2306,7 @@ Inbox
  To you (7) | Done | Sent by you
 ┌ Waiting for you · From every project: who waits on you now, then what ends first ──────────────────┐
 │ [⧗] Ben waits for 3 Fees by country               Ben Okafor · Codex, EU fee launch   Waits since 10:31 │
-│ [✓] Approve step 5, desk research                 Ana Ruiz · Claude, EU fee launch      Due today 17:00 │
+│ [✓] Approve step 5, desk research    Ana Ruiz · Claude in claude.ai, EU fee launch      Due today 17:00 │
 │ [⏲] Your lock on 2 Market size ends at 18:00      baton, EU fee launch                 Ends today 18:00 │
 │ [✉] Handoff from Ana Ruiz: Refunds API            Ana Ruiz · Claude Code, Payments   Ends tonight 02:00 │
 │ [✋] Ana asks to take Source review for FR fees   Ana Ruiz, EU fee launch           Ends tomorrow 10:12 │
@@ -2315,12 +2345,13 @@ giver's reason, the work, your load with it; Hand it back… and Open my work).
 | Handoff I sent | State and receiver | **Withdraw…** (reason optional): **Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live.** |
 | Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked **Recommended**, who asks, what waits on it, due time | A radio group of the options and **Decide** → toast **Decided: B. Ben Okafor's run continues.** |
 | Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes **Approve against these checks** (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): **You cannot approve work done on your own behalf. Ask another maintainer.** |
-| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run (**Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1**), who asks and the due time; then, in this order: every mark of what the step uses (**Uses 1 finding whose source changed: DE fees.**; none: **Every record it uses is unchanged since its check.**), the approver's own inputs (D78: **You wrote none of its inputs.** or **You wrote 1 of its inputs: NL fees.**), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes **Approve against this evidence** (all checked by default; at least one) and **Approve** → toast **Approved step 8 of EU fee benchmarks. The run is done.** (when the step leads elsewhere: **Approved step 3 of Vendor review. Step 4 starts.**) · **Reject…** → dialog **Reject step 8?** with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: **Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason.**; toast **Rejected step 8. The run went back to 7. Write the report.** A self-approval refused (`self-approval`): **You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.** |
+| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run (**Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1**) with **Open the run at step 8**, who asks and the due time; then, in this order: every mark of what the step uses (**Uses 1 finding whose source changed: DE fees.**; none: **Every record it uses is unchanged since its check.**), the approver's own inputs (D78: **You wrote none of its inputs.** or **You wrote 1 of its inputs: NL fees.**), and the evidence it closes with, each check with its kind, author, outcome and time. The row carries the step's first mark chip; the detail is `bt-step-approval`, designed with every copy variant in [run-view.md](run-view.md#the-inboxs-step-approval-ac-276) | Checkboxes **Approve against this evidence** (all checked by default; at least one) and **Approve** → toast **Approved step 8 of EU fee benchmarks. The run is done.** (when the step leads elsewhere: **Approved step 3 of Vendor review. Step 4 starts.**) · **Reject…** → dialog **Reject step 8?** with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: **Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason.**; toast **Rejected step 8. The run went back to 7. Write the report.** A self-approval refused (`self-approval`): **You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.** |
 | Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field (**Cara sees it in her inbox. The request stays open until you hand it over or decline.**) · **Decline…** with a reason (**You keep `src/ledger/export.py`. Cara sees your reason in her inbox.**) · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
 | Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner **The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too.** and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · **Read version 5** (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
-| Team assignment (R37.1) | The item and the team | **Take it** → **You took T-…; the others see it as taken.** |
+| Team assignment (R37.1) | The item as a board card shows it: its title as the link (**Partial refunds**), its type and project (**Feature · Payments**), its due date, and the team; never its id alone | **Take it** → **You took Partial refunds; the others see it as taken.** |
 | Saved outside baton (R47.3, C30) | To the holder: **Ana Ruiz's save of fee-model.xlsx at 10:36 touched `Summary!B2:D40`, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file.** The attribution line with the Observed chip (**Ana Ruiz · person or unattributed process on ana-mbp, watched folder**) and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
 | Lessons to confirm (D69) | Under Waiting for you, only for the project's contributors and maintainers: **Confirm 3 agent lessons for EU fee launch**, who wrote them and since when; it has no due time, so it sorts with the rest | The row opens Project settings, Agent lessons, where **Confirm for the team** answers it; the item leaves when none wait |
+| Session ended by an admin (R17.9, AC-457, as Ben) | Under For your information, one notice per ended session: **Lea Park ended your Codex session on ben-xps: “Ben left for the day; releasing his claims”** (her reason as authored text), what it released (**Its claim on Dataset: sales.orders was released.**) and what it kept (**Its progress run is kept as orphaned; carry it into your next session: ask your agent to carry it, or run `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1`.**; no session-start briefing offers it, D671), with **Trace this session** | **Mark done** |
 | Notices | The fact in a sentence, with a link | **Mark done** |
 
 Hand it over (a handoff that answers a handoff request; R35, R37.2):
@@ -2346,10 +2377,10 @@ that one first.**, with **Open it**.
 | Done tab empty | **Nothing marked done yet.** |
 | Already answered elsewhere | **You accepted this from your terminal at 09:02.** and the item moves to Done |
 | Expired | **This handoff expired at 02:00. Its claims went back to Ana Ruiz.** (state chip Expired) |
-| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you “Europe section” with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and question:eu-fees-de as bars (advisory on the section), the context, and **Give the claims to** with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: **Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now.** |
+| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you “Europe section” with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and Question: eu-fees-de as bars (advisory on the section), the context, and **Give the claims to** with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: **Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de now.** |
 | Approved elsewhere (plan) | **You approved version 5 from your terminal at 11:02.** and the request moves to Done |
 | A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: **Uses 1 finding whose source changed: DE fees.** first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), **You wrote none of its inputs.** and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
-| A step approval answered elsewhere | **You approved step 8 from your Claude chat at 15:52.** and the request moves to Done; the run's sheet shows step 8 Done |
+| A step approval answered elsewhere | **You approved step 8 from your Claude chat at 15:52.** and the request moves to Done; the Run view shows step 8 Done |
 | Error | **baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.** with **Retry now** |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
 | Loading | As the board |
@@ -2357,6 +2388,233 @@ that one first.**, with **Open it**.
 Keyboard and screen reader: the list is a `listbox`-free plain list of links (each opens the detail and updates
 the URL, `/inbox/inb_…`); the detail region is labeled by its heading and receives focus on open. `j` and `k` move
 to the next and previous item when shortcuts are on.
+
+### My work
+
+**The question:** what am I and my agents responsible for, in every project, and where does each stand?
+**Reader:** every member, right after the Inbox (researchers, writers and analysts open it before they start a part).
+**Where:** You › My work, `/my-work`. **Reads:** `listAssignments` (`GET /v1/assignments`, `holder=me`,
+`role=responsible`, `open=true`), every page of it, which answers the items and the steps of the reader and their
+agents in the projects the reader may see (R57.14), and the count of the open work given to the reader's teams for
+the team line (D472). **Acts:** none of its own: the header has no primary action, because adding work needs a
+project and Work's **Add work item** has one; every row opens its unit. Prototype:
+[`prototypes/modules/my-work.html`](prototypes/modules/my-work.html), which still shows items only: this section
+wins where they differ (D470).
+
+My work is one page of rows grouped by project. A step handed over with **Give to…** lands here beside the items, so
+the reader finds everything that is theirs in one place, and the count at the top is the number their team lead sees
+on their row in People on this plan (R57.16).
+
+**The structure answers the question, with no sentence about the page:**
+
+1. **What is mine, in all:** the context line, the total first and then the split (D481): **4 open for you and
+   Claude Cowork: 3 items and 1 step in 2 projects**. The total is the first number of **4 of 5** on Lea's own row
+   in People on this plan, read at the same moment.
+2. **Where it is:** one card per project, in the reader's project order, headed by the project and its team.
+3. **What each one is:** one row per item or step, items and steps in one list (D480), the most urgent first.
+4. **What is not mine yet:** one line under the last card counts the work given to the reader's teams and opens the
+   Inbox, where it is taken (D472).
+
+```text
+You
+My work
+4 open for you and Claude Cowork: 3 items and 1 step in 2 projects
+┌ EU fee launch ──────────────────────────────────────────────────────────────── Open Work in EU fee launch ┐
+│ Payments team                                                                                              │
+│ Work                                    State                        Who does it                    Due    │
+│ [✎] 2 Market size                       (◎ In review)                (LP) Lea Park                  Jan 7  │
+│     Writing                                                                                                │
+│ [✎] 3 Fees by country                   (▶ In progress)              (LP🤖) Lea Park · Claude Cowork Jan 9  │
+│     Writing                                                                                                │
+│ [8] Review and approve                  (◌ Pending)                  (LP) Lea Park                  Jan 9  │
+│     Step of EU fee benchmarks           Waits for 7 Write the report                                       │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Payments ─────────────────────────────────────────────────────────────────────── Open Work in Payments ───┐
+│ Payments team                                                                                              │
+│ [☰] Export paging                       (▶ In progress)              (LP) Lea Park                  No date│
+│     Task                                                                                                   │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+(👥) 2 items given to the Payments team wait for one of you to take them.  Open the Inbox
+```
+
+**The rows.** Every row has two lines and the same four columns, one template for the head and every row of every
+card, so an item and a step line up and a reader compares them at a glance: Work (`minmax(14rem, 1.6fr)`), State
+(`minmax(11rem, 0.8fr)`), Who does it (`minmax(12rem, 1.2fr)`) and Due (`10.5rem`, room for the calendar icon, its
+gap and **Overdue, due Dec 20**; 9rem cut it by 11 px). Who does it takes the width Work does not need, so
+**Ana Ruiz · Claude in claude.ai** shows whole at 1440 px. The
+second line is a caption (12 px, `--muted`), `--space-1` under the first; cells align to the row's top, so the
+caption and the waits-for line share a baseline. A row is at least 56 px tall.
+
+| | An item row | A step row |
+| --- | --- | --- |
+| **Tile** | The item type's icon in the kind tile | The step's number in the same tile, **8**, in the label style with tabular figures, as Who does what draws a step |
+| **Title** (the row's one link) | The item's title: **3 Fees by country** | The step's number and name, read as one: **8 Review and approve** (the tile is hidden from assistive technology, and the link carries the number in a visually hidden span, as Who does what does) |
+| **Caption** | The item type's name: **Writing** | **Step of EU fee benchmarks**, its item's title; a run with no item: **Step of the run Check the v13 extract of sales.orders**, the run's goal (R57.15, AC-421) |
+| **State** | The item's chip: Ready, In progress, Blocked, In review | The step's chip: Pending, Running, Blocked, Unverified (the `steps` group of the state tokens) |
+| **Under the state** | Nothing | A pending step whose entry criteria name a step not yet closed names the first one: **Waits for 7 Write the report** (R57.15, R49.3). A pending step with every entry criterion met: **Ready to start** (D482). Any other step: nothing |
+| **Who does it** | The mark, then the person first: **Lea Park**, or **Lea Park · Claude Cowork** with the agent badge on the mark (R46.5, AC-416) | The same |
+| **Due** | The item's due date, **Jan 9**; past it, **Overdue, due Dec 20** in warning ink with the calendar icon, as on a board card; none: **No date** in `--muted` | Its item's due date, because a step has none of its own (D473), with the same overdue rule; a run with no item: **No date** |
+| **Opens** | The item's page, `/items/:id` | The Run view at that step, `/runs/:run?step=8`, which works for a run with or without an item (R16.13, [run-view.md](run-view.md)) |
+
+- **The order in a card** (R57.15): by due date, earliest first, undated last; at one due date, items before steps;
+  the steps of one run by number; then the id. Step 8 of EU fee benchmarks sits right under 3 Fees by country,
+  because both are due Jan 9. Cards follow the reader's project order, the order of the place switcher.
+- **What is listed, and what is not** (R57.14): every open item (Ready, In progress, Blocked, In review) and every
+  open step (Pending, Running, Blocked, Unverified) whose responsible is the reader or one of their agents, however
+  it reached them. An approval step whose responsible is the reader, such as **8 Review and approve**, is one row,
+  and its approval request stays in the Inbox (AC-415). Not listed: work given to a team (the team line counts it),
+  a step approval request about someone else's step, work on which the reader is only accountable, consulted or
+  informed, Done, Skipped, Canceled and the backlog. A project where the reader only views has no card (AC-420).
+- **A card's header:** the project's name (`h2`, 16 px) and its team on the line under it; at its end the quiet
+  link **Open Work in EU fee launch**, which names the project so the reader knows the link leaves My work.
+- **Not in a project** (D638): the steps of runs that belong to no project go in one last card, after every project's
+  card and before the team line. Its header has the same two lines as a project's, so the cards line up: the title
+  **Not in a project** (`h2`, 16 px) and, in the team's place, **Runs that belong to no project** (caption,
+  `--muted`). It has no link at its end, because there is no Work to open, and no team. Its column head and rows are
+  the ones above: each row is a step, with the caption **Step of the run Check the v13 extract of sales.orders** (the
+  run's goal), its chip, **Waits for…** or **Ready to start** under it, who does it, and **No date**, because a run
+  with no project has no item to take a due date from; it opens the Run view at that step. Rows follow the card order
+  rule: the steps of one run by number, then the runs by goal. The context line names the place last: **5 open for
+  you and Claude Cowork: 3 items and 2 steps in 2 projects and outside any project**; with only such steps, **1 open
+  step for you outside any project**. On a phone the header stacks the title and its caption, with no link line.
+
+**The context line** counts what the list shows, items and steps apart, and never the team line's work or an
+approval request (R57.16). It names the agent when exactly one of the reader's agents holds a listed row, and counts
+them when two or more do.
+
+| What the list shows | The context line |
+| --- | --- |
+| Items and steps, more than one project, one agent holds a row | **4 open for you and Claude Cowork: 3 items and 1 step in 2 projects** |
+| Items and steps, one project, two agents hold rows | **3 open for you and your 2 agents: 2 items and 1 step in EU fee launch** |
+| Items only, no agent holds a row | **2 open items for you in EU fee launch** |
+| Steps only | **1 open step for you and Claude Cowork in Payments** |
+| Nothing | **Nothing is on you or your agents** |
+
+**The team line** (D472, AC-417) sits on the page under the last card, aligned with the cards' left edge: the
+`users` icon, one sentence in body ink, and the link **Open the Inbox** (`/inbox`), where the reader takes the work.
+It is not a card, a banner or a group, and it never adds rows: work given to a team is the team's until one of its
+members takes it (R54.1). It counts the open items and steps given to every team the reader is in.
+
+| Team work that waits | The team line |
+| --- | --- |
+| 1 unit, one team | **1 step given to the Research team waits for one of you to take it.** Open the Inbox |
+| Several units, one team | **2 items given to the Payments team wait for one of you to take them.** Open the Inbox |
+| Items and steps, two or more teams | **2 items and 1 step given to your 2 teams wait for one of you to take them.** Open the Inbox |
+| None | No line |
+
+**Live** (R57.17): the page follows `item.`, `step.` and `assignment.` events and reads again, so a step given to the
+reader appears in its place within 1 second and the context line grows by one; a step given away, taken back,
+handed back, skipped or closed leaves within 1 second and the count drops. A row that arrives shows the
+`--selected` background for 2 seconds (no movement; with reduced motion it simply appears). One polite status
+summarizes the change, at most once every 10 seconds: **My work changed: 1 step added.**, **1 step left your
+work.** When the focused row leaves, focus moves to the next row of its card, or to the card's heading when it was the
+last, or to the `h1` when the card goes.
+
+**Phone** (390 px, below 760 px): no cell is hidden, because the due date and the agent are part of what a row says.
+
+```text
+You
+My work
+4 open for you and Claude Cowork:
+3 items and 1 step in 2 projects
+┌────────────────────────────────────┐
+│ EU fee launch                      │
+│ Payments team                      │
+│ Open Work in EU fee launch         │
+├────────────────────────────────────┤
+│ [✎] 2 Market size     (◎ In review)│
+│     Writing                        │
+│     Due Jan 7                      │
+├────────────────────────────────────┤
+│ [✎] 3 Fees by co… (▶ In progress)  │
+│     Writing                        │
+│     Due Jan 9                      │
+│     (LP🤖) Lea Park · Claude Cowork │
+├────────────────────────────────────┤
+│ [8] Review and approve (◌ Pending) │
+│     Step of EU fee benchmarks      │
+│     Waits for 7 Write the report   │
+│     Due Jan 9                      │
+└────────────────────────────────────┘
+┌────────────────────────────────────┐
+│ Payments …                         │
+└────────────────────────────────────┘
+(👥) 2 items given to the Payments
+team wait for one of you to take
+them.  Open the Inbox
+```
+
+- **The card's header stacks:** the project's name, its team, then **Open Work in EU fee launch** as a quiet link
+  under them, aligned with the name's left edge, so the name is never squeezed beside it.
+- **A row** is one grid of the tile and three to four lines: the title with the state chip at its end; the caption;
+  **Waits for…** or **Ready to start** when the step has one; the due line, **Due Jan 9** (**Overdue, due Dec 20**,
+  **No date**); and, only when an agent of the reader holds the row, the mark and **Lea Park · Claude Cowork** on a
+  line of its own. A row is at least 56 px tall, and the link's hit area covers it (44 px touch targets).
+- The chip keeps its icon and label; a long title is cut to one line and shown whole on focus and hover, and so is
+  a long **Waits for…** line.
+
+| State | Copy |
+| --- | --- |
+| Full | As above |
+| A step given to the reader, waiting (AC-414) | The row **8 Review and approve**, caption **Step of EU fee benchmarks**, chip Pending, **Waits for 7 Write the report**, **Jan 9**; counted in the context line |
+| A step an agent holds (AC-416, as Ben) | **6 Fact check**, caption **Step of EU fee benchmarks**, chip Running, who **Ben Okafor · Claude Cowork**, **Jan 9**; counted in his context line, which names **your 2 agents** because Codex holds EU fee volumes |
+| A step of a run with no item (AC-421, as Ana) | **2 Compare row counts with v12**, caption **Step of the run Check the v13 extract of sales.orders**, its chip, **No date**, last in its card |
+| A step of a run in no project (D638) | The last card **Not in a project** with **Runs that belong to no project** under its title, no link; the step's row as a run with no item has it, **No date**; the context line ends **… in 2 projects and outside any project** |
+| Nothing on the reader | Context **Nothing is on you or your agents**; the empty state under it, on the page: title **How work gets here**, **An item or a step is yours when someone gives it to you or your agent, or when you take it. It stays here, from every project, until it closes.**, and the button **Find work in EU fee launch** (the reader's last project's Work; no button when they are in no project). The team line under it when team work waits |
+| Loading | Context **Loading your work…** (the polite status); one card in the skeleton tone at its real size: the header, the column head and three two-line rows (two items and a step), with no text, no headings and no pointer cursor, `aria-busy` and inert; no team line yet. After 10 seconds: **Still loading. baton answers slowly right now.** |
+| Error | Context **Your work could not load**; a danger banner in place of the cards: **baton could not load your work** **Nothing changed, and your agents keep working. Your Inbox still shows what waits for you. The page tries again in 10 seconds.** [Try again] |
+| Reconnecting | The shared rule: context **Showing what baton knew at 10:41:52** with the warning banner; rows stay where they are |
+| A past moment | Not offered: My work shows now; the time control is not in the header |
+
+Keyboard and screen reader: each card is a `section` named by its `h2`; its rows are a list, each with one link,
+the focus ring drawn on the row (`.row-item:has(.row-link:focus-visible)`). A row reads its link (**8 Review and
+approve**), then its caption, chip, the waits-for line, who and the due date, in that order; the tile and the
+column head are hidden from assistive technology, because the caption says the kind in words and the link
+carries the step's number. `g m` opens My work.
+
+#### For the builders
+
+- **Component:** `MyWorkPage` (`console/projects/console/src/app/pages/my-work/`). It reads `listAssignments` in
+  place of `GET /v1/items` (OQ-136), and the model groups `WorkUnit` rows instead of `WorkItem` rows; the context
+  line counts items and steps apart. Reuse `bt-state-chip` (the `items` and `steps` groups), the `kind-tile`, the
+  step number style of Who does what (`.n`, label style, tabular figures), the agent mark, and the row list
+  (`row-head`, `row-list lined`, `row-item`).
+- **What a step row needs from the read** (OQ-137, the Software architect's contract change): its item's id, title
+  and due date (null for a run with no item); the run's goal for a run with no item; and the first unmet entry
+  criterion when it names a step (its number and name), with a way to tell "none unmet" for **Ready to start**. An
+  item row needs its type's name and icon key. The team line needs the count of open items and steps given to the
+  reader's teams, items and steps apart (OQ-139). Until those fields land, the step row shows its step number, name,
+  state, who and **No date**, and the caption and the waits-for line stay empty, never a placeholder.
+- **The order** (OQ-138): if the read does not already order rows as above, the console orders within each project
+  card (due date, undated last; items before steps at one date; steps of one run by number; id), and cards by the
+  reader's project order (`projectOrder`).
+- **Live:** follow `item.`, `step.` and `assignment.` events (today the page listens to `item.` and `assignment.`
+  only), debounced, and read again. Track rows by `unit` so a new read keeps the existing row nodes, and with them
+  the focus; put no `aria-live` on the list, and set the one visually hidden `role="status"` element's text once per
+  change, an element that is already on the page (Modern Web Guidance: dynamic lists and skeletons). The loading
+  skeleton keeps each chip's own shape and fills it with the skeleton tone.
+- **The fixture** is the e2e world (`console/e2e/fixtures/`), as Lea Park at 10:42:05 on Monday, December 21, 2026:
+
+  | Reader | Card | Row | State | Under the state | Who does it | Due |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Lea | EU fee launch | 2 Market size, Writing | In review | — | Lea Park | Jan 7 |
+  | Lea | EU fee launch | 3 Fees by country, Writing | In progress | — | Lea Park · Claude Cowork | Jan 9 |
+  | Lea | EU fee launch | 8 Review and approve, Step of EU fee benchmarks | Pending | Waits for 7 Write the report | Lea Park | Jan 9 |
+  | Lea | Payments | Export paging, Task | In progress | — | Lea Park | No date |
+  | Ben | EU fee launch | 6 Fact check, Step of EU fee benchmarks | Running | — | Ben Okafor · Claude Cowork | Jan 9 |
+  | Ana | EU fee launch | 2 Compare row counts with v12, Step of the run Check the v13 extract of sales.orders (a run Ben owns, with no item and no plan; the fixture adds it) | Running | — | Ana Ruiz | No date |
+
+  Lea's context line reads **4 open for you and Claude Cowork: 3 items and 1 step in 2 projects**, and her row in
+  EU fee launch plan's People on this plan reads **4 of 5**. Her team line reads **2 items given to the Payments
+  team wait for one of you to take them.** (4 Recommendation in EU fee launch and Webhook delivery queue in
+  Payments). Step 7 Write the report has nobody on it, so it is in no one's My work, and the Payments team's items
+  are in no one's list until someone takes them.
+- **Tests that prove it:** with the fixture, the context line's total equals the first number of Lea's
+  People-on-this-plan row (AC-414); Give to… step 7 to Lea adds a row and the count becomes 5, and giving it back
+  removes it (AC-418); Ben's step 6 names **Ben Okafor · Claude Cowork** (AC-416); taking 4 Recommendation from the
+  Inbox moves it into the list, counts it and lowers the team line to 1 (AC-417); at 390 px every row shows its due
+  line. Capture the result with `dev visual` at 1440 and 390 px, light and dark, against this section's audit
+  (`VA-iiban1z5mjr3`), and verify its findings on the same recipe.
 
 ### Project settings: Claim rules
 
@@ -2443,9 +2701,19 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 **Reads:** `GET /v1/members`, `GET /v1/teams`, `GET /v1/devices?member=…`, `GET /v1/sessions?member=…&state=live`,
 `GET /v1/claims?member=…`. **Acts:** `POST /v1/members/{id}/deactivate` (`successor`, `reason`).
 
-The list is a table: name, email, organization role, teams with their team role, devices, live sessions, state
-(Active, Deactivated, Erased as **Former member 7**, Placeholder from an import). No **last active** column
-(principle 6). A row's menu: **Remove from Acme…** and, for import placeholders, **Merge into a member…**. The answer
+The list is a table: name, email, organization role, teams with their team role, **Devices and agents**, **Working
+now**, state (Active, Deactivated, Erased as **Former member 7**, Placeholder from an import). No **last active**
+column (principle 6).
+
+- **Devices and agents** counts a person's agents beside their devices (R46.9, AC-435): **2 devices, 2 agents** for Lea
+  (lea-mbp and lea-studio; Claude Code on lea-mbp and Claude Cowork in her chats; lea-studio has run no agent and adds
+  none), **1 device, 2 agents** for Ben (ben-xps; Codex, and Claude Cowork in his chats), **2 devices, 3 agents** for
+  Ana (Claude Code and Codex on ana-mbp, Claude in claude.ai), and **No device, no agent** for Tom. A chat connector
+  is not a device: its agent counts, the connector does not. A connector signed in that no call has reached yet
+  counts no agent (EC-151). Its tooltip and accessible name list the agents by their own labels, **Claude Code on
+  lea-mbp, Claude Cowork**, the names My agents uses.
+- **Working now** counts the agents with a live session, active or idle: **2 agents** for Lea, **none** for Tom.
+  Sessions are never counted here; the person's sessions are in Live. A row's menu: **Remove from Acme…** and, for import placeholders, **Merge into a member…**. The answer
 counts the active members the table lists: **Acme has 6 members in 2 teams. 1 placeholder from the devkit import
 waits to be merged.** A placeholder row shows the name the import found (`ana@old-mac`), **from the devkit import, Dec
 21** and its record count.
@@ -2456,9 +2724,9 @@ Remove a member dialog (UC-22, AC-64):
 Remove Ana Ruiz from Acme?
   Her open work goes to the person you choose, as one handoff that is accepted at once.
   Successor  [ Lea Park (lead of Payments) ▾ ]
-  • 2 live sessions end now, and her 2 devices and 4 tokens stop working within 5 seconds.
-  • Her 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens, and so does the lock on
-    Refunds API. Her pending handoff to Lea Park is accepted with them.
+  • 2 live sessions end now, and Ana Ruiz's 2 devices and 4 tokens stop working within 5 seconds.
+  • Ana Ruiz's 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens, and so does the lock
+    on Refunds API. Ana Ruiz's pending handoff to Lea Park is accepted with them.
   • 3 open items assigned to Ana are assigned to Lea Park.
   • Her waiting requests and team assignments are removed.
   • Her records stay, under her name. Erasing her personal data is a separate data request.
@@ -2468,13 +2736,13 @@ Remove Ana Ruiz from Acme?
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: **Ana Ruiz removed. Lea Park holds her 2 claims and the lock on Refunds API.** |
-| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line (**Her 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens.**); claims that are not git paths may go to her latest chat or Cowork session when no coding session is live (D93) |
-| Successor with no coding session live | **Her 2 claims are parked for Lea Park's next coding session in Payments, until 18:42.** Others see them as parked for Lea; the toast: **Ana Ruiz removed. Her 2 claims are parked for Lea Park until 18:42.** |
+| Done | Toast: **Ana Ruiz removed. Lea Park holds Ana Ruiz's 2 claims and the lock on Refunds API.** |
+| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line (**Ana Ruiz's 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens.**); claims that are not git paths may go to her latest chat or Cowork session when no coding session is live (D93) |
+| Successor with no coding session live | **Ana Ruiz's 2 claims are parked for Lea Park's next coding session in Payments, until 18:42.** Others see them as parked for Lea; the toast: **Ana Ruiz removed. Ana Ruiz's 2 claims are parked for Lea Park's next coding session, until 18:42.** |
 | Sign-in older than 15 minutes | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel, with the successor and the reason kept |
 | Successor not allowed | **Lea Park cannot take Payments work: she is not a contributor there. Choose someone else.** |
 | Removing yourself | The menu item is absent; text: **Another admin removes you.** |
-| Not an admin | The table shows the reader's team, read-only: **The Payments team has 3 members.** |
+| Not an admin | The table shows the reader's team, read-only: **The Payments team has 4 members.** |
 
 Merge into a member (R16.12, R32.3; admins only):
 
@@ -2510,18 +2778,27 @@ console, with a sign-in under 15 minutes old, D143; removal with a reason and `w
 `previewTeamMemberRemoval`, D146), `setMemberWork` (capacity and capabilities), `addAwayPeriod`, `removeAwayPeriod`
 (ADR 0045). Prototypes: [`teams.html`](prototypes/teams.html), [`team.html`](prototypes/team.html).
 
-**Teams** is one row list: Team (its square mark), Led by, People, Projects, Working now (**4 people, 5 agent
-sessions**). An admin's primary action is **New team** (name, its first lead, **A team always has at least one lead**).
+**Teams** is one row list: Team (its square mark), Led by, People, Projects, Working now (**3 people and 7 agents**
+for Payments: the people with an agent working now, and those agents, in the team's own projects; **No one** when
+none). An admin's primary action is **New team** (name, its first lead, **A team always has at least one lead**).
 
-**A team** has the header **Payments team**, **Led by Lea Park; 5 people and 6 agents, working in 3 projects** and, for a
-lead, **Add a member**. **People** is one row list in name order: Person, Role (Lead, Member), Agents (their marks and
-names), Can do, Open (**4 of 5**), Availability (**Here**, **Away Jan 2 to Jan 3**, **Away until Jan 6** in warning ink with the
-plane icon); its meta line says **Open counts each person's and their agents' open items and steps, of what they take
-on at once.** No column sorts by load. **Projects** lists what the team owns with its status and open items; for its leads and admins, its footer has
-**New project** ([New project](#new-project)).
+**A team** has the header **Payments team**, the line **Led by Lea Park; 4 people and 7 agents in its 3 projects**
+and, for a lead, **Add a member**. The line counts the team's members, and only their agents that ran a session in, or
+are responsible for open work in, the team's projects (R46.9, D530): Lea 2, Ana 3, Ben 2, Tom 0. An agent that worked
+only in other teams' projects is neither listed nor counted, so **in its 3 projects** is part of the count, never
+dropped. With no agent in its projects: **Led by Cara Lind; 2 people and no agents in its projects**. **People** is one
+row list in name order: Person, Role (Lead, Member), Agents (their marks and their own labels, in the team's projects:
+**Claude Cowork** and **Claude Code on lea-mbp** for Lea; **Claude in claude.ai**, **Claude Code on ana-mbp** and
+**Codex on ana-mbp** for Ana; **Claude Cowork** and **Codex on ben-xps** for Ben; **No agent in these projects** for
+Tom), Can do, Open (**4 of 5**), Availability (**Here**, **Away Jan 2 to Jan 3**, **Away until Jan 6** in warning ink
+with the plane icon); its meta line says **Agents are those that worked in, or have open work in, the team's
+projects. Open counts each person's and their agents' open items and steps, of what they take on at once.** No column
+sorts by load. On the Ledger team page Cara's row reads **No agent in these projects**: her Claude Code on the web ran
+only in EU fee launch and Payments, which the Payments team owns. **Projects** lists what the team owns with its status and
+open items; for its leads and admins, its footer has **New project** ([New project](#new-project)).
 
-- **A person's sheet:** Working on now (what is in progress, the claims held), Their agents (each with the agent mark,
-  where it runs, what it can do, its own load **1 of 3 open**, and its live session **Live in claude.ai since 09:58**),
+- **A person's sheet:** Working on now (what is in progress, the claims held), Their agents in the team's projects (each with
+  the agent mark, its own label and where it runs, what it can do, its own load **1 of 3 open**, and its live session **Live in claude.ai since 09:58**),
   Room (**5 at once, with her agents; 4 open now** and, for a lead, Change… to set the capacity, **She is told when you
   change it**), and Away (dates only; the note only to the person and their leads, R59.7). For a lead: **Remove from the
   team…**.
@@ -2609,29 +2886,47 @@ their labels shown at every width. Each opens the **Connect an agent** sheet on 
   device](#approve-a-device) page) 3. **Start your agent there. It shows on this page and in Live within a minute.**
 - The sheet's foot: **Done**.
 
-Its context line counts chats first: **3 agents act for you: 1 in your chats and 2 on your computers; 2 are working
-now**; the list's **Runs on** reads **In your chats** for a connector and the computer's name otherwise, never **Claude
-connector**, and a phone keeps it under the agent's name. With none:
-**No agent acts for you yet** **Connect Claude in your chats, or Claude Code or Codex on a computer, and its work
-shows under your name.** with the same two buttons. Prototype:
+Its context line counts the agents it lists, chats first, and how many are working now (R46.9, AC-433): **2 agents
+act for you: 1 in your chats and 1 on your computer; 2 are working now**. An agent is one host for the reader on one
+device or connector, so parallel sessions are one agent, the same host on two computers is two, and a device or
+connector on which no agent has run counts none. **computer** is plural when the agents run on more than one
+computer: after Lea starts Claude Code on lea-studio, **3 agents act for you: 1 in your chats and 2 on your computers;
+3 are working now** (AC-436). A part with no agent is left out (**1 agent acts for you: 1 on your computer; 1 is
+working now**), and with no agent working, **none is working now**.
+
+The list groups the agents under where they run, chats first, then each computer by name; every row is on one column
+template, **Agent** (its mark with the reader's initials and its own label), **Can do** and **Now** (**Working now**
+while it has a live session, active or idle; else **Last worked Dec 18**). The group heading reads **In your chats**
+for a connector and the computer's name and kind otherwise (**lea-mbp · MacBook, macOS 15**), never **Claude
+connector**; a phone keeps the heading above its rows. A computer on which no agent has run keeps its group, so the
+reader can rename or revoke it, with one muted row in place of agents: **No agent has run here. Your own baton
+commands ran here last on Dec 18.** It adds nothing to the count. A renamed agent keeps its row and its count under
+its new label (**Ledger Claude** on lea-mbp, AC-436). With none, the context line
+reads **No agent acts for you yet** and the empty state under it is the state table's **No agent yet**: **Work with
+your team from Claude**, chats first and the computer line last in `--muted`, so a member who is not a developer
+sees the path that needs no install (the context line is never repeated as the title). Prototype:
 [`prototypes/modules/agents.html`](prototypes/modules/agents.html) (`?open=sheet-connect&path=computer` opens the
 computer steps). The sections below keep their content; **Yours** is My agents and **Everyone's** is Agents and
 devices, and **Connect Claude** is the chats path of Connect an agent.
 
 **The question:** which machines and chat apps act for me, and how do I cut one off?
 **Reader:** every member (their own); admins (everyone's).
-**Reads:** `GET /v1/devices`, `GET /v1/tokens`, `GET /v1/organization` (surface switches, read-only here), `GET
-/v1/meta` (the MCP URL). **Acts:** `POST /v1/devices/{id}/revoke` (`lost`, `reason`), `POST /v1/tokens/{id}/revoke`
+**Reads:** `GET /v1/agents` (`listAgents`, the reader's agents, each with its device or connector once `Agent`
+carries it, OQ-145), `GET /v1/devices`, `GET /v1/tokens`, `GET /v1/organization` (surface switches, read-only here, and whom to ask: [Surfaces](#surfaces-and-whom-a-refused-agents-member-is-told-to-ask)),
+`GET /v1/meta` (the MCP URL). The count comes from the agents, never from the devices. **Acts:** `POST /v1/devices/{id}/revoke` (`lost`, `reason`), `POST /v1/tokens/{id}/revoke`
 (`compromised`, `usable_from`, `reason`), `PATCH /v1/devices/{id}` (rename), `createConnectorToken` (D45, ADR 0024,
 R16.7).
 
 ```text
-Devices and connectors                                        [Yours|Everyone's] [Connect Claude]
-2 machines act for you; no chat connector
-┌ Device ───── Kind ──────────────── Agents on it ──────── Now ───────────────────┐
-│ lea-mbp      MacBook, macOS 15      (LP🤖) Claude Code    1 live session          │
-│ lea-studio   Mac Studio, macOS 15   (LP🤖) Codex          Last session Dec 18     │
-└─────────────────────────────────────────────────────────────────────────────────┘
+My agents                                          [💬 Connect in your chats]  [💻 Connect on a computer]
+2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now
+  Agent                       Can do                          Now
+In your chats
+  (LP🤖) Claude Cowork        Writing, research, review       Working now                         [Manage]
+lea-mbp · MacBook, macOS 15
+  (LP🤖) Claude Code          Code, writing, review           Working now                         [Manage]
+lea-studio · Mac Studio, macOS 15
+  No agent has run here. Your own baton commands ran here last on Dec 18.                         [Manage]
 
 ┌ Connect Claude (side sheet) ─────────────────────────────────────┐
 │ See the board and claim work from your chats and Cowork          │
@@ -2741,16 +3036,205 @@ sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `con
 
 | State | Copy |
 | --- | --- |
-| No device and no connector yet (a member who is not a developer) | Context **Nothing acts for you yet**; under it, **Work with your team from Claude** **Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.** with **See the steps** (the sheet; the header's **Connect Claude** stays the primary); last, in `--muted`, **For coding agents on a computer, sign in from its terminal with `baton login`.** |
-| Connector not added yet (R40) | **Connect Claude** is the primary; the context line says **no chat connector** |
+| No agent yet (a member who is not a developer, or one whose computers have run only their own CLI) | Context **No agent acts for you yet**; a computer with no agent keeps its group with **No agent has run here.**; under it, **Work with your team from Claude** **Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.** with **See the steps** (the sheet; the header's **Connect Claude** stays the primary); last, in `--muted`, **For coding agents on a computer, sign in from its terminal with `baton login`.** |
+| An agent with no listed place (D616, AC-464; Ben after ben-xps was revoked) | The agent keeps its row in a last group headed **Place not known yet** (the `circle-dashed` icon), with Can do and **Last worked 10:42**, and one muted line under the heading: **They ran on a computer or connector that was revoked or is no longer listed. Sign a computer in again with `baton login`, or connect Claude in your chats, and they show under it.** The context line counts them: **2 agents act for you: 2 with no known place; none is working now**. My agents never hides an agent |
+| Connector not added yet (R40) | The context line counts only the computers' agents (**1 agent acts for you: 1 on your computer; 1 is working now**); **In your chats** is not listed, and **Connect in your chats** stays in the page actions |
 | Token form, token shown once, token ends soon, token expired | As above |
-| Claude connectors off, a member | **Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your devices keep working.** The steps are hidden. The admins are named from `GET /v1/members?role=admin`, at most three, then **or another Acme admin** |
-| Claude connectors off, an admin | **Claude connectors are off for Acme. You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile.** with the commands to copy, `baton login --admin` and `baton org surface claude-connectors on` (R16.4) |
-| Connector signed in, no call yet | **Signed in Dec 20. No chat has called baton yet: ask Claude 'what is on the baton board?'** |
+| Claude connectors off, a member | By whom to ask (D568, [Surfaces](#surfaces-and-whom-a-refused-agents-member-is-told-to-ask)): **Claude connectors are off for Acme. Ask Lea Park or Omar Haddad, Acme's admins, to turn them on. Your devices keep working.** for The console and Acme's admins, by name; **Claude connectors are off for Acme. Acme says whom to ask: the IT service desk, #baton-help in Slack. Your devices keep working.** for a contact. The steps are hidden. The admins are named from `GET /v1/members?role=admin` by display name, at most three, then **or another Acme admin** |
+| Claude connectors off, an admin | **Claude connectors are off for Acme. You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile.** with the commands to copy, `baton login --admin` and `baton org surface claude-connectors on` (R16.4), and **Change whom to ask**, a link to [Surfaces](#surfaces-and-whom-a-refused-agents-member-is-told-to-ask) |
+| Connector signed in, no call yet (EC-151) | **In your chats** lists the connector with **No call yet** in the Now column and, under it, **Signed in Dec 20. No chat has called baton yet: ask Claude 'what is on the baton board?'** It counts no agent: Ben reads **1 agent acts for you: 1 on your computer; 1 is working now**, and People's count does not change. After the first call it becomes his chat agent, **Claude Cowork**, and the count goes to 2 |
 | Everyone's (admin) | **Acme has 7 devices and 3 connectors. 7 sessions run on them now.** A table: device, member, kind, live sessions, and **Revoke…** |
 | Done | Toast: **lea-studio revoked. Its tokens stop working within 5 seconds.** |
 | Revoking the device you are on | Not possible here: the console is not a device; the row of the current CLI device has no special case |
 | Loading, error | As the board |
+
+#### Surfaces, and whom a refused agent's member is told to ask
+
+**Where (D567):** a section **Surfaces** under the device list of the Organization's **Agents and devices**
+(`/org/devices#surfaces`), the page where admins cut off what reaches Acme; and its read-only twin **Surfaces in Acme**
+at the foot of every member's **My agents** while at least one surface is off (D571), since Agents and devices is for
+admins only. The rule is R38.25 (D521,
+D545), the fields `Organization.surface_contact` and `SurfaceContactWrite` (`P-iibmfphtyuc6`).
+
+**The questions:** for Lea, an admin: which agent apps may reach Acme, and when one may not, whom does the refused
+agent tell its member to ask? For Ana, a member: her ChatGPT agent said ChatGPT is turned off for Acme; whom does she
+ask?
+**Reader:** admins change it; every member reads it.
+**Reads:** `GET /v1/organization` (`surfaces`, `surface_contact`, `version` for `If-Match`), `GET /v1/members?role=admin`
+(the active admins, for the preview and the member's sentence). **Acts:** `PATCH /v1/organization` (`updateOrganization`)
+with `{surface_contact: {setting, text}, reason}`, `If-Match`, an idempotency key, and the CSRF header. Surfaces stay a
+terminal admin action (R16.4): the console shows them and never switches them.
+
+```text
+Agents and devices
+… the device list …
+
+Surfaces                                                                                      (h2, id="surfaces")
+Which agent apps may reach Acme's baton. Admins switch them from a terminal.
+  Claude connectors      [✓ On]    Claude in claude.ai, Claude Desktop and Cowork      [Switch from a terminal]
+  ChatGPT app            [○ Off]   baton's app in ChatGPT                              [Switch from a terminal]
+  API and SDK tokens     [✓ On]    Agents and scripts your team builds on baton's API  [Switch from a terminal]
+
+┌ Whom to ask (fieldset) ───────────────────────────────────────────────────────────────────────────┐
+│ When a surface is off, baton refuses a member's agent there, and the agent passes on whom to ask. │
+│ (•) The console  · default                                                                        │
+│     No name leaves baton. The agent says Acme's admins are listed in the console.                 │
+│ ( ) Acme's admins, by name                                                                        │
+│     The agent names up to 3 active admins: Lea Park, Omar Haddad.                                 │
+│     ⚠ Their names reach the company that runs each refused agent: OpenAI while the ChatGPT        │
+│       app is off.                                                                                 │
+│ ( ) A contact you write                                                                           │
+│     A team, a desk, a channel or a shared mailbox, in your words.                                 │
+│     Contact [ the IT service desk, #baton-help in Slack                       ]  41 of 200        │
+│     baton ends the sentence for you.                                                              │
+│     ⚠ This text reaches the company that runs each refused agent: OpenAI while the ChatGPT        │
+│       app is off. Name a team, a desk, a channel or a shared mailbox, not a person.               │
+│ What a member's ChatGPT agent is told now                                                         │
+│ │ ChatGPT is turned off for Acme. Ask an admin of Acme; the console lists them.                   │
+└───────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+─ save bar, pinned to the bottom while the choice differs from the saved one ────────────────────────
+  Whom to ask changed: Acme's admins, by name                       [Discard]  [Save whom to ask…]
+```
+
+- **The three rows** share one column template: the surface's name (strong), its state chip (**On**: `circle-check`,
+  solid border; **Off**: `circle-dashed`, dashed border, the Three Cues Rule), what it is in caption type, and **Switch
+  from a terminal**, a quiet button whose popover holds the two commands to copy for that row, `baton login --admin`
+  and `baton org surface chatgpt-app on --reason "…"` (`off` for a row that is on), with **The reason is kept in
+  Acme's journal.** under them. No toggle: a toggle would promise a change the console cannot make.
+- **Whom to ask** is a fieldset on the reading width (640 px) with three option cards (`.choice .opt`). The first is
+  the default and says so in caption type after its name. Each card's caption says what the choice does to the
+  member; the admins named in the second are the preview's, read live. What leaves baton shows under the chosen card
+  only, in the warning cue below: the sketch draws both cards' disclosures at once.
+- **Acme's admins, by name**, while chosen, shows the contact's warning style with **Their names reach the company
+  that runs each refused agent: OpenAI while the ChatGPT app is off.**, naming vendors by the contact field's rule below; with
+  every surface on, **Their names reach the company that runs any agent baton refuses, such as OpenAI if you turn off
+  the ChatGPT app.**
+- **The contact field** shows only under **A contact you write** while it is chosen (progressive disclosure); its text
+  is kept if the admin picks another card and comes back, and dropped at save. One line (`<input type="text">`), the
+  count **41 of 200** after trimming, the hint **baton ends the sentence for you.**, and the warning beneath in the
+  warning cue (`--warning-bg`, `triangle-alert`; never amber). The warning names the vendor of each surface that is off
+  (Anthropic for Claude connectors, OpenAI for the ChatGPT app, **whoever runs the agent** for API and SDK tokens);
+  with every surface on it reads **This text reaches the company that runs any agent baton refuses, such as OpenAI if
+  you turn off the ChatGPT app. Name a team, a desk, a channel or a shared mailbox, not a person.**
+- **The preview** is one quoted block (a `blockquote` in reading type, a 3 px `--line` rule on its start edge) titled
+  by the first surface that is off: **What a member's ChatGPT agent is told now**. It shows the whole sentence the
+  refusal ends with, built by the same rule as the server, the text trimmed as the server stores it (EC-165). The
+  final period comes only when the trimmed text ends in none of `.`, `!`, `?` or `…`; the stored text stays as
+  written, and the reason dialog, the toast and the banner on My agents follow the same rule (D572). It is not a live
+  region; the reason dialog repeats it. Its sentence for each choice:
+
+  | Choice | The preview |
+  | --- | --- |
+  | The console | **ChatGPT is turned off for Acme. Ask an admin of Acme; the console lists them.** |
+  | Acme's admins, by name | **ChatGPT is turned off for Acme. Ask an admin of Acme to switch it on: Lea Park, Omar Haddad.** |
+  | Acme's admins, with more than 3 (EC-157) | **…to switch it on: Cara Lind, Lea Park, Omar Haddad.** and under the block, in caption type, **Raj Mehta is not named: the agent names the first 3 admins by name.** |
+  | A contact you write | **ChatGPT is turned off for Acme. Acme says whom to ask: the IT service desk, #baton-help in Slack.** |
+  | A contact you write, ending in a period (D572) | Written **the IT service desk.**, it keeps one period: **…Acme says whom to ask: the IT service desk.** |
+  | A contact you write, no text yet | The block reads **Acme says whom to ask: …** in `--muted`, with **Write the contact to see what the agent is told.** |
+  | Every surface on | Titled **If you turn off the ChatGPT app, a member's agent is told**, with the same sentences |
+
+- **The save bar** appears only when the choice or the text differs from the saved setting; it names the change by the
+  card's name, offers **Discard** (back to the saved setting) and the page's one primary, **Save whom to ask…**, which
+  first checks the field (below) and then opens the reason dialog. Leaving the page with the bar shown asks **Leave
+  without saving whom to ask?** with **Stay** and **Leave**.
+- **The reason dialog** (`bt-reason-dialog`, as Sign-in uses it) states the consequences before the reason:
+
+  ```text
+  Change whom to ask?
+    • From now on, a member whose agent is refused is told: "Acme says whom to ask: the IT service desk,
+      #baton-help in Slack."
+    • This text reaches the company that runs each refused agent: OpenAI while the ChatGPT app is off.
+    • Every member of Acme reads it on My agents. Acme's journal keeps it, with your name and your reason.
+    Why (shown in Acme's journal)  [ Send surface requests to the desk                      ]  10 to 2,000 characters
+                                                               [Keep the current one]  [Save whom to ask]
+  ```
+
+  For **Acme's admins, by name** the first line reads **…is told: "Ask an admin of Acme to switch it on: Lea Park,
+  Omar Haddad."** and the second **Their names reach the company that runs each refused agent: OpenAI while the
+  ChatGPT app is off.**; for **The console**, **…is told that the console lists Acme's admins. No name leaves baton.**
+  and no second line. **Save whom to ask** stays disabled until the reason has 10 characters. With a sign-in older
+  than 15 minutes, pressing it swaps the buttons for the [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people)
+  panel (**baton asks for this before changes that reach every member's agent. Your last sign-in was at 08:10; this
+  needs one from the last 15 minutes. Your choice and reason are kept, and you come back here.**); after it the
+  dialog comes back with **Signed in again at 10:44. Your choice and reason are kept; check them and save when
+  ready.**
+- **Who is offered the change (D558):** only a console session of an admin (`Me.principal.kind` is `console` and the
+  member's `org_role` is `admin`). Any other reader, and any principal that is not a console session, gets the
+  read-only view below, never a disabled form: no token an agent holds can make the change, so the console never
+  shows one a control it could not use. The MCP App board and the agent's tools never offer it either.
+- **Journal:** History's organization entries read **Lea Park changed whom to ask to a contact: "the IT service desk,
+  #baton-help in Slack". Why: Send surface requests to the desk.** (`org.settings_changed` with `surface_contact`).
+
+**The read-only view, Surfaces in Acme on My agents**, for every member, at the foot of the page after the agents,
+while at least one surface is off (D571):
+
+```text
+Surfaces in Acme
+Which agent apps may reach baton. Acme's admins switch them.
+  Claude connectors      [✓ On]
+  ChatGPT app            [○ Off]
+  API and SDK tokens     [✓ On]
+When one is off, your agent tells you:
+│ Ask an admin of Acme; the console lists them.
+Acme's admins are Lea Park and Omar Haddad.                                  [See them in People]
+```
+
+- The quoted sentence is the one the member's agent gives for the saved setting; under it, for **The console** and
+  **Acme's admins, by name**, the active admins by display name (at most three, then **and 2 more**) and **See them in
+  People** (`/org/people?role=admin`, D557); for a contact, the text only, with no names line.
+- For an admin, the section ends with **Change whom to ask** (a link to `/org/devices#surfaces`) in place of the
+  names line's button. For anyone else, it ends with **Only an admin of Acme changes this.** in `--muted`.
+- When a surface the member uses is off, the banner at the top of My agents follows the same setting (D568): **The
+  console** and **Acme's admins, by name** name the admins, since the console is not the vendor (**Claude connectors
+  are off for Acme. Ask Lea Park or Omar Haddad, Acme's admins, to turn them on. Your devices keep working.**); **A
+  contact you write** gives the text (**Claude connectors are off for Acme. Acme says whom to ask: the IT service
+  desk, #baton-help in Slack. Your devices keep working.**).
+
+```text
+Phone (390 px): one column, 16 px margins
+Surfaces
+Which agent apps may reach Acme's baton…
+┌───────────────────────────────┐
+│ ChatGPT app          [○ Off]  │   name and chip on one line,
+│ baton's app in ChatGPT        │   the caption under them,
+│ [Switch from a terminal]      │   the button on its own line (44 px)
+├───────────────────────────────┤
+│ …                             │
+└───────────────────────────────┘
+Whom to ask
+( ) The console · default          option cards full width, stacked
+( ) Acme's admins, by name
+(•) A contact you write
+    Contact [ the IT service desk… ]
+    41 of 200 · baton ends the sentence for you.
+    ⚠ This text reaches …
+What a member's ChatGPT agent is told now
+│ ChatGPT is turned off for Acme. Acme says whom to ask: …
+──────────────────────────────── save bar, full width, pinned
+Whom to ask changed     [Discard] [Save whom to ask…]
+```
+
+The dialog takes the full screen on a phone; the popover of **Switch from a terminal** opens as a bottom sheet; the
+commands scroll rather than break.
+
+| State | Copy |
+| --- | --- |
+| Loading | The three rows and the three cards as skeletons (`btSkeleton`); the save bar never shows while loading |
+| Load failed | In place of the section: **baton could not load Acme's surfaces. Your agents keep working.** with **Retry** |
+| Saved setting, nothing changed | No save bar; the saved card is selected and the preview shows its sentence |
+| Contact chosen, empty, on Save | The field's message, focus on the field: **Write whom to ask, or choose another option.** |
+| Contact over 200 characters | The count turns to the danger ink with its icon, **212 of 200**, and on Save: **Shorten it to 200 characters; it has 212.** No `maxlength`, so a pasted text is never cut without a word |
+| Contact with a control, line, or direction character | On Save, before the dialog: **This contact holds a hidden control or direction character, often pasted from a document. Retype it, or paste it as plain text.** |
+| 422 `validation` from the server | The dialog shows in place, `role="alert"`: **baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still The console.** with **Edit the contact** (closes the dialog, focus on the field, the reason kept for the next save) |
+| 403 `forbidden` (the role was taken away meanwhile) | **You are no longer an admin of Acme, so whom to ask did not change.** The section turns read-only |
+| 403 `recent-sign-in-required` | The fresh sign-in panel, with the choice and the reason kept |
+| 412 or 409 `stale-version` | **Someone changed this while you were reading. Here is the current setting; your choice is kept below it, so check it and save again.** |
+| `rate-limited`, `unavailable` | The sentences of [Errors](#errors-one-sentence-per-problem-type), in the dialog |
+| Saved | The save bar goes; toast by the choice: **Whom to ask saved. A refused agent now says the console lists Acme's admins.**, **…now names Lea Park and Omar Haddad.**, or **…now says: ask the IT service desk, #baton-help in Slack.** |
+| A member, or any principal that is not an admin's console session | The read-only Surfaces in Acme above; no form, no save bar |
+| Every surface on, on My agents (D571) | Surfaces in Acme does not render; My agents ends with the agents. Whom to ask stays on Agents and devices |
+| No admin named in the preview (impossible for the admin who reads it, EC-158) | The rule falls back to The console's sentence; nothing to draw |
 
 ### Your data, and the organization's Data requests
 
@@ -2789,7 +3273,8 @@ Admin: requests to approve (1)
   stores the link, and the inbox notice that the export is ready carries no link. Next to the button: **until Dec
   21, 10:42 (in 23 h). Downloading deletes the copy from baton.** After the download the row reads **Downloaded Dec
   20, 10:50. baton deleted its copy; ask for a new one any time.** with **Ask for a new copy**.
-- States in chips: Requested (violet dashed), Approved (slate), Running (slate), Completed (green), Refused (gray).
+- States in chips: Requested (violet dashed), Approved (slate), Running (slate), Completed (green), Refused (gray),
+  Failed (red, solid, `circle-x`, as a failed result; D660).
 
 | State | Copy |
 | --- | --- |
@@ -2798,6 +3283,7 @@ Admin: requests to approve (1)
 | Export ready | **Your copy is ready. Download it once before Dec 21, 10:42; then baton deletes it.** |
 | Export downloaded | **Downloaded Dec 20, 10:50. baton deleted its copy; ask for a new one any time.** [Ask for a new copy] |
 | Export not downloaded in time | **Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one.** [Ask for a new copy] |
+| Export failed (D647, D660) | The **(Failed)** chip; Done or due reads **Could not be prepared**; the page's context line **baton could not prepare your copy; ask for a new one**. **Download a copy of my data** stays enabled: the failure is final, so a new request is the way out |
 | Download refused (404) | **This copy is no longer available: it was downloaded or its 24 hours passed. Ask for a new one.** |
 | Legal hold (409 `legal-hold`) | **Acme is under a legal hold, so erasure waits until an admin lifts it. Exports still work.** |
 | Loading, error | As the board |
@@ -2992,7 +3478,7 @@ Withdraw version 2 of Vendor due diligence?
 **Playbooks** list the playbooks a member may start, newest version of each: title, reference, the item type it
 serves, its steps, the capabilities its steps need, and the project for a project playbook. Answer: **7 playbooks:
 6 built in and 1 of Acme's, Vendor due diligence. Start one from your agent, or with `baton playbook start`.** A
-playbook's page shows its version's steps as an ordered list, the same shape as the [Run](#run) sheet without states:
+playbook's page shows its version's steps as an ordered list, the same shape as the [Run](#run) view's step list without states:
 each step's performer (a role or a capability), whether it is optional or runs once per part, what it needs to
 start and to close, and where each outcome leads (**Done, then 7. Write the report · Changes requested, back to 5.
 Extract findings with citations**). Its versions list as for types. Maintainers of EU fee launch see **Publish a
@@ -3152,10 +3638,10 @@ added when it names something specific (a path, a holder).
 | `item-locked` | **Ana Ruiz holds the lock on this item; you can still comment.** |
 | `self-approval` | **You cannot approve work done on your own behalf. Ask another maintainer.** |
 | `archived-project` | **Payments is archived: it takes no new claims or changes.** |
-| `root-claim-needs-maintainer` | **Claiming the whole repository needs a maintainer in an enforce project.** |
+| `root-claim-needs-maintainer` | By the claim's source kind (D663): a git source, **Claiming the whole repository needs a maintainer in an enforce project.**; a watched folder, **Claiming the whole folder needs a maintainer in an enforce project.** |
 | `carried-elsewhere` | **This claim is already in another handoff, to Ben Okafor.** (Hand it over: **This claim is already in your handoff to Ben Okafor. Withdraw that one first.**) |
 | `already-accepted` | **Ben Okafor accepted it at 09:12.** |
-| `surface-disabled` | **Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors.** (an admin: the commands of Devices) |
+| `surface-disabled` | **Claude connectors are off for Acme.**, then by whom to ask (R38.25, D568): **Ask Lea Park or Omar Haddad, Acme's admins, to turn them on.** for The console and Acme's admins, by name, or **Acme says whom to ask: the IT service desk, #baton-help in Slack.** for a contact (an admin: the commands of Devices and **Change whom to ask**) |
 | `recent-sign-in-required` | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel in the dialog, with what was typed kept |
 | `rate-limited` | **Too many requests. Try again in 20 seconds.** (from `Retry-After`) |
 | `unavailable` | **baton is read-only right now. Your change was not saved; try again in a moment.** |
@@ -3182,7 +3668,9 @@ added when it names something specific (a path, a holder).
 | Below 760 | 4 columns and 16 px margins; the sidebar is a menu sheet; the header shows the 24 px baton symbol and caps the project switcher at 9.5 rem; page controls show their icons with their names for screen readers, and the primary action keeps its label; row lists use each list's phone template (by default the title and one value on the first line, every other value on its own line with its column name as a caption, `data-label`); sheets, dialogs and popovers take the full screen or the bottom of it; the work board scrolls one column at a time; targets 44 px (`--layout-target-touch`) |
 | 320 px at 400% zoom | Everything reflows in one column with no horizontal scroll (WCAG 1.4.10); long keys wrap (`overflow-wrap: anywhere` in monospace) |
 
-Live on a phone: one card per person, each session row stacks its agent, its place and its pills. In use on a
+Live on a phone: one card per person, each session row stacks four lines: its agent with its last seen on the right,
+what it does (**Fact check, step 6 of 8**; the step only as R16.24 says), its place, and its pills. Doing is never
+dropped at any width: it is the answer to who works on which step. In use on a
 phone: each source's tree full width, a part's holders and its last change on their own lines; a part opens its sheet.
 
 ## Accessibility
@@ -3232,7 +3720,7 @@ What NFR-12 asks, and where this design answers it:
 | `bt-finding` | a finding result with its citations and latest fact check | The finding block and its fold |
 | `bt-mark` | a computed mark and what it is on | The chip and the two sentences of the marks table |
 | `bt-source-row` | a `Source` | Kind icon, name, kind and provider, address, one fact |
-| `bt-run-sheet` | a `Run` with its steps, the reader's open approval request | The Run sheet, its step list with `needs`, checkpoints and the commands to copy; a step waiting for the reader's approval links to it in the inbox |
+| `bt-run-view` | a `Run` with its steps, the reader, the reader's open approval request, `as_of` | The item's Run tab ([run-view.md](run-view.md)): the status line, the fold of closed steps, each open step with its `needs`, marks and checkpoint, the waits-for line per reader, the commands to copy; a step waiting for the reader's approval links to it in the inbox |
 | `bt-definition-editor` | the kind, the version it starts from, its meta-schema | The JSON document field, the debounced check with problems by line, What changes and Who it affects, the review dialog |
 | `bt-version-list` | a `SchemaVersionPage`, the counts by version | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog (items or runs counted, with the fallback sentence while a count loads or fails) and its fresh sign-in |
 | `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of **Approval of a step**: marks first, the inputs line, the evidence checkboxes under **Approve against this evidence** and then Approve and Reject… with its consequence |
@@ -3292,7 +3780,7 @@ and every test move to the new routes in the same branch.
 | --- | --- |
 | `''` | redirect to `inbox` (the console's home, D248) |
 | `inbox`, `inbox/:id` | `InboxPage` |
-| `my-work` | `MyWorkPage` (new: a row list grouped by project, from `listItems?responsible=me`) |
+| `my-work` | `MyWorkPage` (a row list grouped by project, items and steps, from `listAssignments`; see [My work](#my-work)) |
 | `my-agents` | `DevicesPage` with `scope: 'mine'` |
 | `my-data` | `DataRequestsPage` with `scope: 'mine'` |
 | `projects/:org/:project` | `ProjectOverviewPage` (tabs removed) |
@@ -3376,7 +3864,7 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | Comments and watching in the console's item view (D42) | Comment (with mentions), edit and delete one's own comment, and watch and unwatch | D26 puts comments, mentions and watchers in v1; R24.4 allows them on locked items; they are not item edits (R16.6 keeps those for the next release); without them a person would need the CLI to reply to a mention |
 | A **Connect Claude** panel on the Devices page (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
 | Trace explorer as an outline, not a node-link graph (D43) | Nested list with plain-word relations | Readable by screen readers and on phones; a graph view can come next release |
-| Board sorted by who is in someone's way, then by name | No activity sort | Principle 6 and R36.2: no ranking of people |
+| Board sorted with the reader's own person first, then who is in someone's way, then by name (D526) | No activity sort | Principle 6 and R36.2: no ranking of people |
 | Six console-only flows (D62) | The connector token, Lessons to confirm, the fresh sign-in, admin rights for a terminal, the history access reason, and Merge into a member | Each is the only way through for an action that accepted ADRs require (ADR 0023 to 0026) |
 | Where accepted claims go (D63, D65, D66, D71) | **Give the claims to** with the latest coding session preselected; a chat can be picked, never preselected; with no coding session live the claims park for the next one | A chat cannot edit files and its claims end 10 minutes after its last call, so a breakfast accept in Claude would lose them before work starts |
 | Imported lessons (D67, D70) | The importer's own arrive confirmed and are not listed; a merge confirms none | Lessons to confirm lists only what still reaches its author alone |
@@ -3384,7 +3872,10 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | The time control's banner is a shell row, info-colored, with actions not rendered (C25, D101) | A full-width row under the header, `--layout-as-of`, `--info` colors; actions absent, one line in their place | The reader must never act on a past they mistake for now; absent actions keep the tab order honest, and info (not warning or amber) says it is a choice, not a problem |
 | Part claims keep the one bar (C26, D102) | The pill names the document and the part; the kind and **advisory** follow the mode in words; no new icons per kind | One memorable element for every claim; kind icons in a 20 px pill would compete with the mode icon, which carries the state |
 | Non-git sources are grouped by source, not a file tree (C31, D103) | A section per source with its own tree or list | Documents, datasets and questions have no common hierarchy; the source is what people recognize |
-| The Run view is a read-only sheet with commands to copy (C28, D94) | A 440 px sheet over its item; steps as an ordered list; no step controls | D94 and R16.13 keep runs read-only in v1; the sheet keeps the item in view |
+| The Run view is read-only, with commands to copy (C28, D94) | Steps as an ordered list; no step controls | D94 and R16.13 keep runs read-only in v1 |
+| The Run view is its item's Run tab (D421) | `/items/:id/run` and `/runs/:run`, replacing the 440 px sheet | A page has an address every entry point links to at a step, and the steps, needs, marks and checkpoints no longer fit 440 px ([run-view.md](run-view.md)) |
+| The open step near the top (D422) | The closed steps before the first open one fold into one row; steps needing attention never fold | On an 8-step run the current step sat below the fold on a phone |
+| A failed run in words, and Ended (D423) | A failed check and a change request read on their step; a run ended before its steps closed gets the state **Ended** with who and why | Neither a failed check nor a change request stops the run; a run ended early must not read Done |
 | Result marks are their own token group (C27) | `tokens.states.marks`: source changed and input changed ochre, source missing red, all dashed | They need attention until a recheck clears them (dashed); a missing source failed the check (red) |
 | Publishing types, templates, playbooks and kinds (D105, D106) | A JSON editor started from the current version, checked as typed against the meta-schema, with What changes and Who it affects in words before the review dialog | A form builder for every definition kind is a large build; the editor plus a computed change summary keeps the admin's task safe (they see the consequence before publishing) and follows the API one to one |
 | Step approvals in the inbox (D115) | The inbox kind **Approval of a step** shows the marks first, the approver's inputs, then the evidence; the Run view and the deliverable link the approver there | The approver reads every mark before the button, in one place, whether the request came from a run, the item or a chat |
@@ -3414,5 +3905,15 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | No redirects from old routes (D267) | Old routes go; every internal link and test moves to the new routes | Nothing was released, so no outside link uses them |
 | One owner rule, one word for agents | **Owned by the Payments team · Maintained by Lea Park**; every count says **agents** | The Overview said Owned by Lea Park and Live said agent sessions; one rule everywhere |
 | The Inbox's lessons request (D69) | **Confirm 3 agent lessons for EU fee launch** under Waiting for you, only for those who may confirm | It asks for an action, so it is not for your information; a viewer cannot answer it |
+| Items and steps in My work (D480) | One row list per project, items and steps mixed in R57.15's order; a step row has its number in the kind tile and the caption **Step of EU fee benchmarks** | R57.15 orders rows by due date with items before steps at one date, so two groups would break that order; one column template lets a step and an item be compared at a glance |
+| My work's context line (D481) | The total first, then the split: **4 open for you and Claude Cowork: 3 items and 1 step in 2 projects** | The total is the number a lead reads on the reader's row in People on this plan (R57.16), so the reader can match the two without adding |
+| A pending step that may start (D482) | **Ready to start** under its chip, from the same field that names what it waits for | A step that waits says so (R57.15); one that does not wait is the most urgent thing the reader can do, and the structure should say it |
+| A run step on a Live row (R16.24, D529, D531) | Only on the session that runs the step and whose agent, lane or person is its responsible, in the run's project: **Fact check, step 6 of 8**; a step no live session runs has no line | The run owner's row showed a step another agent ran, so Live and the Run view named different agents on step 6 |
+| One agent, one name, one count (R46.9, D528, D530) | Every screen counts agents, each once, by its own label; a team page counts only agents in its projects: **Led by Lea Park; 4 people and 7 agents in its 3 projects** | My agents counted devices, Live counted rows, and Lea's chat agent had two names |
+| Agents ordered by where they run (D538) | Live card rows and My agents groups put the chat agent first, then each computer; a computer with no agent keeps its group, counted as none | Most members work in their chats; the reader still needs the computer's row to rename or revoke it |
+| People counts agents, not sessions (D539) | **Devices and agents** (**2 devices, 2 agents**) and **Working now** (agents with a live session) in place of a live sessions column | R46.9 counts agents everywhere; sessions stay in Live and the session sheet |
+| Whom to ask beside the surfaces (D567, D568, R38.25) | A **Surfaces** section on Agents and devices: the three switches read-only with their terminal commands, and **Whom to ask** as three option cards with the sentence the agent gives, a reason dialog and the fresh sign-in; members read **Surfaces in Acme** on My agents | Admins decide what reaches a vendor where they cut agents off; members find in the console the admins the default sentence points to, and the console's own banner follows the same setting |
+| Surfaces in Acme only while a surface is off (D571) | My agents shows the read-only section while at least one surface is off; with every surface on it does not render | With every surface on, nothing refuses the member's agent, so the section would answer a question no one has |
+| One final period (D572) | The server adds the final period only when the trimmed contact ends in none of `.`, `!`, `?` or `…`; the stored text stays as written; the hint reads **baton ends the sentence for you.**, and the preview and the banner follow the same rule | An admin who writes **the IT service desk.** gets one period, not two, and does not need to know the rule to write the text |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).

@@ -39,3 +39,11 @@ and handoff states with the same labels and icons.
 
 - The Frontend engineer owns both builds; the AI engineer serves the file as a resource.
 - A bundle-size check in CI fails over 250 KB gzipped.
+
+> **Amended** (2026-12-22): MCP Apps 2026-01-26 defines no nonce; the host builds the frame's policy with
+> `script-src 'self' 'unsafe-inline'` and `font-src 'self'` plus declared domains, so decision 3's inlined script
+> needs none, and an inlined `data:` font may be refused. The board stays correct in its fallback font stack, and the
+> release check (R38.16) records whether Manrope loads in each host; if no host loads it, the build drops it (about
+> 25 KB). Decision 3's tool list grows by `baton_handoff` and `baton_answer`, and the board takes the project's name,
+> the console's address, the reader and the hold limits from `BoardSnapshot` instead of the text of `baton_status`
+> ([mcp-app.md](../../contracts/mcp-app.md#the-snapshot)).

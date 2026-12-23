@@ -26,9 +26,9 @@
       <nav class="trail" aria-label="Breadcrumbs" data-state="full in-use empty loading error"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
       <p class="trail" data-state="all"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span>All projects</span></p>
       <h1>Live</h1>
-      <p class="context" data-state="full">4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country</p>
+      <p class="context" data-state="full">4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country</p>
       <p class="context" data-state="all">2 of 4 projects have people working now; Ben waits for 3 Fees by country</p>
-      <p class="context" data-state="in-use">6 things in use in 4 sources; Ben waits for 3 Fees by country</p>
+      <p class="context" data-state="in-use">Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources</p>
       <p class="context" data-state="empty">Nobody works in EU fee launch right now</p>
       <p class="context" data-state="loading" role="status">Loading who works in EU fee launch…</p>
       <p class="context" data-state="error">Live could not load</p>
@@ -45,41 +45,45 @@
     <header><div class="t"><h2 class="title" id="all-t">Projects in Acme</h2><p class="meta">Where someone waits first, then by name; open one to see its people</p></div></header>
     <div class="row-head" style="--cols:minmax(12rem,1.4fr) minmax(10rem,1fr) minmax(12rem,1.6fr)"><span>Project</span><span>Working now</span><span class="hide-phone">Waits</span></div>
     <div class="row-list lined">
-      <div class="row-item"><span class="cell"><span class="place-tile" aria-hidden="true">EU</span><a class="row-link" href="live.html">EU fee launch</a></span><span class="cell"><span class="trunc">4 people and 5 agents</span></span><span class="cell hide-phone"><span class="wait-note">Ben waits for 3 Fees by country, which you hold</span></span></div>
+      <div class="row-item"><span class="cell"><span class="place-tile" aria-hidden="true">EU</span><a class="row-link" href="live.html">EU fee launch</a></span><span class="cell"><span class="trunc">4 people and 6 agents</span></span><span class="cell hide-phone"><span class="wait-note">Ben waits for 3 Fees by country, which you hold</span></span></div>
       <div class="row-item"><span class="cell"><span class="place-tile" aria-hidden="true">PA</span><a class="row-link" href="live.html?project=payments">Payments</a></span><span class="cell"><span class="trunc">4 people and 6 agents</span></span><span class="cell hide-phone"><span class="wait-note">Ben waits for src/api/users.py</span></span></div>
       <div class="row-item"><span class="cell"><span class="place-tile" aria-hidden="true">FP</span><a class="row-link" href="live.html?project=fee-pricing">Fee pricing study</a></span><span class="cell quiet"><span class="trunc">Nobody works here now</span></span><span class="cell quiet hide-phone"><span class="trunc">Nobody waits</span></span></div>
       <div class="row-item"><span class="cell"><span class="place-tile" aria-hidden="true">LE</span><a class="row-link" href="live.html?project=ledger">Ledger</a></span><span class="cell quiet"><span class="trunc">Nobody works here now</span></span><span class="cell quiet hide-phone"><span class="trunc">Nobody waits</span></span></div>
     </div>
   </section>
 
+  <!-- People (console.md, Live: People): the reader first (D526), then who is in someone's way, then by name. A row
+       names a run step only when its session runs it (R16.24): Ben's Claude Cowork runs step 6; Ana's chat owns the
+       run and reads its own title. The context counts each agent once (R46.9). -->
   <div class="live-people" data-state="full">
-    <article class="card list live-person" aria-labelledby="p-ana">
-      <header><span class="avatar" aria-hidden="true">AR</span><div class="t"><b id="p-ana">Ana Ruiz</b><span class="meta">Payments team, research</span></div></header>
+    <article class="card list live-person" aria-labelledby="p-lea">
+      <header><span class="avatar" aria-hidden="true">LP</span><div class="t"><b id="p-lea">Lea Park (you)</b><span class="meta">Payments lead, writing</span></div></header>
       <div class="row-list lined">
-        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude in claude.ai</button></span><span class="cell quiet hide-phone"><span class="trunc">EU fee benchmarks</span></span><span class="cell hide-phone"><span class="trunc">Fact check, step 6 of 8</span></span><span class="cell end"><span class="trunc">now</span></span>
-          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Question: eu-fees-de</span></span><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">Topic: interchange-caps</span></span></div></div>
-        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on ana-mbp</button></span><span class="cell quiet hide-phone"><span class="trunc">Pricing share, drafts</span></span><span class="cell quiet hide-phone"><span class="trunc">No activity for 18 min, holds nothing</span></span><span class="cell end"><span class="trunc">10:24</span></span></div>
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Cowork</button></span><span class="cell quiet where"><span class="trunc">Pricing › EU fee report.docx</span></span><span class="cell does"><span class="trunc">Drafting 3 Fees by country</span></span><span class="cell end"><span class="trunc">1 min</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></span><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div></div>
       </div>
     </article>
     <article class="card list live-person" aria-labelledby="p-ben">
       <header><span class="avatar" aria-hidden="true">BO</span><div class="t"><b id="p-ben">Ben Okafor</b><span class="meta">Payments team, data analysis</span></div></header>
       <div class="row-list lined">
-        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Codex on ben-xps</button></span><span class="cell quiet hide-phone"><span class="trunc">sales.orders, version 13</span></span><span class="cell hide-phone"><span class="trunc">EU fee volumes</span></span><span class="cell end"><span class="trunc">now</span></span>
-          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Dataset: sales.orders</span></span><span class="pill m-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">3 Fees by country</span></span><span class="wait-note">Waits for you, first in line since 10:31 · <a href="inbox.html">Answer in your inbox</a></span></div></div>
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Cowork</button></span><span class="cell quiet where"><span class="trunc">EU fee benchmarks</span></span><span class="cell does"><span class="trunc">Fact check, step 6 of 8</span></span><span class="cell end"><span class="trunc">now</span></span></div>
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Codex on ben-xps</button></span><span class="cell quiet where"><span class="trunc">acme-analytics › sales.orders</span></span><span class="cell does"><span class="trunc">Recompute EU volumes on v13</span></span><span class="cell end"><span class="trunc">now</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Dataset: sales.orders</span></span><span class="pill m-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">3 Fees by country</span></span><span class="wait-note"><span>Waits for you, first in line since 10:31 · <a href="inbox.html">Answer in your inbox</a></span></span></div></div>
+      </div>
+    </article>
+    <article class="card list live-person" aria-labelledby="p-ana">
+      <header><span class="avatar" aria-hidden="true">AR</span><div class="t"><b id="p-ana">Ana Ruiz</b><span class="meta">Payments team, research</span></div></header>
+      <div class="row-list lined">
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude in claude.ai</button></span><span class="cell quiet where"><span class="trunc">EU fee benchmarks</span></span><span class="cell does"><span class="trunc">Rechecks DE and FR fees for step 6</span></span><span class="cell end"><span class="trunc">now</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Question: eu-fees-de</span></span><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">Topic: interchange-caps</span></span></div></div>
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on ana-mbp</button></span><span class="cell quiet where"><span class="trunc">Pricing share › drafts/</span></span><span class="cell does quiet"><span class="trunc">No activity for 18 min, holds nothing</span></span><span class="cell end"><span class="trunc">10:24</span></span></div>
       </div>
     </article>
     <article class="card list live-person" aria-labelledby="p-cara">
       <header><span class="avatar" aria-hidden="true">CL</span><div class="t"><b id="p-cara">Cara Lind</b><span class="meta">Ledger team, software</span></div></header>
       <div class="row-list lined">
-        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">CL</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on the web</button></span><span class="cell quiet hide-phone"><span class="trunc key">acme/fee-engine</span></span><span class="cell hide-phone"><span class="chip s-stale"><svg class="i" aria-hidden="true"><use href="#i-circle-alert"/></svg><span>Not heard from since 10:31</span></span></span><span class="cell end"><span class="trunc">10:31</span></span>
+        <div class="row-item"><span class="cell agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">CL</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on the web</button></span><span class="cell quiet where"><span class="trunc"><span class="key">acme/fee-engine</span> › <span class="key">feat/eu-fee-caps</span></span></span><span class="cell does warn-text"><span class="trunc">No heartbeat for 9 min; its claim lapses at 10:43</span></span><span class="cell end"><span class="trunc">10:33</span></span>
           <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/fees/caps/**</span></span><span class="wait-note warn-text">Lapses at 10:43 unless the session comes back</span></div></div>
-      </div>
-    </article>
-    <article class="card list live-person" aria-labelledby="p-lea">
-      <header><span class="avatar" aria-hidden="true">LP</span><div class="t"><b id="p-lea">Lea Park (you)</b><span class="meta">Payments team, writing and review</span></div></header>
-      <div class="row-list lined">
-        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Cowork</button></span><span class="cell quiet hide-phone"><span class="trunc">EU fee report.docx</span></span><span class="cell hide-phone"><span class="trunc">3 Fees by country</span></span><span class="cell end"><span class="trunc">now</span></span>
-          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></span><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div></div>
       </div>
     </article>
   </div>
@@ -113,8 +117,8 @@
   </section>
 
   <div class="live-people skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
-    <article class="card list live-person"><header><span class="avatar">AR</span><div class="t"><p class="title">Ana Ruiz</p><span class="meta">Payments team</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Claude in claude.ai</span><span class="trunc">EU fee benchmarks</span><span class="trunc">Fact check</span><span class="trunc">now</span></div></div></article>
-    <article class="card list live-person"><header><span class="avatar">BO</span><div class="t"><p class="title">Ben Okafor</p><span class="meta">Payments team</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Codex on ben-xps</span><span class="trunc">sales.orders</span><span class="trunc">EU fee volumes</span><span class="trunc">now</span></div></div></article>
+    <article class="card list live-person"><header><span class="avatar">LP</span><div class="t"><p class="title">Lea Park</p><span class="meta">Payments lead</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Claude Cowork</span><span class="trunc">EU fee report.docx</span><span class="trunc">Drafting 3 Fees by country</span><span class="trunc">now</span></div></div></article>
+    <article class="card list live-person"><header><span class="avatar">BO</span><div class="t"><p class="title">Ben Okafor</p><span class="meta">Payments team</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Codex on ben-xps</span><span class="trunc">sales.orders</span><span class="trunc">Recompute EU volumes on v13</span><span class="trunc">now</span></div></div></article>
   </div>
 
   <section class="empty" data-state="empty">

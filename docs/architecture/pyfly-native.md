@@ -453,6 +453,10 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
 - **NOTIFY channels**: `shared/persistence/notify.py`, five fixed channels.
 - **Problem slugs**: `baton_protocol.problems`, shared with the clients.
 - **The console's CSRF check**: `ConsoleCsrfFilter(OncePerRequestFilter)` on the contract's header and cookie names.
+- **Scheduled job runs**: `shared/observability/jobs.py`, `ScheduledJobRuns`, a pyfly `BeanPostProcessor` that
+  wraps each `@scheduled` method after `@post_construct`, keeping its pyfly attributes, so the scheduler and
+  `baton-server job run` record every run's last success and last failure (ADR 0037, NFR-14); the
+  `BatonScheduledJobStale` alert reads them.
 
 ## The needs of multipurpose work, time travel and resilience
 
@@ -544,6 +548,10 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-23: scheduled job runs
+
+- **Added:** the scheduled job runs post-processor among [baton's extensions](#what-stays-as-batons-extension).
 
 ### 2026-12-21: the needs of R41 to R53
 

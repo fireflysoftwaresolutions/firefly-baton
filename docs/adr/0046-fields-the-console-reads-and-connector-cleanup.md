@@ -112,3 +112,7 @@ in a record. Free text lives in `texts`. A field must answer a fact baton alread
 | Senior engineer (Neo) | `NoteSection.reason`, `Plan.approved_at` and `body_drift`, `Lesson.recorded`, `recorded_at`, `imported_at` and the lesson filters, the withdraw note of requests | openapi.yaml |
 | Security engineer (The Keymaker) | The cleanup's roles and watermark as mcp-auth.md states them; the three `operation.reported` kinds | mcp-auth.md, events.md |
 | Frontend engineer (Trinity) | The screens that read them | openapi.yaml |
+
+> **Amended by [ADR 0049](0049-organization-sign-in-through-its-own-identity-provider.md)** (2026-12-22): the chooser
+> of decision 13 serves deployment provider sign-ins only; a sign-in through an organization's provider opens that
+> organization alone.

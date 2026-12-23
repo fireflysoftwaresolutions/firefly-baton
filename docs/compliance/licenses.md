@@ -6,6 +6,9 @@ license asks of a distribution (notice files, license texts, source). It also li
 license carries a duty.
 
 - **Checked:** 2026-12-21 on `feat/platform-foundation` (commit `550e088`), by the Compliance reviewer (Persephone).
+- **Updated:** 2026-12-22, with the release's packaging: `NOTICE` in the wheels and the image, CPython's dbm modules
+  removed from the image, the integration zips, the console's packages in the SBOM, and the vendored Public Suffix
+  List.
 - **How:** Python licenses read from the installed distributions' metadata (`License-Expression`, `License`, and
   license classifiers) in the workspace environment `uv sync` built from `uv.lock`, and from the uv cache for the
   optional and platform-specific packages; npm licenses from `npm view <package> license` and from the installed
@@ -16,8 +19,9 @@ license carries a duty.
 
 | Artifact | What it carries | Duty |
 | --- | --- | --- |
-| Server container image (`deploy/docker/Dockerfile`) | baton's server packages, the whole server `.venv` (pyfly and every Python dependency), the Debian-based `python:3.13-slim` base image | Every license and notice file of what it contains; source for GPL and LGPL packages of the base image when the image is given to others |
-| PyPI wheels `firefly-baton-*` | baton's own code only; dependencies are installed by the user from PyPI | baton's LICENSE (and NOTICE, once there is one) inside each wheel |
+| Server container image (`deploy/docker/Dockerfile`) | baton's server packages, the whole server `.venv` (pyfly and every Python dependency), the built console (`/app/console`) and MCP App live board (`/app/mcp-app/index.html`), the database migrations (`/app/alembic.ini`, `/app/migrations`), baton's `LICENSE` and `NOTICE` (`/app`), and the Debian-based `python:3.13-slim` base image without CPython's `_dbm` and `_gdbm` modules and without GNU dbm's library (`libgdbm6t64`) | Every license and notice file of what it contains; source for GPL and LGPL packages of the base image when the image is given to others |
+| PyPI wheels `firefly-baton-*` | baton's own code only; dependencies are installed by the user from PyPI | baton's `LICENSE` and `NOTICE` inside each wheel and sdist (`license-files`; `tools/build_integrations.py` writes the copies from the root files), which the release workflow checks for all four (`tools/check_packaging.py`) |
+| Integration zips on the GitHub release (`baton-skill`, `baton-claude-code-plugin`, `baton-codex-plugin`, `baton-chatgpt-app`, `baton-claude-code-cloud`, `baton-codex-cloud`) | baton's skill, plugins, ChatGPT app and cloud setups | baton's `LICENSE` at each archive's top folder, and in both plugins' copy of the skill; `tools/build_integrations.py` writes every copy from the root file |
 | Console and MCP App bundles (Angular) | Compiled Angular, RxJS, tslib and baton code; Manrope font files; Lucide icon paths | License notices of bundled code, `OFL.txt` with the fonts, Lucide's `LICENSE` with the icons |
 | Compose file and Keycloak realm (`deploy/`) | References to the upstream PostgreSQL and Keycloak images by digest; baton's own configuration | None for the images: the operator pulls them from their publishers |
 
@@ -58,6 +62,7 @@ distribution's `dist-info` folder, which carries those texts.
 | prometheus_client | 0.27.0 | Apache-2.0 AND BSD-2-Clause | Server image | Ships a `NOTICE` file: keep it (Apache-2.0 section 4(d)) |
 | structlog | 26.1.0 | MIT OR Apache-2.0 | Server image | Ships a `NOTICE` file: keep it |
 | certifi | 2026.11.20 | MPL-2.0 | Server image, clients | File-level copyleft: unmodified use is fine; if baton ever changes its files, those files stay MPL-2.0 and their source is published |
+| Mozilla's Public Suffix List | `2026-12-21_22-43-41_UTC` (its `// VERSION:` header) | MPL-2.0 | Vendored in the server package, `packages/server/src/baton_server/identity/adapters/dns/public_suffix_list.dat`, so in the image too | Unmodified, with its header and its license notice; root `NOTICE` names it and its source. Refreshing it replaces the whole file from <https://publicsuffix.org/list/public_suffix_list.dat>; if baton ever edits it, the edited file stays MPL-2.0 and its source is published |
 | typing_extensions, greenlet (part), pywin32 (Windows clients) | 4.16.0, 3.5.6, 312 | PSF-2.0 (greenlet: MIT AND PSF-2.0) | Server image, clients | Keep the PSF license notice |
 | cryptography, packaging | 51.0.1, 26.4 | Apache-2.0 OR BSD-3-Clause / BSD-2-Clause | Server image | Choose either; keep the text |
 | rxjs | 7.x | Apache-2.0 | Console bundle | Keep the license notice in the bundle |
@@ -66,6 +71,18 @@ distribution's `dist-info` folder, which carries those texts.
 No locked package is under the GPL, LGPL, AGPL, SSPL or a non-commercial license. The supply chain collector found
 no known advisory in the 88 locked transitive packages it could check; `pyfly` resolves from git, so PyPI advisory
 data does not cover it.
+
+### Added since the first review
+
+| Package | Version | License | Where | Duty |
+| --- | --- | --- | --- | --- |
+| marked | 18.4.2 | MIT | The console's runtime bundle | Keep the license text (Angular `extractLicenses`) |
+| zod | 4.6.7 | MIT | The console's runtime bundle, through a dependency | Same |
+| @standard-schema/spec | 1.1.0 | MIT | The console's runtime bundle, through a dependency | Same |
+| fastapi, uvicorn, starlette, pyjwt, pyotp, bcrypt, redis, hiredis, opentelemetry packages, python-multipart, tzdata, croniter, mako, truststore, aiosqlite | As locked in `uv.lock` | MIT, BSD, or Apache-2.0 | The server image | Keep the license texts (each `dist-info` in the image) |
+
+Among the server image's packages, only pyfly, prometheus_client, and structlog ship `NOTICE` files, which the image
+keeps. The console ships no font files today.
 
 ## Development and test tools
 
@@ -99,11 +116,12 @@ files into baton (that file stays MPL-2.0 and its source must be published).
 
 | Duty | Where it comes from | Control |
 | --- | --- | --- |
-| Give recipients a copy of the Apache-2.0 license | Apache-2.0 section 4(a) | Root `LICENSE`; each `firefly-baton-*` wheel must contain it (today no package folder has a LICENSE file: CO-41) |
-| Keep the notices of Apache-2.0 dependencies | Apache-2.0 section 4(d) | The image copies the whole `.venv`, which keeps pyfly's, prometheus_client's and structlog's notices; a generated `THIRD-PARTY-NOTICES` and the SBOM (C-CI-07) make them findable (CO-42) |
-| A baton `NOTICE` file | Optional under Apache-2.0, but it is where baton states its copyright and the brand exclusions | Add a root `NOTICE` naming the copyright holder, Manrope (OFL-1.1), Lucide (ISC), and that the Firefly marks are not licensed under Apache-2.0 (CO-43, Q-L1) |
-| License notices in the console and MCP App | MIT, ISC, Apache-2.0 notice clauses | Angular `extractLicenses` stays on; the self-contained MCP App HTML carries the notices or links to them, since inlining strips license comments (CO-44) |
-| `OFL.txt` with the fonts, `LICENSE` with the icons | OFL-1.1 condition 2; ISC | The console build copies both next to the files it serves (CO-45) |
+| Give recipients a copy of the Apache-2.0 license | Apache-2.0 section 4(a) | Root `LICENSE`; each `firefly-baton-*` wheel and sdist carries it, and the release workflow checks all four (CO-41). The server image carries it at `/app/LICENSE` and in the server distribution's `.dist-info/licenses` (`license-files` in `packages/server/pyproject.toml`), and each of the six integration zips carries it at its top folder (`tools/build_integrations.py` writes the copies; `tools/tests/test_build_integrations.py` opens every zip). |
+| Keep the notices of Apache-2.0 dependencies | Apache-2.0 section 4(d) | The root `NOTICE` quotes the `NOTICE` files of prometheus_client and structlog and names pyfly's two notice files; the image ships it as `/app/NOTICE` beside the whole `.venv`, which keeps the originals. `tools/ci_image.py` fails the image when an installed distribution ships a notice file that `NOTICE` does not quote (one in its `.dist-info`) or name (one elsewhere in the distribution). The release SBOM lists every package (CO-42). |
+| A baton `NOTICE` file | Optional under Apache-2.0, but it is where baton states its copyright and the brand exclusions | Root `NOTICE`: the product's name and its copyright line (`Copyright 2026 Firefly Software Foundation`); that the Firefly and baton names and marks are not licensed under Apache-2.0 (with `brand/NOTICE.md` for the brand files), Lucide (ISC, the icons derived from Feather under MIT), Manrope (OFL-1.1), and Mozilla's Public Suffix List (MPL-2.0, with its source), then the dependencies' notices. Each `firefly-baton-*` wheel and sdist carries it. The image carries it at `/app/NOTICE`, and `tools/ci_image.py` checks that it is the repository's (CO-43). Q-L1 still asks which legal entity holds the copyright. |
+| License notices in the console and MCP App | MIT, ISC, Apache-2.0 notice clauses | Angular `extractLicenses` stays on. The image's `/app/console/3rdpartylicenses.txt` lists the bundled packages and adds Lucide's license (`brand/icons/LICENSE`), whose icon paths the console's scripts hold. The live board is one file, `/app/mcp-app/index.html`, which carries the licenses of its bundled packages, Lucide and Manrope in a `third-party-licenses` block. `tools/ci_image.py` checks both in the built image (CO-44). |
+| `OFL.txt` with the fonts, `LICENSE` with the icons | OFL-1.1 condition 2; ISC | The console ships no font files. The live board embeds Manrope and carries `brand/OFL.txt` in its license block; Lucide's `LICENSE` travels in the console's license list and in the board (CO-45). |
+| The SBOM lists what the image ships | Supply chain transparency (C-CI-07) | The release's SPDX SBOM is syft's scan of the image plus the console's production npm packages, the 11 entries of `console/package-lock.json` not marked dev (`@angular/common`, `compiler`, `core`, `forms`, `platform-browser` and `router` 22.3.4, rxjs 7.8.2, tslib 2.9.1, marked 18.4.2, zod 4.6.7 and `@standard-schema/spec` 1.1.0), merged by `tools/release_sbom.py`: the image holds them only as built files, so syft alone lists none. The release workflow attests it on the published image with cosign |
 | Source for GPL and LGPL packages in the base image | GPL-2.0 section 3, GPL-3.0 section 6, LGPL | Before the image is published outside Firefly: the release links the Debian source packages at the image's exact versions, from the SBOM (CO-46) |
 | Never redistribute proprietary components | Anthropic's terms for the bundled Claude Code binary | The image and wheels never install the `claude-agent-sdk` extra; a release check lists the image's packages (CO-47) |
 
@@ -115,16 +133,18 @@ published:
 
 - The parent Firefly marks in `brand/source/firefly-*.svg` come from the Firefly brand kit, whose notice (also
   vendored in pyfly) calls the brand's graphic systems proprietary. Copyright in those files is not excluded from
-  the repository's Apache-2.0 grant anywhere. A root `NOTICE` that excludes them would close it.
-- `brand/NOTICE.md` names "Firefly Software Foundation" as the copyright holder of the baton marks, while the brand
-  kit names "Firefly Software Solutions Inc." The legal entity should be one, and the same in `NOTICE`.
+  the repository's Apache-2.0 grant explicitly. The root `NOTICE` now says that the Firefly and baton names and
+  marks are not licensed under Apache-2.0 and points to `brand/NOTICE.md`; counsel confirms whether that covers the
+  copyright in those files (Q-L1).
+- `brand/NOTICE.md` and the root `NOTICE` name "Firefly Software Foundation" as the copyright holder, while the
+  brand kit names "Firefly Software Solutions Inc." The legal entity should be one, and the same everywhere.
 
 ## Questions for counsel
 
 | Id | Question |
 | --- | --- |
 | Q-L1 | Which legal entity holds the copyright in baton and its marks, and should the root `NOTICE` exclude the Firefly parent marks from the Apache-2.0 grant? |
-| Q-L2 | If the server image is published outside Firefly, is a link to Debian's source archive at the exact versions enough for the base image's GPL and LGPL packages? |
+| Q-L2 | If the server image is published outside Firefly, is a link to Debian's source archive at the exact versions enough for the base image's GPL and LGPL packages? The image removes CPython's `_dbm` and `_gdbm` modules (`lib-dynload/_dbm*.so`, `_gdbm*.so`), and with them GNU dbm's library, `libgdbm6t64` (GPL-3.0-or-later), which only `_gdbm` used; `tools/ci_image.py` checks that none of the three is left. The base image's `libdb5.3t64` (Sleepycat) stays, used only by Debian's `libpam-modules`; baton never imports `dbm`. Is Debian's source link enough for it too? |
 | Q-L3 | Is outlining Manrope glyphs into the baton wordmark, then licensing the wordmark under Apache-2.0 with reserved trademark rights, consistent with OFL-1.1? (OFL-1.1 lets documents and artwork made with the font carry any license; this confirms the reading.) |
 
 ## How to check again
@@ -139,5 +159,6 @@ dev sec scan
 ```
 
 A new dependency whose license is not on the allowed list (MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
-Apache-2.0, PSF-2.0, PostgreSQL, MPL-2.0 unmodified, OFL-1.1 for fonts) needs the Compliance reviewer before it
+Apache-2.0, PSF-2.0, PostgreSQL, MPL-2.0 unmodified, OFL-1.1 for fonts, BlueOak-1.0.0 for development packages,
+CC-BY-4.0 for build data such as `caniuse-lite`) needs the Compliance reviewer before it
 lands (CO-48).

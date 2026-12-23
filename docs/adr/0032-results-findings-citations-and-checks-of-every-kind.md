@@ -6,6 +6,10 @@
   Software architect (The Architect); Backend engineer (Tank) and Database engineer (Dozer) informed; the Security
   engineer (The Keymaker) and the Compliance reviewer review the quote storage
 - **Applies:** R44, D77, D78, D87, D89; research note recommendations 5, 6 and 8
+- **Revised:** 2026-12-22, decisions 5 and 6 for the console's step approval and Run view (D434, D435), with the
+  Security engineer's review of their threat rows (M2610); 2026-12-23, decision 5's lists of the inputs the approver
+  wrote (`Request.approver_inputs`, `Approval.approver_wrote`) are later and left the v1 contract (D630, OQ-162);
+  the `self-approval` refusal stays
 - **Amends:** [ADR 0012](0012-traceability-in-prov-terms.md) (new PROV relations), [ADR 0016](0016-personal-data-erasure-and-retention.md)
   (quotes as erasable texts)
 
@@ -63,12 +67,22 @@ Forces:
 5. **Independence.** A fact check, a peer review or a data validation counts toward a step or template requirement
    only when its runner is not the producing member and session of the checked result, the same rule as approvals
    (D10). A deliverable's approver may have written some of its inputs, never the deliverable itself, and the
-   approval lists the inputs the approver wrote (D78).
+   approval lists the inputs the approver wrote (D78). A step's **inputs** are the live results its own results
+   were derived from (`wasDerivedFrom`, up to five hops, in the run's project), each once: the records whose marks
+   the approver reads. Before approving, the step approval request tells its addressee, when read
+   (`Request.approver_inputs`, `getRequest` only): how many inputs the step has, those they wrote (up to 20 named,
+   all counted), and what the step approves that they produced or checked, which approving would refuse as
+   `self-approval` (D127, D435).
 6. **Staleness propagates through the trace.** When a newer `dataset_version` of the same dataset is recorded, every
    analysis that used an older one, and every result and deliverable derived from it, shows **input changed since
    the analysis** with the newer version and its time (R44.5); when a fact check marks a finding, every deliverable
    that used it shows it. The marks are computed at read time from the trace edges and the latest versions; nothing
-   is rewritten.
+   is rewritten. Each mark names the record whose own mark it is (`ResultMark.result`: the finding or the
+   analysis, with its id, kind and title), so a report built on a changed finding says which one; marks merge per
+   mark, cause and record (D434). A result's **title** comes from its details, never from a statement: a finding's
+   topic (none without a topic), a decision's question, an analysis's method file name, a dataset's name, a
+   document's file name, a file's path, a commit's short hash, a pull request's number, a tag, a deployment's
+   environment and version, a CI run's system and id, a test report's format; at most 200 characters.
 7. **Trace in PROV terms.** New relations `wasQuotedFrom` (citation to source), `hadPrimarySource` (finding to its
    primary source), `wasDerivedFrom` (analysis to dataset version, report to finding), and `baton:cites` (finding to
    citation); the PROV-JSON export maps them one to one ([ADR 0012](0012-traceability-in-prov-terms.md)).
@@ -83,6 +97,15 @@ Forces:
 | D. Citations as standalone results | Uniform with other results, but a citation without its finding has no meaning, and approvals of a citation make no sense | Rejected: citations are parts of a finding, queryable in their own table |
 | E. Copy dataset fingerprints only, without the tool's reference | Simpler, but nobody can reproduce the analysis | Rejected |
 
+How an approver learns what a mark is on and which inputs they wrote (decisions 5 and 6, revised 2026-12-22):
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| A. `ResultMark.result` with a title from details; `approver_inputs` on the request when read (chosen) | One read gives the approver everything in the order R37.9 asks; a finding without a topic has no title | **Chosen** (D434, D435) |
+| B. Marks keep only their cause; the client reads each result | One read per mark, and agents get no name | Rejected |
+| C. A finding's title from its statement | Every finding has a name, but author text would reach agents unframed | Rejected |
+| D. The approver's inputs on every inbox row | Always at hand, but a trace walk for every row of every inbox page | Rejected |
+
 ## Threats
 
 Pending the Security engineer's review.
@@ -94,6 +117,8 @@ Pending the Security engineer's review.
 | `recordCheck` of kind `fact_check` | Repudiation and self-dealing: the finding's author reports "unchanged" for their own sources | Independence rule; the check's runner, trust and source (`reported`) are recorded and shown |
 | Citation targets | SSRF | baton never fetches (D87) |
 | `retrieved_at`, `last_modified` | Back-dating evidence | Client times are information only (R50.1); baton's own time is the record's |
+| `ResultMark.result.title` | Prompt injection through a title an author controls | Never a statement; a topic or a question cut to 200 characters; text parts pass titles through `sanitize_inline()` (ADR 0026) |
+| `getRequest` `approver_inputs` | Disclosure of the titles of results the reader may not read | Computed in the run's project, which the addressee may read as an approver; titles only of results the reader may read; omitted in lists and with `as_of` |
 
 ## Consequences
 
@@ -101,5 +126,7 @@ Pending the Security engineer's review.
   `checks.kind_ref` (data-model.md).
 - New operations `recordFinding`, `listFindings`, `getFinding`, and the fact check through `recordCheck`; MCP tools
   `baton_finding_record` and `baton_citation_check`.
+- `ResultRef`, `ApproverInputs`, `ResultMark.result` and `Request.approver_inputs` join the contract; the mark
+  reader keeps the record each mark comes from (decisions 5 and 6, revised).
 - An organization that does not want quotes stored sets `findings.store_quotes: false` in its policy: the quote is
   hashed and discarded, and reviewers see the hash only (the research note's hash-only policy).

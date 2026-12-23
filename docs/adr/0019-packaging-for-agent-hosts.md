@@ -58,3 +58,8 @@ v1 ships, from `integrations/` ([packaging.md](../../contracts/packaging.md) has
 > **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.
 >
 > **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): the CLI's `watch` extra and its per-user agents.
+>
+> **Amended by [ADR 0050](0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)** (2026-12-22): decision 2's Codex plugin carries the skill and the AGENTS.md snippet only;
+> `baton hooks install --codex` writes the hooks and a `[mcp_servers.baton]` table at the login origin (D312, D301).
+> Decision 6's SDK helpers start and end the session with an async context manager instead of session callbacks,
+> which the Python Claude Agent SDK lacks, and keep no outage buffer (D287, D288).

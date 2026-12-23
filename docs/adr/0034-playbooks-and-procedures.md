@@ -6,6 +6,8 @@
   designed by the Software architect (The Architect); Backend engineer (Tank), Senior engineer (Neo) and Frontend
   engineer (Trinity) informed
 - **Applies:** R45, R46, R49; research note recommendations 10 and 11
+- **Revised:** 2026-12-22, decisions 5 and 8 for D417, D419 and D424 (OQ-134, OQ-135); decision 9 for the console's
+  Run view (D423, D431 to D433), with the Security engineer's review of its threat rows (M2610)
 - **Amends:** [ADR 0033](0033-schema-registry-and-versioned-definitions.md) (the playbook kind); the progress run of
   R28 (execution context)
 
@@ -58,6 +60,13 @@ Forces:
 5. **Transitions.** A step closes with one of its declared outcomes (`done` by default; a review declares
    `approved` and `changes_requested`); the run follows the matching transition; a transition to an earlier step
    reopens it and flags the steps that used it (R28.5). `end` closes the run when no step is pending or running.
+   A step the run skipped stays skipped: a transition that names it passes on along that step's forward outcome
+   (its first declared outcome) to the next step the run takes, or to `end`, and reopens that step when it is
+   closed. A step skipped at the start, or later with a reason, is therefore not brought back by the transition of
+   the step before it, and after a revision loop the editorial steps the run takes run again on the revised
+   version. Only an explicit reopen, with a reason, brings a skipped step back. Skipping a step during the run
+   follows its forward outcome the same way, so a step closed in an earlier pass (an approval that asked for
+   changes) is pending again when the step before it is skipped on the next pass.
 6. **The single-step procedure.** `baton:playbook/single-step@1` has one step whose results, checks, approvals and
    criteria come from the item's template (`"from_template": true`). Every built-in item type names it as its
    procedure, so work without a playbook follows the same gate (R49.5).
@@ -65,13 +74,41 @@ Forces:
    organization publishes more as `capability` documents. An agent records its capabilities and surfaces (R46.1,
    journaled); assigning a step or an item whose performer names a capability to an agent without it answers 422
    `capability-missing` naming it (R46.2); a person may be assigned any step.
-8. **Built-in playbooks** (`contracts/playbooks/`): `market-research` (frame, plan sources, collect, screen, extract
-   findings, fact check, synthesize, review and approve), `document-generation` (outline, draft each section under a
-   part claim, developmental review, revise, fact check, copyedit, proof, approve, publish), `document-analysis`
-   (intake, extraction plan, extract, verify a sample, summarize, approve), `data-analysis` (business
-   understanding, data understanding, preparation, analysis, evaluation, report, approve), `code-change` (plan,
-   implement, tests and CI, code review, merge and release), and `single-step`. Steps that small jobs skip are
-   `optional`.
+8. **Built-in playbooks** (`contracts/playbooks/`), each listed with its steps in order, optional ones marked:
+   - `market-research`: frame the question; plan the sources (optional); collect sources; screen sources
+     (optional); extract findings with citations; fact check; write the report; review and approve.
+   - `document-generation`: outline and owners; draft each section under a part claim; developmental review;
+     revise; fact check (optional); copyedit (optional); proof the final format (optional); approve a version;
+     publish.
+   - `document-analysis`: register the documents with their hashes; plan the extraction; extract findings citing
+     parts; verify a sample; summarize and report; approve.
+   - `data-analysis`: business understanding; data understanding; validate the data; prepare the data (optional);
+     analyze; evaluate; report; approve.
+   - `code-change`: plan; implement; tests and CI; code review; merge and release.
+   - `single-step`: decision 6.
+
+   Steps that small jobs skip are `optional`. **A step that follows optional steps names each of them in a
+   `step_closed` entry criterion without an outcome**, in the playbook's order, after the criteria it already has;
+   a skipped step counts as closed, so the criterion costs a small job nothing beyond the skip, and a step that
+   runs is waited for. "Approve a version" thus waits for fact check, copyedit and proof (D417), "analyze" for
+   "prepare the data" (D419), "collect sources" for "plan the sources" and "extract findings with citations" for
+   "screen sources" (D424). A start refused for one of them answers 409 `entry-criteria-unmet` naming the first
+   that fails (decision 4): in a document generation run whose fact check closed done, whose copyedit runs and
+   whose proof is pending, the copyedit. The criterion names no outcome, because a skipped step has none. `plan` derives each
+   step's dependencies from these criteria, so closing the later step is also refused while one of them is reopened.
+9. **How a run and its steps say how they closed** (the console's Run view, D423, D431 to D433):
+   - A skipped step carries its reason: `Step.skip_reason` is the stored skip reason as authored text, with its
+     author, while the state is `skipped`; a step the run never reached before it followed `end` carries baton's own
+     words with no author; any other state reads null. A reopen clears it.
+   - A run ends `done` when no step is pending, running or blocked, no decision waits and no approval is missing.
+     Ended with a reason while one of these holds (R28.4), it ends in the new state **`ended`**, never `done`. Both
+     are final. `Run.ended_by` names the member whose write ended it (the caller of `endRun`, or the member whose
+     close or approval took the run to `end`) and `Run.end_reason` the reason with its author. Ending a run
+     withdraws its open step approval requests in the same unit, so nobody approves a step of an ended run.
+     Calibration counts `done` runs only, so a run abandoned halfway no longer teaches the estimates.
+   - A step's records name their run: a step approval request (`Request.run`) and a result recorded for a step
+     (`Result.run`), read through one batched step-to-run read; a step never changes run, so nothing is stored
+     twice.
 
 ## Options considered
 
@@ -83,9 +120,36 @@ Forces:
 | D. Playbooks as plans (Markdown bodies) | Reuses plans, but steps, criteria and transitions would be parsed from prose | Rejected |
 | E. Templates that create child items instead of runs | The light form some trackers use, but no evidence gate and no pinned procedure | Rejected as the mechanism; an item template may still list default children |
 
+How a step waits for the optional steps before it (decision 8, revised 2026-12-22 for OQ-134 and OQ-135):
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| A. The later step names each optional step in a `step_closed` criterion without an outcome (chosen) | Explicit data an author reads and changes; no new predicate; `plan` derives the dependencies from it | **Chosen** |
+| B. The server infers the wait: a step waits for every open step whose transitions lead to it | No authoring, but implicit, and the revision loops (revise back to developmental review) would make a step wait on itself | Rejected |
+| C. Make fact check, copyedit, proof, preparation, plan the sources, and screen sources required | Simple, but small jobs pay for steps they do not need (D410, D417, D419) | Rejected |
+| D. A new predicate `steps_closed_before` | One line per step, but grows the closed set of decision 2 for what `step_closed` already says | Rejected |
+
+How a transition treats a skipped step (decision 5, same revision):
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| A. Pass on along the skipped step's forward outcome to the next step the run takes, reopening it when closed (chosen) | A skip holds; after a revision loop the editorial steps the run takes run again on the new version | **Chosen** |
+| B. Leave the skipped step skipped and stop there | A skip holds, but after a revision loop with the fact check skipped, copyedit and proof stay done on the earlier version | Rejected |
+| C. Reopen it, as any closed step (the behavior before this revision) | No change, but a step skipped at the start comes back pending at the first transition, so "analyze" never starts in a run that skipped the preparation (AC-413) | Rejected |
+
+How a run and its steps say how they closed (decision 9):
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| A. `Step.skip_reason`; a run state `ended` with `ended_by` and `end_reason`; `run` on requests and results, read through the step (chosen) | Every reader, agents included, sees why a step was skipped and that a run stopped early; one new state for clients to know | **Chosen** (D431 to D433) |
+| B. Keep `done` and add a `forced` flag | No new state, but a client that reads only the state shows an abandoned run as done (D423) | Rejected |
+| C. Clients read the journal for the skip and the end | No contract change, but one more read per step, and agents could not see either | Rejected |
+| D. Store `run_id` on requests and results | One join less, but a migration and a backfill for a fact the step already holds | Rejected |
+
 ## Threats
 
-Pending the Security engineer's review.
+Pending the Security engineer's review; the rows on optional steps, skips and transitions were reviewed with
+the Security engineer (The Keymaker) on 2026-12-22.
 
 | Entry point | Threat | Mitigation |
 | --- | --- | --- |
@@ -93,6 +157,14 @@ Pending the Security engineer's review.
 | `startPlaybookRun` from a chat agent | Spam: assigning steps to many members or agents | Contributor on the project to start; assignment to others creates inbox items, no claims; rate limits |
 | `reassignStep` | Taking over another member's step and its checkpoint | Run owner or a maintainer, with a reason, journaled ([ADR 0037](0037-resilience-and-recovery.md)) |
 | `recordCheck` | Self-dealing on required checks | Independent runner rule (ADR 0032) |
+| Step start after optional steps | Elevation: starting an approval while a copyedit or a preparation still changes what it approves | `step_closed` criteria on the optional steps (decision 8); `plan`'s dependencies refuse the close while one is reopened |
+| Step skip | Elevation: skipping an optional step to start the approval early | Optional steps only; a reason is required, stored as a text; only the assignee or the run's owner; journaled |
+| Step skip | Repudiation: an approver approves without knowing the fact check was skipped | The approver sees each skipped step and its reason before approving, in the Run view and in the approval request: `Step.skip_reason` carries it with its author (decision 9) |
+| `getRun`, `listRuns`: skip and end reasons | Prompt injection through a reason that reaches other members' agents | Authored text, framed for agents (ADR 0026), never inside baton's own text parts; erasable texts (ADR 0016) |
+| `endRun` | Elevation: ending a run early to get around its approvals | A forced end gives `ended`, never `done`; it withdraws the run's open step approval requests in the same unit; the run's owner ends it, with a reason stored as a text |
+| `endRun` | Repudiation: who stopped the run | `Run.ended_by` and the `run.ended` entry with its full attribution and `outcome: ended` |
+| Transition past a skipped step | Elevation: a skip that a revision loop no longer undoes | Reopen with a reason by the run's owner or a maintainer; the item template's required checks stay in the union (decision 4) |
+| Skip, reopen, and start of one run | Tampering by a race: a start reads "skipped" while a concurrent reopen brings the step back | Every write of a run locks its row and is based on the revision it read, so of two writes from one revision one commits (`stale-version`) |
 
 ## Consequences
 
@@ -102,3 +174,10 @@ Pending the Security engineer's review.
 - New operations `listPlaybooks`, `getPlaybook`, `startPlaybookRun`, and `outcome` on step close; MCP tool
   `baton_playbook_start` (mcp-tools.json).
 - The console shows each run's playbook version, the next step's entry criteria and what a step still needs to close.
+- The built-in playbooks change in their version 1, because no release has shipped them yet (decision 3 of
+  ADR 0033 versions a change a release ships); once a release ships them, a change like this one is version 2.
+- Starting a playbook that skips optional steps at the start keeps them skipped through the run's transitions; a
+  run whose optional steps run waits for them before the step that follows.
+- `progress_runs` gains `ended_by_member_id` and writes its existing `end_reason_text_id`; its state check accepts
+  `ended`. `Run.state`, the `listRuns` filter and `baton run ls --state` gain `ended`; `run.ended` carries
+  `outcome: done | ended` (decision 9).

@@ -10,6 +10,27 @@ Every command takes `--json` to print the API's fields, `--debug` for debug outp
 or a time, to read a past moment. The hooks of Claude Code, Codex and git call `baton hook` and `baton git-hook`; those
 entry points are for the hosts, not for people, and are not listed here.
 
+Install the command for your system, then sign in with `baton login`:
+
+| System | Install |
+| --- | --- |
+| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or pipx or uv with the release's requirements file |
+| Windows 11 | pipx or uv with the release's requirements file, in PowerShell |
+| Linux | pipx or uv with the release's requirements file |
+
+Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the version
+the release was tested with. pipx checks every file against its hashes; uv takes only its versions:
+
+```bash
+pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
+uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+```
+
+`baton import devkit` needs the `devkit` extra, and `baton watch`, which records the edits in a folder that is not git
+(a synced SharePoint, OneDrive or Google Drive folder), the `watch` extra: write `"firefly-baton-cli[devkit]"`,
+`"firefly-baton-cli[watch]"` or `"firefly-baton-cli[devkit,watch]"` in place of `firefly-baton-cli`.
+[Getting started](getting-started.md#install-the-baton-command-on-your-teams-machines) has each step.
+
 ## Contents
 
 - [`baton login`](#baton-login)
@@ -46,6 +67,7 @@ entry points are for the hosts, not for people, and are not listed here.
 - [`baton me`](#baton-me)
 - [`baton agent`](#baton-agent)
 - [`baton org`](#baton-org)
+- [`baton invite`](#baton-invite)
 - [`baton inbox`](#baton-inbox)
 - [`baton lesson`](#baton-lesson)
 - [`baton log`](#baton-log)
@@ -60,6 +82,8 @@ entry points are for the hosts, not for people, and are not listed here.
 - [`baton citation`](#baton-citation)
 - [`baton schema`](#baton-schema)
 - [`baton import`](#baton-import)
+- [`baton ci`](#baton-ci)
+- [`baton watch`](#baton-watch)
 
 ## baton
 
@@ -72,7 +96,7 @@ Hooks for Claude Code, Codex and git call it for you; these commands are for you
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
-(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed)
+(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C
 
 positional arguments:
   <command>
@@ -81,15 +105,17 @@ positional arguments:
     whoami       the member, organization and token this device acts with
     status       this device's login, credential store, outage and buffer, and your live claims
     session      start, end or list your sessions
-    who          who holds a path (exit 3 when someone else does)
+    who          who holds a path (exit 3 when it is held by another session, yours or someone
+                 else's)
     check        check paths against live claims without claiming (exit 3 on a conflict)
-    claim        claim paths or patterns of this repository
+    claim        claim paths or patterns of the watched folder or the git repository you are in
     renew        renew a claim you hold
     release      release a claim you hold
     handoff      hand claims and items to a teammate or your next session, and answer handoffs
     tasks        your open work items (the same as task ls --mine)
     task         work items of any type: list, show, add, start, change, hand on and finish them
-    trace        walk the trace graph from a file, commit, item or plan
+    trace        walk the trace graph from a document, a result, an item, a plan, a file or a
+                 commit
     doctor       check the login, credential store, hooks, git hooks, heartbeat and server
     hooks        install or remove the Claude Code, Codex and git hooks
     mcp-headers  print the MCP Authorization header for a session token (used by the MCP config)
@@ -114,6 +140,8 @@ positional arguments:
     me           your capacity, capabilities and away periods
     agent        your agents' capabilities, surfaces and labels
     org          the organization's settings
+    invite       invite people to the organization by email, see who is invited, and revoke an
+                 invitation (admins, with baton login --admin, in your own terminal)
     inbox        what waits for you: handoffs, requests, decisions, mentions, work your team may
                  take
     lesson       lessons from earlier mistakes: record them, count repeats, recall them, and keep
@@ -130,6 +158,11 @@ positional arguments:
     citation     re-check what a finding cites
     schema       registry documents: item types, playbooks, result, check and evidence kinds
     import       bring work from another tool into baton
+    ci           checks for continuous integration, such as the pull request check of the baton
+                 GitHub Action
+    watch        record the edits in folders that are not git, such as a synced SharePoint,
+                 OneDrive or Google Drive folder, and warn you when a file you save is someone
+                 else's claim; it never blocks or changes a file
 
 options:
   -h, --help     show this help message and exit
@@ -277,10 +310,11 @@ options:
 ```text
 usage: baton who [-h] [--json] [--debug] [--no-browser] [--source <source>] path
 
-who holds a path (exit 3 when someone else does)
+who holds a path (exit 3 when it is held by another session, yours or someone else's)
 
 positional arguments:
-  path               a path in this repository, relative to the current directory
+  path               a path in the watched folder or the git repository you are in, relative to
+                     the current folder
 
 options:
   -h, --help         show this help message and exit
@@ -289,8 +323,8 @@ options:
   --no-browser       when a change needs your confirmation in the console, print its page without
                      opening the browser
   --source <source>  the source the paths belong to, as a src_ id or its address as baton source
-                     ls prints it (default: the source of this repository's remote; name it when
-                     baton cannot tell)
+                     ls prints it (default: the watched folder's source, or the source of the git
+                     repository's remote; name it when baton cannot tell)
 ```
 
 ## baton check
@@ -301,7 +335,7 @@ usage: baton check [-h] [--json] [--debug] [--no-browser] [--source <source>] pa
 check paths against live claims without claiming (exit 3 on a conflict)
 
 positional arguments:
-  paths              paths in this repository
+  paths              paths in the watched folder or the git repository you are in
 
 options:
   -h, --help         show this help message and exit
@@ -310,8 +344,8 @@ options:
   --no-browser       when a change needs your confirmation in the console, print its page without
                      opening the browser
   --source <source>  the source the paths belong to, as a src_ id or its address as baton source
-                     ls prints it (default: the source of this repository's remote; name it when
-                     baton cannot tell)
+                     ls prints it (default: the watched folder's source, or the source of the git
+                     repository's remote; name it when baton cannot tell)
 ```
 
 ## baton claim
@@ -321,10 +355,11 @@ usage: baton claim [-h] [--json] [--debug] [--no-browser] [--source <source>]
                    [--mode {exclusive,shared,intent}] [--reason REASON] [--wait]
                    patterns [patterns ...]
 
-claim paths or patterns of this repository
+claim paths or patterns of the watched folder or the git repository you are in
 
 positional arguments:
-  patterns              repository-relative paths or patterns such as src/api/**
+  patterns              paths or patterns relative to the root of the watched folder or the git
+                        repository, such as drafts/**
 
 options:
   -h, --help            show this help message and exit
@@ -333,8 +368,8 @@ options:
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
   --source <source>     the source the paths belong to, as a src_ id or its address as baton
-                        source ls prints it (default: the source of this repository's remote; name
-                        it when baton cannot tell)
+                        source ls prints it (default: the watched folder's source, or the source
+                        of the git repository's remote; name it when baton cannot tell)
   --mode {exclusive,shared,intent}
   --reason REASON       why, shown to whoever meets the claim
   --wait                queue behind the current holder instead of failing
@@ -477,9 +512,12 @@ options:
   --debug              debug output on stderr, with tokens redacted
   --no-browser         when a change needs your confirmation in the console, print its page
                        without opening the browser
-  --session <ses_ id>  the session that receives the claims (default: baton gives them to the
-                       agent session you run this in, else your latest live session in the
-                       handoff's project, else parks them; the answer says which)
+  --session <ses_ id>  the session that receives the claims (default: baton matches them to your
+                       live sessions in the handoff's project: documents, datasets and questions
+                       go first to your latest chat or Cowork session working in their source,
+                       files of a git repository to the coding session you run this in, else your
+                       latest coding session; with no fitting session the claims park; the answer
+                       says which)
   --park               park the claims until one of your sessions adopts them
 
 examples:
@@ -574,7 +612,7 @@ options:
   --debug            debug output on stderr, with tokens redacted
   --no-browser       when a change needs your confirmation in the console, print its page without
                      opening the browser
-  --project PROJECT  a project key such as acme/payments
+  --project PROJECT  a project key such as acme/eu-fee-launch
 ```
 
 ## baton task
@@ -589,7 +627,8 @@ positional arguments:
     ls             list items
     show           one item
     add            add an item
-    start          start an item: take its lock, linked to this branch
+    start          start an item: take its lock, linked to the branch when you work in a git
+                   repository
     done           finish an item
     edit           change an item against its current version
     release        release an item (a change of scope needs --reason)
@@ -627,7 +666,7 @@ options:
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
   --mine                only items assigned to you
-  --project PROJECT     a project key such as acme/payments
+  --project PROJECT     a project key such as acme/eu-fee-launch
   --state {backlog,ready,in_progress,blocked,in_review,done,canceled}
   --bucket {now,next,later}
   --as-of <position or time>
@@ -670,7 +709,8 @@ options:
   --debug               debug output on stderr, with tokens redacted
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
-  --type TYPE           the item type key: task, feature, bug, spike or your own
+  --type TYPE           the item type key: research, document, analysis, data, review, decision,
+                        deliverable or task; feature, bug or spike for code; or your own
   --project PROJECT     a project key (default: this repository's project)
   --bucket {now,next,later}
 ```
@@ -942,10 +982,11 @@ usage: baton trace [-h] [--json] [--debug] [--no-browser] [--direction {up,down,
                    [--hops 1-5]
                    node
 
-walk the trace graph from a file, commit, item or plan
+walk the trace graph from a document, a result, an item, a plan, a file or a commit
 
 positional arguments:
-  node                  a path, or a node such as commit:3cff637466e3 or item:T-ihu5cyodam75
+  node                  a node such as item:RS-ihu5cyodam75, plan:P-ii8hy6i0cnzb or
+                        commit:3cff637466e3, or a path in the git repository you are in
 
 options:
   -h, --help            show this help message and exit
@@ -960,7 +1001,7 @@ options:
 ## baton doctor
 
 ```text
-usage: baton doctor [-h] [--json] [--debug] [--no-browser]
+usage: baton doctor [-h] [--json] [--debug] [--no-browser] [--repair]
 
 check the login, credential store, hooks, git hooks, heartbeat and server
 
@@ -970,6 +1011,23 @@ options:
   --debug       debug output on stderr, with tokens redacted
   --no-browser  when a change needs your confirmation in the console, print its page without
                 opening the browser
+  --repair      fix what baton can fix on its own (moved hooks, Codex's MCP table, file modes,
+                stale session files), say what changed, and leave every choice that is yours as it
+                is
+
+examples:
+  baton doctor
+  baton doctor --repair
+
+--repair fixes, then checks again:
+  hook entries and git hooks whose baton launcher moved, Codex's [mcp_servers.baton] table (missing, at another
+  server, or its helper gone), a data directory other users can read, session files of sessions that ended over a
+  day ago, and a direct session the server ended.
+--repair never changes what is yours to decide:
+  disableAllHooks, a git hook command a repository sets, hooks you never installed, signing in, and the trust of
+  Codex's hooks: open Codex and run /hooks to trust them.
+
+exit codes: 0 no check fails, 2 a check fails (after --repair: a choice that is yours, or what it could not fix)
 ```
 
 ## baton hooks
@@ -1689,7 +1747,7 @@ progress runs: a goal, its steps, their evidence and an ETA from the real pace
 positional arguments:
   <action>
     ls          list runs
-    show        one run with its steps and progress
+    show        one run with its steps and progress, and who ended it and why
     start       start a run in this session
     end         end a run (a reason when steps are open or approvals missing)
     carry       move a run to another session of yours (after a restart)
@@ -1713,7 +1771,7 @@ examples:
 
 ```text
 usage: baton run ls [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
-                    [--project PROJECT] [--state {running,blocked,done,orphaned}] [--mine]
+                    [--project PROJECT] [--state {running,blocked,done,ended,orphaned}] [--mine]
 
 list runs
 
@@ -1727,7 +1785,9 @@ options:
                         read as of a past moment: a journal position such as 1204330, or a time
                         such as 2026-12-20T17:00:00Z
   --project PROJECT
-  --state {running,blocked,done,orphaned}
+  --state {running,blocked,done,ended,orphaned}
+                        only runs in that state; done: ended with nothing open; ended: ended with
+                        a reason while a step, a decision or an approval was still open
   --mine                only the runs you own
 ```
 
@@ -1736,7 +1796,7 @@ options:
 ```text
 usage: baton run show [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>] run
 
-one run with its steps and progress
+one run with its steps and progress, and who ended it and why
 
 positional arguments:
   run
@@ -3477,6 +3537,106 @@ options:
   --reason REASON       why, for the organization's journal: at least 10 characters
 ```
 
+## baton invite
+
+```text
+usage: baton invite [-h] [--json] [--debug] [--no-browser] <action> ...
+
+invite people to the organization by email, see who is invited, and revoke an invitation (admins, with baton login --admin, in your own terminal)
+
+positional arguments:
+  <action>
+    ls          the open invitations, newest first: email, role, team, who invited and when each
+                expires
+    add         invite a person by email; they join when they sign in to the console with that
+                address before it expires
+    revoke      revoke an open invitation, so nobody joins with it
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton invite add lea@acme.example --team Research
+  baton invite ls
+  baton invite revoke lea@acme.example
+```
+
+### baton invite ls
+
+```text
+usage: baton invite ls [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
+
+the open invitations, newest first: email, role, team, who invited and when each expires
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --as-of <position or time>
+                        read as of a past moment: a journal position such as 1204330, or a time
+                        such as 2026-12-20T17:00:00Z
+
+exit codes: 0 listed, also when none is open; 2 refused (not an admin, no admin token: baton login
+--admin, or inside an agent session)
+```
+
+### baton invite add
+
+```text
+usage: baton invite add [-h] [--json] [--debug] [--no-browser] [--role {member,auditor,admin}]
+                        [--team <team>] [--team-role {lead,member,viewer}]
+                        <email>
+
+invite a person by email; they join when they sign in to the console with that address before it expires
+
+positional arguments:
+  <email>               the address the person signs in to the console with
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --role {member,auditor,admin}
+                        their role in the organization (default: member)
+  --team <team>         a team they join too, by name or team_ id
+  --team-role {lead,member,viewer}
+                        their role in --team (default: member)
+
+exit codes: 0 invited; 2 refused (not an admin, no admin token: baton login --admin, or inside an agent
+session); 3 the email belongs to a member (reactivate a deactivated one in People) or has an open
+invitation already, which the line names (baton invite revoke <inv_ id>, then invite again, or wait
+until it expires); 4 no such team
+```
+
+### baton invite revoke
+
+```text
+usage: baton invite revoke [-h] [--json] [--debug] [--no-browser] <inv_ id or email>
+
+revoke an open invitation, so nobody joins with it
+
+positional arguments:
+  <inv_ id or email>
+
+options:
+  -h, --help          show this help message and exit
+  --json              print the API's fields as JSON
+  --debug             debug output on stderr, with tokens redacted
+  --no-browser        when a change needs your confirmation in the console, print its page without
+                      opening the browser
+
+exit codes: 0 revoked; 2 refused (not an admin, no admin token, or inside an agent session); 4 no open
+invitation has that id or email (accepted, revoked or never sent: baton invite ls lists the open ones)
+```
+
 ## baton inbox
 
 ```text
@@ -3641,7 +3801,7 @@ options:
   --debug               debug output on stderr, with tokens redacted
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
-  --kind KIND           bug, process, data, writing, research, … (your words)
+  --kind KIND           research, writing, data, process, bug, … (your words)
   --severity {low,medium,high,critical}
   --prevent PREVENT     what prevents it next time
   --happened HAPPENED
@@ -4197,6 +4357,8 @@ positional arguments:
   <action>
     devkit      import a devkit handoff repository: projects, initiatives, items, plans, session
                 logs, lessons, policies and the audit trail, with their history
+    abandon     end an open import that will not complete, yours or, with --admin, another
+                member's; what its batches applied stays, and a new import can open
 
 options:
   -h, --help    show this help message and exit
@@ -4215,7 +4377,7 @@ examples:
 
 ```text
 usage: baton import devkit [-h] [--json] [--debug] [--no-browser] [--dry-run]
-                           [--map user@machine=<member>[:<device>]] [--yes]
+                           [--map user@machine=<member>[:<device>]] [--yes] [--refuse-unverified]
                            path
 
 import a devkit handoff repository: projects, initiatives, items, plans, session logs, lessons, policies and the audit trail, with their history
@@ -4232,8 +4394,241 @@ options:
   --dry-run             report what would happen and write nothing
   --map user@machine=<member>[:<device>]
                         who a devkit identity is: me, an email or an mbr_ id, and optionally the
-                        device's name (repeat)
+                        device's name (repeat); the identities devkit gave this machine map to you
+                        without it
   --yes                 import without asking
+  --refuse-unverified   refuse devkit audit records baton cannot verify, instead of importing them
+                        marked as not verified; the import, and a dry run with this flag, stops at
+                        the first batch that holds one (a dry run without it counts them)
+```
+
+### baton import abandon
+
+```text
+usage: baton import abandon [-h] [--json] [--debug] [--no-browser] [--admin] <imp_ id>
+
+end an open import that will not complete, yours or, with --admin, another member's; what its batches applied stays, and a new import can open
+
+positional arguments:
+  <imp_ id>     the import to end, as an import-open answer names it
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+  --admin       as an admin, with the admin token (baton login --admin)
+```
+
+## baton ci
+
+```text
+usage: baton ci [-h] [--json] [--debug] [--no-browser] <action> ...
+
+checks for continuous integration, such as the pull request check of the baton GitHub Action
+
+positional arguments:
+  <action>
+    check-pr    check the paths a pull request changes against live claims (exit 1 when baton
+                denies them)
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton ci check-pr --base 1a2b3c4 --head 5d6e7f8 --base-branch main --head-branch feat/pricing-chapter
+  baton ci check-pr --base 1a2b3c4 --head 5d6e7f8 --base-branch main --head-branch draft --fork --on-unreachable fail
+```
+
+### baton ci check-pr
+
+```text
+usage: baton ci check-pr [-h] [--json] [--debug] [--no-browser] --base <sha> --head <sha>
+                         --base-branch <branch> --head-branch <branch> [--source SOURCE]
+                         [--on-unreachable {pass,fail}] [--fork]
+
+check the paths a pull request changes against live claims (exit 1 when baton denies them)
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --base <sha>          the commit the change starts from
+  --head <sha>          the change's last commit
+  --base-branch <branch>
+                        the branch the change lands on
+  --head-branch <branch>
+                        the change's branch: its sessions' claims are its own
+  --source SOURCE       the src_ id or address of the source, when the project has several
+  --on-unreachable {pass,fail}
+                        what the check does when baton cannot answer, or when a fork's pull
+                        request has no token: pass with a warning (default), or fail (exit 6)
+  --fork                the change comes from another repository: no claim counts as its own
+```
+
+## baton watch
+
+```text
+usage: baton watch [-h] [--json] [--debug] [--no-browser] <action> ...
+
+record the edits in folders that are not git, such as a synced SharePoint, OneDrive or Google Drive folder, and warn you when a file you save is someone else's claim; it never blocks or changes a file
+
+positional arguments:
+  <action>
+    add         watch a folder source of your project in a folder on this device; the folder's
+                place stays on this device
+    remove      stop watching a folder source on this device
+    install     run the watcher at every sign-in, without administrator rights: a LaunchAgent on
+                macOS, a task at your logon on Windows, a systemd user unit on Linux
+    uninstall   stop the watcher and remove what baton watch install registered
+    run         watch in the foreground until Ctrl-C; the agent baton watch install registers runs
+                this
+    status      each watched folder, how it is watched (native or by a sweep every 5 minutes, and
+                why), the last batch, the records waiting in the outage buffer, and the agent
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton watch add "Marketing share" ~/OneDrive/Marketing --project acme/market-study
+  baton watch install
+  baton watch status
+```
+
+### baton watch add
+
+```text
+usage: baton watch add [-h] [--json] [--debug] [--no-browser] [--project PROJECT] source path
+
+watch a folder source of your project in a folder on this device; the folder's place stays on this device
+
+positional arguments:
+  source             the folder source: its src_ id, or its name as baton source ls prints it
+  path               the folder on this device that holds it (a synced folder works)
+
+options:
+  -h, --help         show this help message and exit
+  --json             print the API's fields as JSON
+  --debug            debug output on stderr, with tokens redacted
+  --no-browser       when a change needs your confirmation in the console, print its page without
+                     opening the browser
+  --project PROJECT  the project's key, such as acme/market-study
+
+examples:
+  baton watch add "Marketing share" ~/OneDrive/Marketing --project acme/market-study
+  baton watch add src_01jfb0q4z6x8n2m4k6h8g0f2d4 "D:\Shared\Market study" --project acme/market-study
+```
+
+### baton watch remove
+
+```text
+usage: baton watch remove [-h] [--json] [--debug] [--no-browser] source
+
+stop watching a folder source on this device
+
+positional arguments:
+  source        the folder source: its src_ id, or its name as baton watch status prints it
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+```
+
+### baton watch install
+
+```text
+usage: baton watch install [-h] [--json] [--debug] [--no-browser]
+
+run the watcher at every sign-in, without administrator rights: a LaunchAgent on macOS, a task at your logon on Windows, a systemd user unit on Linux
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+```
+
+### baton watch uninstall
+
+```text
+usage: baton watch uninstall [-h] [--json] [--debug] [--no-browser]
+
+stop the watcher and remove what baton watch install registered
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+```
+
+### baton watch run
+
+```text
+usage: baton watch run [-h] [--json] [--debug] [--no-browser]
+
+watch in the foreground until Ctrl-C; the agent baton watch install registers runs this
+
+The agent's output is in watch/agent.log in baton's data folder on macOS and on Windows, where it runs
+without a console; on Linux, journalctl --user -u baton-watch shows it. The agent stops, and the system
+does not start it again, when it cannot watch until you act: another baton watch already runs on this
+device (baton watch status shows it), or the watch extra is missing. Stop the other one or install the
+extra, then run baton watch install, which starts the agent again; it also starts at your next sign-in.
+
+Links are never followed: symbolic links, Windows junctions and WSL links. What a link leads to is not
+recorded, and a file or folder that a link takes the place of is recorded as deleted.
+
+A file is recorded as deleted only when it is not there. One that cannot be looked at (no permission,
+a read error) keeps its last record, and the log names it once. A folder that cannot be read records
+nothing: a drive or a share that is away. Neither does another folder in its place, such as the empty
+mount point a drive leaves: the watcher knows the folder by its device and inode, and the log says it
+once. If you replaced the folder for good, run baton watch remove, then baton watch add, as the log
+line spells out.
+
+BATON_WATCH_NOTIFY_FILE=<absolute path> also writes each desktop notification to that file, one JSON
+line each, for a test or a script where nobody sees the desktop: the time, the kind (conflict,
+uncoordinated or signed_out), the text and, for a conflict, the source, the file's path, the claim and
+how the save was attributed. It never holds a file's content. On macOS and Linux only you can read
+the file (mode 0600, also when it existed before). A relative path, a link at that path, or anything
+there that is not a regular file (a named pipe, a device) is left alone with a warning in the log.
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+```
+
+### baton watch status
+
+```text
+usage: baton watch status [-h] [--json] [--debug] [--no-browser]
+
+each watched folder, how it is watched (native or by a sweep every 5 minutes, and why), the last batch, the records waiting in the outage buffer, and the agent
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
 ```
 
 ## See also

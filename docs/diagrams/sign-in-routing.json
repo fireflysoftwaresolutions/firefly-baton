@@ -1,0 +1,91 @@
+{
+  "kind": "flow",
+  "name": "sign-in-routing",
+  "title": "Who signs a person in",
+  "desc": "The sign-in page sends the email a person types, the organization in the address, or a link to /auth/login, which picks one provider: the organization's own provider when its domain is verified or the address names it and the provider is on, otherwise the deployment's provider. Both come back to /auth/callback, which checks the ID token and opens a console session in one organization.",
+  "nodes": [
+    {
+      "id": "person",
+      "label": "Person",
+      "sub": "the sign-in page",
+      "shape": "actor",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "login",
+      "label": "/auth/login",
+      "sub": "picks one provider",
+      "emphasis": true,
+      "col": 1,
+      "row": 1
+    },
+    {
+      "id": "org",
+      "label": "Organization's provider",
+      "sub": "Entra ID, Google, OIDC",
+      "family": "steel",
+      "col": 0,
+      "row": 2
+    },
+    {
+      "id": "deployment",
+      "label": "Deployment's provider",
+      "sub": "run by the operator",
+      "family": "steel",
+      "col": 2,
+      "row": 2
+    },
+    {
+      "id": "callback",
+      "label": "/auth/callback",
+      "sub": "checks the ID token",
+      "col": 1,
+      "row": 3
+    },
+    {
+      "id": "session",
+      "label": "Console session",
+      "sub": "in one organization",
+      "family": "slate",
+      "col": 1,
+      "row": 4
+    }
+  ],
+  "edges": [
+    {
+      "from": "person",
+      "to": "login",
+      "label": "email, org, or link"
+    },
+    {
+      "from": "login",
+      "to": "org",
+      "label": "domain or slug, provider on",
+      "route": "hv"
+    },
+    {
+      "from": "login",
+      "to": "deployment",
+      "label": "anything else",
+      "route": "hv"
+    },
+    {
+      "from": "org",
+      "to": "callback",
+      "label": "code",
+      "route": "vh"
+    },
+    {
+      "from": "deployment",
+      "to": "callback",
+      "label": "code",
+      "route": "vh"
+    },
+    {
+      "from": "callback",
+      "to": "session",
+      "label": "accepted"
+    }
+  ]
+}

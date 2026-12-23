@@ -17,9 +17,18 @@ The first release of firefly baton.
   days.
 - **The work board.** A project's, a plan's, a team's, or your own items as cards in columns by state, with lanes by
   person, agent, team, plan, milestone, or priority, and work-in-progress limits that warn when a column is full.
+  `baton board` names a card's holder as the console does: **Payments team** for a team, **Nobody yet** for work
+  nobody holds.
 - **Claims on any part of the work.** Claim a section, a slide, a sheet range, or a page of a document, a whole
   document, a dataset or a partition, or paths in a git repository before changing them. Whoever meets a claim
   learns who holds it, since when, why, and until when, and can wait in line, ask for a handoff, or pick other work.
+  Every surface names a claim the same way, as a person names it: **EU fee report.docx › 3 Fees by country**,
+  **Question: eu-fees-de**, a dataset's partition, or the files of a watched folder. Documents, sections, datasets,
+  and questions read as words; paths and ids people type or copy show in the code typeface.
+- **What needs you first in Live.** In use's line names the stuck claim that lapses first (its holder's session
+  stopped sending heartbeats), then the first wait, then what is in use. Its **Needs attention** view lists the
+  parts someone waits for and the parts of stuck claims, and a stuck claim's sheet opens with **Its session stopped
+  sending heartbeats**, when the holder's agent was last seen, and when the claim lapses by itself.
 - **Handoffs.** Pass claims, items, and runs to a teammate or to your own next session with five context notes; the
   receiver accepts with new claims, keeps them parked for their next session, or declines with a reason.
 - **Projects, sources, milestones, and teams.** Projects with their sources (document libraries, folders, datasets,
@@ -31,12 +40,14 @@ The first release of firefly baton.
 - **A hash-chained journal.** Every change is a journal entry in the same transaction, attributed to the person, their
   agent, the device, and the session. Walk the trace from a result, an item, a plan, or a commit; read any state as
   of a past moment; export a chain and verify it offline.
-- **The console.** The board, your work, the inbox, projects and their work, plans and who does what, the claims map,
-  the trace, lessons to confirm, project policy, teams, members, devices and connectors, data requests, and types and
-  playbooks. Every page has a light and a dark theme.
-- **Claude and ChatGPT.** A remote MCP server at `/mcp` for claude.ai, Claude Desktop, Cowork, and ChatGPT, with sign-in
-  through your organization's Keycloak or a 30-day connector token; chat hosts list the 20 tools people use in chat,
-  and `/mcp/all` lists every tool.
+- **The console.** Seven modules: **You** (the inbox, your work, and your agents), **Overview**, **Work** (the
+  board, items, plans, and runs), **Live** (who works now, and what is **In use**), **History** (results and the
+  trace behind each), **Project settings** (members, sources, claim rules, and agent lessons), and **Organization**
+  (people, teams, agents and devices, sign-in, data requests, and work types and playbooks). Every page has a light
+  and a dark theme.
+- **Claude and ChatGPT.** A remote MCP server at `/mcp` for claude.ai, Claude Desktop, Cowork, and ChatGPT. People
+  sign in with their organization account, which a Keycloak realm passes on to baton, or use a 30-day connector
+  token; chat hosts list the 21 tools people use in chat, and `/mcp/all` lists every tool.
 - **Claude Code and Codex.** Hooks that start a baton session, brief the agent, and check each edit against live claims
   before it happens, plus git hooks for commits and pushes. If baton is unreachable, work continues and the events
   replay later.
@@ -44,9 +55,94 @@ The first release of firefly baton.
   hand over, and read the board, the inbox, standups, and reports from a terminal. Changes only a person may make
   answer `person-required` inside an agent session.
 - **Import from devkit.** `baton import devkit` brings a devkit handoff repository into baton with its ids, versions,
-  and history, with a dry run first and only the changes on a second run.
+  and history, with a dry run first and only the changes on a second run. A stopped import resumes with the same
+  command, `baton import abandon` ends one that will not complete, and the report counts the audit records baton
+  could not verify, or `--refuse-unverified` refuses them; a new how-to walks an admin through importing a whole
+  team's repository. Each member imports a shared handoff repository with their own audit trail: the machine they
+  run it on maps to them without `--map`, and every other machine's trail is left out and named. baton takes an
+  audit record only on the chain of its own file and machine, and only for the member mapped to that machine. The
+  report says whom imported lessons reach, and an approved plan whose devkit changelog names no approver arrives as
+  a draft.
+- **Organization sign-in.** An organization's admins can sign its people in through its own Microsoft Entra ID
+  tenant, Google Workspace domain, or another OpenID Connect provider such as Okta, from the console's **Sign-in**
+  page: test the provider before turning it on, verify email domains so people go straight to it, let people of a
+  verified domain join, map provider groups to teams, move existing members with one-time links that keep their
+  work, and require the provider with 1 or 2 break-glass admins who sign in with a second factor. Members who stop
+  signing in through the provider have their agents stopped after a window of 7 days by default, with a notice 2
+  days before. Every refused sign-in is in the organization's journal with its reason, and a member is never
+  matched by email. Keycloak realms stand in for Entra ID and Google Workspace in the development stack.
+- **Invitations from a terminal.** Admins invite people by email with `baton invite add`, list open invitations with
+  `baton invite ls`, and revoke one with `baton invite revoke`; a person joins when they sign in to the console with
+  the invited address.
+- **Your data.** Each person asks for a JSON copy of the personal data baton holds about them, ready within an hour
+  with a notice in their inbox and a `processing` section that says where each category comes from, how long it is
+  kept, and who receives it, and downloads it once. The copy holds every category of the processing notice: their
+  data protection requests, the work that names them, their sign-in records, the person confirmations they
+  answered, the text that mentions them except where they may no longer read it, and the journal entries others
+  made about them, with the reasons those people wrote. They ask for its erasure, which an admin approves or refuses
+  with a reason. An export that fails 5 times in a row ends as failed, with a notice in the person's inbox, and they
+  can ask again.
+- **Erasure that reaches every copy.** Erasing a member also deletes the provider tests they started, the subjects
+  cloud runners carry for them, their connector revocation marks, their break-glass naming, every invitation to
+  their email in any case, their away periods, and their capabilities. It erases the text of the reasons others
+  wrote on records about them: their data requests and the notices of them, their project grants, the links that
+  moved their sign-in, the journal entries about them, and a notice reason only they received. Each text keeps its
+  commitment, so the journal still verifies.
+- **Short-lived records go on time.** Console sessions go 30 days after they end, invitations nobody accepted 30
+  days after they expired, provider tests a day after they ended with the claims of the admin who ran them, and a
+  person confirmation's summary goes with its confirmation, a day after it expired. Links that move a person's
+  sign-in follow the journal's retention, and their reasons are erased with them.
+- **The live board in chat.** Claude and ChatGPT show baton's live board where the host supports MCP Apps: live
+  sessions and claims, conflicts that concern you, and handoffs waiting for you.
 - **Lessons.** Record lessons from mistakes, count repeats, and recall them in sessions; a lesson an agent wrote
   reaches the team only after a person confirms it.
+- **Shared folders that are not git.** `baton watch` records the edits saved in a synced SharePoint, OneDrive, or
+  Google Drive folder, with the `watch` extra, and warns within 10 seconds when a saved file is someone else's
+  claim; it never blocks or changes a file.
+- **Agents by device.** baton tells a person's agents apart by their host and the device or connector they run on,
+  so the same app on two computers is two agents; **My agents** groups them by where they run and never hides one.
+- **Sessions an agent acts in.** A credential acts only in its own sessions: an agent that acts for a person cannot
+  reach that person's sessions on another device, and an admin's forced stop of someone's session is the admin's own
+  act, from the console or with an admin token, never their agent's. A service account's delegated token names only
+  the sessions that service account opened, so it never reaches the claims of the person's other sessions or moves
+  their lease, and a handoff that would carry a claim its sender does not reach answers 404.
+- **My work.** Work items and the steps of runs in one list per project, in the columns Work, State, Who does it,
+  and Due, with what each pending step waits for, or **Ready to start**.
+- **One format for every time a client sends.** Request bodies, `as_of` and other query times, hook events, and a
+  watched folder's observations read a time as RFC 3339 with its offset, with any fraction and `t` and `z` in lower
+  case. A request with a time without an offset, or with a leap second, answers 422; a hook event's unreadable time
+  is left out, and a session that started offline counts its outage from a readable one.
 - **Operations.** Configuration through the environment, a Compose stack for local use, a server image, a PostgreSQL
   installation with separate owner and runtime roles, row-level security per organization, retention from 3 to 120
   months with legal hold, and health, readiness, and metrics endpoints.
+- **Documentation.** A first-project tutorial in which a person, a Claude agent, and a ChatGPT agent write a research
+  brief; a page for each console module; how-to guides for a team's week, taking over work, watching a shared
+  folder, recovering after an outage, reading a past moment, and personal data; explanations of claims, handoffs, plans, agents, the journal,
+  time travel, identity and sign-in, and resilience; how-to guides for each step of organization sign-in, from
+  setting up Entra ID, Google Workspace, or another provider to break-glass and refused sign-ins; references for
+  every configuration key and MCP tool, generated from the code and the
+  contract, and for problem types, exit codes, and limits; and operator's guides to deploy, verify the image,
+  upgrade, back up and restore, monitor, rotate keys, and release.
+- **Signed releases.** Install the `baton` command with pipx or uv on macOS, Windows, and Linux, or Homebrew on
+  macOS, pinned by the release's `firefly-baton-cli-requirements.txt`, whose hashes pipx checks; the CLI, the SDK,
+  the protocol, and the devkit importer come from PyPI with an attestation for every file. The server comes as the
+  image `ghcr.io/fireflysoftwaresolutions/firefly-baton-server`, signed with cosign and with its SBOM. The Claude
+  Code and Codex plugins, the skill, the ChatGPT app, and the cloud setups are files of each GitHub release, with
+  signed checksums.
+
+### Security
+
+- **Forwarded headers count only from listed proxies.** `PYFLY_BATON_TRUSTED_PROXIES` is the one setting that
+  decides whose `X-Forwarded-For` counts; Uvicorn's own forwarded header handling is off, and `X-Forwarded-Proto` is
+  never read.
+- **The management port stays closed.** The prod profile refuses to start when a setting would put the actuator on
+  the API's port, expose another endpoint, show health details, or turn on pyfly's administration page.
+- **A switched-off surface names only whom the organization chose.** A refused agent learns the organization's name
+  and, as its admins set it, nobody, a contact text, or up to 3 admins by display name.
+- **A plan you may not see stays hidden.** It answers "No such plan" as one that does not exist, also as the
+  successor of a plan you supersede, whatever your rights on the plan it replaces. On a board grouped by plan, the
+  work of every plan you may not see shares one **Unknown plan** lane, and those cards name no plan.
+- **A compromised token's period is bounded.** Revoking a token as compromised journals the period it could be
+  used: from the moment you name, never before the token was issued, to the revocation; a moment after now answers
+  422. Once revoked, its member after a fresh console sign-in, or an admin, can report it compromised again for the
+  period up to its revocation, and nothing more is revoked.

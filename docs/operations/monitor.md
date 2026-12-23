@@ -1,0 +1,126 @@
+# Monitor a deployment
+
+This guide shows what to watch on a baton deployment: the health and readiness endpoints, the metrics, and the alert
+rules, each with the runbook to follow when it fires.
+
+## Health and readiness
+
+### The management port
+
+Each replica answers health on its management port, `9090` by default (`PYFLY_MANAGEMENT_SERVER_PORT`). The port
+has no sign-in and listens where the server does, every interface by default, so keep it on the internal network: on
+a host with an internal interface, bind it there with `pyfly.management.server.address`
+(`PYFLY_MANAGEMENT_SERVER_ADDRESS`), and in every deployment let a network policy or firewall admit only your
+Prometheus and your platform's health checks. In a container, keep the address unset: the image's health check calls
+`127.0.0.1`, and Kubernetes probes and Prometheus reach the pod's own address, so the network policy does the work
+there.
+
+The port serves health, info and Prometheus metrics only, without health details, and pyfly's administration page
+(`/admin`) is off. The prod profile refuses to start, naming the setting, when an environment variable or a profile
+file would:
+
+- put the actuator on the API's port: `PYFLY_MANAGEMENT_SERVER_PORT` equal to `PYFLY_SERVER_PORT` (`8080` by
+  default), or a value that is not a whole number, such as an empty one, which pyfly reads as no port of its own.
+  There `/actuator` passes baton's sign-in and rate limits, which leave it to its own port, so anyone who reaches the
+  API reads health and every metric. `-1` switches the actuator off, the image's health check and metrics with it,
+  and is allowed.
+- add another endpoint with `PYFLY_MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE`, such as `env` or `*`.
+- show health details or components: `PYFLY_MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS` or
+  `PYFLY_MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS` other than `never`, or not set at all, which pyfly reads as
+  `when-authorized`.
+- turn the administration page on with `PYFLY_ADMIN_ENABLED`.
+
+Other endpoints and the administration page would show the configuration, which pyfly hides by key name only. The
+dev and test profiles start with such a setting and log a warning.
+
+### Endpoints
+
+| Endpoint | Answers |
+| --- | --- |
+| `http://<replica>:9090/actuator/health` | `200` and `{"status":"UP"}` while the server and its database are up, `503` otherwise; the image's health check calls it |
+| `http://<replica>:9090/actuator/health/liveness` | Whether the process runs |
+| `http://<replica>:9090/actuator/health/readiness` | Whether the replica takes requests. It fails while PostgreSQL does not answer within 1 second, while the replica's live connection to the database has been down for more than 5 seconds, while the database's migrations are behind the code, and from the first second of shutdown |
+| `http://<replica>:9090/actuator/prometheus` | Metrics in the Prometheus format: pyfly's HTTP and process metrics, and baton's own, below |
+| `https://<your baton>/v1/meta` | On the public port, without a token: the service, its version, its limits, and the sign-in endpoints |
+
+```bash
+curl -s http://127.0.0.1:9090/actuator/health/readiness
+```
+
+It answers `{"status":"UP"}` on a ready replica. A replica that cannot reach PostgreSQL refuses every change with
+`503`, and clients keep working: hooks fail open by default and replay their events when baton is back.
+
+The checkpoint sink never fails readiness. Every replica writes to the same sink, so failing readiness for it would
+take every replica out of the load balancer at once while nothing is lost: checkpoints wait and are retried, and
+verification answers `sink_unreadable` until the sink is back. Its alerts are the signal.
+
+## Metrics and alerts
+
+Scrape `/actuator/prometheus` on every replica, and load the alert rules of
+[`deploy/observability/prometheus/baton-alerts.yaml`](../../deploy/observability/prometheus/baton-alerts.yaml) with
+`rule_files` in your Prometheus configuration. Each rule's `runbook_url` is the runbook's path in this repository:
+replace the prefix with the address where you publish these docs. Values are per replica, and the rules aggregate
+across replicas. No label carries personal data or free text.
+
+| Metric | Type | What it measures | Alert | Runbook |
+| --- | --- | --- | --- | --- |
+| `baton_live_listen_down_seconds` | gauge | Seconds the replica's live connection to the database has been down; 0 while it listens | `BatonListenConnectionDown`: more than 5 | [The live connection is lost](runbooks/listen-connection-lost.md) |
+| `baton_claim_expiry_lag_seconds` | gauge | Seconds the oldest ended claim has waited for the replica's sweeper; `NaN` until its first pass | `BatonClaimExpiryLag`: more than 5 for 1 minute | [The sweeper stopped](runbooks/sweeper-stopped.md) |
+| `baton_checkpoint_write_failures_total` | counter | Checkpoint writes to the sink that failed | `BatonCheckpointWriteFailures`: any in the last 2 hours | [The checkpoint sink is unreachable](runbooks/checkpoint-sink-unreachable.md) |
+| `baton_checkpoint_stale_chains` | gauge | Chains with an entry that has waited more than 2 hours for a checkpoint | `BatonCheckpointsStale`: more than 0 for 10 minutes | [The checkpoint sink is unreachable](runbooks/checkpoint-sink-unreachable.md) |
+| `baton_checkpoint_sink_healthy` | gauge | 1 while the sink is writable and nothing of the replica waits for it | — | — |
+| `baton_journal_verification_failures_total{project}` | counter | Journal verifications that did not verify, and nightly state verifications that disagreed, by project TypeID (empty for the organization's and initiatives' chains); `sink_unreadable` is not counted | `BatonJournalVerificationFailed`: any | [Journal verification failed](runbooks/journal-verification-failed.md), [State verification disagrees](runbooks/state-verification-disagrees.md) |
+| `baton_breaker_open{dependency}` | gauge | 1 while the circuit breaker of an outbound dependency (`identity-provider`, `keycloak-admin`, `mcp-authorization-server`) is open | `BatonBreakerOpen`: 1 for 1 minute | [The identity provider is down](runbooks/identity-provider-down.md) |
+| `baton_sign_in_attempts_held` | gauge | Login attempts the deployment holds against its cap of 1,000, counted on every replica every 30 seconds; `NaN` while the count fails | `BatonSignInAttemptsNearCap`: more than 800 for 5 minutes | [Sign-in starts fill the login attempts](runbooks/sign-in-attempts-fill-up.md) |
+| `baton_sign_in_starts_rate_limited_total{route}` | counter | Sign-in starts refused with `429` for their client address's limit, by route (`/auth/login`, `/auth/broker/authorize`) | `BatonSignInStartsRateLimited`: more than 30 a minute for 5 minutes | [Sign-in starts fill the login attempts](runbooks/sign-in-attempts-fill-up.md) |
+| `baton_job_last_success_timestamp_seconds{scheduled_job}` | gauge | When the last run of a scheduled job on the replica ended without an error, by the job's name as `baton-server job ls` lists it; absent until one does | `BatonScheduledJobStale`: no replica's success for more than twice the longest gap of the job's schedule, and at least 10 minutes. `BatonScheduledJobStaleOnReplica`: the same on one replica, for a job that runs on every replica, while another replica still succeeds | [A scheduled job stopped](runbooks/scheduled-job-stopped.md) |
+| `baton_job_last_failure_timestamp_seconds{scheduled_job}` | gauge | When the last run on the replica raised, logged an error, or ran past its lock's time limit; absent until one does | — | [A scheduled job stopped](runbooks/scheduled-job-stopped.md) |
+| `baton_job_interval_seconds{scheduled_job}` | gauge | The longest gap the job's schedule leaves between two runs | The threshold of both job alerts | — |
+| `baton_job_scheduled_since_timestamp_seconds{scheduled_job}` | gauge | When the replica's process took up the job; a job with no success yet counts its age from it, because each replica keeps these values in memory | Both job alerts, until a first success | — |
+
+## Scheduled jobs
+
+`baton-server job ls` lists every scheduled job with its schedule and its lock. A job with a lock runs on one
+replica at a time, under a database lock, so adding replicas never runs it twice. A job with `-` in the `LOCK`
+column, such as the claim sweeper or the live poll, runs on every replica. The lock is a PostgreSQL advisory lock
+(`pyfly.scheduling.lock.provider` `postgres` with `pyfly.scheduling.lock.postgres.advisory` `true`, as the image's
+`pyfly.yaml` sets it). The prod profile refuses to start with a lock that stays in one process: provider `none` or
+`memory`, or `redis` without its library. It accepts any other provider without checking that every replica uses
+the same one, so keep the image's setting. When a job stops succeeding,
+`BatonScheduledJobStale` or `BatonScheduledJobStaleOnReplica` fires; follow
+[A scheduled job stopped](runbooks/scheduled-job-stopped.md). The jobs that run at set times:
+
+| When, on the server's clock | Job |
+| --- | --- |
+| On the hour | The notice 7 days before a connector token ends |
+| Five past every hour | Journal checkpoints for each chain that changed |
+| Five past every hour | Refused sign-ins past the 60 an organization's journal keeps in an hour: one `sign_in.refusals_counted` entry per organization and hour, with the counts by reason |
+| Ten past every hour | The suspension window: the notice 2 days before a member's window ends, and `member.sign_in_suspended` when it ends; identity links past their 7 days expire |
+| 41 minutes past every hour | Verified domains not looked up for 24 hours are looked up again; a missing record is told to the admins the first day, and the domain lapses after 7 days |
+| 02:20 daily | Journal retention |
+| 03:40 daily | The state verification of every organization |
+| 06:07 daily | Client secrets of organizations' providers: every admin told 30 days before the end date and on it |
+
+Each sign-in job works through one organization at a time; when one organization fails, the job logs it, with the
+organization's ID, and goes on with the next.
+
+## Sign-in
+
+Refused sign-ins have no metric, by design: refusals are about people, so they stay in each organization's journal,
+which its admins and auditors read
+([Find out why a sign-in was refused](../how-to/find-out-why-a-sign-in-was-refused.md)). The deployment's sign-in
+starts have two metrics, which name no person, address or organization: the login attempts held against the cap,
+and the starts refused for their address's rate limit. What the operator sees:
+
+| Signal | Where | What it tells you |
+| --- | --- | --- |
+| `sign-in refused` | The server's log, at `info`, with `attempt`, `reason`, and `purpose`; never an email, a token, or the provider's text | Every refused sign-in, including those bound to no organization. The `attempt` ID joins a log line to the journal entry an admin sees |
+| `baton_breaker_open{dependency="identity-provider"}` | Metrics | The deployment's provider fails; see [The identity provider is down](runbooks/identity-provider-down.md) |
+| An organization's own provider failing | Not in metrics | Each organization's provider has a circuit breaker of its own, so one failing provider never stops another organization's sign-ins; its admins see its failed tests and refusals |
+| `baton_sign_in_attempts_held` and `baton_sign_in_starts_rate_limited_total` | Metrics | Sign-in starts filling the 1,000 login attempts, or addresses past their 20 starts; see [Sign-in starts fill the login attempts](runbooks/sign-in-attempts-fill-up.md) |
+| `429 rate-limited` on `/auth/login`, a test, or a domain lookup | The access log | A sign-in flood, or an admin testing too often (10 tests per organization per hour, one provider fetch per minute) |
+
+## See also
+
+[Runbooks](runbooks/README.md) · [Resilience](../concepts/resilience.md) · [Back up and restore](back-up-and-restore.md) ·
+[Limits and budgets](../reference/limits.md)

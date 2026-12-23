@@ -1,0 +1,20 @@
+{
+  "kind": "flow",
+  "name": "hosts-connect",
+  "title": "How hosts connect",
+  "desc": "Chat apps reach baton's MCP endpoint from their vendors' servers with an OAuth grant or a connector token; Claude Code and Codex run baton's hooks and the baton command on the person's computer, which call the REST API with a device token; people use the console with a cookie session. Every path ends at the same server, which acts with no more rights than the person.",
+  "nodes": [
+    {"id": "chat", "label": "Chat apps", "sub": "Claude, Cowork, ChatGPT", "family": "steel", "col": 0, "row": 0},
+    {"id": "coding", "label": "Coding agents", "sub": "Claude Code, Codex", "family": "steel", "col": 0, "row": 1},
+    {"id": "person", "label": "People", "sub": "the console in a browser", "shape": "actor", "col": 0, "row": 2},
+    {"id": "cli", "label": "baton command", "sub": "hooks, outage buffer", "col": 1, "row": 1},
+    {"id": "server", "label": "baton server", "sub": "the person's rights", "emphasis": true, "col": 2, "row": 1}
+  ],
+  "groups": [{"id": "device", "title": "The person's computer", "nodes": ["coding", "cli"], "dashed": true}],
+  "edges": [
+    {"from": "chat", "to": "server", "label": "MCP, OAuth or token", "route": "hv"},
+    {"from": "coding", "to": "cli", "label": "runs hooks"},
+    {"from": "cli", "to": "server", "label": "REST, device token"},
+    {"from": "person", "to": "server", "label": "console, cookie", "route": "hv"}
+  ]
+}

@@ -2,7 +2,7 @@
   "kind": "flow",
   "name": "how-baton-works",
   "title": "How baton works",
-  "desc": "People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; Keycloak signs people in.",
+  "desc": "People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; the organization's identity provider signs people in.",
   "nodes": [
     {
       "id": "people",
@@ -61,8 +61,8 @@
     },
     {
       "id": "idp",
-      "label": "Keycloak",
-      "sub": "sign-in, connector OAuth",
+      "label": "Identity provider",
+      "sub": "Entra ID, Google, any OIDC",
       "family": "steel",
       "col": 2.0,
       "row": 0

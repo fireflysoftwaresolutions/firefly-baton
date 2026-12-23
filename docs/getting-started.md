@@ -29,7 +29,7 @@ You need:
 - The ports 5432 (PostgreSQL), 8080 (Keycloak), 8000 (baton), and 9090 (baton's health port) free on `127.0.0.1`.
 
 On macOS with Colima, clone the repository inside your home folder. By default, Colima shares only your home folder
-with Docker: from anywhere else, Keycloak starts without the `baton` realm, and the seed in step 6 fails.
+with Docker: from anywhere else, Keycloak starts without its realms, and the seed in step 6 fails.
 
 Everything stays on your machine. PostgreSQL and Keycloak listen on `127.0.0.1` only, and the secrets go to
 `deploy/compose/.runtime/`, which git ignores.
@@ -100,6 +100,10 @@ set -a; . deploy/compose/.runtime/server.env; . deploy/compose/.runtime/database
 PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server
 ```
 
+The same command works on Linux. Only chat connectors, which this tutorial leaves off, need another address there,
+because Keycloak then calls the server back from its container
+([Chat connectors](../deploy/compose/README.md#chat-connectors)).
+
 It is ready in a few seconds, when its log shows `server_started` with `port=8000`. Leave it running. Back in the
 first terminal, check that it answers:
 
@@ -112,27 +116,31 @@ organization yet.
 
 ## 6. Seed the demo world
 
-The seed gives you a team with work in progress, so the console has something to show. It creates the demo people's
-accounts in Keycloak, creates the organization Acme with `baton-server bootstrap` and Omar Haddad as its first
-administrator, invites everyone else, and then builds the work through baton's API as each person: teams, projects
-with their sources, a plan, a board, claims on two sections of the report, a handoff, and requests in Lea's inbox.
+The seed gives you a team with work in progress, so the console has something to show. It works in Keycloak's
+`operator` realm, where the console signs people in: the realm already holds Omar, Lea, Ana, Ben, and Cara with the
+stack's shared password, and the seed creates the accounts of the other demo people. Then it creates the organization
+Acme with `baton-server bootstrap` and Omar Haddad as its first administrator, invites everyone else, and builds the
+work through baton's API as each person: teams, projects with their sources, a plan, a board, claims on two sections
+of the report, a handoff, and requests in Lea's inbox.
 
 ```bash
 set -a; . deploy/compose/.runtime/keycloak.env; . deploy/compose/.runtime/database.env; set +a
 uv run python -m e2e.harness.seed --server-url=http://127.0.0.1:8000 \
   --database-url="$PYFLY_DATA_RELATIONAL_URL" --keycloak-url=http://localhost:8080 \
-  --keycloak-admin-password="$KC_BOOTSTRAP_ADMIN_PASSWORD" --realm=baton --allow-deployment-realm --quiet
+  --keycloak-admin-password="$KC_BOOTSTRAP_ADMIN_PASSWORD" --realm=operator \
+  --realm-password="$BATON_EMULATION_PASSWORD" --quiet
 ```
 
 It takes about 25 seconds and ends with a count such as `created 117, already there 16, refused 0`. The seed is
 idempotent: a second run prints `nothing changed: the demo world was already complete`. Write each option with `=`,
 as in the command: a generated password can start with `-`.
 
-The demo people sign in with their first name in lowercase (`lea`, `ana`, `ben`, `omar`) and a random password the
-seed keeps in `~/.local/state/baton-demo/passwords.json`, readable by you only. Print Lea's:
+The demo people sign in with their first name in lowercase (`lea`, `ana`, `ben`, `omar`) and the password the seed
+keeps in `~/.local/state/baton-demo/passwords.json`, readable by you only: the stack's shared password for the people
+the realm already held, a random one for the others. Print Lea's:
 
 ```bash
-uv run python -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/state/baton-demo/passwords.json")))["baton"]["lea"])'
+uv run python -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/state/baton-demo/passwords.json")))["operator"]["lea"])'
 ```
 
 ## 7. Sign in to the console as Lea
@@ -182,11 +190,14 @@ uv run baton board --project acme/eu-fee-launch --by person
 ```
 
 The first line counts the cards per column, `EU fee launch: Backlog 1 · Ready 4 · In progress 4 of 3 (over its
-limit) …`. Each following line is one card: its column, its responsible person, its id, and its title. Ana's market
-research item reads like this, with an id of its own:
+limit) …`. Each following line is one card: its column, who it is assigned to, its id, and its title. A card names
+who holds it as the console does: a person, the person with their agent (`Ana Ruiz · Claude`), a team
+(`Payments team`), or `Nobody yet`. Ana's market research item, which her Claude works on, and the Payments team's
+**4 Recommendation** read like this, with ids of their own:
 
 ```text
-In progress  Ana Ruiz    RS-iiag8vspj005   EU fee benchmarks
+Ready        Payments team             DOC-iiag8vt0qk2m  4 Recommendation
+In progress  Ana Ruiz · Claude         RS-iiag8vspj005   EU fee benchmarks
 ```
 
 ## 9. Open your first work item
@@ -210,6 +221,41 @@ milestone.
 You now have a running baton with a mixed team. [Connect Claude](connect-claude.md) to work in it from a chat or
 from Claude Code, or read [Work together](work-together.md) to plan, take, and hand over work.
 
+## Install the baton command on your team's machines
+
+In this tutorial, `uv run baton` runs the command from your clone. Your teammates install a released `baton` on its
+own, on macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later:
+
+| System | Install |
+| --- | --- |
+| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or the pipx or uv command below |
+| Windows 11 | In PowerShell, install uv with `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"`, then run the uv command below |
+| Linux | The pipx command below, or the uv command |
+
+Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the
+version the release was tested with. pipx checks every file against its hashes; uv takes only its versions:
+
+```bash
+pipx upgrade-shared
+pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
+uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+```
+
+Then sign in to your server:
+
+```bash
+baton login --url https://baton.example.org
+```
+
+uv brings its own Python. To move to the next release, run the same command again with `--force` after `install`;
+`uv tool upgrade` keeps the version the file pinned. To import a devkit handoff repository, install
+`"firefly-baton-cli[devkit]"` instead. To watch a folder that is not git, such as a synced SharePoint, OneDrive or
+Google Drive folder, install `"firefly-baton-cli[watch]"` (both extras: `"firefly-baton-cli[devkit,watch]"`); the
+Homebrew formula includes it. If the shell then says `baton: command not found`
+(PowerShell: `baton is not recognized`), run `uv tool update-shell` and open a new terminal. These commands install
+baton's releases from PyPI and its Homebrew tap: until baton's first release, use `uv run baton` in a clone, as
+in this tutorial.
+
 ## Stop and clean up
 
 Sign the device out first, while the server still runs. The command revokes the device's token, removes it from
@@ -219,8 +265,11 @@ your credential store, and prints `Signed out of http://127.0.0.1:8000.`:
 uv run baton logout
 ```
 
-Close the console's browser tab, then stop the server with Ctrl+C in its terminal. The server waits for the
-console's live connection to close before it stops. Then stop the stack:
+Stop the server with Ctrl+C in its terminal. It ends the console's live connection and stops within 2 seconds,
+even with the console's tab open. On Windows, Ctrl+Break stops it the same way, and a second Ctrl+Break forces the
+stop as a second Ctrl+C does. On Windows another process cannot send the server `SIGTERM`, only end it outright, so
+the drain that `SIGTERM` starts (see the [Operations guide](operations.md)) applies on Linux and macOS only. Then
+stop the stack:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml down
@@ -237,9 +286,11 @@ rm ~/.local/state/baton-demo/passwords.json
 
 | What you see | What to do |
 | --- | --- |
-| The seed stops with `404 Not Found` for `http://localhost:8080/admin/realms/baton/users`. | Keycloak has no `baton` realm, because Docker could not read the realm file: on Colima, the clone is outside your home folder. In that clone, run `docker compose -f deploy/compose/compose.yaml down --volumes`. Then clone the repository again inside your home folder, and start from step 1. |
+| The seed stops with `404 Not Found` for `http://localhost:8080/admin/realms/operator/users`. | Keycloak has no `operator` realm, because Docker could not read the realm files: on Colima, the clone is outside your home folder. In that clone, run `docker compose -f deploy/compose/compose.yaml down --volumes`. Then clone the repository again inside your home folder, and start from step 1. |
 | `tools/compose_database.py` stops with a message. | The [local stack's guide](../deploy/compose/README.md#database) says what each message means and what to do. |
-| Ctrl+C does not stop the server. | Close the console's browser tab: the server stops once the console's live connection closes. |
+| Ctrl+C takes up to 30 seconds to stop the server. | A request was still in progress: the server gives it up to 30 seconds to finish, then stops. To stop it at once, press Ctrl+C again (or Ctrl+Break again on Windows): the log says `a forced stop closes the open connections`, the server stops within 2 seconds, and that request gets no answer. |
+| A teammate's shell says `baton: command not found` after `uv tool install`. | Run `uv tool update-shell` (`pipx ensurepath` after pipx), then open a new terminal: the tool folder joins the `PATH` there. |
+| `baton` fails on Windows with the Microsoft Store Python. | Install it with uv, which brings its own Python: the Store Python keeps its files in another folder than the one baton reads. |
 
 ## See also
 

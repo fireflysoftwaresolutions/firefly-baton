@@ -222,6 +222,8 @@ alike.
   percent-encoded unreserved characters, remove the fragment, keep the query, NFC. Case of the path part is kept
   (URIs are case-sensitive).
 - **Named resources.** `kind:name` overlaps only itself, compared exactly.
+- **The project of a claim no binding places.** A named, dataset or unbound document claim takes the project of the
+  session that holds it, so per-project reads find it; a claim of a session in no project stays in none (D468).
 - **Work items and activities.** A key overlaps only itself. A work item lock is an exclusive member-bound claim on
   `item:<id>`.
 
@@ -300,9 +302,9 @@ document it syncs collide (R43.5).
   conflicts with it.
 - A **handoff-carried** claim keeps its holder (the sender) until acceptance.
 - A **parked** claim is held by no session: it conflicts with every session, the receiver's own included, and the
-  answer names it "reserved for Ben Okafor's next session in Payments after an accepted handoff, until 18:40" (to the
-  receiver: "reserved for your next coding session in this project"). Only adoption (P16) moves it into a session;
-  the receiver's chat, console and direct sessions never adopt it and cannot claim over it.
+  answer names it "parked for Ben Okafor's next session in Payments, until 18:40" (D413). The words use no pronoun,
+  which baton does not know; the receiver and admins also read the handoff it came from. Only adoption (P16) moves it
+  into a session; the receiver's chat, console and direct sessions never adopt it and cannot claim over it.
 
 "Listed" means the answer to both holders shows the other (R5.8), but nothing waits.
 
@@ -547,12 +549,13 @@ journaled in a separate transaction after the refusal (UC-9 1x). A parked claim 
 
 ### P10 Handoff
 
-![When the receiver has no active or idle coding session in the project, the claims park for them until their next coding session adopts them or the maximum hold passes](diagrams/handoff-claim-destination-light.svg#gh-light-mode-only)
-![When the receiver has no active or idle coding session in the project, the claims park for them until their next coding session adopts them or the maximum hold passes](diagrams/handoff-claim-destination-dark.svg#gh-dark-mode-only)
+![When the receiver has no active or idle session in the project that can hold a claim (a coding session for files of a git repository; a chat, Cowork or coding session for documents, datasets, folder paths and questions), the claim parks for them until their next such session adopts it or the maximum hold passes](diagrams/handoff-claim-destination-light.svg#gh-light-mode-only)
+![When the receiver has no active or idle session in the project that can hold a claim (a coding session for files of a git repository; a chat, Cowork or coding session for documents, datasets, folder paths and questions), the claim parks for them until their next such session adopts it or the maximum hold passes](diagrams/handoff-claim-destination-dark.svg#gh-dark-mode-only)
 
 - **Carry (handoff proposed).** For each carried claim: lock its scope (sorted), require it is live, held by the
   sender, and not carried by another pending handoff (R35.11); set `carried_by = handoff_id` (its lease now follows
-  the handoff's expiry, R35.5). No new token. Journal handoff.proposed (one entry listing the claims). A `connector`
+  the handoff's expiry, R35.5). No new token. Journal claim.carried per claim (carried_by and the version move),
+  then handoff.proposed (one entry listing the claims). A `connector`
   claim is carried like any other: it keeps its lease class, and while it is carried the sending session's calls do
   not renew it (ADR 0040).
 - **Accept (R35.6, D63, D65, D66).** Input: the handoff, the accepting member `m` (the receiver, or the first member
@@ -636,6 +639,23 @@ check already warned or denied).
   deadlock with a grant of the same session that holds a scope lock and extends the session's lease (P1 step 7).
   Member removal transfers instead of releasing (UC-22), as one accepted handoff to the successor; the removed
   member's parked claims go with it, and park for the successor when the successor has no eligible session (P10).
+- **Revocation** (a device revoked for either reason, or one token revoked; D323, D343,
+  [ADR 0052](../adr/0052-what-a-revocation-ends-and-a-members-email-at-a-join.md)): it ends what the revoked
+  credential holds. The revoking transaction revokes the device's tokens (or the one token) and ends its sessions as
+  above, with two differences: the batches take every live claim those sessions hold (session-bound and connector), **carried ones
+  included**, and each ends `released` with `ended_reason: device_lost` or `token_revoked` (journal
+  `claim.released` with `device` or `token`, and `handoff` for a carried one). Each batch reads its claims after
+  its scope locks, so `carried_by_handoff_id` is the one an accept or a return left, and the release sets it to
+  `NULL`. After the session's last batch, while every scope of the session is still locked, lock each pending
+  handoff that lost claims (`FOR UPDATE`, ascending id; the accept's order, P10: scopes, then the handoff row), move
+  its `version`, and journal one `handoff.claims_released` per handoff with its `after`, even when its claims spanned
+  two batches; the handoff keeps its state, its items, runs and context (R17.4). An accept that committed first has
+  already transferred or parked those claims, so they are no longer the session's and the revocation leaves them.
+  Each such handoff's receiver gets one inbox notice (D340). A device's sessions that had already ended hold only
+  carried claims; the revocation releases those the same way, in the same transaction. What
+  belongs to the member and no session stays: parked claims (P10, P16) and member-bound locks end only by member
+  removal, the member's release, a break, or their own lease and maximum hold. Since the device's tokens are revoked
+  in the same transaction, no session of that device can adopt the parked claims afterwards.
 
 ### P14 Policy change (R8.4)
 
@@ -646,7 +666,8 @@ heartbeat through `GREATEST`, so no lease is cut short; `hold_until` of existing
 
 Replayed `edit.done` events are recorded with trust `replayed` and their client sequence; they never call P1. For
 each replayed path, a check at the replay's server time finds live claims of other holders granted after the
-session's last contact: each produces `conflict.after_outage` (journal) and a notice to that holder.
+session's last contact (its last live event; for a session born offline with none, the start its device buffered,
+D456): each produces `conflict.after_outage` (journal) and a notice to that holder.
 
 ### P16 Adopt parked claims (D65)
 
@@ -805,6 +826,19 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 23. **Adoption keeps the hold (D68):** an adopted claim's `hold_until` equals the parked claim's `lease_end`.
 
 ## Changelog
+
+### 2026-12-23: parked claim words, the project of an unplaced claim
+
+- **Changed:** a parked claim reads "parked for Ben Okafor's next session in Payments" (D413).
+- **Added:** a named, dataset or unbound document claim takes its session's project (D468).
+
+### 2026-12-22: what a revocation ends
+
+- **Changed:** P13 releases every claim of a revoked device's or token's sessions, those carried in a pending
+  handoff included, with `ended_reason` `device_lost` or `token_revoked` instead of `session_end`, and journals
+  `handoff.claims_released` for each handoff they leave; parked claims and member-bound locks stay with the member
+  (D323, D343, [ADR 0052](../adr/0052-what-a-revocation-ends-and-a-members-email-at-a-join.md)). Each losing
+  handoff is locked and journaled once, after the session's last batch, with every scope still held.
 
 ### 2026-12-21: locks renew through any work on the item
 

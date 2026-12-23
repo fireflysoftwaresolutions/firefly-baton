@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Deciders:** the tech lead (Morpheus), D62 (Product owner's design review) and D67; designed by the Software
   architect (The Architect)
-- **Applies:** D62, D67
+- **Applies:** D62, D67, D338
 - **Amends:** [ADR 0026](0026-text-that-reaches-agents-and-vendors.md), [ADR 0015](0015-devkit-importer-and-backend-contract.md)
 
 ## Context
@@ -35,6 +35,13 @@ confirmed by that member (`lesson.confirmed` with `via: import`, trust `imported
 that member's own lessons. Every other imported lesson waits for a person's confirmation in the console (D47); a
 later `mergeMember` re-points the author and confirms nothing.
 
+> **Amended** (2026-12-22, D338): the importing member's own lessons arrive confirmed **unless an agent recorded
+> them**. devkit names an agent author by a role before the `user@machine` string ("Tech lead (Morpheus) ·
+> ana@laptop"), and the importer sends it as `agent_authored`. Such a lesson keeps `recorded_by` = the importing
+> member and waits in Lessons to confirm like any other agent-written lesson, so a person reads it before it reaches
+> colleagues (D47, the tampering threat below); one `confirmLessons` call by author clears them. Of the developer's
+> about 2,290 lessons, about 1,741 wait.
+
 ## Options considered
 
 | Option | Trade-off | Verdict |
@@ -52,6 +59,7 @@ later `mergeMember` re-points the author and confirms nothing.
 | --- | --- | --- |
 | `confirmLessons` | Tampering through instructions: one member spreads many agent-written lessons to everyone | Console only (trust `console`), contributors and maintainers of the project only (never viewers, auditors or agents, R29.10), the count stated and checked, one journal entry per lesson with the confirmer |
 | Importer auto-confirmation | Spoofing: mapping a colleague's `user@machine` to oneself to share their lessons as one's own | Grants nothing a member cannot already do with `confirmLesson`; journaled as the importing member's confirmation; the import report counts the lessons confirmed per author |
+| Importer auto-confirmation | Tampering through instructions: an agent-written lesson of the importing member spreads to colleagues unread | Agent-recorded lessons are never auto-confirmed (D338) |
 | `consoleLogin?step_up=true` | Open redirect through `return_to` | `return_to` must be a console path that starts with one slash; anything else returns to the start page |
 | `previewMemberMerge` | Information disclosure of a member's activity counts | Admins only |
 | `getSession` with a reason, `TraceNode.restricted` | Others' history read without a trace | The reason is required and journaled (`access.member_history_read`, operation `getSession`); restricted nodes withhold label, attribution, and state |
@@ -59,7 +67,7 @@ later `mergeMember` re-points the author and confirms nothing.
 ## Consequences
 
 - The console's six flows have every operation they need; the Frontend engineer builds them against these.
-- An importing member's own lessons reach their colleagues at once; lessons of placeholders and other authors
-  wait in Lessons to confirm.
+- An importing member's own lessons reach their colleagues at once, except those an agent recorded (D338); lessons
+  of agents, placeholders and other authors wait in Lessons to confirm.
 - ADR 0026's rule "imported lessons wait for a person's confirmation" now has one exception, the importing member's
   own lessons; ADR 0015's importer sets `recorded_by` and the confirmation for them.

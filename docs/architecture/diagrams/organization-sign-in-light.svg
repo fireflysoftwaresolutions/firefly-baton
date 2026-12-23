@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="648" viewBox="0 0 1536 648" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Organization sign-in · every path reaches the organization's provider through baton</title>
+<desc id="dk-desc">The console and the CLI's device approval sign in at baton, which routes each person by email domain or organization to that organization's provider (Entra ID, Google Workspace or another OIDC provider) or to the deployment provider. Chat connectors sign in at Keycloak, which holds no people and sends every sign-in to baton's broker, so they reach the same provider.</desc>
+<rect width="1536" height="648" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">ORGANIZATION SIGN-IN · EVERY PATH REACHES THE ORGANIZATION'S PROVIDER THROUGH BATON</text>
+<g transform="translate(64.0,136.0)">
+<rect x="752.0" y="-32.0" width="248.0" height="480.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="768.0" y="-8.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">BATON SERVER</text>
+<path d="M208.0,56.0 L772.5,56.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="780.0,56.0 772.0,60.0 772.0,52.0" fill="#62645B"/>
+<rect x="442.3" y="44.0" width="103.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="494.0" y="60.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">email or ?org=</text>
+<path d="M104.0,184.0 L104.0,119.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="104.0,112.0 108.0,120.0 100.0,120.0" fill="#62645B"/>
+<rect x="38.9" y="136.0" width="130.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="104.0" y="152.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">approve in console</text>
+<path d="M196.0,376.0 L356.5,376.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="364.0,376.0 356.0,380.0 356.0,372.0" fill="#62645B"/>
+<rect x="241.4" y="364.0" width="77.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="280.0" y="380.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">OAuth 2.1</text>
+<path d="M564.0,376.0 L772.5,376.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="780.0,376.0 772.0,380.0 772.0,372.0" fill="#62645B"/>
+<rect x="618.3" y="364.0" width="107.4" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="672.0" y="380.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">brokered OIDC</text>
+<path d="M880.0,336.0 L880.0,103.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="880.0,96.0 884.0,104.0 876.0,104.0" fill="#62645B"/>
+<rect x="832.7" y="204.0" width="94.6" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="880.0" y="220.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">same routing</text>
+<path d="M980.0,56.0 L1180.5,56.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1188.0,56.0 1180.0,60.0 1180.0,52.0" fill="#62645B"/>
+<rect x="1039.0" y="44.0" width="90.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1084.0" y="60.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">code, PKCE</text>
+<path d="M980.0,68.0 L1076.0,68.0 Q1088.0,68.0 1088.0,80.0 L1088.0,364.0 Q1088.0,376.0 1100.0,376.0 L1180.5,376.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1188.0,376.0 1180.0,380.0 1180.0,372.0" fill="#62645B"/>
+<rect x="1036.5" y="210.0" width="103.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1088.0" y="226.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">no provider on</text>
+<circle cx="104.0" cy="12.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M87.0,40.0 Q87.0,24.0 104.0,24.0 Q121.0,24.0 121.0,40.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="104.0" y="67.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Console in a browser</text>
+<text x="104.0" y="89.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">and device approval</text>
+<rect x="12.0" y="184.0" width="184.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="104.0" y="218.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton login</text>
+<text x="104.0" y="240.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">device code, RFC 8628</text>
+<rect x="12.0" y="336.0" width="184.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="104.0" y="370.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Chat connector</text>
+<text x="104.0" y="392.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">claude.ai, ChatGPT</text>
+<rect x="364.0" y="336.0" width="200.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="464.0" y="370.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Keycloak realm</text>
+<text x="464.0" y="392.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">MCP authorization server</text>
+<rect x="780.0" y="16.0" width="200.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="880.0" y="50.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Console sign-in</text>
+<text x="880.0" y="72.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">/auth/login, /auth/callback</text>
+<rect x="780.0" y="336.0" width="200.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="880.0" y="370.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Broker</text>
+<text x="880.0" y="392.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">/auth/broker, one client</text>
+<rect x="1188.0" y="16.0" width="216.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="1296.0" y="50.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Organization provider</text>
+<text x="1296.0" y="72.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Entra ID, Google, OIDC</text>
+<rect x="1188.0" y="336.0" width="216.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="1296.0" y="370.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Deployment provider</text>
+<text x="1296.0" y="392.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">until on; break-glass</text>
+</g>
+</g>
+</svg>

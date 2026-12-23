@@ -63,11 +63,13 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 - **References.** Every `uuid` column that names a row of another tenant table has a composite foreign key, text
   references (`*_text_id`) included, with four exceptions that stay plain columns: polymorphic references
   (`approvals.target_id`, `mentions.source_id`, `handoff_items.ref_id`, `inbox_items.ref_id`,
-  `idempotency_keys.principal_id`, a token or console session id); attribution columns of the journal (`journal_paths.source_id`
+  `idempotency_keys.principal_id`, a token or console session id, `console_login_attempts.target_id`, a provider test
+  or an identity link); attribution columns of the journal (`journal_paths.source_id`
   included), `trace_edges`, `search_documents` and `import_records`; references to rows that retention deletes
   (claims, live events, session notices: `results.claim_id`, `claims.predecessor_claim_id`,
   `claims.successor_claim_id`); and references to rows written later in the same transaction where the order
-  cannot be kept (then the foreign key is `DEFERRABLE INITIALLY DEFERRED`). The DDL below shows the main keys; the
+  cannot be kept (then the foreign key is `DEFERRABLE INITIALLY DEFERRED`). An id of another system is no reference
+  (`identity_providers.tenant_id`, an Entra ID tenant). The DDL below shows the main keys; the
   migrations add the rest by this rule, and a migration test lists every `uuid` column ending in `_id` without a
   foreign key and fails on one that is not an exception.
 - **Enumerations** are `text` with `CHECK (col IN (...))`, not PostgreSQL enum types: adding a value is an
@@ -112,9 +114,9 @@ The diagram shows the aggregates and their main references; the DDL below is com
 | --- | --- | --- | --- |
 | `baton_owner` | yes (migrations only) | Owns schemas `baton` and `pyfly`, every table, sequence and function except the lookup and search functions; runs Alembic; owner of the journal's `SECURITY DEFINER` functions and triggers | Owner; `NOBYPASSRLS`. RLS is `FORCE`d, so the owner obeys the tenant policy too: its definer functions act only on the organization the caller set, and data migrations run once per organization (see [Migrations](#migrations)) |
 | `baton_app` | yes | The server's runtime role | `USAGE` on schemas `baton`, `pyfly` and `extensions`; `SELECT, INSERT, UPDATE, DELETE` on state tables; `SELECT, INSERT` only on `journal_chains`, `journal_entries`, `journal_paths`, `journal_checkpoints`; `SELECT` only on `journal_heads` (heads move through `baton_journal_lock_head` and the chain guard, never by the role); `SELECT, INSERT` and `UPDATE (body, salt, erased_at)` on `texts`; no `TRUNCATE` anywhere; `USAGE, SELECT` on sequences; `EXECUTE` on the definer functions listed for it; no `TEMPORARY` on the database; `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION` |
-| `baton_readonly` | yes | Auditor tooling, verification jobs, reporting replicas | `SELECT` on the tables of `baton` (never on journal partitions directly); obeys RLS (sets `baton.org_id`); `default_transaction_read_only = on`; no writes |
-| `baton_resolver` | no | Owns the cross-organization lookups (`baton_resolve_token`, `baton_resolve_console_session`, `baton_organization_by_slug`, `baton_due_organizations`, `baton_organizations`) | `SELECT` only, on `organizations`, `tokens`, `console_sessions`, `sessions`, `claims`, `handoffs`, `requests`, `journal_heads`, `journal_checkpoints`, through a `resolver_read` policy on each (`FOR SELECT TO baton_resolver USING (true)`) |
-| `baton_search` | no | Owns the search functions (`baton_search_documents`, `baton_journal_paths_containing`), which filter the organization themselves | `SELECT` only, on `search_documents` and `journal_paths`, through a `search_read` policy on each (`FOR SELECT TO baton_search USING (true)`); see [Search](#search) for why |
+| `baton_readonly` | yes | Auditor tooling, verification jobs, reporting replicas | `SELECT` on the tables of `baton` (never on journal partitions directly), except `identity_provider_tests.arrived`, the administrator's claims: every other column of that table only (0051); obeys RLS (sets `baton.org_id`); `default_transaction_read_only = on`; no writes |
+| `baton_resolver` | no | Owns the cross-organization lookups (`baton_resolve_token`, `baton_resolve_console_session`, `baton_organization_by_slug`, `baton_due_organizations`, `baton_organizations`, `baton_sign_in_route`, `baton_memberships_for_identity`) | `SELECT` only, on `organizations`, `tokens`, `console_sessions`, `verified_domains`, `identity_providers` (its `org_id`, `id` and `status` only, 0051), `member_identities`, `members`, `sessions`, `claims`, `handoffs`, `requests`, `journal_heads`, `journal_checkpoints`, through a `resolver_read` policy on each (`FOR SELECT TO baton_resolver USING (true)`) |
+| `baton_search` | no | Owns the search functions (`baton_search_documents`, `baton_journal_paths_containing`), `baton_imported_checks` (0054) and `baton_member_payload_entries` (0069), which filter the organization themselves | `SELECT` only, on `search_documents`, `journal_paths` and `journal_entries`, through a `search_read` policy on each (`FOR SELECT TO baton_search USING (true)`); see [Search](#search) for why |
 | `baton_backup` | yes | Physical backups and WAL archiving | `REPLICATION`; no table privileges |
 
 Neither `baton_resolver` nor `baton_search` has `BYPASSRLS`: the attribute needs a superuser to grant, which managed
@@ -267,6 +269,24 @@ CREATE TABLE organizations (
 );
 -- RLS: USING (id = nullif(current_setting('baton.org_id', true), '')::uuid)
 
+-- Whom a surface-disabled refusal names to an active member's agent (D521, 0055): nobody (the default), at most 3
+-- active admins by display name, or the admins' own text. updateOrganization writes both, journaled
+-- org.settings_changed with the text in texts; the refusal reads them by organizations_pkey.
+ALTER TABLE organizations
+  ADD COLUMN surface_contact text NOT NULL DEFAULT 'nobody'
+    CONSTRAINT organizations_surface_contact_ck CHECK (surface_contact IN ('nobody', 'admins', 'text')),
+  -- SurfaceContact.text as far as SQL can (0060, D609): 1 to 200 characters; none of what the server refuses
+  -- anywhere at Unicode 15.1 but unassigned code points (Cn, the server's alone: the set changes with each Unicode
+  -- version): controls (Cc), format characters (Cf), surrogates (Cs), private use (Co), line and paragraph
+  -- separators (Zl, Zp) and every other default-ignorable code point, 30 ranges; trimmed, no space separator (Zs) or
+  -- byte order mark first or last. The server answers 422 validation before a write reaches it.
+  ADD COLUMN surface_contact_text text CONSTRAINT organizations_surface_contact_text_ck
+    CHECK (char_length(surface_contact_text) BETWEEN 1 AND 200
+      AND surface_contact_text !~ '[\u0001-\u001f\u007f-\u009f\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ud800-\uf8ff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U000ffffd\U00100000-\U0010fffd]'
+      AND surface_contact_text !~ '^[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]|[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]$'),
+  ADD CONSTRAINT organizations_surface_contact_text_set_ck
+    CHECK ((surface_contact = 'text') = (surface_contact_text IS NOT NULL));
+
 CREATE TABLE teams (
   org_id      uuid NOT NULL REFERENCES organizations (id) ON DELETE RESTRICT,
   id          uuid NOT NULL,
@@ -290,7 +310,8 @@ CREATE TABLE members (
   email         text CHECK (email IS NULL OR char_length(email) <= 320),
   oidc_issuer   text,
   oidc_subject  text,
-  subject_hash  bytea CHECK (subject_hash IS NULL OR octet_length(subject_hash) = 32),  -- kept after erasure
+  subject_hash  bytea CHECK (subject_hash IS NULL OR octet_length(subject_hash) = 32),  -- random once erased,
+                                                                -- history too (D382)
   placeholder_identity text,                                    -- 'user@machine' of an unmapped import identity
   merged_into_member_id uuid,
   time_zone     text NOT NULL DEFAULT 'UTC',
@@ -344,6 +365,8 @@ CREATE TABLE invitations (
   CHECK (invited_by IS NOT NULL OR (oidc_subject IS NOT NULL AND email IS NULL AND org_role = 'admin'))
 );
 CREATE UNIQUE INDEX invitations_open_uq ON invitations (org_id, lower(email)) WHERE accepted_at IS NULL AND email IS NOT NULL;
+-- 0068, built concurrently: the hourly cleanup of invitations nobody accepted, 30 days after they expired (CO-38)
+CREATE INDEX invitations_age_ix ON invitations (expires_at) WHERE accepted_at IS NULL;
 
 CREATE TABLE service_accounts (
   org_id     uuid NOT NULL REFERENCES organizations (id),
@@ -373,7 +396,21 @@ CREATE TABLE agents (
   FOREIGN KEY (org_id, service_account_id) REFERENCES service_accounts (org_id, id),
   CHECK ((member_id IS NULL) <> (service_account_id IS NULL))
 );
-CREATE UNIQUE INDEX agents_identity_uq ON agents (org_id, coalesce(member_id, service_account_id), host_kind, label);
+-- The label only names an agent: agents_identity_uq (org_id, coalesce(member_id, service_account_id), host_kind,
+-- label) keyed agents until 0063 dropped it.
+
+-- An agent is one host for one person or service account on one device or connector (R46.9, D528, 0056, 0063).
+ALTER TABLE agents
+  ADD COLUMN device_id uuid,   -- a devices row of kind local, cloud or connector; null for the agent on no device
+                               -- (the console's, an integrating system's)
+  ADD CONSTRAINT agents_device_id_fk FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id);
+CREATE UNIQUE INDEX agents_owner_device_uq
+  ON agents (org_id, coalesce(member_id, service_account_id), host_kind, device_id) NULLS NOT DISTINCT;
+  -- built concurrently (0063): one agent per person or service account, host kind and device, one on no device, and
+  -- the lookup of a session's agent. It replaced 0056's agents_device_uq (the same key WHERE device_id IS NOT NULL).
+-- The server's insert names ON CONFLICT (org_id, coalesce(member_id, service_account_id), host_kind, device_id)
+-- WHERE device_id IS NOT NULL: it infers agents_device_uq in the moments after 0063 commits and before the full key
+-- is built, and the full key after, which also holds the agent on no device.
 
 -- Next release (ADR 0041): runner_environments, runner_member_subjects, runner_token_uses and
 -- baton_runner_environments_for_issuer are not created by v1 migrations; no individual plan issues a runner identity.
@@ -581,6 +618,10 @@ CREATE TABLE console_login_attempts (                               -- no RLS: p
 CREATE INDEX console_login_attempts_age_ix ON console_login_attempts (created_at);
 -- rows live 10 minutes; /auth/callback takes its row with DELETE … RETURNING (single use); at most 1,000 rows,
 -- enforced in the insert; hourly cleanup
+ALTER TABLE console_login_attempts ADD COLUMN browser_hash bytea     -- SHA-256 of the attempt's browser secret, an
+  CONSTRAINT console_login_attempts_browser_hash_ck                  -- HttpOnly __Host- cookie every attempt start
+  CHECK (browser_hash IS NULL OR octet_length(browser_hash) = 32);   -- sets; the callback refuses a null or other hash;
+                                                                     -- null for broker attempts (D502, 0054)
 
 CREATE TABLE console_pending_sign_ins (       -- no RLS: the person has not chosen an organization yet (D160)
   id_hash      bytea PRIMARY KEY CHECK (octet_length(id_hash) = 32),       -- SHA-256 of the __Host-baton_signin value
@@ -612,12 +653,334 @@ CREATE TABLE console_sessions (
   expires_at       timestamptz NOT NULL,          -- 12 hours absolute
   idle_expires_at  timestamptz NOT NULL,          -- 8 hours idle
   auth_time        timestamptz NOT NULL,          -- the ID token's auth_time; renewed by a fresh sign-in (step-up);
-                                                  -- privileged operations need it under 15 minutes old (C-BE-08)
+                                                  -- privileged operations need it under 15 minutes old (C-BE-08);
+                                                  -- never later than the callback's database time, and refused when
+                                                  -- more than 60 s after it (D308)
   ended_at         timestamptz,
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
 );
 CREATE UNIQUE INDEX console_sessions_hash_uq ON console_sessions (session_hash);
+-- 0068, built concurrently: the hourly cleanup, 30 days after a session's absolute end (CO-38)
+CREATE INDEX console_sessions_age_ix ON console_sessions (expires_at);
+
+-- Organization sign-in (ADR 0049, R61; revisions 0046, 0047 and 0051): providers, their secrets, tests and group
+-- mappings, verified domains, the identities that link members, identity links, the policy, the broker's codes, and
+-- the count of refused sign-ins. Every tenant table has RLS with the standard policy; providers, domains, mappings,
+-- identities, links and the policy columns are tracked in history (baton_track_history); tests, broker codes,
+-- refusal counts and attempts are not.
+
+CREATE TABLE identity_providers (
+  org_id                 uuid NOT NULL REFERENCES organizations (id),
+  id                     uuid NOT NULL,
+  kind                   text NOT NULL CHECK (kind IN ('entra_id', 'google_workspace', 'oidc')),
+  name                   text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  status                 text NOT NULL DEFAULT 'off' CHECK (status IN ('off', 'on', 'removed')),
+  -- the live settings
+  issuer                 text NOT NULL CHECK (char_length(issuer) BETWEEN 9 AND 500 AND issuer ~ '^https?://'),
+                                                  -- http only for an emulated issuer in the dev and test profiles
+  tenant_id              uuid,                    -- entra_id
+  workspace_domain       text CHECK (workspace_domain IS NULL OR char_length(workspace_domain) BETWEEN 3 AND 253),
+  client_id              text NOT NULL CHECK (char_length(client_id) BETWEEN 1 AND 200),
+  secret_ciphertext      bytea,                   -- AES-256-GCM (D292); null once removed
+  secret_nonce           bytea CHECK (secret_nonce IS NULL OR octet_length(secret_nonce) = 12),
+  secret_key_id          text CHECK (secret_key_id IS NULL OR char_length(secret_key_id) BETWEEN 1 AND 40),
+  secret_last4           text CHECK (secret_last4 IS NULL OR char_length(secret_last4) = 4),
+  secret_ends_on         date,
+  secret_set_at          timestamptz,
+  groups_from            text NOT NULL CHECK (groups_from IN ('groups', 'roles', 'claim', 'none')),
+  groups_claim           text CHECK (groups_claim IS NULL OR char_length(groups_claim) BETWEEN 1 AND 100),
+  -- the staged settings: saved while on, applied by the next passing test of them (R61.4)
+  staged                 jsonb CHECK (staged IS NULL OR jsonb_typeof(staged) = 'object'),
+                                                  -- issuer, tenant_id, workspace_domain, client_id, groups_from,
+                                                  -- groups_claim, secret_last4, secret_ends_on; never the secret
+  staged_secret_ciphertext bytea,
+  staged_secret_nonce    bytea CHECK (staged_secret_nonce IS NULL OR octet_length(staged_secret_nonce) = 12),
+  staged_secret_key_id   text CHECK (staged_secret_key_id IS NULL OR char_length(staged_secret_key_id) BETWEEN 1 AND 40),
+  staged_at              timestamptz,
+  staged_version         integer,                 -- the provider version the staged settings were saved at
+  -- turning on
+  passed_test_id         uuid,                    -- the last test of the live settings that passed
+  turn_on_until          timestamptz,             -- passed_at + 24 hours (D299)
+  turned_on_at           timestamptz,
+  removed_at             timestamptz,
+  created_by_member_id   uuid NOT NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  version                integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  mappings_version       integer NOT NULL DEFAULT 1 CHECK (mappings_version >= 1),   -- bumped by putGroupMappings
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, created_by_member_id) REFERENCES members (org_id, id),
+  CHECK ((kind = 'entra_id') = (tenant_id IS NOT NULL)),
+  CHECK ((kind = 'google_workspace') = (workspace_domain IS NOT NULL)),
+  CHECK (kind <> 'google_workspace' OR groups_from = 'none'),
+  CHECK (kind <> 'entra_id' OR groups_from IN ('groups', 'roles')),
+  CHECK ((groups_from = 'claim') = (groups_claim IS NOT NULL)),
+  CHECK ((status = 'removed') = (removed_at IS NOT NULL)),
+  CHECK (status = 'removed' OR (secret_ciphertext IS NOT NULL AND secret_nonce IS NOT NULL AND secret_key_id IS NOT NULL
+                                AND secret_last4 IS NOT NULL AND secret_set_at IS NOT NULL)),
+  CHECK (status <> 'removed' OR (secret_ciphertext IS NULL AND staged_secret_ciphertext IS NULL)),
+  CHECK ((staged IS NULL) = (staged_at IS NULL)),
+  CHECK ((staged_secret_ciphertext IS NULL) = (staged_secret_nonce IS NULL)       -- a staged ciphertext decrypts only
+         AND (staged_secret_ciphertext IS NULL) = (staged_secret_key_id IS NULL))  -- with its nonce and its key
+);
+CREATE UNIQUE INDEX identity_providers_one_uq ON identity_providers (org_id) WHERE status <> 'removed';  -- R61.1
+CREATE INDEX identity_providers_secret_end_ix ON identity_providers (secret_ends_on) WHERE status <> 'removed';
+-- The secret's associated data is 'baton-secret-v1' || org_id || id || field ('client_secret'), so a ciphertext
+-- copied to another row or field does not decrypt; the key ring lives in the server's environment only.
+-- History keeps no secret (0051): identity_providers_history_no_secret, a BEFORE INSERT OR UPDATE row trigger of the
+-- history table (cloned to every partition), sets secret_ciphertext, secret_nonce, staged_secret_ciphertext and
+-- staged_secret_nonce of every version that enters history to null, so removing a provider wipes its secret from
+-- the database; the key id, last 4 characters and dates of each version stay. baton_resolver may read org_id, id
+-- and status only (column grants), all its lookups read.
+
+CREATE TABLE identity_provider_tests (        -- not tracked in history; a row and its claims go 24 hours after it ended
+  org_id          uuid NOT NULL REFERENCES organizations (id),
+  id              uuid NOT NULL,
+  provider_id     uuid NOT NULL,
+  of_settings     text NOT NULL CHECK (of_settings IN ('live', 'staged')),
+  provider_version integer NOT NULL,           -- a later change of the settings voids the test
+  state           text NOT NULL DEFAULT 'waiting_for_sign_in'
+                    CHECK (state IN ('waiting_for_sign_in', 'passed', 'failed', 'expired')),
+  steps           jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(steps) = 'array'),
+  arrived         jsonb CHECK (arrived IS NULL OR jsonb_typeof(arrived) = 'object'),   -- the admin's claims: personal data
+  would           jsonb CHECK (would IS NULL OR jsonb_typeof(would) = 'object'),
+  applied         boolean NOT NULL DEFAULT false,
+  started_by_member_id uuid NOT NULL,
+  started_at      timestamptz NOT NULL DEFAULT now(),
+  ended_at        timestamptz,
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id, started_by_member_id) REFERENCES members (org_id, id),
+  CHECK ((state = 'waiting_for_sign_in') = (ended_at IS NULL))
+);
+CREATE INDEX identity_provider_tests_age_ix ON identity_provider_tests (started_at);
+-- The hourly cleanup deletes a test 24 hours after it ended, one that never ended (its sign-in never came back) 24
+-- hours after it started, so the 24 hours its pass gives to turn the provider on (turn_on_until) end first (D687); it
+-- reads the tests that started before the cutoff on this index, as a test ends after it starts
+-- baton_readonly reads every column but arrived (column grants, 0051)
+ALTER TABLE identity_providers ADD CONSTRAINT identity_providers_passed_test_fk
+  FOREIGN KEY (org_id, passed_test_id) REFERENCES identity_provider_tests (org_id, id) ON DELETE SET NULL (passed_test_id);
+
+CREATE TABLE identity_group_mappings (    -- a provider's groups mapped to teams (D324: a shorter name than
+                                          -- identity_provider_group_mappings, whose history trigger names pass 63
+                                          -- bytes)
+  org_id        uuid NOT NULL REFERENCES organizations (id),
+  id            uuid NOT NULL,
+  provider_id   uuid NOT NULL,
+  group_value   text NOT NULL CHECK (char_length(group_value) BETWEEN 1 AND 200),
+  group_name    text CHECK (group_name IS NULL OR char_length(group_name) <= 200),
+  team_id       uuid NOT NULL,
+  team_role     text NOT NULL CHECK (team_role IN ('member', 'lead')),   -- teams only, never an organization role (D291)
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id),
+  FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
+  UNIQUE (org_id, provider_id, group_value, team_id)
+);
+-- putGroupMappings replaces the set in one transaction and bumps identity_providers.mappings_version; at most 200 rows
+-- per provider, enforced in the write.
+
+CREATE TABLE verified_domains (
+  org_id          uuid NOT NULL REFERENCES organizations (id),
+  id              uuid NOT NULL,
+  domain          text NOT NULL CHECK (char_length(domain) BETWEEN 3 AND 253 AND domain = lower(domain)),
+  status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'failing', 'lapsed')),
+  join_on_verified_email boolean NOT NULL DEFAULT false,
+  challenge       text NOT NULL CHECK (char_length(challenge) = 43),   -- the TXT value's token; public once published
+  verified_at     timestamptz,
+  last_checked_at timestamptz,
+  failing_since   timestamptz,
+  removed_at      timestamptz,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  version         integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (org_id, id),
+  CHECK ((status IN ('verified', 'failing')) <= (verified_at IS NOT NULL)),
+  CHECK ((status = 'failing') = (failing_since IS NOT NULL))
+);
+CREATE UNIQUE INDEX verified_domains_org_uq ON verified_domains (org_id, domain) WHERE removed_at IS NULL;
+CREATE UNIQUE INDEX verified_domains_deployment_uq ON verified_domains (domain)
+  WHERE status IN ('verified', 'failing') AND removed_at IS NULL;   -- one organization per domain on a deployment
+                                                                   -- (R61.5); enforced across tenants, RLS or not
+CREATE INDEX verified_domains_check_ix ON verified_domains (last_checked_at) WHERE removed_at IS NULL;
+
+CREATE TABLE member_identities (
+  org_id          uuid NOT NULL REFERENCES organizations (id),
+  id              uuid NOT NULL,
+  member_id       uuid NOT NULL,
+  provider_id     uuid,                          -- null: the deployment provider
+  issuer          text CHECK (issuer IS NULL OR char_length(issuer) BETWEEN 1 AND 500),
+  subject         text CHECK (subject IS NULL OR char_length(subject) BETWEEN 1 AND 255),   -- Entra oid, else sub (D290)
+  subject_hash    bytea NOT NULL CHECK (octet_length(subject_hash) = 32),   -- SHA-256 of issuer || 0x00 || subject;
+                                                                           -- random once erased, history too (D382)
+  pairwise_sub    text CHECK (pairwise_sub IS NULL OR char_length(pairwise_sub) <= 255),  -- Entra sub, for support
+  linked_via      text NOT NULL CHECK (linked_via IN ('sign_in', 'invitation', 'domain', 'group', 'link', 'bootstrap',
+                                                      'backfill')),
+  linked_at       timestamptz NOT NULL DEFAULT now(),
+  last_sign_in_at timestamptz,                   -- the suspension window reads it (R61.10, D303); database time of the
+                                                 -- accepted callback, never a provider's claim (D308)
+  unlinked_at     timestamptz,
+  unlinked_reason text CHECK (unlinked_reason IN ('admin', 'provider_removed', 'erased')),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id),
+  CHECK ((unlinked_at IS NULL) = (unlinked_reason IS NULL)),
+  CHECK (unlinked_reason IS DISTINCT FROM 'erased' OR (issuer IS NULL AND subject IS NULL AND pairwise_sub IS NULL)),
+  CHECK (unlinked_at IS NOT NULL OR (issuer IS NOT NULL AND subject IS NOT NULL))
+);
+CREATE UNIQUE INDEX member_identities_uq ON member_identities (org_id, provider_id, issuer, subject) NULLS NOT DISTINCT
+  WHERE unlinked_at IS NULL;                     -- the key is the provider, the issuer and the subject, never sub alone
+                                                 -- (Entra: the tenant's issuer and oid); null is the deployment provider
+CREATE INDEX member_identities_member_ix ON member_identities (org_id, member_id);   -- linked or not (erasure)
+CREATE INDEX member_identities_lookup_ix ON member_identities (issuer, subject)
+  WHERE unlinked_at IS NULL AND provider_id IS NULL;               -- baton_memberships_for_identity, across tenants:
+                                                                   -- the chooser serves deployment provider sign-ins only
+-- Backfill (revision 0047, a data migration, once per organization): one row per member with oidc_subject, provider
+-- null, linked_via 'backfill', linked_at the member's creation, the member's version. members.
+-- oidc_issuer, oidc_subject, members_oidc_uq and baton_sign_in_memberships stay until the contract migration that
+-- follows the release, which runs the backfill again first; until then the sign-in writes both.
+-- The backfill writes no journal entry: linked_via 'backfill' and the revision are the record, as for 0035 and 0038.
+
+CREATE TABLE identity_links (
+  org_id          uuid NOT NULL REFERENCES organizations (id),
+  id              uuid NOT NULL,
+  member_id       uuid NOT NULL,
+  provider_id     uuid NOT NULL,
+  state           text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'used', 'revoked', 'expired')),
+  created_by_member_id uuid NOT NULL,
+  reason_text_id  uuid NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  expires_at      timestamptz NOT NULL,
+  used_at         timestamptz,
+  identity_id     uuid,                          -- the identity the link recorded
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id),
+  FOREIGN KEY (org_id, created_by_member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, reason_text_id) REFERENCES texts (org_id, id),
+  FOREIGN KEY (org_id, identity_id) REFERENCES member_identities (org_id, id),
+  CHECK (expires_at <= created_at + interval '168 hours'),          -- 7 days (R61.9)
+  CHECK ((state = 'used') = (used_at IS NOT NULL AND identity_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX identity_links_open_uq ON identity_links (org_id, member_id, provider_id) WHERE state = 'open';
+CREATE INDEX identity_links_expiry_ix ON identity_links (expires_at) WHERE state = 'open';
+CREATE INDEX identity_links_list_ix ON identity_links (org_id, created_at DESC, id);   -- listIdentityLinks
+-- 0068, built concurrently: the nightly retention of an organization's links past its journal retention
+-- (the end first, so a read of one organization's links never takes it for an index on org_id)
+CREATE INDEX identity_links_age_ix ON identity_links (expires_at, org_id);
+
+ALTER TABLE organizations
+  ADD COLUMN sign_in_required boolean NOT NULL DEFAULT false,                  -- R61.8
+  ADD COLUMN sign_in_suspend_after_days integer NOT NULL DEFAULT 7
+    CHECK (sign_in_suspend_after_days BETWEEN 1 AND 30),                       -- R61.10, D297
+  ADD COLUMN sign_in_policy_version integer NOT NULL DEFAULT 1 CHECK (sign_in_policy_version >= 1),
+  ADD COLUMN sign_in_required_since timestamptz,                             -- when requiring last started; null while
+                                                                             -- not required (ADR 0051 decision 3)
+  ADD CONSTRAINT organizations_required_since_ck
+    CHECK (sign_in_required = (sign_in_required_since IS NOT NULL));
+-- putSignInPolicy sets sign_in_required_since once when required turns true and clears it when it turns false; the
+-- suspension window counts from it and identity_providers.turned_on_at (D328).
+
+CREATE TABLE break_glass_admins (             -- 1 or 2 while sign_in_required (D298), enforced in putSignInPolicy
+  org_id     uuid NOT NULL REFERENCES organizations (id),
+  member_id  uuid NOT NULL,
+  named_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, member_id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
+);
+
+ALTER TABLE team_members
+  ADD COLUMN source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'mapping')),   -- R61.7
+  ADD COLUMN mapping_id uuid,
+  ADD CONSTRAINT team_members_mapping_fk FOREIGN KEY (org_id, mapping_id)
+    REFERENCES identity_group_mappings (org_id, id) ON DELETE SET NULL (mapping_id),
+  ADD CONSTRAINT team_members_source_ck CHECK (source = 'mapping' OR mapping_id IS NULL);
+CREATE INDEX team_members_mapping_ix ON team_members (org_id, mapping_id) WHERE mapping_id IS NOT NULL;   -- the SET NULL
+-- A mapping deleted by putGroupMappings leaves its memberships as source 'mapping' with mapping_id null: the next
+-- sign-in takes them out like a group that is gone.
+
+ALTER TABLE console_sessions
+  ADD COLUMN provider_id uuid,                     -- the provider of the sign-in; null: the deployment provider
+  ADD COLUMN purpose text NOT NULL DEFAULT 'full' CHECK (purpose IN ('full', 'break_glass', 'link_only')),
+  ADD COLUMN identity_id uuid,                     -- the member identity of the sign-in
+  ADD CONSTRAINT console_sessions_provider_fk FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id),
+  ADD CONSTRAINT console_sessions_identity_fk FOREIGN KEY (org_id, identity_id) REFERENCES member_identities (org_id, id),
+  ADD CONSTRAINT console_sessions_short_ck CHECK (purpose = 'full' OR expires_at <= created_at + interval '1 hour');
+
+ALTER TABLE console_login_attempts                 -- still no RLS: precedes the organization
+  ADD COLUMN purpose text NOT NULL DEFAULT 'sign_in'
+    CHECK (purpose IN ('sign_in', 'step_up', 'test', 'link', 'broker')),
+  ADD COLUMN org_id uuid,                          -- the organization whose provider the attempt goes to
+  ADD COLUMN provider_id uuid,                     -- null: the deployment provider
+  ADD COLUMN member_id uuid,                       -- test and link: the admin or the link's member
+  ADD COLUMN target_id uuid,                       -- test: the test id; link: the link id
+  ADD COLUMN login_hint text CHECK (login_hint IS NULL OR char_length(login_hint) <= 254),   -- logs keep its domain only
+  ADD COLUMN broker_request jsonb CHECK (broker_request IS NULL OR jsonb_typeof(broker_request) = 'object'),
+                                                   -- the authorization server's state, nonce, code_challenge
+  ADD CONSTRAINT console_login_attempts_org_fk FOREIGN KEY (org_id) REFERENCES organizations (id),
+  ADD CONSTRAINT console_login_attempts_provider_fk FOREIGN KEY (org_id, provider_id)
+    REFERENCES identity_providers (org_id, id),
+  ADD CONSTRAINT console_login_attempts_member_fk FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  ADD CONSTRAINT console_login_attempts_purpose_ck CHECK (
+    (purpose IN ('test', 'link')) = (member_id IS NOT NULL AND target_id IS NOT NULL AND org_id IS NOT NULL)
+    AND (purpose = 'broker') = (broker_request IS NOT NULL));
+
+-- console_pending_sign_ins has no broker request (0053 dropped the column 0046 added): a broker sign-in that waits for
+-- the chooser resumes through the __Host-baton_broker cookie's attempt.
+
+CREATE TABLE broker_codes (                       -- no RLS: Keycloak redeems the code before the organization is known;
+                                                  -- ids, a nonce, a PKCE challenge, the redirect URI, never an email
+  code_hash      bytea PRIMARY KEY CHECK (octet_length(code_hash) = 32),
+  org_id         uuid NOT NULL REFERENCES organizations (id),
+  member_id      uuid NOT NULL,
+  nonce          text NOT NULL CHECK (char_length(nonce) BETWEEN 8 AND 500),
+  code_challenge text NOT NULL CHECK (char_length(code_challenge) BETWEEN 43 AND 128),
+  redirect_uri   text NOT NULL CHECK (char_length(redirect_uri) <= 500),
+  auth_time      timestamptz NOT NULL,           -- baton's record of the sign-in it rests on (D308), at most created_at
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  expires_at     timestamptz NOT NULL,
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  CONSTRAINT broker_codes_expiry_ck CHECK (expires_at <= created_at + interval '60 seconds'),
+  CONSTRAINT broker_codes_auth_time_ck CHECK (auth_time <= created_at)
+);
+CREATE INDEX broker_codes_age_ix ON broker_codes (expires_at);
+CREATE INDEX broker_codes_member_ix ON broker_codes (org_id, member_id, expires_at);   -- the cap per member (0051)
+-- brokerToken takes its row with DELETE … RETURNING (single use); at most 5 live rows per member and 1,000 per
+-- deployment (0051: one member cannot use up every MCP sign-in's codes), counted by the insert trigger
+-- broker_codes_cap under hashtextextended('baton:broker-codes', 0), each refusal program_limit_exceeded; the hourly
+-- cleanup deletes the codes nobody redeemed, past expires_at, with the login attempts, through broker_codes_age_ix.
+-- baton_app has SELECT, INSERT and DELETE only.
+
+CREATE TABLE sign_in_refusal_counts (    -- D381, 0051; not tracked: the hourly job journals the counts it deletes
+  org_id      uuid NOT NULL REFERENCES organizations (id),
+  hour        timestamptz NOT NULL CHECK (hour = date_trunc('hour', hour, 'UTC')),   -- a whole hour of UTC
+  reason      text NOT NULL CHECK (reason ~ '^[a-z][a-z0-9_]{0,39}$'),   -- a RefusalReason word, never free text
+  provider_id uuid,                              -- null: the deployment provider
+  count       integer NOT NULL CHECK (count >= 1),   -- the hour's refusals past its first 60 (ADR 0051 decision 1)
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id),
+  CONSTRAINT sign_in_refusal_counts_uq UNIQUE NULLS NOT DISTINCT (org_id, hour, reason, provider_id)
+);
+-- A refusal past the hour's 60th: INSERT … ON CONFLICT ON CONSTRAINT sign_in_refusal_counts_uq DO UPDATE SET
+-- count = count + 1. The hourly job's take: DELETE … WHERE org_id = $1 AND hour < $2 RETURNING …, on the same index,
+-- then one sign_in.refusals_counted per hour. baton_app has SELECT, INSERT, UPDATE and DELETE.
+
+CREATE TABLE sign_in_notices_sent (      -- D460, AC-395, 0053; not tracked: the admins' inbox notice is the record
+  org_id      uuid NOT NULL REFERENCES organizations (id),
+  kind        text NOT NULL CHECK (kind IN ('email_of_member', 'groups_unread')),
+  member_id   uuid NOT NULL,
+  provider_id uuid NOT NULL,
+  day         date NOT NULL,                     -- the UTC day of database time the notice went out
+  CONSTRAINT sign_in_notices_sent_pkey PRIMARY KEY (org_id, kind, member_id, provider_id, day),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, provider_id) REFERENCES identity_providers (org_id, id) ON DELETE CASCADE
+);
+-- The admins' once-a-day sign-in notices (an identity with a member's email tried to join; the groups claim could
+-- not be read): the notices port's INSERT … ON CONFLICT ON CONSTRAINT sign_in_notices_sent_pkey DO NOTHING RETURNING 1
+-- in the unit that tells the admins, which tells them only when the insert added the row, so a restart or a second
+-- replica never tells them twice a day. The hourly job deletes the days before yesterday (DELETE … WHERE org_id = $1
+-- AND day < $2, on the key's organization prefix). Ids, a fixed word and a date, but member_id makes a row
+-- pseudonymous personal data: it ties the member to a sign-in notice of that day. Erasure leaves it, as
+-- it leaves every other id of the member (the member row it names is pseudonymized), and the row is gone within two
+-- days. baton_app has SELECT, INSERT and DELETE only.
 
 CREATE TABLE texts (                         -- every free text, as a salted commitment (ADR 0016)
   org_id           uuid NOT NULL REFERENCES organizations (id),
@@ -936,6 +1299,8 @@ CREATE INDEX work_items_rank_ix ON work_items (org_id, project_id, priority_rank
 -- listItems?template= and ?type= with their total: the records written under a template version (ADR 0042)
 CREATE INDEX work_items_template_ix ON work_items (org_id, template_ref);
 CREATE INDEX work_items_type_ix ON work_items (org_id, type);
+-- state verification of one project, or of the items of no project, a page in id order (0052, concurrently)
+CREATE INDEX work_items_project_id_ix ON work_items (org_id, project_id, id);
 -- titles for reconciling duplicates are matched in search_documents through baton_search_documents (see Search);
 -- a trigram index here would never be used under the tenant policy (LIKE is not leakproof)
 
@@ -1004,6 +1369,9 @@ CREATE TABLE mentions (
   CHECK ((member_id IS NULL) <> (team_id IS NULL))
 );
 CREATE INDEX mentions_source_ix ON mentions (org_id, source_type, source_id);
+CREATE INDEX mentions_member_ix ON mentions (org_id, member_id, created_at, id) WHERE member_id IS NOT NULL;
+                                             -- a member's export: the mentions of her in the read's order; built
+                                             -- concurrently (0070)
 
 CREATE TABLE watchers (
   org_id     uuid NOT NULL,
@@ -1108,7 +1476,7 @@ CREATE TABLE sessions (
   enforcement_cap     text NOT NULL DEFAULT 'none' CHECK (enforcement_cap IN ('none', 'advise')),
       -- 'advise' for cloud sessions without a runner token: hooks never deny (R38.8, D30)
   trust               text NOT NULL CHECK (trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device',
-                        'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
+                        'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported', 'device_watch')),
                                                -- the trust level of its records (events.md)
   branch              text CHECK (char_length(branch) <= 255),
   state               text NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'idle', 'stale', 'ended')),
@@ -1122,6 +1490,10 @@ CREATE TABLE sessions (
   end_reason          text CHECK (end_reason IN ('host_end', 'cli', 'admin', 'stale_timeout', 'token_revoked', 'device_lost', 'member_removed', 'console_logout')),
   forked_from_session_id uuid,
   client_seq_high     bigint NOT NULL DEFAULT 0,  -- highest replayed client sequence
+  outage_from         timestamptz CONSTRAINT sessions_outage_from_ck CHECK (outage_from <= started_at),
+      -- D456, 0053: the start of the outage in which a replay created the session (a session born offline); the
+      -- later calls of a replay split over several calls bring no start and find no live event before the replay,
+      -- so they fall back to it. Null for a session started live.
   version             integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
@@ -1139,6 +1511,11 @@ CREATE INDEX sessions_lease_due_ix ON sessions (lease_end) WHERE state <> 'ended
 CREATE INDEX sessions_heartbeat_ix ON sessions (last_heartbeat_at) WHERE state IN ('active', 'idle') AND liveness = 'heartbeat';  -- stale
 CREATE INDEX sessions_stale_ix ON sessions (stale_since) WHERE state = 'stale';              -- end after timeout
 CREATE INDEX sessions_device_ix ON sessions (org_id, device_id, started_at DESC);
+CREATE INDEX sessions_ended_ix ON sessions (org_id, ended_at, id) WHERE state = 'ended';    -- retention (0057)
+CREATE INDEX sessions_active_activity_ix ON sessions (org_id, last_activity_at) WHERE state = 'active';  -- quiet (0062)
+CREATE INDEX sessions_member_ix ON sessions (org_id, member_id, started_at);              -- a member's export (0066)
+CREATE INDEX sessions_on_behalf_ix ON sessions (org_id, on_behalf_member_id, started_at)
+  WHERE on_behalf_member_id IS NOT NULL;                                                  -- the export (0066)
 
 CREATE TABLE lanes (
   org_id         uuid NOT NULL,
@@ -1219,10 +1596,12 @@ CREATE TABLE progress_runs (
   mode            text NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'guided')),
   kind_of_work    text CHECK (char_length(kind_of_work) <= 60),
   estimate_minutes integer CHECK (estimate_minutes BETWEEN 1 AND 100000),
-  state           text NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'blocked', 'done', 'orphaned')),
+  state           text NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'blocked', 'done', 'ended', 'orphaned')),
+                                                 -- ended: ended with a reason before its steps closed (D432, 0053)
   started_at      timestamptz NOT NULL DEFAULT now(),
   ended_at        timestamptz,
-  end_reason_text_id uuid,
+  end_reason_text_id uuid,                       -- the reason an end gave, in texts
+  ended_by_member_id uuid,                       -- who ended it (endRun, or the transition that closed it); 0053
   actual_active_minutes numeric(10, 1),
   playbook_ref    text,                          -- the pinned playbook version (R49.2); null without a playbook
   playbook_digest bytea CHECK (octet_length(playbook_digest) = 32),
@@ -1233,8 +1612,10 @@ CREATE TABLE progress_runs (
   FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id),
   FOREIGN KEY (org_id, playbook_ref) REFERENCES schema_documents (org_id, ref),
   FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
+  FOREIGN KEY (org_id, ended_by_member_id) REFERENCES members (org_id, id),
   CHECK ((playbook_ref IS NULL) = (playbook_digest IS NULL)),
-  CHECK ((state = 'done') = (ended_at IS NOT NULL))
+  CONSTRAINT progress_runs_ended_at_ck CHECK ((state IN ('done', 'ended')) = (ended_at IS NOT NULL)),
+  CONSTRAINT progress_runs_ended_by_ck CHECK (ended_by_member_id IS NULL OR ended_at IS NOT NULL)
 );
 CREATE UNIQUE INDEX progress_runs_live_uq ON progress_runs (org_id, session_id) WHERE state IN ('running', 'blocked');
 CREATE INDEX progress_runs_calibration_ix ON progress_runs (org_id, project_id, kind_of_work, ended_at DESC) WHERE state = 'done';
@@ -1242,6 +1623,13 @@ CREATE INDEX progress_runs_calibration_ix ON progress_runs (org_id, project_id, 
 CREATE INDEX progress_runs_playbook_ix ON progress_runs (org_id, playbook_ref, started_at DESC, id) WHERE playbook_ref IS NOT NULL;
 CREATE INDEX progress_runs_item_ix ON progress_runs (org_id, item_id, started_at DESC, id DESC) WHERE item_id IS NOT NULL;
                                              -- the latest run of each board card (ItemRuns), built concurrently (0040)
+CREATE INDEX progress_runs_project_id_ix ON progress_runs (org_id, project_id, id);
+                                             -- state verification of one project, or of the runs started outside
+                                             -- every project, a page in id order (0052, concurrently); a project's
+                                             -- steps are read through its runs, on run_steps (org_id, run_id, number)
+CREATE INDEX progress_runs_owner_ix ON progress_runs (org_id, owner_member_id);   -- a member's export (0070)
+CREATE INDEX progress_runs_ended_by_ix ON progress_runs (org_id, ended_by_member_id) WHERE ended_by_member_id IS NOT NULL;
+                                             -- a member's export: the runs she ended (0070)
 
 CREATE TABLE run_steps (
   org_id          uuid NOT NULL,
@@ -1316,6 +1704,9 @@ CREATE TABLE decisions (
   CHECK (mode = 'auto' OR addressee_member_id IS NOT NULL)
 );
 CREATE INDEX decisions_open_ix ON decisions (org_id, addressee_member_id) WHERE state = 'open';
+CREATE INDEX decisions_addressee_ix ON decisions (org_id, addressee_member_id) WHERE addressee_member_id IS NOT NULL;
+                                             -- a member's export: every state, as decisions_open_ix holds only the
+                                             -- open ones (0070)
 CREATE INDEX decisions_project_ix ON decisions (org_id, project_id, decided_at DESC);
 
 CREATE TABLE run_messages (
@@ -1340,9 +1731,14 @@ CREATE TABLE client_events (                  -- outage replay idempotency (R8.1
   client_seq  bigint NOT NULL CHECK (client_seq >= 1),
   kind        text NOT NULL,
   received_at timestamptz NOT NULL DEFAULT now(),
+  replayed    boolean NOT NULL DEFAULT false,      -- the event arrived in an outage replay (D367, 0049)
   PRIMARY KEY (org_id, session_id, client_seq)
 );
 CREATE INDEX client_events_age_ix ON client_events (received_at);          -- 30-day cleanup
+CREATE INDEX client_events_live_ix ON client_events (org_id, session_id, client_seq) WHERE replayed IS FALSE;
+    -- received_before, the session's latest live event before a replay's first sequence: one backward probe past
+    -- every event an earlier call of the replay wrote (0053, concurrently). The predicate is the statement's own
+    -- (replayed IS false): the planner does not prove IS FALSE implies NOT replayed.
 ```
 
 ## Coordination
@@ -1433,8 +1829,17 @@ CREATE UNIQUE INDEX claims_fencing_uq ON claims (fencing_token) WHERE fencing_to
 CREATE INDEX claims_scope_live_ix ON claims (org_id, scope_key, state, queued_at) WHERE state IN ('granted', 'waiting');
 CREATE INDEX claims_session_live_ix ON claims (org_id, holder_session_id) WHERE state IN ('granted', 'waiting');
 CREATE INDEX claims_member_live_ix ON claims (org_id, holder_member_id) WHERE state IN ('granted', 'waiting');
+CREATE INDEX claims_member_ix ON claims (org_id, holder_member_id);   -- every state (0064): whether a member
+                                                                      -- ever held or waited for a claim
 CREATE INDEX claims_project_live_ix ON claims (org_id, project_id, kind) WHERE state = 'granted';
-CREATE INDEX claims_hold_due_ix ON claims (hold_until) WHERE state = 'granted' AND lease_class = 'session';
+CREATE INDEX claims_source_live_ix ON claims (org_id, source_id, requested_at DESC, id) WHERE state = 'granted';
+                                             -- the briefing's claims by others of a source, newest first (0052)
+CREATE INDEX claims_project_id_ix ON claims (org_id, project_id, id);
+                                             -- state verification of one project, or of the claims of no project,
+                                             -- a page in id order (0052, concurrently)
+CREATE INDEX claims_hold_due_org_ix ON claims (org_id, hold_until) WHERE state = 'granted' AND lease_class = 'session';
+  -- baton_due_organizations' maximum-hold probe, correlated on the organization, and the sweeper's claims past their
+  -- hold in hold order; replaced claims_hold_due_ix (hold_until alone), concurrently (0054)
 CREATE INDEX claims_lock_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'member';
 CREATE INDEX claims_parked_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'parked';       -- sweeper: lapse
 CREATE INDEX claims_parked_member_ix ON claims (org_id, holder_member_id, project_id)
@@ -1645,7 +2050,8 @@ CREATE TABLE handoffs (
   sender_service_account_id uuid,
   sender_on_behalf_member_id uuid,
   sender_trust        text CHECK (sender_trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device',
-                                                   'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
+                                                   'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported',
+                                                   'device_watch')),
   receiver_kind       text NOT NULL CHECK (receiver_kind IN ('session', 'member', 'next_session', 'agent', 'team')),
   receiver_session_id uuid,
   receiver_member_id  uuid,
@@ -1685,6 +2091,8 @@ CREATE INDEX handoffs_receiver_ix ON handoffs (org_id, receiver_member_id, creat
   WHERE receiver_member_id IS NOT NULL;
 CREATE INDEX handoffs_receiver_team_ix ON handoffs (org_id, receiver_team_id, created_at DESC, id)
   WHERE receiver_team_id IS NOT NULL;
+-- state verification of one project, or of the handoffs of no project, a page in id order (0052, concurrently)
+CREATE INDEX handoffs_project_id_ix ON handoffs (org_id, project_id, id);
 
 CREATE TABLE handoff_items (
   org_id     uuid NOT NULL,
@@ -1747,6 +2155,9 @@ CREATE TABLE inbox_items (
 CREATE INDEX inbox_items_open_ix ON inbox_items (org_id, member_id, created_at DESC) WHERE done_at IS NULL;
 CREATE INDEX inbox_items_group_ix ON inbox_items (org_id, group_key) WHERE group_key IS NOT NULL AND done_at IS NULL;
 CREATE INDEX inbox_items_member_ix ON inbox_items (org_id, member_id, created_at DESC, id);   -- listInbox, done or all
+CREATE INDEX inbox_items_reason_ix ON inbox_items (org_id, reason_text_id) WHERE reason_text_id IS NOT NULL;
+                                             -- erasure's sweep: whether another member's notice shares her notice's
+                                             -- reason, as a team fan-out's one text does (D719); built concurrently (0070)
 
 -- listInbox's order (D196): who waits on the reader, then what ends first, then newest, then id
 ALTER TABLE inbox_items ADD COLUMN waiting_since timestamptz;   -- the earliest waiter behind the reader's claim, or the
@@ -1757,6 +2168,12 @@ ALTER TABLE inbox_items ADD COLUMN ends_at timestamptz;         -- the due or ex
 CREATE INDEX inbox_items_order_ix ON inbox_items (org_id, member_id, waiting_since, ends_at, created_at DESC, id)
   WHERE done_at IS NULL;                        -- ASC sorts nulls last, as x-baton-sort declares; built concurrently
 -- done items have neither, so a list of done items reads newest first on inbox_items_member_ix
+
+-- a person's reason beside baton's own summary (D258, D259): a text, which carries its author and which member
+-- erasure scrubs; null when the item carries none, and for items written before 0045 (their reason is in summary)
+ALTER TABLE inbox_items ADD COLUMN reason_text_id uuid;
+ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_reason_text_id_fk
+  FOREIGN KEY (org_id, reason_text_id) REFERENCES texts (org_id, id);   -- added NOT VALID, validated after the commit
 ```
 
 ## Knowledge
@@ -1790,8 +2207,10 @@ CREATE TABLE lessons (
   imported          boolean NOT NULL DEFAULT false,
   recorded_by_member_id  uuid,                    -- imported: the member or placeholder the author maps to; null if unmapped
   recorded_trust    text NOT NULL CHECK (recorded_trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console',
-                      'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
-  confirmed_by_member_id uuid,                    -- a person in the console (D47), or the importing member for their own lessons (D67)
+                      'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported',
+                      'device_watch')),
+  confirmed_by_member_id uuid,                    -- a person in the console (D47), or the importing member for their own lessons
+                                                  -- that no agent recorded (D67, D338)
   confirmed_at      timestamptz,
   shared            boolean GENERATED ALWAYS AS (recorded_trust IN ('console', 'device_cli') OR confirmed_at IS NOT NULL) STORED,
   created_at        timestamptz NOT NULL DEFAULT now(),
@@ -1821,8 +2240,10 @@ CREATE TABLE lesson_recall_marks (          -- at most once per session per hour
 
 **Imported lessons (D67).** The importer sets `recorded_by_member_id` through the import's identity map (the mapped
 member or the import placeholder). A lesson whose author maps to the member who runs the import
-(`imports.started_by_member_id`) is stored confirmed by that member (`confirmed_by_member_id`, `confirmed_at` = the
-batch's time), so it is shared at once: those are that member's own lessons. Every other imported lesson stays
+(`imports.started_by_member_id`) and that no agent recorded is stored confirmed by that member
+(`confirmed_by_member_id`, `confirmed_at` = the batch's time), so it is shared at once: those are that member's own
+lessons. A lesson devkit names with an agent's role before its author (the importer's `agent_authored`) waits like any
+agent-written lesson, though its `recorded_by_member_id` is the importing member (D338). Every other imported lesson stays
 unconfirmed and reaches only its author's sessions until a person confirms it in the console (D47); merging a
 placeholder into a member (`mergeMember`) re-points `recorded_by_member_id` and confirms nothing.
 
@@ -1898,7 +2319,8 @@ CREATE TABLE journal_entries (
   PRIMARY KEY (org_id, chain_id, seq, recorded_at),
   FOREIGN KEY (org_id, chain_id) REFERENCES journal_chains (org_id, id)
 ) PARTITION BY RANGE (recorded_at);
--- monthly partitions journal_entries_yYYYYmMM: FOR VALUES FROM ('2027-01-01') TO ('2027-02-01'),
+-- monthly partitions journal_entries_yYYYYmMM: FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00'),
+-- the UTC month, cut at midnight UTC, or where an existing neighbor month ends or starts (0065),
 -- created three months ahead by baton_journal_ensure_partitions() as a plain table, then ATTACHed (SHARE UPDATE
 -- EXCLUSIVE on the parent, so appends go on), with no grants and its own forced tenant policy;
 -- partitioned indexes and row triggers below propagate on attach.
@@ -1915,6 +2337,19 @@ CREATE INDEX journal_entries_time_brin  ON journal_entries USING brin (recorded_
 CREATE INDEX journal_entries_txn_ix     ON journal_entries (org_id, txn_id);
 CREATE INDEX journal_entries_time_ix    ON journal_entries (org_id, recorded_at);   -- the journal list's pages, per
                                              -- partition, built concurrently (0040)
+CREATE INDEX journal_entries_project_subject_ix ON journal_entries (org_id, project_id, subject_type, subject_id,
+  recorded_at DESC) WHERE payload ? 'after';  -- state verification of one project (or of no project, project_id IS
+                                             -- NULL): one probe per subject, ordered by project then subject; per
+                                             -- partition, built concurrently (0052)
+CREATE INDEX journal_entries_imported_target_ix ON journal_entries (org_id, (payload ->> 'target'))
+  WHERE type = 'imported.audit_record';      -- baton_imported_checks: an organization's imported devkit audit records
+                                             -- by the item or plan they target; per partition, built concurrently
+                                             -- (0054). Usable only without the tenant policy: ->> is not leakproof
+CREATE INDEX journal_entries_payload_member_ix ON journal_entries (org_id, (payload ->> 'member'), recorded_at)
+  WHERE (payload ->> 'member') IS NOT NULL;  -- baton_member_payload_entries: the entries whose payload names a member
+                                             -- (a refused sign-in, a role change, a team membership); per partition,
+                                             -- built concurrently (0069). Usable only without the tenant policy
+CREATE POLICY search_read ON journal_entries FOR SELECT TO baton_search USING (true);   -- for that function (0054)
 
 CREATE TABLE journal_paths (                 -- one row per path an entry names, for queries by path (R9.6, AC-48)
   org_id      uuid NOT NULL,
@@ -1928,6 +2363,8 @@ CREATE TABLE journal_paths (                 -- one row per path an entry names,
   PRIMARY KEY (org_id, chain_id, seq, path_key, role, recorded_at)
 ) PARTITION BY RANGE (recorded_at);
 CREATE INDEX journal_paths_key_ix  ON journal_paths (org_id, source_id, path_key, recorded_at DESC);
+CREATE INDEX journal_paths_path_key_ix ON journal_paths (org_id, path_key, recorded_at DESC);  -- a read by path
+                                             -- that names no source, per partition, built concurrently (0048)
 CREATE INDEX journal_paths_trgm_ix ON journal_paths USING gin (path_key gin_trgm_ops);
 
 CREATE TABLE journal_checkpoints (
@@ -2011,7 +2448,9 @@ CREATE TABLE session_notices (
   org_id       uuid NOT NULL,
   id           uuid NOT NULL,
   session_id   uuid NOT NULL,
-  kind         text NOT NULL CHECK (kind IN ('granted_from_queue', 'claim_lost', 'broken', 'lease_warning', 'max_hold_warning', 'handoff', 'request', 'decision', 'lesson', 'conflict_after_outage', 'policy_changed', 'message')),
+  kind         text NOT NULL CHECK (kind IN ('granted_from_queue', 'claim_lost', 'broken', 'lease_warning', 'max_hold_warning', 'handoff', 'request', 'decision', 'lesson', 'conflict_after_outage', 'policy_changed', 'message', 'conflict_observed')),
+                                                 -- the domain's NOTICE_KINDS; conflict_observed: baton watch saw
+                                                 -- another member save inside the session's claim (D446, 0053)
   payload      jsonb NOT NULL,                   -- ids only; the text is rendered at delivery
   created_at   timestamptz NOT NULL DEFAULT now(),
   delivered_at timestamptz,
@@ -2143,7 +2582,8 @@ CREATE TABLE data_requests (
   kind          text NOT NULL CHECK (kind IN ('export', 'erasure')),
   member_id     uuid NOT NULL,
   requested_by_member_id uuid NOT NULL,
-  state         text NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'approved', 'running', 'completed', 'refused')),
+  state         text NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'approved', 'running', 'completed', 'refused',
+                                                                  'failed')),   -- failed: 0066, D647
   approved_by_member_id uuid,
   due_at        timestamptz NOT NULL,
   completed_at  timestamptz,
@@ -2154,9 +2594,29 @@ CREATE TABLE data_requests (
   downloaded_at  timestamptz,
   refusal_text_id uuid,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  artifact      bytea,                         -- export: its UTF-8 JSON document until the download takes it or the
+                                               -- 24-hour window ends (0050)
+  attempts      integer NOT NULL DEFAULT 0 CONSTRAINT data_requests_attempts_ck CHECK (attempts >= 0),
+                                               -- export: its tries (0066); the take counts each one (0067), and
+                                               -- after the fifth, failed or never finished, it is failed
+  lease_end     timestamptz CONSTRAINT data_requests_lease_ck CHECK (lease_end IS NULL OR kind = 'export'),
+                                               -- export: when the lease of the replica that took it ends (0067,
+                                               -- D661); set past the 600 s transaction timeout by the take, which
+                                               -- counts the try; the due requests skip an unended one
   PRIMARY KEY (org_id, id),
-  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  CONSTRAINT data_requests_artifact_ck CHECK (artifact IS NULL OR kind = 'export')
 );
+-- 0050, built concurrently: one open request of each kind per member (a second, concurrent ask fails here: 409);
+-- completed, refused and failed are not open, so a member whose export failed may ask again (failed keeps
+-- completed_at null; data_request.failed records when)
+CREATE UNIQUE INDEX data_requests_open_uq ON data_requests (org_id, member_id, kind)
+  WHERE state IN ('requested', 'approved', 'running');
+CREATE INDEX data_requests_created_ix ON data_requests (org_id, created_at DESC, id);              -- listDataRequests
+CREATE INDEX data_requests_member_ix ON data_requests (org_id, member_id, created_at DESC, id);   -- a member's own
+-- the job: exports to run, approved erasures to carry out and download windows to end, oldest first
+CREATE INDEX data_requests_due_ix ON data_requests (org_id, created_at, id)
+  WHERE state IN ('requested', 'approved') OR download_until IS NOT NULL;
 ```
 
 ## Security-definer functions
@@ -2177,10 +2637,14 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | `baton_organizations()` | `baton_resolver`, definer | `setof uuid`, every organization in id order | Daily jobs (retention, checkpoints) and data migrations run once per organization | `baton_app`, `baton_owner` |
 | `baton_organization_by_slug(p_slug text)` | `baton_resolver`, definer | `uuid` | The device approval page and the bootstrap name an organization | `baton_app` |
 | `baton_runner_environments_for_issuer(p_issuer text)` | `baton_resolver`, definer | `setof (org_id uuid, id uuid)`: the enabled runner environments whose `issuer` equals `p_issuer` exactly; nothing for an issuer that is not `https://…` | The runner token exchange (`exchangeToken`) must find the environments of a workload token's issuer before it knows the organization; it then sets `baton.org_id` and reads the full rows under the tenant policy | `baton_app` |
+| `baton_sign_in_route(p_domain text)` | `baton_resolver`, definer | `(org_id uuid, slug text, provider_id uuid)` or no row: the organization that verified `p_domain` (status `verified` or `failing`, not removed: the rows of `verified_domains_deployment_uq`) when its provider is `on`; `p_domain` is 3 to 253 characters and already lowercase, anything else matches nothing | `/auth/login` routes an email before it knows the organization (R61.6); it returns ids only, never a name | `baton_app` |
+| `baton_memberships_for_identity(p_issuer text, p_subject text)` | `baton_resolver`, definer | `setof (org_id uuid, member_id uuid, slug text, name text, provider_id uuid)`, by name, slug and id: the active person members a linked deployment provider identity (`provider_id IS NULL`) names, one per organization; `provider_id` is the organization's provider while its status is `on`, null otherwise. The caller then sets `baton.org_id` and reads the policy and the break-glass admins under the tenant policy | The chooser lists organizations after a deployment provider sign-in, and the callback finds the member, before the organization is set (D160, ADR 0049). `baton_sign_in_memberships` (0033), which reads `members.oidc_*`, stays for the running version until the contract migration | `baton_app` |
 | `baton_search_documents(…)`, `baton_search_titles(…)`, `baton_journal_paths_containing(…)` | `baton_search`, definer | Matches of the caller's organization only | GIN indexes are usable only without the tenant policy ([Search](#search)) | `baton_app` |
+| `baton_imported_checks(p_targets text[])` | `baton_search`, definer | `(target text, hash_checked boolean, link_checked boolean)`: for each target an `imported.audit_record` entry of `baton.org_id`'s organization names in `payload.target`, whether every such entry has `hash_checked` and whether every one has `link_checked`; nothing when the setting is unset or for more than 501 targets; no payload, hash or text | The trace's imported checks (D364, D517): `->>` is not leakproof, so under the tenant policy `journal_entries_imported_target_ix` would serve `org_id` only (0054) | `baton_app` |
+| `baton_member_payload_entries(p_member uuid)` | `baton_search`, definer | `(id, type, subject_type, subject_id, project_id, session_id, agent_id, device_id, on_behalf_member_id, trust, payload, recorded_at, member_id, text_refs)`: the entries of `baton.org_id`'s organization whose `payload ->> 'member'` is the member and whose `member_id` and `on_behalf_member_id` are not; `text_refs` as each reference's `field` and `text_id`, never its commitment; nothing when the setting is unset | A member's data export (D705, D708, D714): `->>` is not leakproof, so under the tenant policy `journal_entries_payload_member_ix` would serve `org_id` only and the read would scan every populated partition (0069) | `baton_app` |
 | `baton_journal_lock_head(p_chain uuid)` | `baton_owner`, definer | `(seq, hash)` of the locked head of the caller's organization | `FOR UPDATE` needs `UPDATE`, which `baton_app` must not have | `baton_app` |
 | `baton_journal_record_sink(p_checkpoint uuid, p_sink_ref text)` | `baton_owner`, definer | `void`; sets `sink_ref` and `sink_written_at` once | Checkpoint rows are immutable for `baton_app` | `baton_app` |
-| `baton_journal_ensure_partitions(p_months_ahead int)` | `baton_owner`, definer | `int` (partitions created) | Creating and attaching a partition needs the owner; `lock_timeout` 1 s, retried next day | `baton_app` (scheduled daily) |
+| `baton_journal_ensure_partitions(p_months_ahead int)` | `baton_owner`, definer | `int` (partitions created) | Creating and attaching a partition needs the owner; `lock_timeout` 1 s, retried next day; runs in UTC, so a month's bounds never follow the caller's zone (0065) | `baton_app` (scheduled daily) |
 | `baton_journal_apply_retention(p_org uuid, p_chain uuid, p_through_seq bigint, p_checkpoint uuid)` | `baton_owner`, definer | `bigint` (rows removed) | `DELETE` on journal tables; requires `baton.org_id = p_org`; refuses under a legal hold, a non-prefix, an entry newer than the cutoff, a missing retention checkpoint; sets `baton.journal_maintenance` for its deletes and moves `first_retained_seq` and `retained_prev_hash` | `baton_app` (scheduled) |
 | `baton_journal_drop_empty_partitions()` | `baton_owner`, definer | `int` | `DETACH` and `DROP` take `ACCESS EXCLUSIVE` on the parent: `lock_timeout` 500 ms, retried next day, run off-peak | `baton_app` (scheduled) |
 | `journal_chains_create_head()` | `baton_owner`, definer trigger | — | Inserts the head row | trigger only |
@@ -2608,12 +3072,15 @@ ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('r
 -- The board's reads and load (R57.12, NFR-17, R59.6)
 CREATE INDEX work_items_board_project_ix ON work_items (org_id, project_id, state, board_rank, id) WHERE project_id IS NOT NULL;
 CREATE INDEX work_items_board_plan_ix ON work_items (org_id, plan_id, state, board_rank, id) WHERE plan_id IS NOT NULL;
+CREATE INDEX work_items_board_member_ix ON work_items (org_id, assignee_member_id, state, board_rank, id) WHERE assignee_member_id IS NOT NULL;
 CREATE INDEX work_items_milestone_ix ON work_items (org_id, milestone_id, state) WHERE milestone_id IS NOT NULL;
 CREATE INDEX work_items_accountable_ix ON work_items (org_id, accountable_member_id, state) WHERE accountable_member_id IS NOT NULL;
 CREATE INDEX work_items_agent_ix ON work_items (org_id, assignee_agent_id, state) WHERE assignee_agent_id IS NOT NULL AND state NOT IN ('done', 'canceled');
 CREATE INDEX work_items_team_ix ON work_items (org_id, assignee_team_id, state) WHERE assignee_team_id IS NOT NULL AND state NOT IN ('done', 'canceled');
 CREATE INDEX run_steps_assignee_ix ON run_steps (org_id, assignee_member_id, state) WHERE state IN ('pending', 'running', 'blocked', 'unverified');
 CREATE INDEX run_steps_agent_ix ON run_steps (org_id, assignee_agent_id, state) WHERE assignee_agent_id IS NOT NULL AND state IN ('pending', 'running', 'blocked', 'unverified');
+CREATE INDEX run_steps_member_ix ON run_steps (org_id, assignee_member_id) WHERE assignee_member_id IS NOT NULL;   -- export, every state (0070)
+CREATE INDEX run_steps_accountable_ix ON run_steps (org_id, accountable_member_id) WHERE accountable_member_id IS NOT NULL;   -- export (0070)
 CREATE INDEX progress_runs_plan_ix ON progress_runs (org_id, plan_id, state) WHERE plan_id IS NOT NULL;
 ```
 
@@ -2685,6 +3152,18 @@ CREATE TABLE journal_transactions (            -- one row per writing transactio
 );
 CREATE INDEX journal_transactions_time_ix ON journal_transactions (org_id, committed_at, position);
 
+-- How far each organization's history retention got (0059): written only by baton_history_apply_retention, read by
+-- baton_app and baton_readonly under the tenant policy. None of the organization's history rows ended before
+-- cutoff_at in a partition before partition_name (in the order retention reads them: month, then table), none before
+-- partition_from in partition_name, and no position was committed before positions_from.
+CREATE TABLE history_retention_marks (
+  org_id          uuid PRIMARY KEY REFERENCES organizations (id),
+  cutoff_at       timestamptz NOT NULL,        -- the cutoff of the batch that moved the mark
+  partition_name  text,                        -- the history partition it stopped in, null before the first
+  partition_from  timestamptz,                 -- the end of the last version it removed there
+  positions_from  timestamptz                  -- the commit time of the last position it removed
+);
+
 CREATE FUNCTION baton_commit_position() RETURNS bigint
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = baton, pg_catalog, pg_temp AS $$
 DECLARE p bigint; t uuid := nullif(current_setting('baton.txn', true), '')::uuid; last_at timestamptz;
@@ -2739,7 +3218,7 @@ entries are covered by the external sink.
 
 | Context | Tracked tables | Excluded (volatile, not journaled) columns |
 | --- | --- | --- |
-| Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `member_capabilities`, `member_away_periods`, `devices`, `delegations`, `tokens` | `devices.last_seen_at`, `tokens.last_used_at`, `tokens.last_used_ip` and every `last_*_at` |
+| Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `member_capabilities`, `member_away_periods`, `devices`, `delegations`, `tokens`, `identity_providers`, `identity_group_mappings`, `verified_domains`, `member_identities`, `identity_links`, `break_glass_admins` | `devices.last_seen_at`, `tokens.last_used_at` and every `last_*_at` (`verified_domains.last_checked_at`, the daily check; `member_identities.last_sign_in_at`, each sign-in); `identity_providers.passed_test_id`, which the 24-hour cleanup of tests sets to null through its foreign key |
 | Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `initiative_sections`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types`, `milestones` | — |
 | Work | `work_items`, `work_item_dependencies`, `labels`, `work_item_labels`, `comments`, `watchers` (until it is dropped), `work_item_roles`, `board_wip_limits`, `plans` | — (`work_items.board_rank` is tracked and journaled, though it changes no version, D150) |
 | Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `run_step_roles`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
@@ -2754,8 +3233,8 @@ and `sys_from_at`: `plan_revisions`, `plan_anchors`, `checks`, `check_citation_o
 `texts` (shared by id, erased in place), the journal tables (the history itself), `live_events`, `session_notices`,
 `idempotency_keys`, `search_documents` (derived), `client_events`, `watch_client_events`, `inbox_items` (personal
 read state), `active_intervals` (closed intervals are the history), `imports`, `import_records`,
-`device_authorizations`, `console_sessions`, `console_login_attempts`, `person_confirmations`, and the
-next-release runner tables.
+`device_authorizations`, `console_sessions`, `console_login_attempts`, `console_pending_sign_ins`, `broker_codes`,
+`identity_provider_tests` (24 hours after they end), `person_confirmations`, and the next-release runner tables.
 
 **An `as_of` read.** The request resolves `as_of` to a position `P` and its commit time `C` (for a time `T`: `P =
 max(position) WHERE committed_at <= T`), in one `REPEATABLE READ READ ONLY` transaction whose first statement also
@@ -2785,7 +3264,9 @@ moment; and, built concurrently partition by partition (0043), `work_item_depend
 `work_items_history_milestone_id_ix` (`WHERE milestone_id IS NOT NULL`), `plans_history_human_id_ix`,
 `progress_runs_history_plan_id_ix` (`WHERE plan_id IS NOT NULL`), `decisions_history_run_id_ix` (`WHERE run_id IS
 NOT NULL`), `approvals_history_target_id_ix`, `requests_history_from_member_id_ix`,
-`requests_history_addressee_id_ix` and `requests_history_subject_ref_ix` (`WHERE subject_ref IS NOT NULL`).
+`requests_history_addressee_id_ix` and `requests_history_subject_ref_ix` (`WHERE subject_ref IS NOT NULL`). The
+retention reads each history table on `<t>_history_retention_ix`, `(org_id, sys_to_at)`, built concurrently partition
+by partition for every history table keyed by the organization (0059).
 
 **Plans of `as_of` reads.** An `as_of` unit plans without JIT: `shared/persistence/positions.resolve` runs
 `SET LOCAL jit = off`. Its statements union a state table with its history and look positions up inside correlated
@@ -2799,9 +3280,16 @@ rows), and did for one project's blocked items in about one run in eight. Probed
 costs about 50 ms more (326 against 276 ms) and grows with the rows the read filters, not with the history kept. A record with no current row and no history row valid at `P` answers 404
 `did_not_exist_as_of`; `P` below the oldest kept position answers 422 `as-of-before-retention`.
 
-**Retention and erasure of history.** History partitions whose month ends before the journal's retention cutoff
-are dropped with the journal's partitions, and `journal_transactions` rows older than the cutoff are deleted in
-batches; the oldest kept position is `min(position)`. The cleanup that deletes ended claims after 30 days is a
+**Retention and erasure of history.** History partitions hold every organization's month, and organizations keep 3
+to 120 months, so the daily job removes each organization's history rows whose version ended before its cutoff and
+its `journal_transactions` rows committed before it, in batches of 5,000 of each (`baton_history_apply_retention`,
+ADR 0036), and `baton_journal_drop_empty_partitions` drops a month once every organization emptied it; the oldest
+kept position is `min(position)`. Each batch reads each history partition on `<t>_history_retention_ix` in `sys_to_at`
+order and the positions on `journal_transactions_time_ix`, from where the organization's `history_retention_marks`
+row says its rows past the cutoff begin, and moves the mark to where it stopped (0059); a partition's month is its
+own bounds, read from the catalog (0061), and a history partition whose bounds do not read as one range of instants
+stops the batch with `invalid_table_definition` naming it (0065). A batch reads the rows it
+removes, and no row that an earlier batch of this run or of an earlier one removed and vacuum has not yet reclaimed. The cleanup that deletes ended claims after 30 days is a
 journaled change (`retention.state_removed`, one entry per batch), so `as_of` before it still finds them in
 `claims_history`. Erasure rewrites, under `baton.journal_maintenance`, the personal columns of the member's rows in
 `members_history` and `devices_history` with the pseudonyms of the state rows, in the same definer function and
@@ -2821,9 +3309,10 @@ relay, which runs as `baton_app`. Delivered events are deleted after 7 days.
 
 Plans measured on PostgreSQL 17.12 as `baton_app`, with the tenant policy on and `baton.org_id` set, by
 `EXPLAIN (ANALYZE, BUFFERS)` on a generated data set at the v1 scale of NFR-6: one organization of 200 members, 60
-projects and sources, 120,303 sessions (300 live), 50,000 live claims (20,000 of them in one repository),
-600,000 terminal claims of the last 30 days, 666,666 claim patterns, 200,000 work items, 2.5 million journal
-entries and paths (30 days over two monthly partitions), 1 million trace edges, 200,000 inbox items and search
+projects and sources, 120,303 sessions (300 live), 50,000 live claims (98 % granted and 2 % waiting; 20,000 of them in
+one repository), 600,000 terminal claims of the last 30 days (80 % released, 15 % expired and 5 % denied), 666,666
+claim patterns, 200,000 work items, 2.5 million journal entries and 2,023,492 journal paths (30 days over two monthly
+partitions), 1 million trace edges, 200,000 inbox items and search
 documents, 438,000 active intervals and 50,000 live events. The performance suite repeats them.
 
 The times are the latest run, 2026-12-22: `EXPLAIN (ANALYZE, BUFFERS)` after one warm run on that data set
@@ -2838,17 +3327,30 @@ both.
 | Conflict candidates' expiry (P1 step 3, P8) | the pattern candidates of the request, joined to their sessions and handoffs, filtered to those whose effective end has passed | `claim_patterns_candidates_ix` | Only the candidates. Expiring every due claim of the scope instead (`claims WHERE scope_key = $k AND state = 'granted'` joined to sessions) read 19,600 claims and hashed 120,300 sessions: 32 ms inside the scope lock, on every grant |
 | Waiters of a scope (P8) | `claims WHERE org_id = $o AND scope_key = $k AND state = 'waiting' ORDER BY queued_at, id` | `claims_scope_live_ix` | Index Scan, Incremental Sort, 0.26 ms |
 | Sweeper: due sessions | `sessions s JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.state <> 'ended' AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL … FOR UPDATE OF c SKIP LOCKED LIMIT 500` | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scan, 0.04 ms. Without `s.state <> 'ended'` the partial index cannot serve it: Merge Join over all 120,000 sessions, 21 ms every second on every replica, growing with history |
-| Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_ix`, `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans: maximum hold 0.02 ms, lock leases 0.03, waiters past their wait 0.02, expired handoffs 0.03. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
+| Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_org_ix` (0054), `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans: maximum hold 0.02 ms (0.03 on `claims_hold_due_org_ix`), lock leases 0.03, waiters past their wait 0.02, expired handoffs 0.03. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
+| Due organizations (`baton_due_organizations()`, every sweeper tick) | one `EXISTS` per kind of due work, each correlated on the organization, as `baton_resolver`; the last, an active session quiet past the organization's `idle_after_minutes` (0062) | `sessions_lease_due_ix`, `sessions_heartbeat_ix`, `claims_hold_due_org_ix` (0054), `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix`, `handoffs_reminder_ix`, `sessions_active_activity_ix` (0062) | With the data set's sessions live: 0.14 ms, the maximum hold one Index Only Scan per organization (0.003 ms). On `claims_hold_due_ix` (`hold_until` alone) the correlated probe read the whole table, a Seq Scan of 650,000 claims, 96 to 104 ms a call and the top statement of a measurement run (3,731 calls in 35 minutes, 442 s); `tests/integration/test_query_plans.py` |
 | Sweeper: parked claim lapse | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'parked' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_parked_due_ix` | Same shape as the lock-lease sweep, 0.04 ms |
 | Adoption read (P16, every coding session start) | `claims WHERE org_id = $o AND holder_member_id = $m AND project_id = $p AND state = 'granted' AND lease_class = 'parked'` | `claims_parked_member_ix` | One index probe that usually finds no row, 0.02 ms |
+| The board's first time (every poll of a member with no live claim) | `SELECT EXISTS (SELECT 1 FROM claims WHERE org_id = $o AND holder_member_id = $m)`, with no filter on the state or the project | `claims_member_ix` (0064) | One Index Only Scan probe (`test_query_plans.py`): a member who never held a claim 3 buffers and 0.010 ms, one with live claims 4 buffers and 0.023 ms. A partial index over the ended states, read with the live index by two `EXISTS`, took 5 buffers in 0.019 ms for the first (3 in 0.020 ms for the second), 4.43 MB against 4.98 MB; without either, the read scanned the 650,000 claims |
+| A member's data export: sessions and journal entries (D647) | each a `UNION ALL` of the member's own rows and those on their behalf that are not theirs (`on_behalf_member_id = $m AND member_id IS DISTINCT FROM $m`), ordered by start or recording, then id | `sessions_member_ix`, `sessions_on_behalf_ix`, `journal_entries_member_ix`, `journal_entries_on_behalf_ix` (0066) | On the NFR-6 data set (`test_query_plans.py`): the sessions in 0.49 ms and the journal entries in 8.79 ms; neither reads a large table or a populated partition whole. Written as one `OR` of the two columns, neither read could use an index |
+| A member's data export: the entries whose payload names her (D705, D708, D714) | `baton_member_payload_entries($m)` as one more `UNION ALL` branch: `journal_entries WHERE org_id = <baton.org_id> AND (payload ->> 'member') = $m::text AND member_id IS DISTINCT FROM $m AND on_behalf_member_id IS DISTINCT FROM $m`, run by its owner `baton_search` | `journal_entries_payload_member_ix` (0069) | On 60,000 entries over two monthly partitions (`test_revision_0069.py`), as a generic plan, its owner probes the index on each populated partition; the same read as `baton_app` scans both, since `->>` is not leakproof and the tenant policy goes first |
+| A member's data export: journal entries about her (D709, D714, D716) | a `UNION ALL` of the entries whose subject is her member record (`subject_type = 'member' AND subject_id = $m`, neither made by her nor on her behalf) and `baton_member_payload_entries($m)` without `sign_in.refused`, by recording, then id; each entry's texts read as typed columns (`jsonb_to_recordset(text_refs) AS (field text, text_id uuid)`) and joined to `texts` on its key | `journal_entries_subject_ix`, `journal_entries_payload_member_ix` (0069), `texts_pkey` | On the privacy data set (`test_privacy_query_plans.py`), as a generic plan: 0.74 ms. Joined on `(ref ->> 'text_id')::uuid` it took 484 ms: `->>` is not leakproof, so the tenant policy on `texts` went first and the join read every text of the organization |
+| A member's data export: mentions of her with their sources' texts (D718) | `mentions WHERE org_id = $o AND member_id = $m ORDER BY created_at, id`, each source's texts by its key, and the read rule's project access | `mentions_member_ix` (0070); `comments_pkey`, `work_items_pkey`, `plans_pkey`, `plan_revisions_pkey`, `handoffs_pkey`, `texts_pkey`; `members_pkey`, `projects_pkey`, `team_members_member_ix`, `project_grants_member_ix` | On the privacy data set (102,000 mentions, 500 of each person): her 500 mentions with their texts 9.5 ms; before 0070 a scan of every mention, 13.2 ms. On `(org_id, member_id)` alone the plan needed a sort and cost within 1 % of a parallel scan, which the planner took |
+| A member's data export: the work that names her (`named_in_work`, D708, D720) | one `UNION ALL` branch per record and role: items she is responsible or accountable for, item roles, watchers, run steps she is responsible or accountable for, step roles, handoffs to her, requests addressed to her, decisions addressed to her, runs she owns or ended; a step's project read per step on its run's key | `work_items_board_member_ix`, `work_items_accountable_ix`, `work_item_roles_holder_ix`, `watchers_member_ix`, `run_steps_member_ix`, `run_steps_accountable_ix`, `run_step_roles_holder_ix`, `handoffs_receiver_ix`, `requests_addressee_ix`, `decisions_addressee_ix`, `progress_runs_owner_ix`, `progress_runs_ended_by_ix` (0070 for the last five and the two of run steps) | On the privacy data set (90,000 run steps, 30,000 runs, 20,000 decisions): her 3,110 records by index probes only, 10.0 ms; before 0070 run steps, runs, decisions and watchers were read whole, 20.3 ms. As a join, the step's project hashed every run of the organization |
+| A member's data export: invitations, break-glass naming, project grants, connector revocations, refused sign-ins, data requests | each by `org_id` and the member: the invitations she accepted or whose email key is hers; her `break_glass_admins` row; her `project_grants` with their reasons; her `connector_revocations`; the `sign_in.refused` entries of `baton_member_payload_entries($m)`; the `data_requests` about her with a refusal's reason | `invitations_pkey`; `break_glass_admins` (at most two rows an organization); `project_grants_member_ix` with `texts_pkey`; `connector_revocations_pkey`; `journal_entries_payload_member_ix`; `data_requests_member_ix` with `texts_pkey` | On the privacy data set, as generic plans: 0.05 to 2.1 ms each; none reads a table over 10,000 rows whole |
+| A member's data export: sign-in records, away periods, runner subjects, delegations, capabilities (D697, D698) | each by `org_id` and the member, ordered by time, then id; the login attempts by her id or her email as she typed it, read from her `members` row | `members_pkey`, `identity_links_pkey` or `identity_links_list_ix` (both lead with `org_id`; the planner takes the smaller, and random ids make either one smaller) with the reasons on `texts_pkey`, `member_away_periods_member_ix` with the notes on `texts_pkey`, `runner_member_subjects_pkey`, `delegations_pkey`, `member_capabilities_pkey` | On the privacy data set (`test_privacy_query_plans.py`: one organization of 200 people among 49 of 100, NFR-6's scale for these tables; 102,000 away periods, 30,600 delegations, 25,500 capabilities, 10,400 links and 10,200 runner subjects), as generic plans: 0.05 to 0.56 ms each, none reads a table over 10,000 rows whole. Login attempts (at most 1,000, their cap) and a day's provider tests are read whole |
+| Erasure: the reasons of the links that move her, her runner subjects, connector watermarks, and invitations | `UPDATE texts … WHERE org_id = $o AND erased_at IS NULL AND id = ANY (ARRAY(SELECT reason_text_id FROM identity_links WHERE org_id = $o AND member_id = $m))`; `DELETE` of each table's rows `WHERE org_id = $o AND member_id = $m`; the invitations that may carry her email (lowercase match, or beyond ASCII), then those the key chose by id | `texts_pkey` by the ids `identity_links_pkey` reads; the keys of `runner_member_subjects`, `connector_revocations` and `invitations` | On the privacy data set: 0.06 to 1.87 ms each (the invitations' candidates of 300, among 15,000, the slowest) |
+| Erasure sweep: what others wrote on her data requests, notices, grants and entries about her (D707, D715, D719) | one `UPDATE texts … WHERE id = ANY (ARRAY(…))` over eight reads of text ids, one of them her notices' reasons that no other member's notice shares | `texts_pkey`; `data_requests_member_ix`, `journal_entries_subject_ix` on each partition, `inbox_items_member_ix`, `inbox_items_reason_ix` (0070), `project_grants_member_ix`, `project_grants_history_pkey`, `journal_entries_type_ix`, `journal_entries_payload_member_ix` through `baton_member_payload_entries` | On the privacy data set (250,000 texts, 200,000 inbox items, 400,000 journal entries), as a generic plan: 7.1 ms with the shared-reason check on `inbox_items_reason_ix` (6.16 ms for the six reads before it). Without that index the check read the 200,000 inbox items whole; a read of her notices without the member reads every inbox item, and the plan check fails |
+| A session's agent (`SqlAgents.find`, every session start; R46.9) | `agents WHERE org_id = $o AND coalesce(member_id, service_account_id) = $p AND host_kind = $h AND device_id = $d` (`device_id IS NULL` for the agent on no device), never `IS NOT DISTINCT FROM`, which no index condition takes | `agents_owner_device_uq` (0063) | On 20,000 agents in 50 organizations (`test_revision_0063.py`): a device's agent one index entry, 0.03 ms and 10 buffers. Under row-level security `coalesce(...) = $p` stays a filter, so the agent on no device reads the organization's agents of that host kind on none: 200 entries, 0.05 ms and 14 buffers. `IS NOT DISTINCT FROM` read every agent of the host kind in the organization (200 rows from the heap) |
 | Stale detection | `sessions WHERE state IN ('active','idle') AND liveness = 'heartbeat' AND last_heartbeat_at < now() - '90 s'` | `sessions_heartbeat_ix`, `sessions_lease_due_ix` | BitmapAnd of both, 0.10 ms |
-| Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others (`claims_project_live_ix`, limit 5), decisions of 7 days (`decisions_project_ix`), lessons (replica cache) | as named | Seven reads, each `LIMIT 6`: Now items 0.05 ms, decisions of seven days 0.03 ms, 0.33 ms in total when last summed |
+| Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), the member's own claims in the project that other sessions hold (`of_member_in_project`: `claims_member_live_ix`, limit 5, with their count), the member's unverified steps in the project (`unverified_of`: `run_steps_assignee_ix` with `run_steps_agent_ix`, a probe of `run_step_checkpoints_step_ix` per step, limit 5, with their count), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others of the session's source in the project (`others_in_source`: one limited read on `claims_source_live_ix`, the newest 5; their exact count from `others_by_branch`, one narrow count per stored branch key that loads no claim), decisions of 7 days (`decisions_project_ix`), lessons (replica cache). The others' claims and the member's own go through one views call, whose waiting queue is one read of the waiters that can overlap them (`waiting_in_scopes` with the claims' pattern prefixes, through `claim_patterns_candidates_ix`), counted in SQL; the caller's project roles are read once per briefing (`remembering_roles`) | as named | Seven reads, each `LIMIT 6`: Now items 0.05 ms, decisions of seven days 0.03 ms, 0.33 ms in total when last summed. Claims by others read the source's granted claims only: before 0052 they went through the organization's 49,000 on `claims_project_live_ix`. The member's own claims 0.12 ms and unverified steps 0.06 ms (test_query_plans.py adds three steps to each run and a running run to each live session: the data set's runs are all done). The whole briefing on the NFR-6 data set (30 requests, `test_claims_performance.py`): 95 ms at the median and 150 ms at p95, against 282 and 436 ms when the others' claims were one read with `count(*) OVER ()` over every one of them (53.8 ms, against 0.69 ms limited plus 20.7 ms counted), a `DISTINCT` over every granted claim of the source for the wildcard branches (9.9 ms), the waiting queue read twice and mapped whole for five queue lengths, and the roles read about eight times |
 | Live board | `sessions WHERE org_id = $o AND state <> 'ended'` (≤ 300) plus claims per session | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scans: live sessions 0.09 ms, the claims of a session 0.08 ms |
 | Team view (R31.6) | granted claims, live sessions and running steps of 20 people and their agents | `claims_member_live_ix`, `sessions_live_member_ix`, `run_steps_assignee_ix` with `run_steps_agent_ix` | Claims 1.49 ms, sessions 0.16 ms, steps 0.15 ms |
 | Claims map | the journaled paths of a source under a node, and its live claims; `as_of` from history | `journal_paths_key_ix`, `claims_as_of_ix` | A source 4 levels from its root 53.04 ms, a folder 3 levels down 6.13 ms; as of a past position 38.37 ms |
 | Claim queue as of a moment | the waiters of a scope at position `P` | `claims_scope_live_ix`, `claims_history_scope_ix` once history rows exist | 0.56 ms |
 | Trace walk (≤ 5 hops) | recursive CTE over `trace_edges` from a node; each step is a `LATERAL (… from side … UNION ALL … to side …)` rather than one join with `OR` | `trace_edges_uq` (from side), `trace_edges_to_ix` | Recursive Union of an Index Only Scan and an Index Scan, 0.12 ms (the `OR` form: BitmapOr, about twice as long) |
-| Inbox (`listInbox`, open) | `inbox_items WHERE org_id = $o AND member_id = $m AND done_at IS NULL ORDER BY waiting_since, ends_at, created_at DESC, id LIMIT 50` (D196) | `inbox_items_order_ix` | Newest first on `inbox_items_open_ix`: Index Scan, no sort, 0.03 ms; the order of D196 is not yet measured |
+| Inbox (`listInbox`, open) | `inbox_items WHERE org_id = $o AND member_id = $m AND done_at IS NULL ORDER BY waiting_since, ends_at, created_at DESC, id LIMIT 50` (D196) | `inbox_items_order_ix` | For a member with 2,000 open items (40 waiting, 360 that end): Index Scan in the index's order, no sort, 15 buffers, 0.019 ms. Newest first on `inbox_items_open_ix` was 0.03 ms |
+| Inbox, a keyset page (`listInbox`, open) | the same, `AND` the rows after the cursor `(w, e, c, i)`: both keys null `waiting_since IS NULL AND ends_at IS NULL AND created_at <= c AND (created_at < c OR (created_at = c AND id > i))`; `w` null `waiting_since IS NULL AND (ends_at > e OR ends_at IS NULL OR (ends_at = e AND <newer>))`; `w` set `waiting_since > w OR waiting_since IS NULL OR (waiting_since = w AND <the same after e, or ends_at IS NULL AND <newer> when e is null>)` | `inbox_items_order_ix` | Index Scan, no sort, the page equal to the `OFFSET` page: past both keys null, 1,900 items deep, the range starts at the cursor, 7 buffers, 0.015 ms; past a null `waiting_since` with an `ends_at`, the filter skips the 180 items that end before the cursor, 237 buffers, 0.037 ms (it grows with the items that end before the cursor); past a waiting item 0.019 ms. Measured on a native 17.12 server, `tests/integration/test_inbox_order_query_plans.py`; revision 0045 on this data set at 0044 (202,500 inbox items) took 606 ms |
 | Inbox, done or all (`listInbox`) | `inbox_items WHERE org_id = $o AND member_id = $m [AND done_at IS NOT NULL] ORDER BY created_at DESC, id LIMIT 50` | `inbox_items_member_ix` | Not yet measured |
 | Requests sent or received (`listRequests`) | `requests WHERE org_id = $o AND (from_member_id = $m OR addressee_id = ANY($me_teams_agents)) ORDER BY created_at DESC, id` | `requests_from_ix`, `requests_addressee_ix` (a BitmapOr or a merge of two index reads) | Not yet measured |
 | Handoffs sent or received (`listHandoffs`) | `handoffs WHERE org_id = $o AND (sender_member_id = $m OR receiver_member_id = $m OR receiver_team_id = ANY($teams)) ORDER BY created_at DESC, id` | `handoffs_sender_ix`, `handoffs_receiver_ix`, `handoffs_receiver_team_ix` | Not yet measured |
@@ -2858,8 +3360,11 @@ both.
 | Retracted edges of a walk | `trace_edges WHERE org_id = $o AND relation = 'baton:retracts' AND to_id = ANY($edges)` | `trace_edges_retracts_ix` | Not yet measured |
 | Search | `baton_search_documents($q, $visible, $kinds, 20)` ([Search](#search)) | `search_documents_tsv_gin` | Bitmap Index Scan inside the function: a rare word 0.7 ms, a word in a sixth of the documents 29 ms, the performance suite's query 44.26 ms as the search role. The same query straight on the table under the tenant policy: Seq Scan, 25 to 50 ms, growing with the table |
 | Journal by path | `journal_paths WHERE org_id = $o AND source_id = $s AND (path_key = ANY($ancestors) OR (path_key >= $p \|\| '/' AND path_key < $p \|\| '0')) AND recorded_at > $from` joined to entries | `journal_paths_key_ix` | Bitmap scans per partition, pruned by time, 0.05 ms |
-| Journal path substring | `baton_journal_paths_containing($s, $fragment, $from, 50)` | `journal_paths_trgm_ix` | 13.97 ms over 2.5 million paths inside the function, as the search role; straight on the table: Parallel Seq Scan, 65 ms a month, so about 0.8 s for 13 months |
+| Journal path substring | `baton_journal_paths_containing($s, $fragment, $from, 50)` | `journal_paths_trgm_ix` | 13.97 ms over 2,023,492 paths inside the function, as the search role; straight on the table: Parallel Seq Scan, 65 ms a month, so about 0.8 s for 13 months |
+| Imported checks of a trace page (`walkTrace`, D364) | `baton_imported_checks($targets)`: the organization's `imported.audit_record` entries naming the page's items and plans, `bool_and` of each check per target | `journal_entries_imported_target_ix` (0054) | On 20,000 audit records of one organization (four per item), four targets: Index Scan with the target in its condition, 0.05 ms inside the function, 4.8 ms for the first call as `baton_app`; under the tenant policy the same index served `org_id` only and filtered 19,988 rows, 27 ms (`tests/integration/test_maintenance_nfr6.py`) |
 | Journal verify | `journal_entries WHERE org_id = $o AND chain_id = $c AND seq BETWEEN $a AND $b ORDER BY seq` | primary key per partition | Merge Append of Index Scans, 4.54 ms for 10,000 entries |
+| State verification, a page of a subject type (`verifyState`, ADR 0035 decision 8) | the next 500 subjects with `after` in a recursive skip scan, one probe each (narrowed: `AND project_id = $p`, or `IS NULL`, ordered by the project then the subject); their latest entries with `after` by position (every `after` is a state since D498; one that is no object, as a rerank written before it named a neighbor, is a difference); the state as of the position, each half of the union (current rows, history rows) `ORDER BY id LIMIT 500` (narrowed: by `project_id, id`) | `journal_entries_subject_ix`; narrowed, `journal_entries_project_subject_ix` and `<table>_project_id_ix` (0052); the history's project list index | A page of claims: the subjects 7.5 ms, their latest entries 7.1, the state 0.3 (the organization) or 0.7 (a project). A project's subjects took 72 ms a page on the subject index, and the state 22 ms a page with the limit only outside the union (every row after the page's start, sorted). About 10,000 subjects a second: the organization's 650,000 claims need more than the 20-second budget; one project at a time they take at most 4 s, all 60 in 39 to 53 s |
+| State verification, the projects of a family (the nightly job past its budget) | the projects its entries with `after` name, a recursive skip scan of the projects and a `LATERAL … LIMIT 1` probe of each for the subject type (as `EXISTS` the planner made it a semi join over every entry of the type); the projects its rows name, a skip scan of each table | `journal_entries_project_subject_ix`; `<table>_project_id_ix` (0052) | On 20,000 claims in two projects and none, with 40,000 entries: the entries' projects 0.10 ms, the rows' 0.04 ms; the semi join read all 40,000 entries |
 | Journal by subject, session, member, item | `journal_entries WHERE org_id = $o AND <dimension> = $x ORDER BY recorded_at DESC LIMIT 50` | the dimension's index per partition | Index Scans per partition (Merge Append or Sort of few rows): by session 0.10 ms, the others 0.07 to 0.3 ms |
 | Journal list (`listJournalEntries`) in commit-position order | two statements per page: the positioned entries by `journal_transactions`, then the entries of their transactions; entries without a kept position come after every positioned one, as position 0, by chain then sequence, newest first | `journal_entries_time_ix` (0040) | A project's newest page 0.14 + 0.22 ms, 50,000 positions down 0.18 + 0.17, a session's newest page 0.09 + 0.09, a reader of 60 projects and their own entries 0.16 + 0.22, the whole organization 0.11 + 0.17 (65 + 66 ms before the index) |
 | Calibration (R28.9) | last 20 done runs of a project and kind of work | `progress_runs_calibration_ix` | Index Scan, `LIMIT 20`, 0.05 ms |
@@ -2884,6 +3389,8 @@ both.
 | Milestone counts and the next one | `work_items WHERE org_id = $o AND milestone_id = $m GROUP BY state`; `milestones WHERE project_id = $p AND state = 'open' ORDER BY due_date NULLS LAST, name, id LIMIT 1` | `work_items_milestone_ix`, `milestones_next_ix` | Progress of 20 milestones 0.32 ms; the next open milestone of 60 projects 0.20 ms |
 | Away today | `member_away_periods WHERE org_id = $o AND member_id = ANY($people) AND ends_on >= $today AND starts_on <= $today` | `member_away_periods_member_ix` | Not yet measured |
 | Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans: terminal claims 2.53 ms and live events 1.74 ms a batch; before the last three indexes existed, their cleanups were Seq Scans |
+| History retention (`baton_history_apply_retention`, 0059) | per batch, each history partition before the cutoff, from where the organization's mark says its rows begin: `DELETE … WHERE ctid = ANY (ARRAY(SELECT ctid … WHERE org_id = $o AND sys_to_at < $cutoff AND sys_to_at >= $from ORDER BY sys_to_at LIMIT $n))`; the positions the same way by `committed_at` | `<t>_history_retention_ix` (0059), `journal_transactions_time_ix` | On the NFR-6 data set past a three-month cutoff: 20.4 million versions and positions in 3,471 batches took 84 s through `remove_expired_history` and 53 s for the batches alone, a batch 12.5 ms at the median (27 ms at p95, 209 ms at most), one Index Scan of the partition it removes from and about 4 buffers a row; the next run's pass that finds none 0.01 s. Before 0059 each batch read every partition before the cutoff with a Seq Scan, the months it had emptied included (up to 181,000 buffers): 376 s through the job, 403 s for the batches alone, 112 ms a batch at the median (`tests/integration/test_maintenance_nfr6.py`) |
+| Ended sessions' retention (`baton_sessions_apply_retention`, 0057) | the next 1,000 sessions ended before the cutoff that no run or claim names, whose lanes and activities no claim and no other session's activity names (0058), oldest first, `FOR UPDATE SKIP LOCKED`; the references of the records that stay set to null; the session's own rows deleted | `sessions_ended_ix`; for every reference, its index of 0057 | On the NFR-6 data set past a three-month cutoff, a batch's 47,040 statements, the checks of its deletes included, read no large table whole; 67,776 sessions took 9.2 s |
 
 ### `as_of` reads on the history data set
 
@@ -2952,6 +3459,7 @@ for the transaction, and the chain's order is its sequence.
 | Work item change, transition | READ COMMITTED | item row `FOR UPDATE` (version check); for start, the item's scope lock first | Dependency edges take the dependency advisory lock first |
 | Note section, plan revision, policy change | READ COMMITTED | the record row (version check) | — |
 | Journal verification, export | REPEATABLE READ, `READ ONLY` | none | One snapshot for the whole range; `statement_timeout` raised to 120 s with `SET LOCAL` |
+| A member's data export (D647, D661) | READ COMMITTED to take the request; REPEATABLE READ, `READ ONLY` to read every category; READ COMMITTED to store the artifact | taking it: the request row `FOR UPDATE SKIP LOCKED`, then its lease; storing it: the request row again, still due | The take adds one to `attempts` and sets `lease_end` 11 minutes ahead, past the snapshot's limit, and commits; the job's due requests skip an export whose lease has not ended, so one replica reads it. The categories are one snapshot, with `statement_timeout` raised to 120 s and `transaction_timeout` to 600 s through `set_config(…, true)`: `transaction_timeout` is set to `'0'` first and to 600 s in a second statement, because PostgreSQL 17 keeps the deadline of the timer the role's 30 s armed when the unit began, so the 600 s count from that statement; a snapshot that fails is one failed try, never run again inside its lease; the artifact and the completion are written in a READ COMMITTED unit after it, which clears the lease. A failed snapshot or store clears the lease in a unit of its own, if it is still the one its take set, so the next pass tries again; a replica that dies during the read leaves the lease to end, its try counted. After the fifth try the export is `failed` (journaled `data_request.failed`): in that unit when the try failed, or in the take that finds five tries counted. The sessions and the journal entries are each read as a `UNION ALL` of the member's own (`sessions_member_ix`, `journal_entries_member_ix`) and those on their behalf (`sessions_on_behalf_ix`, `journal_entries_on_behalf_ix`, 0066) |
 | Import batch | READ COMMITTED | rows per record; the chain heads of the touched chains | One transaction per batch of at most 500 records; `statement_timeout` 60 s |
 | Retention, partition maintenance | READ COMMITTED | through the definer functions | One chain per transaction |
 | Reports and accounting | REPEATABLE READ, `READ ONLY` | none | One snapshot for a multi-query report |
@@ -2983,46 +3491,116 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `journal_checkpoints` | Kept as long as the organization exists | — |
 | `claims` (terminal), `claim_patterns` | 30 days after `ended_at` | Daily batched `DELETE` (patterns cascade) |
 | `live_events` | 2 hours | Every minute |
-| `session_notices` | 7 days | Daily, through `session_notices_age_ix` |
+| `session_notices` | 7 days | Hourly, through `session_notices_age_ix` |
 | `idempotency_keys` | 24 hours | Every 10 minutes |
-| `client_events`, `watch_client_events` | 30 days | Daily, through their `*_age_ix` |
-| `*_history` partitions, `journal_transactions` | Same as the journal; legal hold stops removal | Daily: drop history partitions whose month ends before the cutoff; delete `journal_transactions` older than the cutoff in batches of 5,000 |
+| `client_events`, `watch_client_events` | 30 days | Hourly, through their `*_age_ix` |
+| `*_history` partitions, `journal_transactions` | Same as the journal, per organization; legal hold stops removal | Daily at 03:47 (`remove_expired_history`): `baton_history_apply_retention` deletes the organization's versions that ended before its cutoff and its positions committed before it, 5,000 of each a batch, oldest month first, from its `history_retention_marks` row on (0059); a month every organization emptied is dropped with the journal's partitions |
 | `pyfly_outbox_*` (delivered) | 7 days | pyfly's relay cleanup |
 | `schema_documents` | Kept as long as the organization exists (immutable) | — |
 | `findings`, `citations`, `check_citation_outcomes`, `run_step_checkpoints` | With their results and runs (never deleted in v1); quotes and notes are erasable texts | Erasure |
-| `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). Ended sessions are not deleted in v1: results, runs, lanes and status blocks keep restricting foreign keys to them, and erasure pseudonymizes what names a person | — |
-| `active_intervals` | Same as the journal | Daily, through `active_intervals_age_ix` |
-| `device_authorizations` | 1 day after expiry | Hourly |
+| `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). An ended session follows the journal, counted from `ended_at`, with the rows that are only its own (lanes, activities, status blocks, log lines, session tokens, client events, active intervals, notices, console links, lesson recall marks); the records that stay (results, approvals, checks, comments, decisions, handoffs, plan revisions, requests, run messages, run steps and their checkpoints, other tokens, forks) let go of it, its lanes, and its activities. A session stays while a run names it (`Run.session` is required, D573), while a claim names it, one of its lanes or one of its activities (an activity claim another session holds, a parked claim that keeps its activity), while another session's activity names one of its lanes, and while a handoff or a run step that names it changed inside the retention. The records that stay keep their earlier references as history versions, except checks, plan revisions, run messages and run step checkpoints, which are insert-only and have no history table: their reference is set to null in place. Legal hold stops removal | Daily at 03:05 (`SessionRetention`): `baton_sessions_apply_retention` (0057, its selection 0058), 1,000 sessions a unit, oldest first on `sessions_ended_ix`, each batch journaled as `retention.state_removed`; the session's own rows go with `baton.journal_maintenance` on, without history; every column that names a session, a lane, an activity or a token has an index for the deletes' checks |
+| `active_intervals` | Same as the journal; legal hold stops removal | Hourly, through `active_intervals_age_ix` |
+| `inbox_items` | Same as the journal, counted from `created_at`, open or done (D501), except an open standing ask (`notice` about `lessons:` or `placeholder:`, D493), which is current state dated when its wait began and goes once it closes (D560); legal hold stops removal | Hourly, each member's items below the cutoff on `inbox_items_member_ix` (one index range per member; no index leads with `created_at`) |
+| `device_authorizations` | 1 day after expiry | Hourly, through `device_authorizations_age_ix` (0057), every status |
 | `console_login_attempts` | 10 minutes | Hourly, through `console_login_attempts_age_ix` |
 | `console_pending_sign_ins` | 5 minutes, single use; the provider's email goes with its row | With the attempts, through `console_pending_sign_ins_age_ix` |
-| `person_confirmations` | 1 day after expiry (their summaries are erasable texts) | Hourly, through `person_confirmations_age_ix` |
+| `broker_codes` | 60 seconds, single use: a code nobody redeemed goes once it expired | Hourly, with the attempts, through `broker_codes_age_ix` |
+| `sign_in_refusal_counts` | Until the hourly job journals the hour as `sign_in.refusals_counted` | The job deletes the hours before the current one, through `sign_in_refusal_counts_uq` |
+| `sign_in_notices_sent` | Today and yesterday (UTC, database time); `member_id` makes a row pseudonymous personal data, which erasure leaves to this cleanup | The hourly job deletes the days before yesterday, through `sign_in_notices_sent_pkey`; a deleted provider takes its marks with it |
+| `identity_provider_tests` | 24 hours after the test ended, or after it started when its sign-in never came back, so the 24 hours a pass gives to turn the provider on end first (D687); the claims of the administrator who ran the test (`arrived`) go with the row, and the provider's `passed_test_id` becomes null through its foreign key | Hourly, through `identity_provider_tests_age_ix`, the tests that started before the cutoff |
+| `person_confirmations` | 1 day after expiry; the summary text, which names the people the change concerns, is erased with its row (body and salt cleared, the commitment kept) | Hourly, through `person_confirmations_age_ix`; the summaries on `texts_pkey`, in the batch's statement |
+| `console_sessions` | 30 days after the session ends (logged out, expired, or revoked): counted from its absolute end, 12 hours after it began, so 30 days to 30 days and 12 hours after the end (CO-38) | Hourly, through `console_sessions_age_ix` (0068) |
+| `invitations` | An invitation nobody accepted: 30 days after it expired (a withdrawn one is deleted at once); an accepted one stays with its member, whose erasure deletes it (CO-38) | Hourly, through `invitations_age_ix` (0068), which holds only the invitations nobody accepted |
+| `identity_links` | Same as the journal, counted from the end of the link's 7 days (`expires_at`), used, revoked, or expired; legal hold stops removal. Tracked: the last version stays in history as long as the journal. The reason the admin wrote names the person it moves, so it is erased with its row (body and salt cleared, the commitment kept), and at that person's erasure | Nightly at 03:25 (`IdentityLinkRetention`), per organization, through `identity_links_age_ix` (0068); the reasons on `texts_pkey`, in the batch's statement; each batch journaled as `retention.state_removed` |
 | `runner_token_uses` | Until `used_until` | Hourly, through `runner_token_uses_age_ix` |
-| `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired` |
+| `runner_member_subjects`, `connector_revocations` | While the member is; deleted at their erasure | Erasure |
+| `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired`; the member's erasure clears hers (`artifact`, `artifact_ref_hash` and `download_until` set to null) |
+| `data_requests` (finished) | Same as the journal: a `completed` request counted from `completed_at`, a `refused` or `failed` one from `created_at`; legal hold stops removal. Open, approved, and running requests stay | Daily at 03:40 (`DataRequestJobs.retain`), on one replica under the cluster lock `baton.data-request-retention`, per organization: `DELETE … WHERE org_id = $o AND ((state = 'completed' AND completed_at < $cutoff) OR (state IN ('refused', 'failed') AND created_at < $cutoff))`, the cutoff the organization's retention in calendar months before now |
 | `texts` | With their record; erased bodies keep their commitment | Erasure |
 
-Erasure of a member (an approved data request), in one transaction per 1,000 texts:
+Erasure of a member (an approved data request) runs in the request's one unit of work, READ COMMITTED, when the
+job takes the request: `MemberErasure.erase` (identity), then the sweep (`SqlErasureSweep`), then the request's own
+row. Each statement below is one `UPDATE` or `DELETE` over every row of the member it reaches, so her texts are one
+`UPDATE` whatever their number; a failure rolls the whole unit back and the request stays due for the next pass.
+Under a legal hold the work does nothing and the request waits; a member still active is refused (409) until an
+administrator deactivates her (R9.10, D579).
 
 ```sql
+-- identity (MemberErasure), the member row locked first:
 UPDATE members SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
-       subject_hash = <salted hash kept to avoid re-matching>, status = 'erased', erased_at = now(), pseudonym_no = n,
+       subject_hash = sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())),   -- D382
+       status = 'erased', erased_at = now(), pseudonym_no = n,
        placeholder_identity = CASE WHEN kind = 'placeholder' THEN 'erased:' || n END
  WHERE org_id = $o AND id = $m;           -- n from organizations.pseudonym_counter, incremented in the same transaction
 UPDATE devices SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
--- history (ADR 0036), with baton.journal_maintenance on so no new history row is written for the rewrite:
-UPDATE members_history SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
-       placeholder_identity = NULL WHERE org_id = $o AND id = $m;
-UPDATE devices_history SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
+DELETE FROM member_away_periods WHERE org_id = $o AND member_id = $m;    -- their notes and past versions: below
+DELETE FROM member_capabilities WHERE org_id = $o AND member_id = $m;    -- the set made empty; past versions: below
+DELETE FROM invitations WHERE org_id = $o AND (member_id = $m OR id = ANY (<the invitations whose email is the
+       member's by joining.email_key: trimmed, NFC, case-folded, D342; SQL narrows, the key decides>));
+DELETE FROM connector_revocations WHERE org_id = $o AND member_id = $m;  -- an erased member signs in nowhere
 UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND author_member_id = $m AND erased_at IS NULL;
+-- the reason an admin wrote on each link that moves the member names them; one request's reason, shared by several
+-- people's links, goes for all of them (D706); on texts_pkey by the links' ids:
+UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND erased_at IS NULL
+   AND id = ANY (ARRAY(SELECT reason_text_id FROM identity_links WHERE org_id = $o AND member_id = $m));
+UPDATE member_identities SET issuer = NULL, subject = NULL, pairwise_sub = NULL,          -- journaled as
+       subject_hash = sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())),   -- D382, per row
+       unlinked_at = coalesce(unlinked_at, now()), unlinked_reason = 'erased'             -- member.identity_unlinked
+ WHERE org_id = $o AND member_id = $m;
+DELETE FROM runner_member_subjects WHERE org_id = $o AND member_id = $m;          -- with the sign-in identities
+DELETE FROM break_glass_admins WHERE org_id = $o AND member_id = $m;              -- her break-glass naming
+DELETE FROM identity_provider_tests WHERE org_id = $o AND started_by_member_id = $m;   -- her own sign-in claims
+-- history (ADR 0036): baton_erase_member_history($m) (0051), with baton.journal_maintenance on so no new history row
+-- is written for the rewrite; it refuses while the member has an away period or an identity that still holds an
+-- issuer, a subject or a pairwise subject:
+UPDATE members_history SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
+       subject_hash = <the erased row's random hash>, placeholder_identity = NULL WHERE org_id = $o AND id = $m;
+UPDATE devices_history SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
+UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND erased_at IS NULL
+   AND id IN (SELECT note_text_id FROM member_away_periods_history WHERE org_id = $o AND member_id = $m);
+DELETE FROM member_away_periods_history WHERE org_id = $o AND member_id = $m;     -- the deleted periods' versions too
+DELETE FROM member_capabilities_history WHERE org_id = $o AND member_id = $m;
+UPDATE member_identities_history SET issuer = NULL, subject = NULL, pairwise_sub = NULL,   -- every version (0051)
+       subject_hash = sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())) WHERE org_id = $o AND member_id = $m;
+-- journal: member.identity_unlinked per identity and member.erased (pseudonym, texts erased) in the organization
+-- chain, attributed to system; no journal row changes
+
+-- the request's work runs the authored-texts UPDATE once more, then the sweep (SqlErasureSweep):
 DELETE FROM search_documents WHERE org_id = $o AND author_member_id = $m;
-DELETE FROM invitations WHERE org_id = $o AND (member_id = $m OR lower(email) = lower(<the member's email>));
-DELETE FROM idempotency_keys WHERE org_id = $o AND principal_id IN (<the member's token and console session ids>);
+DELETE FROM idempotency_keys WHERE org_id = $o AND (principal_id = $m
+       OR principal_id IN (SELECT id FROM tokens WHERE org_id = $o AND subject_member_id = $m)
+       OR principal_id IN (SELECT id FROM console_sessions WHERE org_id = $o AND member_id = $m));
+-- the texts others wrote on records about the member (D707, D715, D719), which the erasure by author does not reach,
+-- in one statement on texts_pkey by the records' ids:
+--   the reasons on her data requests (refusal_text_id, and every text_refs of the requests' entries);
+--   the copies on her notices of them (inbox_items.ref_type = 'data_request'), and the reason of any other notice of
+--   hers that no other member's notice carries (inbox_items_reason_ix); a team fan-out stores one text for all its
+--   notices, which stays with its author;
+--   the reasons of her project grants, now, in every project_grants_history version and in the project.grant_set
+--   and project.grant_removed entries;
+--   every text of the journal entries about her that her export holds: whose subject is her member record (an
+--   unlinked identity, a read of her history), and whose payload names her (a team removal, a role change), read
+--   through baton_member_payload_entries($m).
+-- Reasons on shared work stay with their authors:
+UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND erased_at IS NULL
+   AND id = ANY (ARRAY(<those text ids>));
 UPDATE imports SET identity_map = <map with the member's user@machine keys replaced by 'former member n'>,
        report = <report with the same replacement> WHERE org_id = $o AND <either names the member>;
--- journal: member.erased in the organization chain; no journal row changes
+-- the request (DataRequestWork): her export artifacts go, then the request completes
+UPDATE data_requests SET artifact = NULL, artifact_ref_hash = NULL, download_until = NULL
+ WHERE org_id = $o AND member_id = $m AND artifact IS NOT NULL;
+UPDATE data_requests SET state = 'completed', completed_at = now(), lease_end = NULL WHERE org_id = $o AND id = $r;
+-- journal: data_request.completed in the organization chain, attributed to system
 ```
 
+A member's subject hash does not outlive erasure (D382): `members`, `member_identities` and both their histories take
+random bytes, the SHA-256 of two random UUIDs, so nothing recomputes it from an issuer and a subject once they are
+gone. The erasure writes the live rows, one random value per identity; `baton_erase_member_history` (0051) gives
+every version of the identities a value of its own and the member's versions the erased row's.
+
 The other places a name could live hold ids instead, so erasure needs nothing there: `inbox_items.summary` is fixed
-words and ids, with names resolved when read; `session_notices.payload` and `live_events.event` carry ids, rendered
+words and ids, with names resolved when read, and a person's reason on an item is a text (`reason_text_id`),
+scrubbed with the member's other texts, or with the records about the member the procedure lists; `session_notices.payload` and `live_events.event` carry ids, rendered
 at delivery. Idempotency rows of other principals expire within 24 hours, well inside the erasure window of
 ADR 0016.
 
@@ -3035,7 +3613,17 @@ ADR 0016.
   transaction-local settings (`set_config(…, true)`), transaction-level advisory locks and no session state; asyncpg
   with `statement_cache_size = 0`, or PgBouncer 1.21 or later with `max_prepared_statements`.
 - Server-side defaults for `baton_app`: `statement_timeout = 5s`, `lock_timeout = 2s`,
-  `idle_in_transaction_session_timeout = 10s`; long jobs raise them with `SET LOCAL` in their own transactions.
+  `idle_in_transaction_session_timeout = 10s`, `transaction_timeout = 30s`; long jobs raise them with `SET LOCAL` in
+  their own transactions (`transaction_timeout` to `'0'` first, then to the new limit: PostgreSQL 17 keeps a running
+  timer's deadline when the value is only raised). No unit waits idle for work in another unit past 10 s: a state
+  verification walks in a `REPEATABLE READ READ ONLY` unit of its own, which takes the organization's lock, and
+  records its entry after it; the request's unit, which keeps the idempotency key, lifts its own idle timeout to 30 s
+  before the walk, and the nightly job opens none around it. A verification request therefore holds two connections
+  of the pool while it walks, the gateway's waiting one and the walk's, as an export holds its checkpoint's and its
+  snapshot's: the organization's lock allows one walk per organization at a time (another answers 409 at once and
+  gives its second
+  connection back), the walk ends within its 20-second budget, and the rate limit refuses a repeat within a minute,
+  so only verifications of many organizations at the same moment on one replica could use up its 30 connections.
 - PostgreSQL settings for v1: `max_connections = 200`, `shared_buffers` 25 % of memory, `wal_level = replica`,
   `archive_mode = on`, `archive_timeout = 60s`, `track_io_timing = on`, `log_min_duration_statement = 500ms`,
   `log_lock_waits = on`.
@@ -3061,13 +3649,114 @@ ADR 0016.
   are the contract revision's to fill (D212): the next release's contract revision runs it again before
   `plans_owner_ck`, `projects_archive_ck` and the drops of `watchers` and `projects.milestone`. Data revision 0038
   marks the document, part and dataset claims written before 0025 advisory under the backfill flag, and 0039
-  validates `claims_enforcement_ck` after its commit.
+  validates `claims_enforcement_ck` after its commit. Revision 0045 adds `inbox_items.waiting_since` and `ends_at`
+  and fills them, 1,000 open items per transaction outside its revision's transaction, from what each item names:
+  a request's `due_at` (and, for an open request of kind `handoff`, its creation as `waiting_since`), a handoff's
+  `expires_at`, and the lease end a `lock_expiring` item's group key records; then `env.py` builds
+  `inbox_items_order_ix` concurrently. Items the previous version adds while the release rolls out keep both null
+  until a later revision runs the same backfill again. Its last transaction adds `inbox_items.reason_text_id`, whose
+  foreign key is validated after the commit; that column is not backfilled. Revision 0046 adds the tables and
+  columns of organization sign-in (expand); the columns of tables that hold rows are nullable or have a constant
+  default, their checks and foreign keys are validated after the commit, and `team_members_mapping_ix` is built
+  concurrently. It first locks every table that holds rows and that it alters or references, in one order
+  (`organizations`, its history, `team_members`, its history, `console_sessions`, `console_login_attempts`, and
+  `console_pending_sign_ins` in `ACCESS EXCLUSIVE` mode, then `members`, `teams`, and `texts` in `SHARE ROW EXCLUSIVE`
+  mode), each with `NOWAIT`, and retries every 50 ms for at most 30 seconds when one is busy: it never waits for a
+  lock while it holds another, so it takes no part in a deadlock with the running version, and no request queues
+  behind it. Data revision 0047 fills `member_identities` with one deployment provider identity per member with
+  an `oidc_subject`, 1,000 members per transaction outside its revision's transaction, under the backfill flag, so
+  each row keeps its member's version and no journal entry is written; its last transaction per organization fails
+  the revision when a member whose version began 30 seconds or more before it still has none, and names the first
+  ten. A member whose issuer or subject is longer than an identity holds (500 and 255 characters) is left out of the
+  insert, so that check names them instead of a constraint stopping a batch. The contract
+  migration after the release runs it again before it drops `members.oidc_issuer`, `oidc_subject`,
+  `members_oidc_uq` and `baton_sign_in_memberships`. Once 0047 has run, the previous version's erasure of a member
+  with a sign-in subject is refused (`baton_erase_member_history` waits for the identities, and that version does
+  not unlink them), so the version that unlinks them ships in the same release as 0046 and 0047. Revision 0050 adds
+  `data_requests.artifact` (nullable, so only the catalog changes) with `data_requests_artifact_ck` validated after
+  the commit, and builds `data_requests_open_uq`, `data_requests_created_ix`, `data_requests_member_ix` and
+  `data_requests_due_ix` concurrently: the previous version never refused a second open request of a kind, so a
+  database where a member has two fails the unique build with the duplicated key, and the next `alembic upgrade`
+  builds it again once a data revision has refused all but the oldest. Revision 0051 (organization sign-in, expand)
+  first locks `organizations`, `identity_providers` and `identity_providers_history` in `SHARE ROW EXCLUSIVE` mode,
+  each with `NOWAIT` and the same 50 ms retries for at most 30 seconds as 0046; then it adds
+  `sign_in_refusal_counts`, the trigger that keeps every secret out of the providers' history, and clears the
+  ciphertexts that history already held (per organization with a provider, under the maintenance flag), narrows
+  `baton_readonly` on `identity_provider_tests` and `baton_resolver` on `identity_providers` to column grants,
+  replaces `broker_codes_cap` (5 live codes per member, 1,000 per deployment) and `baton_erase_member_history` (a
+  random subject hash for every history version of the member's identities), and builds `broker_codes_member_ix`
+  concurrently. Revision 0053 (expand, and one contract) first locks the 19 tables it alters, with the history of
+  `sessions` and `progress_runs` and the journal's partitions, in `ACCESS EXCLUSIVE` mode, then `organizations`,
+  `members` and `identity_providers` in `SHARE ROW EXCLUSIVE` mode, each with `NOWAIT` and the same retries as 0046;
+  then it drops and adds again `NOT VALID` the 17 trust checks (with `device_watch`), `session_notices_kind_check`
+  (with `conflict_observed`), `progress_runs_state_check` (with `ended`) and the run's end-time check, adds
+  `sign_in_notices_sent`, `sessions.outage_from` and `progress_runs.ended_by_member_id` (nullable, so only the
+  catalog changes), drops `console_pending_sign_ins.broker_request`, and builds `client_events_live_ix`
+  concurrently. Each check keeps its name, since an earlier revision's `VALIDATIONS` may name it. Revision 0055
+  (expand, nothing to contract) locks `organizations` and its history in `ACCESS EXCLUSIVE` mode with the same
+  `NOWAIT` retries as 0046, adds `surface_contact` (`NOT NULL` with the constant default `nobody`) and
+  `surface_contact_text` (nullable) to both, so only the catalog changes and the running version's organizations
+  name nobody, and validates its three checks after the commit. Revision 0056 (expand) locks `agents` and its
+  history in `ACCESS EXCLUSIVE` mode, then `devices` in `SHARE ROW EXCLUSIVE` mode, with the same retries, adds
+  `agents.device_id` (nullable, in history too) with `agents_device_id_fk` validated after the commit, and builds
+  `agents_device_uq` (`WHERE device_id IS NOT NULL`) concurrently; it changes no row. Revision 0064 takes no lock
+  in its transaction and builds `claims_member_ix` concurrently. Revision 0065 replaces two definer functions and adds
+  `baton_partition_bounds`, changing no table. Revision 0066 locks `data_requests` in `ACCESS EXCLUSIVE` mode with the
+  same `NOWAIT` retries as 0046, adds `attempts` (`NOT NULL` with a constant default, so only the catalog changes),
+  drops and adds again `NOT VALID` `data_requests_state_check` under its name, validates it and
+  `data_requests_attempts_ck` after the commit, and builds its three indexes concurrently, the journal's partition by
+  partition.
+- **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
+  agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
+  conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
+  `agents` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries as 0046 and drops `agents_identity_uq`, since the
+  split gives one label to two or more agents of a person. Then `baton_split_agents_by_device(batch)`, outside the
+  revision's transaction under the backfill flag, once per organization (each row keeps its version, no journal entry
+  is written, and the journal keeps the agent ids it recorded; only the merged agents' last versions go to history),
+  writes the organization's plan to `agent_split_plan` first, so a run that stopped goes on with it; a run that
+  resumes adds what the plan lacks by the same rule (the agents, and the devices of the sessions the previous server
+  began meanwhile), and every row it holds stays, its keepers included. An agent's device
+  is the one it names, else its first session's (by start, then id), else none; per person or service account, host
+  kind and device, a null device included, the oldest agent there (by creation, then id) keeps it and the others merge
+  into it; a device the sessions ran on with no agent there gets a new agent, a copy of the oldest agent that ran there
+  (person or service account, host kind, label, capacity, surfaces, capabilities, creation and version). In order: the
+  new agents; open take requests that one agent would hold twice for the same work are withdrawn but the oldest (D642);
+  every session follows the agent of its device, `batch` sessions per transaction by id, with each record that names
+  an agent beside the session it was made in (results, checks, tokens, active intervals, log lines, run steps, plan
+  revisions, comments, the sender and answerer of requests and handoffs, approvals, and the attribution of lessons,
+  notes, policies, projects, corpus entries, and aliases); then, in one transaction per organization, a merged agent's
+  remaining sessions, its capabilities (added), its roles (but those the agent it merges into holds), its assignments
+  and every other column that names it go to that agent, it is deleted, and each agent that stays names its device.
+  What names an agent and no session (an assignment, a role, a request's or handoff's addressee) stays with the agent
+  that keeps the id. Its last transaction per organization fails the revision when a session that began 30 seconds or
+  more before the split runs under an agent of another device, or two agents share a key, and names the first ten.
+  Then env.py builds `agents_owner_device_uq` `(org_id, coalesce(member_id, service_account_id), host_kind,
+  device_id) NULLS NOT DISTINCT` concurrently and drops `agents_device_uq`. Its tests (`test_revision_0063.py`): one
+  agent on two devices gives two agents whose sessions and their records follow their device, two labels on one
+  device give one, agents on no device merge too, nothing is journaled, a later upgrade builds no retired index, a
+  second device's agent no longer collides with the label, and the server's insert infers the full key. Measured on
+  PostgreSQL 17: the NFR-6 data set at scale 0.1, given a second device per person with a third of the sessions and
+  20 labeled agents, 12,300 sessions and 420 agents in 2.6 s for the whole upgrade (600 agents after, 11 merged, the
+  journal unchanged); 120,000 sessions of 200 people on two devices, each with a result, two log lines, a token, and an
+  active interval, in 19.4 s, about 0.15 s a batch of 1,000 sessions.
+- **A replaced index retires its declaration.** `env.py` builds every `CONCURRENT_INDEXES` entry of every applied
+  revision that is not valid, so an index a later revision replaced would be built again on the next run. The
+  replacement drops it (`drops`) once valid, and the revision lists it in `RETIRED_INDEXES`, which `env.py` leaves
+  out: 0063 retires 0056's `agents_device_uq`.
+- **A dropped constraint retires its validation.** `env.py` validates every `VALIDATIONS` entry of every applied
+  revision on each run and fails on a constraint that no longer exists, so a revision that drops a constraint an
+  earlier one declared (with its column, or by name) lists it in `RETIRED_VALIDATIONS`, and `env.py` leaves it out:
+  0053 retires 0046's `console_pending_sign_ins_broker_request_check`.
 - **Data migrations run once per organization.** RLS is forced for `baton_owner` too, so a backfill without
   `baton.org_id` changes nothing and reports success: on PostgreSQL 17, `UPDATE members SET …` as the owner answered
   `UPDATE 0`. Each data revision loops over `baton_organizations()`, sets the organization with `set_config(…,
   true)` per batch transaction, and asserts the row counts it expects.
 - Partitions are created ahead by `baton_journal_ensure_partitions(3)`, not by migrations; the first migration
-  calls it for the current and next three months.
+  calls it for the current and next three months. Since 0065 it cuts each month at midnight UTC whatever the
+  caller's time zone, and a month next to an existing one takes that neighbor's bound, so months an earlier job cut
+  in another zone leave no gap (an insert would find no partition) and no overlap (`ATTACH` would fail).
+  `baton_partition_bounds(partition)` reads a partition's bounds as instants and raises `invalid_table_definition`
+  for bounds that are not one range (`MINVALUE`, `MAXVALUE`, `DEFAULT`, more than one column).
 - RLS policies, grants, triggers and definer functions are part of the migrations that create their tables. A
   migration test asserts: every tenant table has RLS enabled and forced and the `tenant_isolation` policy; every
   journal partition has no grants and its own forced policy; `baton_app` has no `UPDATE`, `DELETE` or `TRUNCATE`
@@ -3099,6 +3788,426 @@ ADR 0016.
 
 ## Changelog
 
+### 2026-12-24: erasure as it runs, finished data requests, and the export's measured reads
+
+From the Technical writer's review of this document against the code and the Database engineer's export plans, for
+the release (D723: corrections only); revision 0070:
+
+- **Fixed:** the excluded columns of the identity history name `tokens.last_used_at` only, as revision 0027 does;
+  `tokens` has no `last_used_ip`.
+- **Fixed:** erasure runs in the data request's one unit of work, each statement one `UPDATE` or `DELETE` (her texts
+  one `UPDATE`), not one transaction per 1,000 texts. The procedure now lists what the code already removes: her away
+  periods (their notes erased and their past versions removed by `baton_erase_member_history`), her capabilities and
+  their past versions, her break-glass naming and the provider tests she started; the sweep's texts on journal
+  entries about her (by subject, and by payload through `baton_member_payload_entries`) and her notices' reasons
+  that no other member's notice shares (D715, D719); the idempotency rows of her member id and of the tokens whose
+  subject she is; and her export artifacts.
+- **Fixed:** `sign_in_notices_sent` holds pseudonymous personal data (`member_id`); erasure leaves it to the hourly
+  cleanup, which removes it within two days.
+- **Added:** the retention row of finished `data_requests`: daily at 03:40 on one replica, completed ones by
+  `completed_at` and refused or failed ones by `created_at` past the journal retention, none under a legal hold.
+- **Added:** the seven indexes of 0070 (`mentions_member_ix`, `run_steps_member_ix`, `run_steps_accountable_ix`,
+  `progress_runs_owner_ix`, `progress_runs_ended_by_ix`, `decisions_addressee_ix`, `inbox_items_reason_ix`) and
+  `work_items_board_member_ix` (0030) in their tables' DDL.
+- **Measured:** the export's journal entries about her (0.74 ms, typed text columns, D716), mentions of her (9.5 ms),
+  the work that names her (10.0 ms, index probes only, D720), the remaining new export reads (0.05 to 2.1 ms) and the
+  sweep with its shared-reason check (7.1 ms), on the privacy data set (`test_privacy_query_plans.py`). A rerun on
+  2026-12-24 passed 23 of 23 plan checks, every statement probing its indexes, in 0.11 to 10.74 ms. The export's
+  read of identity links may use either `identity_links_pkey` or `identity_links_list_ix`.
+
+### 2026-12-23: what erasure still left, and the export's entries that name a member
+
+From D701 (the Backend engineer's export coverage) and the Compliance reviewer's privacy coverage review, for the
+Database engineer; revision 0069:
+
+- **Fixed:** a member's erasure deletes their `runner_member_subjects` and `connector_revocations`, and erases the
+  reason of every identity link that moves them (body and salt cleared, `erased_at` set, the commitment kept): before,
+  the subjects and watermarks stayed for ever and the reasons until the link's own retention. A reason one request
+  gave the links of more than one person goes for all of them (D706).
+- **Fixed:** the erasure's sweep erases the texts others wrote on records about the member (D707): the reasons on
+  their data requests, the copies on their notices of them, and their project grants' reasons in every version and
+  entry. Reasons on shared work and their other notices stay with their authors, as the processing notice says.
+- **Fixed:** the erasure deletes an invitation whose email is the member's by `joining.email_key` (trimmed, NFC,
+  case-folded, D342); `lower(email)` missed a decomposed or case-folded variant until the 30-day cleanup.
+- **Added:** `journal_entries_payload_member_ix` (every partition, built concurrently) and
+  `baton_member_payload_entries(p_member uuid)`, owned by `baton_search`, for the export's read of the entries whose
+  payload names the member (D714). `->>` is not leakproof, so under the tenant policy the index alone would serve
+  `org_id` only.
+- **Measured:** the export's reads of sign-in records, away periods, runner subjects, delegations and capabilities,
+  and the erasure's new statements, at NFR-6's scale for those tables (`test_privacy_query_plans.py`): every one probes
+  its index and none reads a table over 10,000 rows whole; no index was missing.
+
+### 2026-12-23: provider tests, broker codes, and the reasons of identity links go
+
+From the Compliance reviewer's review of the sign-in records' retention, for the Database engineer; no revision, as
+the indexes the cleanups read exist since 0046:
+
+- **Fixed:** the hourly cleanup deletes `identity_provider_tests` with the claims they hold, 24 hours after they ended
+  (after they started, when the sign-in never came back), so a pass's 24 hours to turn the provider on end first
+  (D687), through `identity_provider_tests_age_ix`; the provider's `passed_test_id` goes to null through its foreign
+  key, which writes no history version. It deletes the `broker_codes` nobody redeemed once they expired, with the
+  login attempts, through `broker_codes_age_ix`. Neither was cleaned before, though this page said both were.
+- **Changed:** the nightly `IdentityLinkRetention` erases the reason of each link it deletes, in the batch's statement
+  on `texts_pkey` (body and salt cleared, `erased_at` set, the commitment kept), as a confirmation's summary goes
+  with it.
+
+### 2026-12-23: an export's snapshot outlasts the role's transaction timeout
+
+From D683 (the Software architect's approval of the export's lease), for the Migration engineer; no revision:
+
+- **Fixed:** the export's snapshot sets `transaction_timeout` to `'0'` before 600 s, in two statements: on
+  PostgreSQL 17 raising it inside a transaction kept the deadline `baton_app`'s 30 s armed when the unit began, so
+  a snapshot longer than 30 s ended as a failed try. The Transactions per command table and the server-side
+  defaults say so.
+- **Changed:** a snapshot that fails, transient states included, is one failed try under the export's lease; the
+  job no longer runs it again inside that lease.
+
+### 2026-12-23: console sessions, invitations, and identity links end
+
+From the Compliance reviewer's finding on sign-in records (CO-38), for the Database engineer; revision 0068:
+
+- **Added:** retention rows for `console_sessions` (30 days after the session ends), `invitations` (nobody accepted
+  them: 30 days after they expired), and `identity_links` (the same as the journal, from the end of their 7 days).
+- **Added:** `console_sessions_age_ix`, `invitations_age_ix` (only the invitations nobody accepted), and
+  `identity_links_age_ix` on `(expires_at, org_id)`, built concurrently; the hourly cleanup reads the first two, and
+  the nightly `IdentityLinkRetention` the third, journaling each batch as `retention.state_removed` (links are
+  tracked, so their last version stays in history).
+
+### 2026-12-23: an export is held by the replica that reads it
+
+From D661 (the Software architect's build review of revision 0066), for the Database engineer; revision 0067:
+
+- **Added:** `data_requests.lease_end`, with `data_requests_lease_ck` (only an export takes a lease) added `NOT VALID`
+  and validated after the commit: the take sets it past the export's 600 s transaction timeout and counts the try,
+  and the due requests skip an unended lease, so two replicas never read one export and a replica that dies during
+  the read has counted its try. `data_requests_due_ix` is unchanged.
+- **Changed:** `attempts` counts every try of an export at its take, not only the failed ones; the completion, a
+  failed try and the end as `failed` clear `lease_end`.
+- **Fixed:** the export's snapshot raises `transaction_timeout` to 600 s, not 120 s (`statement_timeout` stays at
+  120 s), in the Transactions per command table and the 0066 entry.
+
+### 2026-12-23: a confirmation's summary goes with it
+
+From the Compliance reviewer's report on person confirmations, for the Database engineer; no revision:
+
+- **Changed:** the hourly cleanup erases a person confirmation's summary text in the statement that deletes the
+  confirmation (body and salt cleared, `erased_at` set, the commitment kept), on `texts_pkey`; before, the summary,
+  which names the people the change concerns, stayed until the member's erasure.
+
+### 2026-12-23: one agent per device
+
+From D559 and D624 (the agent identity contract, R46.9), for the Database engineer; revision 0063:
+
+- **Changed:** `agents_identity_uq` (the label key) is dropped; the agents it found are split and merged by device
+  (an agent seen on two devices becomes two, two labels on one device become one, agents on no device of one person
+  and host kind become one), and their sessions and what was recorded in them follow the agent of their device
+  ([Migrations](#migrations)).
+- **Added:** `agents_owner_device_uq`, the full key with `NULLS NOT DISTINCT`, which replaces `agents_device_uq`;
+  `RETIRED_INDEXES`, so `env.py` builds no replaced index again.
+- **Changed:** a merge withdraws all but the oldest of the open take requests one agent would hold twice for the same
+  work (D642); requests, handoffs and approvals name the session they were made in, so their sender, answerer and
+  approver follow it, while their addressee stays.
+- **Added:** the Hot queries row for a session's agent: the device as an equality or `IS NULL`.
+- **Fixed:** a run that resumes a stopped split adds what its plan lacks (the Code reviewer's review): a session the
+  previous server began meanwhile on a device the plan never saw failed the final check on every retry.
+
+### 2026-12-23: the sweeper visits an organization whose sessions are only quiet
+
+From the Code reviewer's review of the sweeper's due read, by the Database engineer; revision 0062:
+
+- **Fixed:** `baton_due_organizations()` also lists an organization with an active session whose last activity is
+  at least the organization's `idle_after_minutes` old. A heartbeat extends the lease, so an organization whose
+  sessions were all active, heartbeating and quiet was never listed, never swept, and its sessions never went idle.
+- **Added:** `sessions_active_activity_ix` on `(org_id, last_activity_at) WHERE state = 'active'`, built
+  concurrently: the new probe reads one range of it per organization.
+
+### 2026-12-23: a member's export reads one snapshot and ends failed after five tries
+
+From D647 (the Code reviewer's review of data requests, with the Migration engineer's export), for the Database
+engineer; revision 0066:
+
+- **Added:** `data_requests.attempts` (a failed snapshot or store adds one in a unit of its own) and `failed` in
+  `data_requests_state_check`; `failed` is not open in `data_requests_open_uq`, so the member may ask again.
+- **Added:** `sessions_member_ix`, `sessions_on_behalf_ix` and `journal_entries_on_behalf_ix` (every partition),
+  built concurrently: the export reads each `OR` of the member and on-their-behalf columns as a `UNION ALL` of two
+  indexed reads.
+- **Changed:** the Transactions per command table gives the export its three units: take, read every category in
+  one `REPEATABLE READ READ ONLY` snapshot with `statement_timeout` at 120 s and `transaction_timeout` at 600 s
+  through `set_config`, and store the artifact in a
+  `READ COMMITTED` unit after it.
+- **Fixed:** the sessions DDL lists `sessions_ended_ix` (0057) and `sessions_active_activity_ix` (0062); the NFR-6
+  data set's counts name 2,023,492 journal paths, not 2.5 million, and its claim mix (the Technical writer's review).
+
+### 2026-12-23: claims by member, whatever their state
+
+From the AI engineer's board first time (the Code reviewer's review of the board snapshot), for the Database
+engineer; revision 0064:
+
+- **Added:** `claims_member_ix` on `claims (org_id, holder_member_id)`, built concurrently: whether a member ever held
+  or waited for a claim, in any state and project, is one probe; `claims_member_live_ix` holds only the live states,
+  and nine claims in ten have ended.
+- **Added:** the Hot queries row for the board's first time, measured against a partial index over the ended states.
+
+### 2026-12-23: monthly partitions in UTC, and bounds that must read
+
+From the Code reviewer's review of revisions 0061 and 0062, by the Database engineer; revision 0065:
+
+- **Fixed:** `baton_journal_ensure_partitions` cut a month at midnight in the job session's time zone, so a job
+  whose zone changed between months left neighboring partitions overlapping or with a gap. It now runs in UTC, and a
+  new month meets an existing neighbor's bound exactly.
+- **Fixed:** a history partition whose bounds the retention could not read (`MINVALUE`, `MAXVALUE`, `DEFAULT`, more
+  than one column) was skipped every night with no error; it now stops the batch with `invalid_table_definition` naming it.
+- **Changed:** the cutoff test of 0059 picks a retention whose cutoff crosses a daylight saving change in New York,
+  so it catches a function that forces its own zone in every month, not only when New York's offset happened to
+  differ three months back.
+
+### 2026-12-23: history retention reads each partition's own bounds
+
+From the Code reviewer's review of revision 0059, by the Database engineer; revision 0061:
+
+- **Fixed:** `baton_history_apply_retention` took a partition's end from its name, as midnight in the calling
+  session's time zone, while the partition was attached in the time zone of the session that made it. When the mark's
+  cutoff fell in a month's last hours, a batch in a time zone east of that one skipped the partition for good, and
+  its rows past that cutoff were never removed. The function now reads each partition's bounds from the catalog
+  (with `DateStyle = 'ISO, YMD'`, so each reads back as the instant it is); its cutoff stays the caller's, as every
+  other retention's.
+- **Added:** a test that a legal hold set while a batch reads the organization keeps every history row
+  (the batch waits on its `FOR SHARE` read, then refuses).
+
+### 2026-12-23: the contact text refuses in SQL what the server refuses
+
+From the Security engineer's surface-text hardening (D609), for the Database engineer; revision 0060:
+
+- **Changed:** `organizations_surface_contact_text_ck` refuses every control, format character, surrogate,
+  private-use code point, line and paragraph separator and every other default-ignorable code point at Unicode 15.1:
+  30 ranges, the server's set but the unassigned code points (`Cn`), which change with each Unicode version and stay
+  the server's. Revision 0055 refused only the controls, the two separators and the bidirectional controls, so a
+  zero-width space, a soft hyphen, a word joiner, a variation selector or a tag character could be stored. The check
+  is replaced under its name, `NOT VALID`, and validated after the commit; the length and the trimmed ends stay.
+
+### 2026-12-23: history retention starts where it stopped
+
+From the Database engineer's measure of the history retention on the NFR-6 data set; revision 0059:
+
+- **Added:** `<t>_history_retention_ix` on `(org_id, sys_to_at)` for each of the 61 history tables keyed by the
+  organization, built concurrently partition by partition (15 s and 253 MB on the NFR-6 data set, against 10 GB of
+  history).
+- **Added:** `history_retention_marks`, one row per organization: how far its history retention got (the cutoff of
+  the last batch, the partition it stopped in and the last version's end there, the last position's commit time).
+  Only `baton_history_apply_retention` writes it; `baton_app` and `baton_readonly` read it under the tenant policy.
+- **Changed:** `baton_history_apply_retention(org, limit)` keeps its signature and answer. It reads each partition
+  and the positions on their indexes from where the mark says, then moves the mark, instead of a Seq Scan of every
+  partition before the cutoff from its first row: a cut from 13 to 3 months on the NFR-6 data set (20.4 million rows) took 84 s instead
+  of 376 s through the job, and the next run's first pass 0.01 s. A month the mark passed is read again from the mark's cutoff, so
+  rows that cross a later cutoff there still go; only a month that ended before it is skipped.
+- **Changed:** the function reads the organization `FOR SHARE`, as the sessions' retention does, so a legal hold set
+  while a batch runs waits for it.
+
+### 2026-12-23: a session stays while a claim names its lane or activity
+
+From the Code reviewer's review of revision 0057, by the Database engineer; revision 0058:
+
+- **Fixed:** `baton_sessions_apply_retention` keeps a session while a claim names one of its activities or lanes (an
+  activity claim another session holds, a parked claim that keeps its activity) or another session's activity names
+  one of its lanes. The organization's oldest batch failed every night on `claims_activity_id_fk` once one such claim
+  existed, and its session retention never moved. The checks read the session's lanes and activities on
+  `lanes_session_id_ref_ix` and `activities_session_id_ref_ix`, then `claims_activity_id_ref_ix`,
+  `claims_holder_lane_id_ref_ix` and `activities_lane_id_ref_ix` (0057).
+- **Changed:** the retention row says that checks, plan revisions, run messages and run step checkpoints have no
+  history: their reference to a removed session, lane or activity is set to null in place, not kept as an earlier
+  version.
+
+### 2026-12-23: ended sessions follow the journal's retention
+
+From D548 and D573, by the Database engineer; revision 0057:
+
+- **Changed:** ended sessions follow the organization's journal retention, as the processing notice and the data
+  export state: `baton_sessions_apply_retention(org, limit)` removes, every night, the sessions that ended before the
+  cutoff with the rows that are only theirs, and the records that stay set their references to null as tracked
+  changes; a session a run names stays until `Run.session` may be null (a contract change). The function reads the
+  organization `FOR SHARE`, so a legal hold set while a batch runs waits for it; it waits at most 2 s for a lock, and
+  the role's 5-second statement timeout bounds each batch (about 0.14 s for 1,000 sessions on the NFR-6 data set).
+- **Changed:** the cutoff of every journal-retention cleanup (active intervals, inbox items) is read `FOR SHARE OF o`
+  in the batch's own unit: a hold that committed between the read and the delete lost the batch.
+- **Changed:** an open standing ask stays past the retention (D560).
+- **Added:** `sessions_ended_ix`, `device_authorizations_age_ix`, and an index on every column that names a session, a
+  lane, an activity or a token and had none a foreign key check could read, each built concurrently (0057).
+
+### 2026-12-23: an agent names its device
+
+From the Software architect's agent identity contract (R46.9, D528, D530), for the Database engineer; revision 0056:
+
+- **Added:** `agents.device_id` with its key to `devices`, in history too, and `agents_device_uq`: one agent per
+  person or service account, host kind and device once a device is set; finding an agent by device reads one entry
+  of it (20,000 agents in 50 organizations).
+- **Planned:** the split of today's agents by device, the full key with `NULLS NOT DISTINCT` and the drop of
+  `agents_identity_uq` come in one later revision with the server that finds agents by device (D559), since the
+  server at 0056 needs the label key for its insert ([Migrations](#migrations)).
+
+### 2026-12-23: whom a surface-disabled refusal names
+
+From the Software architect's whom-to-ask contract (D521, after the Compliance reviewer's privacy review), for the
+Database engineer; revision 0055:
+
+- **Added:** `organizations.surface_contact` (`nobody`, `admins` or `text`; `nobody` by default) and
+  `surface_contact_text`, set exactly when the setting is `text`, with what SQL can check of `SurfaceContact.text`
+  (1 to 200 characters, one line, trimmed, no control or bidirectional control); both kept in history.
+- **Unchanged:** row-level security and grants of `organizations`; the refusal reads the organization by its key and
+  the active admins of one organization by `members_pkey` (200 members at NFR-6), so no index is added.
+
+### 2026-12-23: what state verification compares, and the briefing's own reads
+
+From the Code reviewer's review of state verification at scale, the QA engineer's scenarios and the Senior engineer's
+briefing, for the Database engineer; no revision:
+
+- **Changed:** past its budget, the nightly job verifies a family one project at a time over the projects its entries
+  with `after` and its rows name (two skip scans on the 0052 indexes), not over the project chains: an entry's project
+  is recorded apart from its chain, and a row put in by hand in a project nothing else names was never compared.
+- **Changed:** the fold keeps only entries whose `after` is an object: `item.reranked` (events.md) names the item before
+  the card there, and a reranked item's verification answered 500.
+- **Changed:** a verification named to a project is refused (404) when the verifier has no project directory to ask,
+  instead of walking it unchecked; the restore drill gives its verifier one.
+- **Changed:** "Connections, timeouts and pooling" says a verification request holds two connections while it walks.
+- **Changed:** the Briefing row names the member's own claims in the project and unverified steps, measured at NFR-6 scale.
+
+### 2026-12-23: baton watch's trust and notice, sign-in notice marks, a session born offline, how a run ended
+
+From the Migration engineer's watch events (ADR 0039, D446), the Security engineer's once-a-day notices (D460,
+AC-395), the Backend engineer's split replay (D456) and the Run view plan (D432), for the Database engineer;
+revision 0053:
+
+- **Changed:** every trust check (the journal's and the 16 others on attribution columns, sessions and lessons)
+  accepts `device_watch`, the kernel's thirteenth trust level; `session_notices.kind` accepts `conflict_observed`.
+- **Added:** `sign_in_notices_sent`, one mark per notice kind, member, provider and UTC day, inserted if absent in
+  the unit that tells the admins, so a restart or a second replica never tells them twice; a deleted provider's
+  marks go with it.
+- **Added:** `sessions.outage_from` (D456), the outage start of a session a replay created, which the later calls of
+  a split replay fall back to; never after the session's start.
+- **Added:** `client_events_live_ix` (`WHERE replayed IS FALSE`), built concurrently: `received_before` reads one
+  live event instead of every event an earlier call of the replay wrote (18,994 rows filtered for a replay of 19,000
+  events before, one after).
+- **Added:** `progress_runs.ended_by_member_id` with its key to `members`; state `ended`; `progress_runs_ended_at_ck`
+  (a `done` or `ended` run has an end time, no other has) replaces the unnamed check, and `progress_runs_ended_by_ck`
+  keeps who ended it to runs with an end time.
+- **Removed:** `console_pending_sign_ins.broker_request`, unused since the chooser resumes a broker sign-in through
+  its cookie's attempt; `env.py` skips the validations a later revision retires (`RETIRED_VALIDATIONS`).
+
+### 2026-12-23: state verification at the NFR-6 scale, one project at a time
+
+From the NFR-6 data set's state verification (the restore drill and the nightly job), the Code reviewer's review of
+the nightly job and the Backend engineer's measure of the briefing, for the Database engineer; revision 0052:
+
+- **Added:** `journal_entries_project_subject_ix` and `claims_project_id_ix`, `work_items_project_id_ix`,
+  `handoffs_project_id_ix`, `progress_runs_project_id_ix` (`(org_id, project_id, id)`), built concurrently: a
+  verification narrowed to one project reads that project's subjects and rows, a page at a time, instead of the
+  organization's (a page of the largest project's claims: 72 ms of subjects and 22 ms of state before, 5.9 and 0.7
+  after).
+- **Added:** `claims_source_live_ix`, the briefing's granted claims of a source held by others; the Briefing row
+  named `claims_project_live_ix`, which the read cannot use (it is by source).
+- **Changed:** each half of a verification's `as_of` page (current rows, history rows) has its own `ORDER BY id LIMIT
+  500`, so a page reads 500 rows, not every row after its start.
+- **Changed:** past its budget a family is verified one project at a time and then over the subjects of no project
+  (runs started outside every project, claims of none), which a walk per project never reached.
+- **Changed:** a verification walks and takes the organization's lock in its `REPEATABLE READ READ ONLY` unit and
+  records its entry after it; the caller's unit lifts its idle timeout for the walk (D449). The command's unit held
+  the lock and waited idle, and `idle_in_transaction_session_timeout` ended it after 10 s, at full scale before it
+  could record.
+- **Changed:** `members.subject_hash` and its history take random bytes at erasure too (D382), as the identities do.
+
+### 2026-12-22: data requests' artifacts, and the sign-in review's schema points
+
+From the privacy flow and the Security engineer's review of organization sign-in (ADR 0049), for the Database
+engineer; revisions 0050 and 0051:
+
+- **Added:** `data_requests.artifact`, the export's document until its download or the 24-hour window, with
+  `data_requests_artifact_ck` (exports only); `data_requests_open_uq` (one open request of each kind per member),
+  `data_requests_created_ix`, `data_requests_member_ix` and `data_requests_due_ix`, built concurrently (0050).
+- **Added:** `sign_in_refusal_counts` (D381): the refusals past an hour's first 60, by whole UTC hour, reason word
+  and provider, unique with `NULLS NOT DISTINCT`, under the tenant policy, until the hourly job journals them (0051).
+- **Changed:** no version of a provider in history holds a ciphertext or a nonce, neither the live nor the staged
+  one (`identity_providers_history_no_secret`; what history held is cleared), so a removal wipes the secret
+  everywhere.
+- **Changed:** `baton_readonly` reads every column of `identity_provider_tests` but `arrived`; `baton_resolver`
+  reads only `org_id`, `id` and `status` of `identity_providers`.
+- **Changed:** `broker_codes_cap` allows at most 5 live codes per member before the deployment's 1,000, with
+  `broker_codes_member_ix` for the count.
+- **Changed:** `baton_erase_member_history` gives every history version of the member's identities a random
+  subject hash (D382), as the erasure does to the identities.
+
+### 2026-12-22: the sign-in migration beside the running version
+
+From the Code reviewer's review of revisions 0046 and 0047, and the query plans of the sign-in repositories:
+
+- **Changed:** 0046 locks every table that holds rows and that it alters or references first, in one order, each
+  with `NOWAIT`, and retries every 50 ms for at most 30 seconds, so it never waits for a lock while it holds another
+  and takes no part in a deadlock with the running version.
+- **Changed:** `member_identities_member_ix` covers unlinked identities too, so an erasure reaches a member's
+  identities through it; `identity_links_list_ix` serves `listIdentityLinks` (newest first).
+- **Changed:** 0047 leaves a member whose issuer or subject is longer than an identity holds out of its insert, and
+  its last check names the first ten members it could not link.
+- **Added:** once 0047 has run, the previous version's erasure of a member with a sign-in subject is refused, so the
+  version that unlinks identities first ships in the same release.
+
+### 2026-12-22: imported lessons an agent recorded
+
+- **Changed:** the importing member's own imported lessons are stored confirmed only when no agent recorded them;
+  those devkit names with an agent's role wait in Lessons to confirm (D338,
+  [ADR 0030](../adr/0030-console-only-flows-and-imported-lesson-confirmation.md)). No column changes. The import
+  spec's re-sent audit records need none either: `import_records` already holds `audit:<hash>` by source id and
+  import.
+
+### 2026-12-22: the organization sign-in migration
+
+From revisions 0046 and 0047, as the Database engineer wrote them:
+
+- **Changed:** the group mappings table is `identity_group_mappings` (D324): with
+  `identity_provider_group_mappings`, its history trigger `…_history_require_position_update` was 64 bytes, past
+  PostgreSQL's 63.
+- **Added:** `identity_providers.staged_secret_key_id` has a length check and pairs with the staged ciphertext and
+  nonce; `mappings_version` is part of the table; `broker_codes` checks are named (`broker_codes_expiry_ck`,
+  `broker_codes_auth_time_ck`), with foreign keys to `organizations` and `members` and the `broker_codes_cap`
+  trigger; `console_login_attempts` has foreign keys for `org_id`, `provider_id` and `member_id`, and `target_id`
+  is a listed polymorphic reference; `console_pending_sign_ins.broker_request` is a JSON object;
+  `team_members_mapping_ix` serves the `SET NULL` of a deleted mapping.
+- **Added:** the history of the six tracked tables and their excluded columns (`identity_providers.passed_test_id`,
+  `verified_domains.last_checked_at`, `member_identities.last_sign_in_at`); what `baton_sign_in_route` accepts and
+  what `baton_memberships_for_identity`'s `provider_id` means.
+- **Changed:** `baton_erase_member_history` refuses while an identity of the member names them, then clears the
+  issuer, the subject and the pairwise subject from `member_identities_history`.
+- **Added:** the backfill writes no journal entry, like every backfill under the backfill flag (revision 0034;
+  D325).
+- **Added:** `organizations.sign_in_required_since` and its check (ADR 0051, D328).
+
+### 2026-12-22: sign-in review
+
+From the Security engineer's review of [ADR 0049](../adr/0049-organization-sign-in-through-its-own-identity-provider.md)
+(M1757), before the migration exists:
+
+- **Changed:** `member_identities_uq` keys on the provider too (`NULLS NOT DISTINCT`), and
+  `member_identities_lookup_ix` covers deployment provider identities only; `console_login_attempts.login_hint` at
+  most 254 characters; `broker_codes.auth_time` never after `created_at`; the comments of
+  `member_identities.last_sign_in_at` and `console_sessions.auth_time` say which clock they hold (D308).
+
+### 2026-12-22: organization sign-in
+
+From [ADR 0049](../adr/0049-organization-sign-in-through-its-own-identity-provider.md) (R61), for the Database
+engineer's migration:
+
+- **Added:** `identity_providers` (at most one not removed per organization; the secret as AES-256-GCM ciphertext,
+  nonce and key id, its last 4 characters and end date; staged settings), `identity_provider_tests` (24 hours),
+  `identity_provider_group_mappings` (teams only), `verified_domains` (one organization per verified domain on a
+  deployment), `member_identities` (the issuer and the kind's subject; backfilled from `members.oidc_*`, which stay
+  until the contract migration after the release), `identity_links` (7 days), `break_glass_admins`, `broker_codes`
+  (no RLS, 60 seconds).
+- **Added:** `organizations.sign_in_required`, `sign_in_suspend_after_days` (default 7, 1 to 30) and
+  `sign_in_policy_version`; `team_members.source` and `mapping_id`; `console_sessions.provider_id`, `purpose` and
+  `identity_id`; `console_login_attempts.purpose`, `org_id`, `provider_id`, `member_id`, `target_id`, `login_hint`
+  and `broker_request`; `console_pending_sign_ins.broker_request`.
+- **Added:** the definer functions `baton_sign_in_route` and `baton_memberships_for_identity`, owned by
+  `baton_resolver`.
+- **Erasure:** a member's erasure clears `member_identities.issuer`, `subject` and `pairwise_sub` (the hash stays),
+  and deletes their test rows and identity links.
+
 ### 2026-12-22: measured plans, the schema of this release's last revisions, the inbox's order
 
 From the Database engineer's measurements and revisions 0036 to 0044:
@@ -3115,8 +4224,9 @@ From the Database engineer's measurements and revisions 0036 to 0044:
   (0044, D233).
 - **Added:** the board key in the lock order and the limits version rule (D195); D176's rules for revisions and
   the backfill's final check (D212) in [Migrations](#migrations).
-- **Added:** `inbox_items.waiting_since` and `ends_at` and `inbox_items_order_ix` for `listInbox`'s order (D196);
-  needs a new revision.
+- **Added:** `inbox_items.waiting_since` and `ends_at` and `inbox_items_order_ix` for `listInbox`'s order (D196),
+  with the backfill of the open items (0045); the measured first page and keyset pages of that order.
+- **Added:** `inbox_items.reason_text_id`, a person's reason as a text beside baton's summary (0045, D258, D259).
 
 ### 2026-12-22: viewers, a grant's reason, synced folders' library keys
 

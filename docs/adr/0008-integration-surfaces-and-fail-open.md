@@ -81,3 +81,7 @@ NFR-4).
 > [ADR 0027](0027-pull-request-check.md) (2026-12-21): a pull request check outside the member's machine (D46).
 >
 > **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): `baton watch` is an observed integration for folders that are not git, with trust level `device_watch`.
+>
+> **Amended by [ADR 0050](0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)** (2026-12-22): Codex re-trusts a plugin's hooks after every plugin update whatever their
+> text, so decision 8's stable wrapper keeps trust only for the user hooks `baton hooks install --codex` writes;
+> Codex gets its hooks and its MCP server from that command, not from the plugin (D312).

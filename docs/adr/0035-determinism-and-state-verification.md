@@ -92,3 +92,11 @@ Pending the Security engineer's review.
   not exist, since v1 has not shipped.
 - State verification runs nightly on a reporting replica and before each release, and its result is part of the
   release check.
+
+> **Amended by [ADR 0050](0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)** (2026-12-22): decision 7 holds per subject: a subject's `version` moves only in a
+> transaction that journals that subject's `after`, so a run's version counts the run's own changes and a step's
+> change moves only the step's (D313).
+>
+> **Amended by [ADR 0051](0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md)** (2026-12-22): every transaction that changes a verified field journals its
+> subject's `after`, even when the subject's version does not move: an item's lock that ends or moves while nothing
+> else journals the item writes `item.lock_changed` (D329).

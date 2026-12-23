@@ -191,3 +191,12 @@ could not verify it, so the plain digest stays, on the advice of the Security en
 > `YYYY-MM/YYYY-MM-DD.held.json`, in that string order. `ImportCreate.chain_breaks[].file` names any of the three (a
 > held day with `first_bad_line` 0), and a record past a break is one of that file at or after its first bad line or
 > of a later file of the same chain.
+>
+> **Amended** (2026-12-22, D337, D339; spec P-iiat2zghbmoc): an open import that will not complete ends with
+> `abandonImport` (its starter or an admin; `import.abandoned`), and `createImport` with one open answers 409
+> `import-open` naming who started it, so the importer resumes its own import of the same source and dry run whatever
+> its commit. A re-sent audit record behind its chain's head counts `unchanged` when this import already applied it
+> (its source id `audit:<hash>` is in `import_records`, which a dry run keeps nothing of; no new column). The server
+> re-derives an `unchecked` link and a cleaned record only from what it can check; each `imported.audit_record`
+> carries `hash_checked` and `link_checked`, the report counts `unverified_audit_records`, reads show a record with a
+> false flag as not verified by baton, and `ImportCreate.refuse_unverified` refuses such records instead.

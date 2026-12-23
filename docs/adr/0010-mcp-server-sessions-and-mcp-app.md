@@ -65,3 +65,13 @@ D25 puts the MCP App live board (`io.modelcontextprotocol/ui`) in v1 for Claude 
 > **Amended by [ADR 0026](0026-text-that-reaches-agents-and-vendors.md)** (2026-12-21): `baton_release`,
 > `baton_handoff` and `baton_handoff_respond` are destructive; text parts follow `frame()` and `sanitize_inline()`;
 > session handles resolve only within the caller's principal.
+>
+> **Amended** (2026-12-22, decisions D388 to D391): decision 5's board reads everything it shows from `baton_board`'s
+> `BoardSnapshot`, which gains the project's name, the reader (member, organization, time zone, first time), the
+> console's address, the project's hold limits, the reader's waits, who waits on the reader with the open handoff
+> request, and the titles of the handoffs' work items ([mcp-app.md](../../contracts/mcp-app.md#the-snapshot)).
+> `baton_board` renews no session: an app's timer is not a member using the chat, so decision 2's call liveness
+> counts the model's calls and the board's actions, never its reads. The board acts through `baton_handoff` (Hand it
+> over) and `baton_answer` (Not yet, on the open handoff request) too, and opening a handoff's context is no call:
+> a confirmation prompt for reading was rejected, and so was a read that acknowledges as a side effect, because it
+> would contradict `readOnlyHint`.

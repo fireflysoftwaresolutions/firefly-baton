@@ -36,6 +36,7 @@ table per surface is in the [processing notice](processing-notice.md#what-reache
    OAuth does not work for your plan, and never paste a token into a chat message.
 3. **Check that your organization turned the surface on.** If baton answers **Claude connectors are off** or
    **ChatGPT is turned off**, your admin has not approved that surface yet. Do not work around it with another tool.
+   If your organization names admins in refusals, your agent's vendor receives those names.
 4. **Keep confidential material out of baton text.** Do not write secrets, client confidential details, health or
    other sensitive personal information in reasons, notes, comments or handoff context: they reach other people's
    agents and their vendors.
@@ -61,10 +62,22 @@ active time is shown only to you; totals shown to others cover at least 3 people
 Your organization does not use baton records to measure your performance. Details, retention and your rights are
 in the [processing notice](processing-notice.md).
 
+## Signing in through your organization
+
+If your organization signs you in through its own provider, such as Microsoft Entra ID or Google Workspace:
+
+- **Sign in to the console once per window.** If you have not signed in through your organization's provider
+  within its window (7 days unless your organization chose otherwise), your agents' tokens stop working until you
+  sign in again. baton tells you 2 days before.
+- **An admin's link moves your account.** If an admin sends you a link, follow it to move your sign-in to the
+  organization's provider; it works for 7 days.
+- **The other sign-in is for break-glass admins only.** One or two named admins keep a sign-in with a second factor
+  for when the provider is down; everyone else signs in through the provider.
+
 ## When you leave, or want your data back
 
-- **A copy of your data:** console, **Data requests**, **Download a copy of my data** (JSON, within 1 hour).
-- **Erasure:** **Ask to erase my personal data**; an admin approves it and baton completes it within 30 days.
+- **A copy of your data:** the console's person menu, **Your data**, **A copy of my data** (JSON, within 1 hour).
+- **Erasure:** **Ask to erase my personal data…** on the same page; an admin approves it and baton completes it within 30 days.
 - **Your vendor conversations** that contain baton data are not reached by baton's erasure: delete them in your
   Claude or ChatGPT account under that vendor's own deletion rules, and remove the connector.
 

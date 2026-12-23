@@ -95,3 +95,8 @@ attribution chain member → agent → device → session must live somewhere ev
 > watermark on `auth_time` holds connector revocations.
 >
 > **Amended by [ADR 0041](0041-runner-identity-leaves-v1.md)** (2026-12-21): the runner token exchange and runner environments are next release; cloud sessions use the connector token.
+>
+> **Amended by [ADR 0049](0049-organization-sign-in-through-its-own-identity-provider.md)** (2026-12-22): an
+> organization may sign its people in through its own provider (Entra ID, Google Workspace or another OIDC
+> provider), which baton calls directly; members link by issuer and the kind's subject (Entra `oid`) in
+> `member_identities`; the Keycloak realm of the MCP connectors holds no people and federates to baton's broker.

@@ -30,7 +30,7 @@ removes work, and chooses whether its unassigned work is open to take:
 
 ```bash
 baton plan add P-iiab95a04tch DOC-iiab92pio3c1 --reason "The market size section is part of the launch."
-baton plan set P-iiab95a04tch --open-to-take on --reason "Anyone in Payments may take the open sections."
+baton plan set P-iiab95a04tch --open-to-take on --reason "Anyone in EU fee launch may take the open sections."
 ```
 
 To give a unit to someone, or to change its accountable, consulted, or informed:
@@ -71,8 +71,11 @@ baton board --project acme/eu-fee-launch --by person
 ```
 
 `--by` groups the cards in lanes by `person`, `agent`, `team`, `plan`, `milestone`, or `priority`; `--plan`,
-`--team`, or `--mine` change the scope. In the console, open **Work** for a project, or the board of your own work from the **Now** group. Move a
-card to another column or person:
+`--team`, or `--mine` change the scope. Grouped by plan, milestone, or priority, each card's line names its lane
+too, then its own holder: a team, a person, a person's agent, or `Nobody yet`. Grouped by plan, the cards of every
+plan you may not see share one lane, **Unknown plan**, and those cards name no plan, so the board never tells you
+that a hidden plan exists. In the console, open **Work** for a project, or the board of your own work from the
+**Now** group. Move a card to another column or person:
 
 ```bash
 baton board move DOC-iiab92aqj10l --event start
@@ -119,11 +122,26 @@ other work.
 | A section, a slide, a sheet range, or a page of a document | The document part | Ask your chat agent: "Claim section 4 Recommendation of EU fee report.docx." It calls `baton_claim` |
 | A whole document or sheet | The document | The same, naming the document |
 | A dataset or a partition of it | The dataset | Ask your agent to claim `sales.orders`, or one partition of it |
+| Files in a synced folder, such as SharePoint, OneDrive, or Google Drive on your computer | Paths or patterns of the folder | Map the folder once with `baton watch add`, then claim from inside it with `baton claim` |
 | Files in a git repository | Paths or patterns | Claude Code and Codex claim each file before they edit it; you claim by hand with `baton claim` |
 
-Claims on documents, sheets, and datasets are advisory: baton grants and orders them, and every agent and person who
-asks baton sees them, but baton cannot lock the file in SharePoint or Google Drive. Chat sessions keep their claims
-alive with each call, and give them up when they end.
+Claims on documents, sheets, datasets, and folder paths are advisory: baton grants and orders them, and every agent
+and person who asks baton sees them, but baton cannot lock the file in SharePoint or Google Drive. Chat sessions keep
+their claims alive with each call, and give them up when they end.
+
+For files in a synced folder, map the folder on your computer once, then see who holds a file and claim from inside
+the folder (here Pricing share, the demo's folder source of EU fee launch, synced to `~/Pricing`):
+
+```bash
+baton watch add "Pricing share" ~/Pricing --project acme/eu-fee-launch
+cd ~/Pricing
+baton who drafts/de-interviews.md
+baton claim 'drafts/**' --reason "Finish the DE interview notes."
+baton release clm_01maj5pxwfe7frcn5kzjw36jdb
+```
+
+Patterns are relative to the folder's root. To have baton also record your saves there and warn you when a file you save
+is someone else's claim, see [Watch a shared folder](how-to/watch-a-shared-folder.md).
 
 For files in a repository, from a clone of it (here the Payments repository, the demo's code project):
 
@@ -133,8 +151,8 @@ baton who docs/refunds.md
 baton release clm_01maeszfske1at0w9nj1thf08c
 ```
 
-`baton who` and `baton check` exit with code 3 when someone else holds a path. Your live claims, with their tokens,
-are in `baton status`.
+`baton who` and `baton check` exit with code 3 when another session holds a path, yours or someone else's. Your live
+claims, with their tokens, are in `baton status`.
 
 ## Hand work over
 
@@ -160,8 +178,9 @@ baton handoff accept hof_01maesx6wae72sj6v8v7e5j0ye --park
 ```
 
 Accepting moves the items to the receiver and gives the claims new tokens: `--session <ses_ id>` hands them to one
-of your live sessions, and `--park` keeps them for your next session in the project. In the console, open the
-handoff in **Inbox**, and accept or decline it there. A decline needs a reason, which the sender reads:
+of your live sessions, and `--park` keeps them for your next session in the project. With neither, baton chooses the
+session, as [Where accepted claims go](concepts/handoffs.md#where-accepted-claims-go) explains. In the console, open
+the handoff in **Inbox**, and accept or decline it there. A decline needs a reason, which the sender reads:
 
 ```bash
 baton handoff decline hof_01maes1bc7eyw9r94227m4qwdw --reason "Ana keeps the interview notes until Friday."

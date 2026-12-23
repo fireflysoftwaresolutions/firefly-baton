@@ -80,8 +80,9 @@ the import's integrity check (a modified importer gets nothing in).
      a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
      stores nothing under its idempotency key, so the retry runs the write once.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
-     agent (`person-required`), in 31 operations that carry the header (putProjectGrant and revokeProjectGrant
-     added on 2026-12-22). The parts of a write an agent may make alone need no confirmation. Admin tokens (a fresh
+     agent (`person-required`), in 36 operations that carry the header (putProjectGrant and revokeProjectGrant
+     added on 2026-12-22; approvePlan, approveStep, approveResult, rejectResult and deleteProjectGrant later that
+     day, ADR 0050, D311). The parts of a write an agent may make alone need no confirmation. Admin tokens (a fresh
      console sign-in, one hour, ADR 0024) and console sessions
      need none. At `/mcp`, a device token never counts as the person for such a write: the tool answers
      `person-required`.
@@ -176,3 +177,6 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 | Senior engineer (Neo) | `NoteGenerated.places` | openapi.yaml |
 | Migration engineer (The Trainman) | The importer sends `chain_breaks` with `createImport`; the server keeps them in the report and refuses records past a break | openapi.yaml `imports`, ADR 0015 |
 | Security engineer (The Keymaker) | Review the two threat rows and add the control to controls.md | threat-model.md |
+
+> **Amended by [ADR 0050](0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)** (2026-12-22): decision 4 covers 36 operations: the four approvals of plans, steps and
+> results and `deleteProjectGrant` take `X-Baton-Confirmation` from the device token (D311).

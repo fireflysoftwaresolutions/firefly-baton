@@ -38,7 +38,7 @@ model {
 
     cli = client 'baton CLI and hooks' {
       technology 'Python 3.11+'
-      description 'Login, commands, host hook adapters, git hooks, heartbeat, outage buffer'
+      description 'The baton command for work that people and their agents share: claims, sessions, items and handoffs from a terminal, and the hooks that keep agents coordinated'
     }
     sdk = client 'Python SDK' {
       technology 'Python 3.11+, httpx'

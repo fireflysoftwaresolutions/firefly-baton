@@ -9,7 +9,7 @@ Claude reaches baton in one of two ways, and the way decides which baton tools i
 
 | You work in | How it connects | Tools Claude lists |
 | --- | --- | --- |
-| claude.ai, Claude Desktop, Cowork, the mobile apps (chat hosts) | A custom connector to `https://<your baton>/mcp`, signed in with your organization's account | The 20 tools a person uses in chat: status and who, the boards, the inbox and its answers, claims, handoffs, take requests, findings, and search |
+| claude.ai, Claude Desktop, Cowork, the mobile apps (chat hosts) | A custom connector to `https://<your baton>/mcp`, signed in with your organization's account | The 21 tools a person uses in chat: status and who, the boards, the inbox and its answers, claims, handoffs, take requests, a new plan, findings, and search |
 | The same, when you also plan, add work, and run playbooks from chat | A custom connector to `https://<your baton>/mcp/all` | Every tool |
 | Claude Code (an agent host) | baton's hooks, and baton's MCP server with a session token from the `baton` command | Every tool |
 

@@ -7,7 +7,7 @@ work you change, and hand work over.
 
 | You work in | How it connects | Tools it lists | Support in v1 |
 | --- | --- | --- | --- |
-| ChatGPT (a chat host) | A custom MCP app to `https://<your baton>/mcp` (or `/mcp/all` for every tool), signed in with your organization's account | The 20 tools a person uses in chat, or every tool at `/mcp/all` | Best effort: it works where your plan allows custom MCP servers |
+| ChatGPT (a chat host) | A custom MCP app to `https://<your baton>/mcp` (or `/mcp/all` for every tool), signed in with your organization's account | The 21 tools a person uses in chat, or every tool at `/mcp/all` | Best effort: it works where your plan allows custom MCP servers |
 | Codex: the CLI, the IDE extension, the Codex app (agent hosts) | baton's hooks, and baton's MCP server with a session token from the `baton` command | Every tool | Supported on every plan |
 
 OpenAI documents custom MCP servers in ChatGPT for Business, Enterprise, and Edu; some Plus and Pro accounts allow

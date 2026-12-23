@@ -1,0 +1,95 @@
+# Development
+
+How to check work on baton's code beyond the commands in [AGENTS.md](../AGENTS.md#commands).
+
+## Prove that a test can fail
+
+A test is worth keeping only when it fails for the bug it covers. `dev test prove` checks that by taking your change
+away through git, so it finds no test in files that are not committed yet. `tools/prove_in_copy.py` needs no git: it
+runs the tests in a copy of the repository, first unchanged, then once for each change you name.
+
+1. Choose the tests, and one change for each behavior they must catch:
+
+   | Change | What the copy holds | Use it for |
+   | --- | --- | --- |
+   | `--without FILE` | no `FILE` | a new file |
+   | `--baseline FILE=SAVED` | the before-copy you saved of `FILE` | an edited file that git does not have yet |
+   | `--baseline FILE=HEAD` | git's version of `FILE` | an edited file that git tracks |
+   | `--mutant FILE:LINE:OLD=>NEW` | `NEW` in place of `OLD`, which line `LINE` holds once | one rule of the code |
+
+2. Run it from the repository root, with your scratch folder as the work folder:
+
+   ```bash
+   uv run python tools/prove_in_copy.py --workdir <your scratch folder> \
+     --test packages/server/tests/integration/test_organization_by_slug.py \
+     --mutant 'packages/server/src/baton_server/identity/adapters/persistence/identity.py:243:await session.execute(_BIND_UNBOUND_UNIT, {"org": str(org_id)})=>pass'
+   ```
+
+   `--test`, `--without`, `--baseline` and `--mutant` can each be given more than once. Paths can be the
+   package's own (`src/…`, `tests/…`) with `--package server`, or when only one package holds them. Each pytest
+   run stops after `--timeout` seconds, 600 by default.
+
+3. Read the report. Each change gets one verdict, and the rows under it show each test with the first line of its
+   assertion or exception:
+
+   | Verdict | Meaning | Exit code |
+   | --- | --- | --- |
+   | `caught` | At least one selected test failed on its behavior. | 0 when every change is caught |
+   | `caught by an import only` | Every failing test failed on a `SyntaxError` or an `ImportError` (`ModuleNotFoundError` too): no test reached the behavior. It counts as survived. | 1 |
+   | `survived` | No selected test failed. | 1 |
+   | `timed out` | The run took longer than `--timeout` and was stopped. A timeout is no failure. | 1 |
+
+   The exit code is 2 when nothing was proven: the baseline fails, a link leads out of the copy, a change cannot be
+   made, or the tool failed.
+
+### What it does
+
+- **The copy keeps the repository's layout,** one top-level entry at a time:
+
+  | Entry | In the copy |
+  | --- | --- |
+  | `packages/`, `contracts/`, `pyproject.toml`, `uv.lock`, `conftest.py`, `.python-version`, and every top-level folder or file that a `--test` or a change names | Copied |
+  | `.git`, `.venv`, `node_modules`, the caches (`.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.grimp_cache`, `.import_linter_cache`), `.hypothesis`, `.runtime` and `reports` | Left out: the copy makes its own |
+  | Everything else at the top level, such as `docs/`, `console/`, `brand/`, `.github/`, `README.md` and `AGENTS.md` | Linked to the real entry |
+
+  Code that finds `contracts/` next to its own source finds it in the copy too. **The linked entries are read-only
+  for tests:** a test that writes into one writes the real tree. A folder that holds a selected test or a changed
+  file is copied, so a test may write there.
+- **No link in a copied folder leads out of the copy.** The copy keeps links as links, so a test that writes through
+  an absolute link, or through a relative one into a linked entry such as `docs/`, would write the real tree. The
+  tool refuses such a link before anything runs. A link that stays inside the copy, such as one into `contracts/`,
+  is kept.
+- **Changes are written only in the copy.** Each change is made in the copy and undone after its run, always as a
+  file of the copy, even when a test turned it into a link. A change to a file that a test turned into a link out of
+  the copy is refused. The copy is removed at the end; `--keep` keeps it, for a closer look.
+- **The copy has its own environment.** `uv run --frozen pytest` runs in the copy, with the copy's `packages/*/src`
+  first on `PYTHONPATH`. A test that starts Python itself imports the copy's code too. Integration tests start
+  PostgreSQL with Testcontainers as usual. With a `--pytest` from the real environment, such as
+  `.venv/bin/python -m pytest`, a test that starts Python with `-I` or `-E` ignores `PYTHONPATH` and imports the real
+  tree's code, not the copy's: keep the default for those tests.
+- **The tests must pass unchanged first.** A test that fails anyway would make every change look caught, and a
+  skipped test never runs, so a skip stops the run too.
+- **Only a failure on the behavior counts.** An error in collection, setup or teardown never reached the test's
+  assertion, and a failure on an import never reached the behavior. A `.py` change that does not compile is refused
+  before anything runs, because it fails every import.
+
+### When it reports a problem
+
+| It says | Do this |
+| --- | --- |
+| `baseline fails: the selected tests must pass unchanged` | Fix the failing or skipped test first, or leave it out. An integration test needs Docker: run `dev docker up`. |
+| `survived, no selected test failed` | The tests do not check that change: add the assertion that fails without it, or name the test that does. |
+| `(1 error, which is no failure)` | The test cannot load without the change, such as an import of the file `--without` removed. Break the behavior with `--mutant` instead. |
+| `caught by an import only` | The tests fail only because the code cannot be imported, as when `--without` removes a module. Break the behavior with `--mutant` instead, so that a test fails on what the code does. |
+| `does not compile (…, line N)` | The `--mutant` or `--baseline` gives a `.py` file a syntax error. Choose a change that still compiles, for example a different value. |
+| `timed out after N s, which is no failure` | The run took longer than `--timeout`. Give it more seconds, or choose a change that does not make the code hang. |
+| `PATH links out of the copy, to …` | `PATH` is a link in a copied folder, absolute or relative, that leads out of the copy, so a test that writes through it would write there. Replace the link with the file or folder it leads to, then run again. |
+| `PATH leads out of the copy, to …, through a link a test made` | A selected test replaced `PATH` with a link out of the copy, and the next change would write through it. Change the test so it writes only files of its own, then run again. |
+| `nothing proven, the tool failed: …` | The error names what broke, such as a `--pytest` command that cannot start. Fix it and run again; exit 2 means nothing was proven. |
+| `line N of FILE does not hold 'OLD' once` | Check the line number, and give enough of the line for `OLD` to be found there once. |
+| `cannot find PATH in packages …: name one with --package` | The path is in more than one package: add `--package`. |
+| `PATH is not in HEAD` | Git has no version of that file: save its before-copy and pass `--baseline FILE=<that file>`. |
+
+## See also
+
+[Test strategy](testing/strategy.md) · [AGENTS.md](../AGENTS.md#tests)

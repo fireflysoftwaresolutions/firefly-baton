@@ -56,7 +56,7 @@ journal entries are `claim.parked`, `claim.granted` with `via: adoption`, `claim
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../architecture/diagrams/handoff-claim-destination-dark.svg">
-  <img src="../architecture/diagrams/handoff-claim-destination-light.svg" alt="A claim carried by a handoff goes, on acceptance, to a live session of the receiver with a new token; when the receiver has no active or idle coding session in the project it parks, reserved for the receiver, until their next coding session there adopts it with a new token, or it lapses after the maximum hold and the next waiter is granted." width="100%">
+  <img src="../architecture/diagrams/handoff-claim-destination-light.svg" alt="A claim carried by a handoff goes, on acceptance, to a live session of the receiver that can hold it, with a new token: documents, datasets, folder paths and questions to a chat, Cowork or coding session, files of a git repository to a coding session only. With no such session it parks, reserved for the receiver, until their next session there that can hold it adopts it with a new token, or it lapses after the maximum hold and the next waiter is granted." width="100%">
 </picture>
 
 ## Options considered
@@ -94,3 +94,5 @@ the next security pass.
 - ADR 0005's lease table gains a fourth class; ADR 0017's session start adopts parked claims.
 
 > **Amended by [ADR 0040](0040-non-file-claims-in-chat-sessions.md)** (2026-12-21): chat and Cowork sessions receive and adopt accepted claims that are not git paths (D93), a console sign-in is never eligible (D99), and adoption keeps `hold_until` at the parked claim's `lease_end` (D68), which corrects decision 3's fresh maximum hold.
+>
+> **Amended by [ADR 0052](0052-what-a-revocation-ends-and-a-members-email-at-a-join.md)** (2026-12-22, D343): a parked claim belongs to the receiving member, so revoking a device or a token, the sender's or the receiver's, leaves it; it ends by the member's removal (transferred to the successor), the member's release, a break or its maximum hold. A claim that a session of the revoked device adopted is that session's and is released with `device_lost` or `token_revoked`.

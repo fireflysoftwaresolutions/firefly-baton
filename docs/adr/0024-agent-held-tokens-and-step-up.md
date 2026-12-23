@@ -86,3 +86,7 @@ sit in the database or its backups.
   member then has to log in again, and the journal shows `token.rotated` with `idempotent_replay`.
 - DPoP (next release) remains the fix for token theft by same-user code; this record narrows what a stolen token
   can do and for how long.
+
+> **Amended by [ADR 0049](0049-organization-sign-in-through-its-own-identity-provider.md)** (2026-12-22): a fresh
+> sign-in goes to the provider of the console session (the organization's or the deployment's); changes to an
+> organization's sign-in take the console session only, never an admin token.

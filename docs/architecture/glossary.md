@@ -23,7 +23,10 @@ team's viewer role, or a project the whole organization may see. A **Member**'s 
 member is.
 _Avoid_: guest, read-only user, observer
 
-**Agent**: An AI identity acting for one **Member**: the member plus a host kind and a label.
+**Agent**: One **Host** acting for one **Member** (or one integrating system) on one **Device** or connector: the
+member, the host kind, and the device. Its label is only its name: parallel sessions of one host on one device are one
+agent, the same host on two devices is two, and a new label renames it. It is working now while it has a live
+**Session**.
 _Avoid_: bot, assistant, model
 
 **Device**: Where a **Session** runs: a registered machine (`local`), a mapped cloud environment (`cloud`) or a
@@ -50,6 +53,45 @@ the read itself becomes a **Journal entry**.
 **Person confirmation**: A **Member**'s approval, in the console, of one exact write the CLI asked for with the device
 token, when a token an **Agent** holds could not make that write; good once, for 5 minutes.
 _Avoid_: step-up (that is a fresh sign-in), approval (that is a **Step**'s or a result's)
+
+**Deployment provider**: The identity provider the whole deployment signs people in through, until an
+**Organization** turns on its own; it also serves bootstrap and **Break-glass admin** sign-ins.
+_Avoid_: default IdP, global provider
+
+**Organization provider**: The identity provider one **Organization** signs its people in through instead of the
+**Deployment provider**: Microsoft Entra ID, Google Workspace or another OpenID Connect provider, set up and turned on
+by its admins.
+_Avoid_: SSO connection, tenant IdP, realm
+
+**Provider identity**: The pair of a provider's issuer and its stable subject for one person (Entra ID's object id,
+otherwise `sub`); a **Member** is linked to provider identities, never to an email.
+_Avoid_: account, login, user id
+
+**Verified domain**: An email domain an **Organization** proved it controls with a DNS record; it routes sign-in to
+the **Organization provider** and may let people of the domain join. One organization per domain on a deployment.
+_Avoid_: claimed domain (until verified), tenant domain
+
+**Group mapping**: The link from a group of the **Organization provider** to one team, as member or as lead, applied
+at each sign-in through the provider; never to an organization role.
+_Avoid_: role mapping, sync rule
+
+**Identity link**: A one-time, seven-day link an admin sends a **Member** so that, signed in the old way, they add
+their **Organization provider**'s **Provider identity** to their member.
+_Avoid_: invitation (that makes a new member), migration
+
+**Break-glass admin**: One of 1 or 2 admins who still sign in through the **Deployment provider**, with a second
+factor, while the **Organization** requires its own provider.
+_Avoid_: emergency account, root
+
+**Suspension window**: How many days a **Member** linked to the **Organization provider** may go without an
+accepted sign-in before their device and connector tokens stop working until they sign in again. It never starts
+before the provider was turned on, and a sign-in through the **Deployment provider** made before the
+**Organization** started requiring its own provider still counts, so requiring it suspends nobody at once.
+_Avoid_: session timeout, token lifetime
+
+**Refused sign-in**: A sign-in that came back from a provider and opened no console session, recorded in the
+**Organization**'s journal with baton's reason and never with the token, an email or the provider's words.
+_Avoid_: failed login, error
 
 ## Work in flight
 
@@ -97,7 +139,8 @@ _Avoid_: lock version, generation
 
 **Parked claim**: A **Claim** of an accepted **Handoff** whose receiver had no live **Coding session** in the
 project: held for that **Member** with no **Session**, shown to others as reserved, until their next coding session
-there adopts it or the maximum hold passes.
+there adopts it or the maximum hold passes. It belongs to the member, not to a device, so revoking a device or a
+token leaves it; removing the member hands it to their successor.
 _Avoid_: pending claim, orphan claim, held claim
 
 **Coding session**: A **Session** that can edit files: Claude Code, Codex or an SDK runner, not a chat, the console
@@ -156,7 +199,8 @@ _Avoid_: read state (in contracts), acknowledgment (a handoff's acknowledgment i
 
 ## Knowledge
 
-**Briefing**: The short, ordered text an **Agent** receives at **Session** start.
+**Briefing**: The short, ordered text an **Agent** receives at **Session** start, with its session handle, at most
+2,000 characters.
 _Avoid_: context dump, summary
 
 **Lesson**: A blameless record of a mistake and its prevention, recalled by its anchors.
@@ -332,6 +376,22 @@ _Avoid_: snapshot, history view
 so the state can be checked against it.
 
 ## Changelog
+
+### 2026-12-22: revocations
+
+- **Changed:** **Parked claim** says that a revocation leaves it
+  ([ADR 0052](../adr/0052-what-a-revocation-ends-and-a-members-email-at-a-join.md)).
+
+### 2026-12-22: refused sign-ins
+
+- **Added:** **Refused sign-in**; **Suspension window** says from when it counts; **Briefing** gives its limit
+  ([ADR 0051](../adr/0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md)).
+
+### 2026-12-22: organization sign-in
+
+- **Added:** **Deployment provider**, **Organization provider**, **Provider identity**, **Verified domain**, **Group
+  mapping**, **Identity link**, **Break-glass admin**, **Suspension window**
+  ([ADR 0049](../adr/0049-organization-sign-in-through-its-own-identity-provider.md)).
 
 ### 2026-12-22: viewers
 
