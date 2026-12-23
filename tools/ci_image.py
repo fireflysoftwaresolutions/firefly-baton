@@ -1,18 +1,32 @@
-"""Check a built server image: its contract documents, its console, its health check, and a start of the whole
-application.
+"""Check a built server image: its contract documents, its console and live board, the licenses and notices it ships,
+its health check, and a start of the whole application.
 
 1. **Contracts (decision D108).** Every file of ``contracts/`` that ``deploy/docker/Dockerfile.dockerignore`` lets into
    the build is in ``/app/contracts`` with the same bytes, user 10001 (the user the image runs as) can read it and
    cannot change it, and the folder holds nothing else.
 2. **Console (ADR 0018).** ``/app/console`` holds the built console's ``index.html``, and user 10001 can read every
    file of it and change none.
-3. **Health check.** The image declares a ``HEALTHCHECK``.
-4. **The application starts.** On PostgreSQL 17 (the digest-pinned image of ``deploy/compose/compose.yaml``, in
-   Testcontainers), a database is installed and migrated as a deployment prepares it (the end-to-end harness's
-   ``BatonDatabase``); the image then runs on the same Docker network with the test profile, connected as
-   ``baton_app``. The check waits until Docker reports the container healthy and ``GET /v1/meta`` answers 200 for
-   the firefly-baton service; then ``/`` and the console route ``/board`` must answer the image's ``index.html``
-   with the console's Content-Security-Policy. It removes the container.
+3. **Live board (contracts/mcp-app.md).** ``/app/mcp-app/index.html``, the file the server reads for the MCP App
+   ``ui://baton/board`` when ``baton.mcp.board-html`` is unset, is there; user 10001 can read it and change nothing
+   in the folder; and the file carries its license block with Lucide's license.
+4. **Licenses and notices.** ``/app/LICENSE`` and ``/app/NOTICE`` are the repository's, read-only; the console's
+   ``3rdpartylicenses.txt`` holds ``brand/icons/LICENSE`` (Lucide, whose icons the console's scripts draw); the
+   server distribution declares ``License-File: LICENSE`` and holds the repository's license; ``NOTICE`` opens with
+   the product and its copyright, quotes every ``NOTICE`` file an installed distribution ships in its metadata, and
+   names every other notice file a distribution installs (pyfly's brand notices).
+5. **No dbm modules.** CPython's ``_dbm`` (linked to Berkeley DB, libdb5.3, Sleepycat license) and ``_gdbm``
+   (linked to GNU dbm, libgdbm6t64, GPL-3.0-or-later) are gone from ``lib-dynload`` and cannot be imported, and GNU
+   dbm's library, which only ``_gdbm`` used, is not in the image.
+6. **Migrations.** ``alembic history``, run in the image from ``/app`` as the deploy and upgrade guides run it from
+   ``packages/server``, lists every revision of ``packages/server/migrations/versions`` and the same head.
+7. **Health check.** The image declares a ``HEALTHCHECK``.
+8. **The application starts.** On PostgreSQL 17 (the digest-pinned image of ``deploy/compose/compose.yaml``, in
+   Testcontainers), a database is installed as a deployment installs it (the end-to-end harness's
+   ``BatonDatabase``) and migrated by the image itself: ``alembic upgrade head`` as ``baton_owner``, then
+   ``alembic current`` must stand at the repository's head. The image then runs on the same Docker network with
+   the test profile, connected as ``baton_app``. The check waits until Docker reports the container healthy and
+   ``GET /v1/meta`` answers 200 for the firefly-baton service; then ``/`` and the console route ``/board`` must
+   answer the image's ``index.html`` with the console's Content-Security-Policy. It removes the container.
 
 Usage: uv run python -m tools.ci_image IMAGE (from the repository root, which holds the e2e harness it reuses)
 """
@@ -23,10 +37,10 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +56,25 @@ DOCKERIGNORE = ROOT / "deploy" / "docker" / "Dockerfile.dockerignore"
 IMAGE_CONTRACTS = "/app/contracts"
 IMAGE_CONSOLE = "/app/console"
 CONSOLE_INDEX = "index.html"
+CONSOLE_LICENSES = f"{IMAGE_CONSOLE}/3rdpartylicenses.txt"
+# The live board's folder and file: the server's IMAGE_BOARD (baton_server.integration.mcp.settings).
+IMAGE_BOARD_FOLDER = "/app/mcp-app"
+IMAGE_BOARD = f"{IMAGE_BOARD_FOLDER}/{CONSOLE_INDEX}"
+BOARD_LICENSES = 'id="third-party-licenses"'
+# baton's own license and notice, beside the application in /app, the same bytes as the repository's.
+NOTICE_FILES = ("LICENSE", "NOTICE")
+LUCIDE_LICENSE = ROOT / "brand" / "icons" / "LICENSE"
+NOTICE_HEADER = ("firefly baton", "Copyright 2026 Firefly Software Foundation")
+# CPython's dbm modules, which the image leaves out because baton never imports dbm, and the library each links.
+DBM_MODULES = {"_dbm": "Berkeley DB (libdb5.3)", "_gdbm": "GNU dbm (libgdbm6t64, GPL-3.0-or-later)"}
+SERVER_DISTRIBUTION = "firefly-baton-server"
+MIGRATIONS = ROOT / "packages" / "server" / "migrations" / "versions"
+_REVISION = re.compile(r'(?m)^revision = "(?P<revision>[^"]+)"$')
+_DOWN_REVISION = re.compile(r'(?m)^down_revision = "(?P<revision>[^"]+)"$')
+# A line of `alembic history`: "0048 -> 0049 (head), client events replayed", "<base> -> 0001, the schema".
+# A line of `alembic current`: "0049 (head)".
+_CURRENT = re.compile(r"(?m)^(?P<revision>[^\s,]+) \(head\)")
+_HISTORY = re.compile(r"(?m)^(?P<down>\S+) -> (?P<revision>[^\s,]+)(?P<head> \(head\))?")
 # The root and a console route, which the server answers with index.html (the console routes in the browser).
 CONSOLE_PAGES = ("/", "/board")
 IMAGE_USER = "10001:10001"
@@ -67,6 +100,39 @@ for folder, _, names in os.walk(root):
             found[relative] = {"error": f"{type(error).__name__}: {error.strerror}"}
 print(json.dumps(found, sort_keys=True))
 """
+
+
+# Runs inside the image as user 10001: the text of each file named, the notice files every installed distribution
+# holds (with the text of those in its metadata, which Apache-2.0 section 4(d) has a distribution carry), the server
+# distribution's license, and what is left of CPython's dbm modules (DBM_MODULES) and of GNU dbm's library.
+RELEASE_PROBE = """
+import glob, importlib.metadata, importlib.util, json, os, sys
+report = {"texts": {}, "notices": {}}
+for path in sys.argv[2:]:
+    try:
+        with open(path, encoding="utf-8") as file:
+            report["texts"][path] = {"text": file.read(), "writable": os.access(path, os.W_OK)}
+    except OSError as error:
+        report["texts"][path] = {"error": f"{type(error).__name__}: {error.strerror}"}
+for distribution in importlib.metadata.distributions():
+    for file in distribution.files or ():
+        if "NOTICE" in file.name and "__pycache__" not in file.parts:
+            metadata = any(part.endswith(".dist-info") for part in file.parts)
+            text = file.read_text(encoding="utf-8") if metadata else None
+            report["notices"].setdefault(distribution.metadata["Name"], {})[file.as_posix()] = text
+server = importlib.metadata.distribution(sys.argv[1])
+report["server"] = {
+    "license_files": server.metadata.get_all("License-File") or [],
+    "license": server.read_text("licenses/LICENSE"),
+}
+folders = [path for path in sys.path if path.endswith("lib-dynload") and os.path.isdir(path)]
+modules = __DBM_MODULES__
+report["dbm_files"] = sorted(name for path in folders for name in os.listdir(path) if name.split(".")[0] in modules)
+report["dbm_importable"] = sorted(module for module in modules if importlib.util.find_spec(module) is not None)
+libraries = glob.glob("/lib/*/libgdbm*.so*") + glob.glob("/usr/lib/*/libgdbm*.so*")
+report["gdbm_libraries"] = sorted({os.path.realpath(path) for path in libraries})
+print(json.dumps(report, sort_keys=True))
+""".replace("__DBM_MODULES__", repr(sorted(DBM_MODULES)))
 
 
 class ImageCheckError(RuntimeError):
@@ -159,6 +225,121 @@ def console_problems(found: Mapping[str, Mapping[str, Any]]) -> list[str]:
     return problems
 
 
+def board_problems(found: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """What is wrong with the image's live board folder, one line per file, in path order."""
+    problems: list[str] = []
+    if CONSOLE_INDEX not in found:
+        problems.append(f"{IMAGE_BOARD} is missing: the MCP App ui://baton/board answers that it is not installed")
+    for path in sorted(found):
+        entry = found[path]
+        if "error" in entry:
+            problems.append(f"{IMAGE_BOARD_FOLDER}/{path} cannot be read by user {IMAGE_USER}: {entry['error']}")
+        elif entry.get("writable"):
+            problems.append(f"{IMAGE_BOARD_FOLDER}/{path} can be changed by user {IMAGE_USER}")
+    return problems
+
+
+def _words(text: str) -> str:
+    """``text`` with every run of whitespace made one space, to compare notices whatever their line breaks."""
+    return " ".join(text.split())
+
+
+def text_problems(path: str, entry: Mapping[str, Any] | None, expected: str | None = None) -> list[str]:
+    """What is wrong with a file the image ships: missing, unreadable, writable, or not ``expected`` (when given)."""
+    if entry is None:
+        return [f"{path} is missing"]
+    if "error" in entry:
+        return [f"{path} cannot be read by user {IMAGE_USER}: {entry['error']}"]
+    problems: list[str] = []
+    if expected is not None and entry.get("text") != expected:
+        problems.append(f"{path} differs from the repository's {Path(path).name}")
+    if entry.get("writable"):
+        problems.append(f"{path} can be changed by user {IMAGE_USER}")
+    return problems
+
+
+def license_list_problems(path: str, text: str, lucide: str, *, block: str | None = None) -> list[str]:
+    """What a shipped license list lacks: Lucide's license text and, for the board, its license block."""
+    problems: list[str] = []
+    if block is not None and block not in text:
+        problems.append(f"{path} has no license block ({block})")
+    if _words(lucide) not in _words(text):
+        problems.append(f"{path} does not hold Lucide's license (brand/icons/LICENSE)")
+    return problems
+
+
+def notice_problems(notice: str, notices: Mapping[str, Mapping[str, str | None]]) -> list[str]:
+    """What baton's NOTICE lacks: its header, the text of each distribution's metadata NOTICE, the other notices' names.
+
+    ``notices`` maps each installed distribution to its notice files: the text of those in its ``.dist-info`` (they
+    must be quoted), ``None`` for the others (their path must be named, with the distribution).
+    """
+    lines = [line.strip() for line in notice.splitlines() if line.strip()]
+    problems: list[str] = []
+    if lines[: len(NOTICE_HEADER)] != list(NOTICE_HEADER):
+        problems.append(f"NOTICE does not open with {' / '.join(NOTICE_HEADER)!r}")
+    words = _words(notice)
+    for name in sorted(notices):
+        for path, text in sorted(notices[name].items()):
+            if text is not None and _words(text) not in words:
+                problems.append(f"NOTICE does not quote {name}'s {path}")
+            elif text is None and (name not in notice or path not in notice):
+                problems.append(f"NOTICE does not name {name}'s notice file {path}")
+    return problems
+
+
+def server_license_problems(server: Mapping[str, Any], license_text: str) -> list[str]:
+    """What is wrong with the license of the installed server distribution."""
+    problems: list[str] = []
+    if "LICENSE" not in server.get("license_files", []):
+        problems.append(f"{SERVER_DISTRIBUTION} declares no License-File: LICENSE (its pyproject.toml license-files)")
+    if server.get("license") != license_text:
+        problems.append(f"{SERVER_DISTRIBUTION} does not hold the repository's LICENSE in its .dist-info/licenses")
+    return problems
+
+
+def repository_revisions(versions: Path) -> tuple[set[str], set[str]]:
+    """The revisions of the migration files in ``versions``, and their heads (the revisions no other one follows)."""
+    revisions: set[str] = set()
+    followed: set[str] = set()
+    for path in sorted(versions.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        found = _REVISION.search(text)
+        if found is not None:
+            revisions.add(found.group("revision"))
+        down = _DOWN_REVISION.search(text)
+        if down is not None:
+            followed.add(down.group("revision"))
+    return revisions, revisions - followed
+
+
+def migration_problems(revisions: set[str], heads: set[str], history: str) -> list[str]:
+    """What the image's ``alembic history`` lacks against the repository's migrations: a revision, or the head."""
+    found = {match.group("revision") for match in _HISTORY.finditer(history)}
+    found_heads = {match.group("revision") for match in _HISTORY.finditer(history) if match.group("head")}
+    problems = [f"the image's migrations lack revision {revision}" for revision in sorted(revisions - found)]
+    extra = sorted(found - revisions)
+    problems += [f"the image's migrations hold revision {revision}, which the repository has not" for revision in extra]
+    if not problems and found_heads != heads:
+        problems.append(f"the image's migration head is {sorted(found_heads)}, the repository's {sorted(heads)}")
+    return problems
+
+
+def dbm_problems(files: Sequence[str], importable: Sequence[str], libraries: Sequence[str]) -> list[str]:
+    """CPython's dbm modules must be gone: no ``_dbm`` or ``_gdbm`` file in lib-dynload, no import of either, and no
+    file of GNU dbm's library, which only ``_gdbm`` used."""
+    problems = [
+        f"lib-dynload/{name} is in the image: it links {DBM_MODULES.get(name.split('.')[0], 'a dbm library')}"
+        for name in files
+    ]
+    problems += [f"{module} can be imported in the image" for module in importable]
+    problems += [
+        f"{path} is in the image: GNU dbm (GPL-3.0-or-later), which only _gdbm used; purge libgdbm6t64"
+        for path in libraries
+    ]
+    return problems
+
+
 def page_problems(path: str, status: int, headers: Mapping[str, str], body: bytes, index_sha256: str) -> list[str]:
     """What is wrong with the answer to a console page: it must be the image's index.html under the console's policy."""
     if status != 200:
@@ -199,6 +380,62 @@ def check_console(image: str) -> tuple[list[str], str]:
     return problems, str(found.get(CONSOLE_INDEX, {}).get("sha256", ""))
 
 
+def check_board(image: str) -> list[str]:
+    found = _files(image, IMAGE_BOARD_FOLDER)
+    problems = board_problems(found)
+    if not problems:
+        print(f"live board: {IMAGE_BOARD}, readable and read-only for user {IMAGE_USER}")
+    return problems
+
+
+def check_licenses(image: str) -> list[str]:
+    """The licenses and notices the image ships (RELEASE_PROBE), against the repository's files."""
+    paths = [f"/app/{name}" for name in NOTICE_FILES] + [CONSOLE_LICENSES, IMAGE_BOARD]
+    output = _docker(
+        "run", "--rm", "--network", "none", "--user", IMAGE_USER, "--entrypoint", "python", image,
+        "-c", RELEASE_PROBE, SERVER_DISTRIBUTION, *paths,
+    )  # fmt: skip
+    report = cast(dict[str, Any], json.loads(output))
+    texts = cast(dict[str, dict[str, Any]], report["texts"])
+    repository = {name: (ROOT / name).read_text(encoding="utf-8") for name in NOTICE_FILES}
+    lucide = LUCIDE_LICENSE.read_text(encoding="utf-8")
+    problems = [
+        problem
+        for name in NOTICE_FILES
+        for problem in text_problems(f"/app/{name}", texts.get(f"/app/{name}"), repository[name])
+    ]
+    for path, block in ((CONSOLE_LICENSES, None), (IMAGE_BOARD, BOARD_LICENSES)):
+        found = text_problems(path, texts.get(path))
+        problems += found or license_list_problems(path, str(texts[path]["text"]), lucide, block=block)
+    problems += notice_problems(repository["NOTICE"], cast(dict[str, dict[str, str | None]], report["notices"]))
+    problems += server_license_problems(cast(dict[str, Any], report["server"]), repository["LICENSE"])
+    problems += dbm_problems(
+        cast(list[str], report["dbm_files"]),
+        cast(list[str], report["dbm_importable"]),
+        cast(list[str], report["gdbm_libraries"]),
+    )
+    if not problems:
+        quoted = sorted(report["notices"])
+        print(f"licenses: /app/LICENSE, /app/NOTICE (notices of {', '.join(quoted)}), Lucide in the console and board")
+        print(f"licenses: {SERVER_DISTRIBUTION} carries LICENSE; no _dbm or _gdbm module and no GNU dbm in the image")
+    return problems
+
+
+def check_migrations(image: str) -> list[str]:
+    """``alembic history`` in the image, from its working directory, against the repository's migration files."""
+    command = ["docker", "run", "--rm", "--network", "none", "--user", IMAGE_USER, "--entrypoint", "alembic", image]
+    completed = subprocess.run([*command, "history"], capture_output=True, text=True, check=False)
+    if completed.returncode != 0:
+        said = (completed.stderr.strip() or completed.stdout.strip())[-400:]
+        return [f"alembic history fails in the image from /app (exit {completed.returncode}): {said}"]
+    history = completed.stdout
+    revisions, heads = repository_revisions(MIGRATIONS)
+    problems = migration_problems(revisions, heads, history)
+    if not problems:
+        print(f"migrations: alembic in the image finds {len(revisions)} revisions, head {', '.join(sorted(heads))}")
+    return problems
+
+
 def check_healthcheck(image: str) -> list[str]:
     declared = json.loads(_docker("image", "inspect", "--format", "{{json .Config.Healthcheck}}", image))
     if not isinstance(declared, dict) or not cast(dict[str, Any], declared).get("Test"):
@@ -207,15 +444,23 @@ def check_healthcheck(image: str) -> list[str]:
     return []
 
 
+@dataclass(frozen=True)
+class Installed:
+    """A database installed as a deployment installs it, not migrated yet, on a docker network as ``postgres:5432``."""
+
+    network: str
+    owner_url: str  # what the migrations run as: baton_owner
+    app_url: str  # what the server connects with: baton_app
+
+
 @contextmanager
-def _prepared_database() -> Generator[tuple[str, str]]:
-    """A docker network and the application URL of a migrated database on it, reachable as ``postgres:5432``."""
+def _installed_database() -> Generator[Installed]:
+    """A PostgreSQL 17 container on a new docker network, with baton's database installed (deploy/postgres)."""
     from testcontainers.community.postgres import PostgresContainer
     from testcontainers.core.network import Network
 
     from e2e.harness.paths import compose_image
-    from e2e.harness.postgres import BatonDatabase, PostgresEndpoint
-    from e2e.harness.server import base_environment
+    from e2e.harness.postgres import BatonDatabase, Database, PostgresEndpoint
 
     with Network() as network:
         container = PostgresContainer(
@@ -227,7 +472,7 @@ def _prepared_database() -> Generator[tuple[str, str]]:
         )
         container.with_env("POSTGRES_INITDB_ARGS", "--encoding=UTF8 --locale=C.UTF-8")
         container.with_network(network).with_network_aliases(DATABASE_ALIAS)
-        with container, tempfile.TemporaryDirectory(prefix="baton-image-") as logs:
+        with container:
             endpoint = PostgresEndpoint(
                 host=container.get_container_host_ip(),
                 port=int(container.get_exposed_port(5432)),
@@ -235,18 +480,26 @@ def _prepared_database() -> Generator[tuple[str, str]]:
                 password=container.password,
                 admin_database="postgres",
             )
-            database = BatonDatabase.prepare(
-                endpoint, environment=base_environment(), log=Path(logs) / "migrations.log"
-            )
+            database = BatonDatabase(endpoint, Database.create(endpoint).name)
+            database.install()
             inside = PostgresEndpoint(DATABASE_ALIAS, 5432, "postgres", container.password, "postgres")
-            url = inside.dsn(database=database.name, user="baton_app", password=database.app_password, driver="asyncpg")
-            yield network.name, url
+            yield Installed(
+                network=network.name,
+                owner_url=inside.dsn(
+                    database=database.name, user="baton_owner", password=database.owner_password, driver="asyncpg"
+                ),
+                app_url=inside.dsn(
+                    database=database.name, user="baton_app", password=database.app_password, driver="asyncpg"
+                ),
+            )
 
 
 def _page(url: str) -> tuple[int, dict[str, str], bytes]:
     """A browser's ``GET`` of ``url``: its status, headers and body, error answers included."""
     request = urllib.request.Request(url, headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})  # noqa: S310
     try:
+        # The loopback URL of the server this tool started.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - a loopback http URL
             return response.status, dict(response.headers.items()), cast(IO[bytes], response).read()
     except urllib.error.HTTPError as error:
@@ -257,6 +510,8 @@ def _page(url: str) -> tuple[int, dict[str, str], bytes]:
 
 def _meta(url: str) -> Mapping[str, Any] | None:
     try:
+        # The loopback URL of the server this tool started.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - a loopback http URL
             if response.status != 200:
                 return None
@@ -265,16 +520,49 @@ def _meta(url: str) -> Mapping[str, Any] | None:
         return None
 
 
+def current_problems(current: str, heads: set[str]) -> list[str]:
+    """What ``alembic current`` says wrong after the image migrated the database: it must stand at the head."""
+    found = {match.group("revision") for match in _CURRENT.finditer(current)}
+    if found != heads:
+        return [f"after the image's alembic upgrade head the database is at {sorted(found)}, not {sorted(heads)}"]
+    return []
+
+
+def _migrate_with_image(image: str, database: Installed) -> list[str]:
+    """Run the image's ``alembic upgrade head``, then ``alembic current``, as baton_owner, as docs/operations does."""
+    environment = {**os.environ, "PYFLY_DATA_RELATIONAL_URL": database.owner_url}
+    command = ["docker", "run", "--rm", "--network", database.network, "--env", "PYFLY_DATA_RELATIONAL_URL"]
+    command += ["--entrypoint", "alembic", image]
+    said = ""
+    for arguments in (["upgrade", "head"], ["current"]):
+        completed = subprocess.run(
+            [*command, *arguments], capture_output=True, text=True, env=environment, check=False, timeout=600
+        )
+        if completed.returncode != 0:
+            tail = (completed.stderr.strip() or completed.stdout.strip())[-600:]
+            failed = f"alembic {' '.join(arguments)} in the image failed as baton_owner (exit {completed.returncode})"
+            return [f"{failed}:\n{tail}"]
+        said = completed.stdout + completed.stderr
+    _, heads = repository_revisions(MIGRATIONS)
+    problems = current_problems(said, heads)
+    if not problems:
+        print(f"migrations: the image's alembic migrated PostgreSQL 17 as baton_owner to {', '.join(sorted(heads))}")
+    return problems
+
+
 def check_application(image: str, index_sha256: str) -> list[str]:
-    with _prepared_database() as (network, database_url):
+    with _installed_database() as database:
+        problems = _migrate_with_image(image, database)
+        if problems:
+            return problems
         environment = {
             **os.environ,
             "PYFLY_PROFILES_ACTIVE": "test",
-            "PYFLY_DATA_RELATIONAL_URL": database_url,
+            "PYFLY_DATA_RELATIONAL_URL": database.app_url,
             "PYFLY_BATON_PUBLIC_URL": f"http://127.0.0.1:{SERVER_PORT}",
         }
         container = _docker(
-            "run", "--detach", "--network", network, "--publish", f"127.0.0.1::{SERVER_PORT}",
+            "run", "--detach", "--network", database.network, "--publish", f"127.0.0.1::{SERVER_PORT}",
             "--env", "PYFLY_PROFILES_ACTIVE", "--env", "PYFLY_DATA_RELATIONAL_URL", "--env", "PYFLY_BATON_PUBLIC_URL",
             image,
             env=environment,
@@ -320,7 +608,8 @@ def main(argv: list[str] | None = None) -> int:
     image = arguments[0]
     try:
         console, index_sha256 = check_console(image)
-        problems = check_contracts(image) + console + check_healthcheck(image)
+        problems = check_contracts(image) + console + check_board(image) + check_licenses(image)
+        problems += check_migrations(image) + check_healthcheck(image)
         if not problems:
             problems = check_application(image, index_sha256)
     except ImageCheckError as error:

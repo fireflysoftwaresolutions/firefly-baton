@@ -25,7 +25,14 @@ REFERENCE = ROOT / "docs" / "cli.md"
 # The width argparse wraps help at: fixed, so the page does not depend on the terminal that ran this.
 COLUMNS = 100
 
-INTRO = """\
+REQUIREMENTS = (
+    "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/"
+    "firefly-baton-cli-requirements.txt"
+)
+"""The newest release's requirements file: each package the CLI installs at the version the release was tested with."""
+WITH_REQUIREMENTS = "pipx or uv with the release's requirements file"
+
+INTRO = f"""\
 # baton command reference
 
 This page lists every `baton` command with the help it prints, for when you need an exact option or exit code.
@@ -37,6 +44,27 @@ Every command takes `--json` to print the API's fields, `--debug` for debug outp
 `--no-browser` to print a confirmation page instead of opening it. Every read takes `--as-of` with a journal position
 or a time, to read a past moment. The hooks of Claude Code, Codex and git call `baton hook` and `baton git-hook`; those
 entry points are for the hosts, not for people, and are not listed here.
+
+Install the command for your system, then sign in with `baton login`:
+
+| System | Install |
+| --- | --- |
+| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or {WITH_REQUIREMENTS} |
+| Windows 11 | {WITH_REQUIREMENTS}, in PowerShell |
+| Linux | {WITH_REQUIREMENTS} |
+
+Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the version
+the release was tested with. pipx checks every file against its hashes; uv takes only its versions:
+
+```bash
+pipx install --pip-args="-c {REQUIREMENTS}" firefly-baton-cli
+uv tool install --constraints {REQUIREMENTS} firefly-baton-cli
+```
+
+`baton import devkit` needs the `devkit` extra, and `baton watch`, which records the edits in a folder that is not git
+(a synced SharePoint, OneDrive or Google Drive folder), the `watch` extra: write `"firefly-baton-cli[devkit]"`,
+`"firefly-baton-cli[watch]"` or `"firefly-baton-cli[devkit,watch]"` in place of `firefly-baton-cli`.
+[Getting started](getting-started.md#install-the-baton-command-on-your-teams-machines) has each step.
 
 ## Contents
 

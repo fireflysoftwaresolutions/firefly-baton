@@ -18,6 +18,10 @@ Then start the server with the stack's settings:
     set -a; . deploy/compose/.runtime/server.env; . deploy/compose/.runtime/database.env; set +a
     PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server
 
+On Linux with chat connectors on (``PYFLY_BATON_MCP_OAUTH_ENABLED=true``), use ``PYFLY_SERVER_HOST=0.0.0.0``:
+Keycloak's container calls the broker at the Docker bridge's gateway there, not at the loopback
+(deploy/compose/compose.yaml), so keep the server's port closed to other machines.
+
 Usage: uv run python tools/compose_database.py [--port 5432] [--compose-file deploy/compose/compose.yaml]
                                                [--project-name <compose project>]
 
@@ -44,6 +48,8 @@ SERVER = ROOT / "packages/server"
 DATABASE_ENV = "database.env"
 OWNER_URL, APP_URL = "BATON_OWNER_URL", "PYFLY_DATA_RELATIONAL_URL"
 AGAIN = "fix the cause, then run this again (every step is safe to repeat)"
+LOOPBACK = "127.0.0.1"
+LINUX_BROKER_HOST = "0.0.0.0"  # noqa: S104 - only with chat connectors on, and the instructions say to firewall it
 
 
 class SetupError(Exception):
@@ -118,6 +124,19 @@ def _run(
         ) from error
 
 
+def broker_reach(platform: str | None = None) -> str:
+    """What the server needs on Linux once chat connectors are on, as compose_secrets.py says it (the tool runs as a
+    script, so it imports no sibling): there ``host.docker.internal`` is the Docker bridge's gateway, which a server on
+    the loopback never answers. Nothing on macOS and Windows, where Colima and Docker Desktop forward it to the
+    loopback."""
+    if not (sys.platform if platform is None else platform).startswith("linux"):
+        return ""
+    return (
+        f" (on Linux, with chat connectors on: PYFLY_SERVER_HOST={LINUX_BROKER_HOST}, since Keycloak's container calls"
+        " the broker at the Docker bridge's gateway; keep its port closed to other machines)"
+    )
+
+
 def _url(role: str, password: str, port: int) -> str:
     return f"postgresql+asyncpg://{role}:{quote(password, safe='')}@127.0.0.1:{port}/baton"
 
@@ -190,7 +209,7 @@ def prepare(
         say("migrated: the database already has the newest migration")
     say(
         f"next: set -a; . {shown}/server.env; . {shown}/{DATABASE_ENV}; set +a; "
-        "PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server"
+        f"PYFLY_SERVER_HOST={LOOPBACK} uv run baton-server{broker_reach()}"
     )
 
 

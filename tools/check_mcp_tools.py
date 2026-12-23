@@ -6,7 +6,13 @@ when it registers a tool. This check validates each schema together with those d
 level is ``"type": "object"``: MCP hosts refuse a tool whose input or output schema is anything else, such as a bare
 ``anyOf``.
 
-Usage: uv run python tools/check_mcp_tools.py [PATH]
+Every definition that mirrors an openapi.yaml component (the same name under ``components.schemas``) must validate
+exactly what that component validates, since a tool's structured content is the REST answer: every keyword but the
+annotations (``description``, ``examples``), which validate nothing and may say more to a model, with references to
+``#/components/schemas/`` read as ``#/$defs/``. A field the REST answer gained and the definition lacks would make
+the server refuse every answer that carries it.
+
+Usage: uv run python tools/check_mcp_tools.py [PATH]   (openapi.yaml is read from PATH's folder)
 """
 
 from __future__ import annotations
@@ -18,11 +24,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
+import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_KEYS = ("inputSchema", "outputSchema")
+ANNOTATIONS = frozenset({"description", "examples"})
+SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs"})
+COMPONENTS = "#/components/schemas/"
+DEFINITIONS = "#/$defs/"
 
 
 def _references(node: Any) -> Iterator[str]:
@@ -60,7 +71,56 @@ def _top_level_type(schema: dict[str, Any]) -> str | None:
     return str(declared)
 
 
-def problems(document: dict[str, Any]) -> list[str]:
+def openapi_components(path: Path) -> dict[str, Any]:
+    """The ``components.schemas`` of the OpenAPI document at ``path``."""
+    document = cast(dict[str, Any], yaml.safe_load(path.read_text(encoding="utf-8")))
+    return cast(dict[str, Any], document.get("components", {}).get("schemas", {}))
+
+
+def _validating(node: Any, *, names: bool = False) -> Any:
+    """``node`` without annotations, its component references read as definition references; under ``properties``
+    (``names``) the keys are property names, kept whatever they are."""
+    if isinstance(node, list):
+        return [_validating(item) for item in cast(list[Any], node)]
+    if not isinstance(node, dict):
+        return node
+    kept: dict[str, Any] = {}
+    for key, value in cast(dict[str, Any], node).items():
+        if not names and key in ANNOTATIONS:
+            continue
+        if not names and key == "$ref" and isinstance(value, str):
+            kept[key] = value.replace(COMPONENTS, DEFINITIONS, 1) if value.startswith(COMPONENTS) else value
+        else:
+            kept[key] = _validating(value, names=not names and key in SCHEMA_MAPS)
+    return kept
+
+
+def _first_difference(mine: Any, theirs: Any, pointer: str = "") -> str | None:
+    if isinstance(mine, dict) and isinstance(theirs, dict):
+        ours, other = cast(dict[str, Any], mine), cast(dict[str, Any], theirs)
+        for key in sorted(set(ours) | set(other)):
+            if key not in ours:
+                return f"{pointer}/{key}: only in openapi.yaml"
+            if key not in other:
+                return f"{pointer}/{key}: only in mcp-tools.json"
+            found = _first_difference(ours[key], other[key], f"{pointer}/{key}")
+            if found is not None:
+                return found
+        return None
+    return None if mine == theirs else pointer or "/"
+
+
+def mirror_problems(definitions: dict[str, Any], components: dict[str, Any]) -> list[str]:
+    """Each definition that differs from the openapi.yaml component of its name, at the first place it differs."""
+    found: list[str] = []
+    for name in sorted(set(definitions) & set(components)):
+        where = _first_difference(_validating(definitions[name]), _validating(components[name]))
+        if where is not None:
+            found.append(f"$defs.{name} differs from openapi.yaml's components.schemas.{name} at {where}")
+    return found
+
+
+def problems(document: dict[str, Any], components: dict[str, Any] | None = None) -> list[str]:
     found: list[str] = []
     definitions = document.get("$defs", {})
     tools = document.get("tools", [])
@@ -95,6 +155,8 @@ def problems(document: dict[str, Any]) -> list[str]:
             for reference in sorted(set(_references(schema))):
                 if not _resolves(reference, {"$defs": definitions}):
                     found.append(f"{name}: {key}: {reference} does not resolve")
+    if components is not None:
+        found += mirror_problems(definitions, components)
     return found
 
 
@@ -102,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     path = Path(arguments[0]) if arguments else ROOT / "contracts/mcp-tools.json"
     document = json.loads(path.read_text(encoding="utf-8"))
-    found = problems(document)
+    openapi = path.parent / "openapi.yaml"
+    found = problems(document, openapi_components(openapi) if openapi.exists() else None)
     if found:
         for problem in found:
             print(f"{path.name}: {problem}", file=sys.stderr)

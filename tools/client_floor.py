@@ -55,7 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as scratch:
         dependencies = Path(scratch) / "dependencies.txt"
         tests = Path(scratch) / "test.txt"
-        _run([*EXPORT, "--no-dev", *packages, "--output-file", str(dependencies)])
+        # Every extra of the packages, so the floor runs what their extras add too (the CLI's folder watcher).
+        _run([*EXPORT, "--no-dev", "--all-extras", *packages, "--output-file", str(dependencies)])
         _run([*EXPORT, "--only-group", "test", "--output-file", str(tests)])
         _run(["uv", "venv", "--clear", "--python", arguments.python, str(environment)])
         editable = [argument for directory in directories for argument in ("--editable", str(directory))]

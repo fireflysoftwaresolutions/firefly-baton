@@ -104,12 +104,16 @@ def download(version: str, folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / f"keycloak-{version}.tar.gz"
     url = DOWNLOAD_URL.format(version=version)
+    # A fixed https download URL built from the pinned Keycloak version.
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(url, timeout=DOWNLOAD_SECONDS) as response:  # noqa: S310 - a fixed https URL
         archive.write_bytes(cast(IO[bytes], response).read())
     return verified_archive(archive, expected_sha256(version))
 
 
 def extract(archive: Path, folder: Path, version: str) -> Path:
+    # filter="data" refuses absolute paths, "..", links out of the folder and special files; the SHA-256 was checked.
+    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
     with tarfile.open(archive) as bundle:
         bundle.extractall(folder, filter="data")
     home = folder / f"keycloak-{version}"
@@ -149,6 +153,8 @@ def is_ready(answer: bytes) -> bool:
 
 def _probe(url: str) -> bytes | None:
     try:
+        # The loopback URL of the Keycloak this tool started.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - a loopback http URL
             return cast(IO[bytes], response).read()
     except (urllib.error.URLError, OSError):

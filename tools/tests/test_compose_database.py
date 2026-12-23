@@ -95,6 +95,25 @@ def test_installs_sets_the_role_passwords_writes_the_urls_and_migrates_in_that_o
     assert said[-1].startswith("next: set -a; . ")
 
 
+@pytest.mark.parametrize(("platform", "on_linux"), [("linux", True), ("darwin", False)])
+def test_on_linux_the_next_step_says_where_the_server_listens_once_chat_connectors_are_on(
+    platform: str, on_linux: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Linux host.docker.internal is the Docker bridge's gateway, which a server on the loopback never answers.
+    stack = _stack(tmp_path)
+    monkeypatch.setattr("sys.platform", platform)
+    said: list[str] = []
+
+    prepare(stack, Runner(), say=said.append)
+
+    linux = (
+        " (on Linux, with chat connectors on: PYFLY_SERVER_HOST=0.0.0.0, since Keycloak's container calls the broker"
+        " at the Docker bridge's gateway; keep its port closed to other machines)"
+    )
+    assert said[-1].startswith("next: set -a; . ")
+    assert said[-1].endswith(f"; set +a; PYFLY_SERVER_HOST=127.0.0.1 uv run baton-server{linux if on_linux else ''}")
+
+
 def test_a_second_run_keeps_the_passwords_and_says_the_database_is_current(tmp_path: Path) -> None:
     stack = _stack(tmp_path)
     prepare(stack, Runner(), say=lambda _line: None)
