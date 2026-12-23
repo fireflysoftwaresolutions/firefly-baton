@@ -37,6 +37,8 @@ def execute(script: str) -> None:
     driver = adapted.driver_connection
     if not driver.is_in_transaction():
         raise RuntimeError("migrations must run inside a transaction")
+    # The script is a revision's own DDL constant, run as baton_owner at deployment: never request input.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     adapted.run_async(lambda connection: connection.execute(SEARCH_PATH + script))
 
 
@@ -251,7 +253,11 @@ async def _build(connection: Any, index: ConcurrentIndex, table: str, name: str)
     if state is True:
         return
     if state is False:  # a build that was interrupted leaves an invalid index behind: drop it and start over
-        await connection.execute(f"DROP INDEX CONCURRENTLY baton.{name}")
+        # The index name is written in a revision; an identifier cannot be a bound parameter.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        await connection.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
+            f"DROP INDEX CONCURRENTLY baton.{name}"
+        )
     await connection.execute(index.create(table, name, concurrently=True))
 
 
@@ -259,7 +265,11 @@ async def build_concurrent_index(connection: Any, index: ConcurrentIndex) -> Non
     """Build ``index`` on an asyncpg connection outside any transaction; a valid index is left as it is."""
     await _build_index(connection, index)
     for replaced in index.drops:
-        await connection.execute(f"DROP INDEX CONCURRENTLY IF EXISTS baton.{replaced}")
+        # The replaced index names are written in the revision; an identifier cannot be a bound parameter.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        await connection.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
+            f"DROP INDEX CONCURRENTLY IF EXISTS baton.{replaced}"
+        )
 
 
 async def _build_index(connection: Any, index: ConcurrentIndex) -> None:
@@ -293,7 +303,11 @@ async def _build_index(connection: Any, index: ConcurrentIndex) -> None:
             continue
         name = partition_index_name(index.name, index.table, row["partition"])
         await _build(connection, index, row["partition"], name)
-        await connection.execute(f"ALTER INDEX baton.{index.name} ATTACH PARTITION baton.{name}")
+        # The revision names the index; pg_catalog names the partitions baton created. Identifiers cannot be bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        await connection.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
+            f"ALTER INDEX baton.{index.name} ATTACH PARTITION baton.{name}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +330,11 @@ async def validate_constraint(connection: Any, validation: Validation) -> None:
     if valid is None:
         raise RuntimeError(f"baton.{validation.table} has no constraint {validation.constraint}")
     if not valid:
-        await connection.execute(f"ALTER TABLE baton.{validation.table} VALIDATE CONSTRAINT {validation.constraint}")
+        # The table and constraint names are written in the revision; an identifier cannot be a bound parameter.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        await connection.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
+            f"ALTER TABLE baton.{validation.table} VALIDATE CONSTRAINT {validation.constraint}"
+        )
 
 
 _UUID7 = (

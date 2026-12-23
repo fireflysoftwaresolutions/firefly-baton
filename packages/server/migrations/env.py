@@ -11,9 +11,10 @@ its batches itself, outside its revision's transaction (``op.get_context().autoc
 takes the schema lock again on a connection outside any transaction and builds, concurrently, every index the
 applied revisions declare in ``CONCURRENT_INDEXES`` (``baton_ddl.ConcurrentIndex``), then validates every constraint
 they added ``NOT VALID`` and declare in ``VALIDATIONS`` (``baton_ddl.Validation``), so neither holds a lock that stops
-writes while it scans. The step reads the declarations of every applied revision on each run and skips what is valid
-already, so an interrupted build is finished by the next ``alembic upgrade``, and an invalid leftover index is
-dropped and built again.
+writes while it scans; a validation a later revision lists in ``RETIRED_VALIDATIONS`` (its constraint dropped) is
+left out, and so is an index a later revision lists in ``RETIRED_INDEXES`` (another index replaced it). The step
+reads the declarations of every applied revision on each run and skips what is valid already, so an interrupted
+build is finished by the next ``alembic upgrade``, and an invalid leftover index is dropped and built again.
 
 Revisions are written by hand in SQL (row-level security, triggers, partitions and definer functions have no ORM
 form), so there is no target metadata and autogenerate is refused.
@@ -40,24 +41,34 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 target_metadata = None
 
 
-def declared(current: str | None, attribute: str) -> list:
-    """The ``attribute`` declarations of every revision from the base up to ``current``, oldest first."""
+def declared_indexes(current: str | None) -> list[ConcurrentIndex]:
+    """Every revision's ``CONCURRENT_INDEXES`` from the base up to ``current``, oldest first, but those a later
+    revision names in ``RETIRED_INDEXES``: an index it replaced (one of its own indexes ``drops`` it once valid) is
+    not built again on the next run. A revision after it that declares an index of the same name builds it again."""
     if current is None:
         return []
     script = ScriptDirectory.from_config(config)
-    revisions = list(script.iterate_revisions(current, "base"))
-    found: list = []
-    for revision in reversed(revisions):
-        found.extend(getattr(revision.module, attribute, ()))
+    found: list[ConcurrentIndex] = []
+    for revision in reversed(list(script.iterate_revisions(current, "base"))):
+        retired = set(getattr(revision.module, "RETIRED_INDEXES", ()))
+        found = [index for index in found if index.name not in retired]
+        found.extend(getattr(revision.module, "CONCURRENT_INDEXES", ()))
     return found
 
 
-def declared_indexes(current: str | None) -> list[ConcurrentIndex]:
-    return declared(current, "CONCURRENT_INDEXES")
-
-
 def declared_validations(current: str | None) -> list[Validation]:
-    return declared(current, "VALIDATIONS")
+    """Every revision's ``VALIDATIONS`` from the base up to ``current``, oldest first, but those a later revision
+    lists in ``RETIRED_VALIDATIONS``: a constraint it dropped (with its column) cannot be validated again. A revision
+    after it that adds a constraint of the same name declares it again, and it is validated."""
+    if current is None:
+        return []
+    script = ScriptDirectory.from_config(config)
+    found: list[Validation] = []
+    for revision in reversed(list(script.iterate_revisions(current, "base"))):
+        retired = set(getattr(revision.module, "RETIRED_VALIDATIONS", ()))
+        found = [validation for validation in found if validation not in retired]
+        found.extend(getattr(revision.module, "VALIDATIONS", ()))
+    return found
 
 
 def run_migrations_offline() -> None:
