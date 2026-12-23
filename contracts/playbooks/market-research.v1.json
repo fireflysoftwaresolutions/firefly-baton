@@ -117,6 +117,10 @@
         {
           "type": "step_closed",
           "step": "frame"
+        },
+        {
+          "type": "step_closed",
+          "step": "plan-sources"
         }
       ],
       "inputs": [],
@@ -185,6 +189,10 @@
         {
           "type": "step_closed",
           "step": "collect"
+        },
+        {
+          "type": "step_closed",
+          "step": "screen"
         }
       ],
       "inputs": [],

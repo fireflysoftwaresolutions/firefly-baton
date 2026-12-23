@@ -23,7 +23,7 @@
     "properties": {
      "project": {
       "type": "string",
-      "description": "prj_ id or project key such as acme/payments"
+      "description": "prj_ id or project key such as acme/eu-fee-launch"
      },
      "place": {
       "$ref": "#/$defs/WorkPlaceWrite"
@@ -97,11 +97,6 @@
     "properties": {
      "session": {
       "$ref": "#/$defs/SessionHandle"
-     },
-     "as_of": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
-      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -123,6 +118,10 @@
     ],
     "budget": {
      "text_chars": 2000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "The briefing composes the work now, and lessons keep no history"
     }
    }
   },
@@ -148,7 +147,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -187,7 +186,7 @@
   {
    "name": "baton_board",
    "title": "Live board data",
-   "description": "Data for the live board app: sessions, claims, your conflicts and pending handoffs, changed since a cursor. Called by the board every 10 seconds while visible (D29).",
+   "description": "Data for the live board app: the project, who is looking, the console's address and the hold limits; sessions, claims, your conflicts and waits, who waits on you with their handoff requests, and your pending handoffs with their items' titles, changed since a cursor. Called by the board every 10 seconds while visible (D29); renews no session.",
    "annotations": {
     "title": "Live board data",
     "readOnlyHint": true,
@@ -209,7 +208,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -231,7 +230,13 @@
     "rest_operations": [
      "listSessions",
      "listClaims",
-     "listHandoffs"
+     "listHandoffs",
+     "listRequests",
+     "getProject",
+     "getMe",
+     "getProjectPolicy",
+     "getPolicyDefaults",
+     "getItem"
     ],
     "requirements": [
      "R38.9",
@@ -537,7 +542,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -672,7 +677,7 @@
   {
    "name": "baton_handoff_respond",
    "title": "Answer a handoff",
-   "description": "Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens: to claims_session when named, else to your latest coding session in the project, else they wait for your next one there (reserved for you) and lapse after the maximum hold.",
+   "description": "Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens, all of them to claims_session when you name one. Otherwise documents, datasets, folder paths and questions go to your latest chat or Cowork session working in their source when they share one and the handoff carries no files of a git repository, else to the agent session that accepts, else to your latest coding session in the project, then your latest chat or Cowork session there; files of a git repository go to the session that accepts when it is a coding session (Claude Code, Codex, an SDK runner), else to your latest coding session there. With no such session they wait for your next one in the project (reserved for you) and lapse after the maximum hold.",
    "annotations": {
     "title": "Answer a handoff",
     "readOnlyHint": false,
@@ -708,7 +713,7 @@
       "examples": [
        "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
       ],
-      "description": "accept only: which of your live sessions in the handoff's project gets the claims (HandoffAccept.session); omitted, your latest active coding session there, or none: the claims are reserved for your next one (D63, D65, D66)"
+      "description": "accept only: which of your live sessions in the handoff's project gets every claim (HandoffAccept.session): a chat, Cowork or coding session; omitted, each claim goes where the tool's description says, and with no such session it is reserved for your next one (D63, D65, D66, D384)"
      },
      "reason": {
       "type": "string",
@@ -862,7 +867,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -891,7 +896,7 @@
   {
    "name": "baton_task_add",
    "title": "Add a work item",
-   "description": "Adds a task, feature, bug or spike with its context and done-when criteria.",
+   "description": "Adds a work item of any type (research, document, analysis, data, review, decision, deliverable, task; feature, bug or spike for code) with its context and done-when criteria.",
    "annotations": {
     "title": "Add a work item",
     "readOnlyHint": false,
@@ -905,7 +910,7 @@
      "type": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,39}$",
-      "description": "A work item type key: task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or an organization type (R41)"
+      "description": "A work item type key: research, analysis, document, data, review, decision, deliverable, task, or for code feature, bug, spike, or an organization type (R41)"
      },
      "project": {
       "type": "string",
@@ -1583,7 +1588,7 @@
   {
    "name": "baton_trace",
    "title": "Trace",
-   "description": "Walks the trace graph from a document, a finding, a work item, a plan requirement (P-…#R4), a session, a person, a commit or a file, up or down, 1 to 5 hops.",
+   "description": "Walks the trace graph from a document, a finding, a work item, a plan requirement (P-\u2026#R4), a session, a person, a commit or a file, up or down, 1 to 5 hops.",
    "annotations": {
     "title": "Trace",
     "readOnlyHint": true,
@@ -1617,7 +1622,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -1997,7 +2002,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2061,7 +2066,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2113,7 +2118,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2144,7 +2149,7 @@
   {
    "name": "baton_plan_new",
    "title": "Save a new plan",
-   "description": "Saves a new plan as a draft, version 1: a plan, spec, spike, bugfix, decision record (adr) or document, owned by you or your person.",
+   "description": "Saves a new plan as a draft, version 1: a plan, spec, document, decision record (adr), spike or bugfix, owned by you or your person.",
    "annotations": {
     "title": "Save a new plan",
     "readOnlyHint": false,
@@ -2485,7 +2490,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2543,7 +2548,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2875,7 +2880,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -2939,7 +2944,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -3012,9 +3017,9 @@
      "glyph": {
       "type": "string",
       "enum": [
-       "✓",
-       "⚠",
-       "✗"
+       "\u2713",
+       "\u26a0",
+       "\u2717"
       ]
      },
      "text": {
@@ -3122,7 +3127,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -3522,7 +3527,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -3554,7 +3559,7 @@
   {
    "name": "baton_assignments",
    "title": "Your assignments",
-   "description": "Lists the open items and steps you (or your person and their agents, holder me) are responsible for, or hold another role on (role accountable, consulted, informed), by due date.",
+   "description": "Lists the open items and steps you (or your person and their agents, holder me) are responsible for, or hold another role on (role accountable, consulted, informed), by due date: a step by its item's, items before steps, the steps of one run by number. Each item names its type; each step names its item, its run's goal and, while pending, the step it waits for. Work given to your person's teams is not listed until taken; the first page counts it (counts).",
    "annotations": {
     "title": "Your assignments",
     "readOnlyHint": true,
@@ -3603,7 +3608,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -3850,7 +3855,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -4040,7 +4045,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -4247,7 +4252,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -4296,7 +4301,7 @@
      },
      "as_of": {
       "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
       "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
@@ -4557,6 +4562,17 @@
     },
     "label": {
      "type": "string"
+    },
+    "device": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/DeviceRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents"
     }
    },
    "required": [
@@ -4768,7 +4784,7 @@
     "at"
    ],
    "additionalProperties": false,
-   "description": "member → agent → device → session (R1.2)"
+   "description": "member \u2192 agent \u2192 device \u2192 session (R1.2)"
   },
   "AuthoredText": {
    "type": "object",
@@ -4818,15 +4834,32 @@
        "type": "string",
        "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
        "examples": [
-        "acme/payments"
+        "acme/eu-fee-launch"
        ]
+      },
+      "name": {
+       "type": "string",
+       "description": "The project's title as people read it (getProject)"
       }
      },
      "required": [
       "id",
-      "key"
+      "key",
+      "name"
      ],
      "additionalProperties": false
+    },
+    "reader": {
+     "$ref": "#/$defs/LiveBoardReader"
+    },
+    "console_url": {
+     "type": "string",
+     "format": "uri",
+     "pattern": "^https?://",
+     "description": "The console's address without a trailing slash: the only address the board opens, through the host"
+    },
+    "limits": {
+     "$ref": "#/$defs/LiveBoardHoldLimits"
     },
     "generated_at": {
      "type": "string",
@@ -4844,6 +4877,16 @@
       "$ref": "#/$defs/Session"
      }
     },
+    "run_steps": {
+     "type": "object",
+     "propertyNames": {
+      "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "additionalProperties": {
+      "$ref": "#/$defs/RunStepRef"
+     },
+     "description": "The step each row of sessions names, by session id, under WhoReport.sessions[].run_step's rule (R16.24, D547): only a session in sessions that runs a running step of a run of this project, given to its agent, one of its lanes or its person, and only when the reader may see the run; a session with no such step has no key. Cut with sessions by fit, so every key is a session in sessions"
+    },
     "claims": {
      "type": "array",
      "items": {
@@ -4854,6 +4897,20 @@
      "type": "array",
      "items": {
       "$ref": "#/$defs/Conflict"
+     },
+     "description": "The granted claims of others that a waiting claim of the reader's member conflicts with, across the reader's sessions in the project"
+    },
+    "my_waits": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LiveBoardWait"
+     }
+    },
+    "waiting_for_me": {
+     "type": "array",
+     "maxItems": 20,
+     "items": {
+      "$ref": "#/$defs/LiveBoardWaiter"
      }
     },
     "my_pending_handoffs": {
@@ -4862,22 +4919,37 @@
       "$ref": "#/$defs/Handoff"
      }
     },
+    "handoff_items": {
+     "type": "array",
+     "maxItems": 50,
+     "items": {
+      "$ref": "#/$defs/LiveBoardItemTitle"
+     }
+    },
     "refresh_seconds": {
      "type": "integer",
      "const": 10
     }
    },
    "required": [
+    "project",
+    "reader",
+    "console_url",
+    "limits",
     "generated_at",
     "cursor",
     "changed",
     "sessions",
     "claims",
     "my_conflicts",
+    "my_waits",
+    "waiting_for_me",
     "my_pending_handoffs",
+    "handoff_items",
     "refresh_seconds"
    ],
-   "additionalProperties": false
+   "additionalProperties": false,
+   "description": "What the live board shows (contracts/mcp-app.md, The snapshot); not the work board"
   },
   "Briefing": {
    "type": "object",
@@ -4937,9 +5009,11 @@
     },
     "live_sessions": {
      "type": "array",
+     "maxItems": 3,
      "items": {
       "$ref": "#/$defs/Session"
-     }
+     },
+     "description": "At most 3 other live sessions, the newest first (D649): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all"
     },
     "claims_by_others": {
      "type": "array",
@@ -4975,7 +5049,7 @@
     "counts": {
      "type": "object",
      "properties": {},
-     "description": "Entries beyond the 5 shown, per list"
+     "description": "Entries beyond those shown, per list: beyond 5, and beyond 3 for live_sessions (D649)"
     },
     "ttl_ms": {
      "type": "integer",
@@ -5178,7 +5252,7 @@
       "parked",
       "connector"
      ],
-     "description": "parked: reserved for the holder member's next coding session in the project after an accepted handoff (or, for a claim that is not a git path, their next chat or Cowork session, D93); the holder has no session, and lease_end is when it lapses (D65). connector: a claim that is not a git path held by a connector session, with its own lease_end renewed by the session's calls (ADR 0040)"
+     "description": "parked: reserved for the holder member's next session in the project after an accepted handoff: a document, dataset, folder path or question for their next chat, Cowork or coding session, a git path for their next coding session in its source (D93, D384); the holder has no session, and lease_end is when it lapses (D65). connector: a claim that is not a git path held by a connector session, with its own lease_end renewed by the session's calls (ADR 0040)"
     },
     "holder": {
      "$ref": "#/$defs/HolderSummary"
@@ -5436,8 +5510,42 @@
     "lease_end": {
      "$ref": "#/$defs/Seconds"
     },
+    "lease_class": {
+     "type": "string",
+     "enum": [
+      "session",
+      "member",
+      "parked",
+      "connector"
+     ],
+     "description": "As Claim.lease_class: parked means reserved for the holder member's next session in the project that can hold it after an accepted handoff (a coding session in its source for a git path, D65, D93)"
+    },
     "queue_length": {
      "type": "integer"
+    },
+    "parked_project": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "additionalProperties": false,
+     "description": "For a parked claim, the project whose next session of the holder member takes it, so the text reads \"parked for Ben Okafor's next session in EU fee launch, until 16:00\" (D413, AC-193); null otherwise, and null as well for a project the reader may not see (D185): in a source two projects share, a parked claim of the other project still conflicts, without its project's name"
     },
     "overlap": {
      "type": "string",
@@ -5542,6 +5650,19 @@
         ]
        },
        "text": {
+        "type": "string"
+       },
+       "author": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/MemberRef"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "framed": {
         "type": "string"
        }
       },
@@ -5998,7 +6119,7 @@
       "null"
      ],
      "format": "date-time",
-     "description": "Set when the acceptance parked claims for the receiver's next coding session in the project, which adopts them; they lapse at this time unadopted (D65)"
+     "description": "Set when the acceptance parked claims for the receiver's next session in the project that can hold them (a coding session for git paths), which adopts them; they lapse at this time unadopted (D65)"
     },
     "decline_reason": {
      "anyOf": [
@@ -6180,7 +6301,8 @@
      ]
     },
     "ref": {
-     "type": "string"
+     "type": "string",
+     "description": "What the item is about, such as step:<stp_ id> for a run step's approval. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either"
     },
     "project": {
      "type": [
@@ -6199,7 +6321,7 @@
        "type": "string",
        "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
        "examples": [
-        "acme/payments"
+        "acme/eu-fee-launch"
        ]
       }
      },
@@ -6210,7 +6332,19 @@
      "additionalProperties": false
     },
     "summary": {
-     "type": "string"
+     "type": "string",
+     "description": "baton's own words for the item; never a person's or agent's free text"
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The reason a person gave, with its author, when the item comes from a reassignment, a break or a handoff that carries one (D258): authored text, framed when agents read it, never inside summary; null otherwise"
     },
     "created_at": {
      "type": "string",
@@ -6266,6 +6400,13 @@
        "renew"
       ]
      }
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ResultMark"
+     },
+     "description": "kind approval of a run step (ref step:<stp_ id>): the marks of the results the step uses and produced, computed at read time as Step.marks (R37.9, R44.4, R44.5); absent on every other item"
     }
    },
    "required": [
@@ -6364,7 +6505,7 @@
     "maxLength": 20000
    },
    "maxProperties": 12,
-   "description": "Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox; and every section the item's template version names (ItemType.sections), such as research's sources_to_use. A name the template does not list answers 422 validation naming it. Done-when criteria are separate."
+   "description": "Sections by type: every section the item's template version names (ItemType.sections), such as research's question, scope and sources_to_use or a document's outline; task, feature, bug and spike also take task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox (R23.1). A name the template does not list answers 422 validation naming it. Done-when criteria are separate."
   },
   "ItemLink": {
    "type": "object",
@@ -6716,7 +6857,8 @@
       "cloud_reported",
       "service",
       "replayed",
-      "imported"
+      "imported",
+      "device_watch"
      ],
      "description": "How the lesson reached baton (the trust of its lesson.recorded entry)"
     },
@@ -6927,7 +7069,8 @@
       "command",
       "error",
       "activity",
-      "stack"
+      "stack",
+      "resource"
      ]
     },
     "anchor": {
@@ -6947,7 +7090,8 @@
       "cloud_reported",
       "service",
       "replayed",
-      "imported"
+      "imported",
+      "device_watch"
      ],
      "description": "How the lesson reached baton; shown with the author in the text form (C-SN-02)"
     },
@@ -6971,6 +7115,173 @@
     "anchor"
    ],
    "additionalProperties": false
+  },
+  "LiveBoardHoldLimits": {
+   "type": "object",
+   "properties": {
+    "lease_minutes": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 60
+    },
+    "connector_claim_lease_minutes": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 240
+    },
+    "max_hold_minutes": {
+     "type": "integer",
+     "minimum": 15,
+     "maximum": 4320
+    }
+   },
+   "required": [
+    "lease_minutes",
+    "connector_claim_lease_minutes",
+    "max_hold_minutes"
+   ],
+   "additionalProperties": false,
+   "description": "The project's effective policy (getProjectPolicy), or the organization's defaults (getPolicyDefaults) without a project"
+  },
+  "LiveBoardItemTitle": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "title"
+   ],
+   "additionalProperties": false,
+   "description": "A work item a pending handoff names, that the reader may read"
+  },
+  "LiveBoardReader": {
+   "type": "object",
+   "properties": {
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The call's member; null for a service account"
+    },
+    "organization": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^org_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "org_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "additionalProperties": false
+    },
+    "time_zone": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 64,
+     "description": "The member's IANA time zone, else UTC"
+    },
+    "first_time": {
+     "type": "boolean",
+     "description": "The member has never held or waited for a claim in the organization and has no session on a device other than a connector; from the caller's own records only"
+    }
+   },
+   "required": [
+    "member",
+    "organization",
+    "time_zone",
+    "first_time"
+   ],
+   "additionalProperties": false,
+   "description": "Who is looking at the live board, from the call's principal"
+  },
+  "LiveBoardWait": {
+   "type": "object",
+   "properties": {
+    "claim": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "description": "A waiting claim of the reader's member, in claims"
+    },
+    "blocked_by": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "description": "The my_conflicts claims it conflicts with"
+    }
+   },
+   "required": [
+    "claim",
+    "blocked_by"
+   ],
+   "additionalProperties": false
+  },
+  "LiveBoardWaiter": {
+   "type": "object",
+   "properties": {
+    "claim": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "description": "A granted claim of the reader's member, in claims"
+    },
+    "first_waiter": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "description": "The conflicting waiting claim first in line (lowest queue_position, then earliest requested_at), in claims"
+    },
+    "request": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Request"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The newest handoff request received by the reader about this claim since it was granted, open or answered"
+    },
+    "since": {
+     "type": "string",
+     "format": "date-time",
+     "description": "The earlier of the first waiter's requested_at and the request's creation"
+    }
+   },
+   "required": [
+    "claim",
+    "first_waiter",
+    "request",
+    "since"
+   ],
+   "additionalProperties": false,
+   "description": "Someone waits on the reader for a claim: in its queue, by a handoff request, or both"
   },
   "LostClaim": {
    "type": "object",
@@ -7069,7 +7380,8 @@
       "take_request",
       "consulted",
       "informed",
-      "lock_expiring"
+      "lock_expiring",
+      "conflict_observed"
      ]
     },
     "summary": {
@@ -7513,6 +7825,17 @@
      ],
      "description": "What the request is about, <kind>:<id>; step:<stp_ id> for a run step's approval request (D115)"
     },
+    "run": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "A step approval request (subject step:<stp_ id>): the run of that step, which getRun reads with its steps; null for every other request"
+    },
     "from": {
      "$ref": "#/$defs/Attribution",
      "description": "Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system"
@@ -7689,8 +8012,8 @@
      "type": "string",
      "pattern": "^(sharepoint|onedrive|gdrive|confluence|notion):\\S{1,300}$",
      "examples": [
-      "gdrive:1AbC…",
-      "sharepoint:b!x2Fq…!01ABCDEF"
+      "gdrive:1AbC\u2026",
+      "sharepoint:b!x2Fq\u2026!01ABCDEF"
      ],
      "description": "doc and doc_part: the provider's stable id, preferred to the URI (ADR 0031)"
     },
@@ -7726,7 +8049,7 @@
     "kind"
    ],
    "additionalProperties": false,
-   "description": "Exactly the fields of its kind: path → source or project, patterns, branches (folder sources: branches **); doc → uri or document; doc_part → uri or document, and part; dataset → dataset; named → named (also question:<name>, topic:<name>, deliverable:<name>); item → item; activity → activity. Documents, parts, datasets and folder paths are advisory claims (D90): granted, queued and fenced like files, but no hook can stop an edit made outside baton"
+   "description": "Exactly the fields of its kind: path \u2192 source or project, patterns, branches (folder sources: branches **); doc \u2192 uri or document; doc_part \u2192 uri or document, and part; dataset \u2192 dataset; named \u2192 named (also question:<name>, topic:<name>, deliverable:<name>); item \u2192 item; activity \u2192 activity. Documents, parts, datasets and folder paths are advisory claims (D90): granted, queued and fenced like files, but no hook can stop an edit made outside baton"
   },
   "Result": {
    "type": "object",
@@ -7811,6 +8134,17 @@
      "examples": [
       "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
      ]
+    },
+    "run": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The run of its step; null when it names no step"
     },
     "item": {
      "type": [
@@ -8401,7 +8735,7 @@
        "type": "string",
        "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
        "examples": [
-        "acme/payments"
+        "acme/eu-fee-launch"
        ]
       }
      },
@@ -8886,6 +9220,28 @@
      "type": "boolean",
      "default": false,
      "description": "A session node of another member that ended more than 24 hours ago, shown to a reader who may not read it: its label is generic and its attribution and state are null; the walk still passes through it to the records the reader may see (commits, items, results). Admins and auditors open it with getSession and a reason (D51)"
+    },
+    "imported_checks": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "hash_checked": {
+       "type": "boolean",
+       "description": "baton recomputed the hash of every imported audit record that names this node, and each matched"
+      },
+      "link_checked": {
+       "type": "boolean",
+       "description": "baton checked the link of every one of them to the record before it"
+      }
+     },
+     "required": [
+      "hash_checked",
+      "link_checked"
+     ],
+     "additionalProperties": false,
+     "description": "For an item or plan node that imported devkit audit records name (imported.audit_record.target): whether baton verified all of them; a false flag reads \"not verified by baton\" (D339, D364). Null for every other node"
     }
    },
    "required": [
@@ -8943,7 +9299,8 @@
     "cloud_reported",
     "service",
     "replayed",
-    "imported"
+    "imported",
+    "device_watch"
    ]
   },
   "WhoResult": {
@@ -8956,6 +9313,17 @@
       "properties": {
        "session": {
         "$ref": "#/$defs/Session"
+       },
+       "run_step": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/RunStepRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "The step this session runs, under WhoReport.sessions[].run_step's rule (R16.24, D547), so the chat agent reads the same step as Live: a running step of a run of the session's own project that this session runs and whose responsible is the session's agent, one of its lanes or its person; the lowest-numbered when it runs more than one; null otherwise, and null when the reader may not see the run. goal is AuthoredText, framed, and name an inline name (M3228)"
        },
        "claims": {
         "type": "array",
@@ -9009,7 +9377,7 @@
       "title"
      ],
      "additionalProperties": false,
-     "description": "The one plan that holds it (R26.9, ADR 0044)"
+     "description": "The one plan that holds it (R26.9, ADR 0044); null when no plan holds it, and null as well when the reader may not see that plan (R1.5, D659): an initiative's plan holds the initiative's items of every project, so a reader of the item may not see its plan. Its id and title never reach that reader."
     },
     "milestone": {
      "anyOf": [
@@ -9084,7 +9452,7 @@
     "type": {
      "type": "string",
      "pattern": "^[a-z][a-z0-9-]{0,39}$",
-     "description": "A work item type key (R41): built in task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or one the organization created"
+     "description": "A work item type key (R41): built in research, analysis, document, data, review, decision, deliverable, task, and for code feature, bug, spike, or one the organization created"
     },
     "project": {
      "type": [
@@ -9103,7 +9471,7 @@
        "type": "string",
        "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
        "examples": [
-        "acme/payments"
+        "acme/eu-fee-launch"
        ]
       }
      },
@@ -9325,7 +9693,14 @@
        "$ref": "#/$defs/AuthoredText"
       }
      },
-     "additionalProperties": false
+     "propertyNames": {
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+     },
+     "additionalProperties": {
+      "$ref": "#/$defs/AuthoredText"
+     },
+     "maxProperties": 12,
+     "description": "The item's sections, as ItemDescription takes them: the ten listed names and every section the item's template version names (ItemType.sections), such as research's sources_to_use; each as authored text."
     },
     "criteria": {
      "type": "array",
@@ -9778,6 +10153,10 @@
     "since": {
      "type": "string",
      "format": "date-time"
+    },
+    "result": {
+     "$ref": "#/$defs/ResultRef",
+     "description": "The record whose own mark it is: a finding (source_changed, source_missing) or an analysis (input_changed); a result derived from it shows the mark with this record named"
     }
    },
    "required": [
@@ -10227,14 +10606,29 @@
      ]
     },
     "session": {
-     "type": "string",
+     "type": [
+      "string",
+      "null"
+     ],
      "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
      "examples": [
       "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
-     ]
+     ],
+     "description": "The session the run lives in, or lived in last. Null only when that session ended and its record was removed under the journal's retention (D573): the run keeps its owner, goal, steps and state (done, ended or orphaned, as before the removal), and an orphaned run is carried into a live session as any other (carryRun). A v1 server may keep every session a run names, so a client never relies on null"
     },
     "owner": {
      "$ref": "#/$defs/MemberRef"
+    },
+    "started_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Attribution"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Who started the run, as its run.started entry attributes it (\"started by Lea Park\", with the agent when one did); fixed, while owner moves with an accepted handoff. Null only for a run whose start entry was erased"
     },
     "project": {
      "type": [
@@ -10274,8 +10668,10 @@
       "running",
       "blocked",
       "done",
+      "ended",
       "orphaned"
-     ]
+     ],
+     "description": "done: ended with no step pending, running or blocked, no decision waiting and no approval missing; ended: ended with a reason while one was (R28.4, D423); done and ended are final"
     },
     "steps": {
      "type": "array",
@@ -10353,9 +10749,32 @@
      ],
      "format": "date-time"
     },
+    "ended_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The member whose write ended the run: the caller of endRun, or the member whose close or approval took it to end; null until it ends"
+    },
+    "end_reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The reason given to endRun, with its author; never null in state ended (R28.4, D423)"
+    },
     "version": {
      "type": "integer",
-     "minimum": 1
+     "minimum": 1,
+     "description": "The run's own version: its state, owner and session; a step's change moves only that step's version (D313)"
     },
     "playbook": {
      "anyOf": [
@@ -10408,9 +10827,70 @@
     "headline",
     "progress",
     "started_at",
+    "ended_by",
+    "end_reason",
     "version"
    ],
    "additionalProperties": false
+  },
+  "RunStepRef": {
+   "type": "object",
+   "properties": {
+    "run": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "goal": {
+       "$ref": "#/$defs/AuthoredText"
+      }
+     },
+     "required": [
+      "id",
+      "goal"
+     ],
+     "additionalProperties": false
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "number": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "name": {
+     "type": "string"
+    },
+    "of": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "The run's number of steps"
+    },
+    "more": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How many other running steps this session runs under the same rule (\"and 2 more\")"
+    }
+   },
+   "required": [
+    "run",
+    "id",
+    "number",
+    "name",
+    "of",
+    "more"
+   ],
+   "additionalProperties": false,
+   "description": "The running step a session row names (R16.24, D547): WhoReport.sessions[].run_step and the MCP live board's BoardSnapshot.run_steps, under one rule, said at WhoReport.sessions[].run_step. goal is AuthoredText, as Run.goal is, and framed wherever it reaches an agent; name is an inline name there (M3228)"
   },
   "Step": {
    "type": "object",
@@ -10560,9 +11040,9 @@
       "glyph": {
        "type": "string",
        "enum": [
-        "✓",
-        "⚠",
-        "✗"
+        "\u2713",
+        "\u26a0",
+        "\u2717"
        ]
       },
       "text": {
@@ -10643,6 +11123,62 @@
      ],
      "description": "The outcome it closed with"
     },
+    "transitions": {
+     "type": "array",
+     "maxItems": 6,
+     "items": {
+      "type": "object",
+      "properties": {
+       "outcome": {
+        "type": "string",
+        "description": "One of outcomes"
+       },
+       "to": {
+        "type": [
+         "object",
+         "null"
+        ],
+        "properties": {
+         "number": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "number",
+         "name"
+        ],
+        "additionalProperties": false,
+        "description": "The run's step the outcome lands on, as the run follows it: the step that holds the target key, or, when the run skipped every step of that key, the step its forward outcome leads to, passing on the same way past every step the run skipped (ADR 0034 decision 5); its lowest number when the key has instances. Null when the outcome ends the run, there or past the skipped steps"
+       }
+      },
+      "required": [
+       "outcome",
+       "to"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Where each outcome leads, from the pinned playbook's transitions in their order (\"Done, then 7. Write the report\", R49.2); a target before this step reopens it. An outcome whose landing the run holds no step of is left out, so the list may name fewer outcomes than outcomes. Empty for a step with no playbook definition, which closes done and leaves the run's order as it is"
+    },
+    "started_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "When the step last started running (\"Since 10:05\"): a start, a reopen or a resume; null while it has not started, and again after a transition sends the run back to it"
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "When the step closed: done, skipped or unverified (\"Closed Dec 19\"); null while it is pending, running or blocked"
+    },
     "optional": {
      "type": "boolean"
     },
@@ -10698,6 +11234,17 @@
       "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
      },
      "description": "The results recorded for the step, oldest first"
+    },
+    "skip_reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Why the step was skipped, with its author, while its state is skipped (R28.3); baton's own words with a null author for a step the run never reached before it followed end; null in every other state"
     }
    },
    "required": [
@@ -10707,7 +11254,8 @@
     "state",
     "depends_on",
     "needs_recheck",
-    "version"
+    "version",
+    "skip_reason"
    ],
    "additionalProperties": false
   },
@@ -10796,7 +11344,8 @@
       {
        "type": "null"
       }
-     ]
+     ],
+     "description": "The reason given to withdrawSchemaVersion; its author is the member who withdrew the version"
     },
     "document": {
      "type": "object",
@@ -10959,6 +11508,17 @@
       "maxLength": 60
      },
      "description": "The surfaces it runs on (R38 and R12.1 names); sorted"
+    },
+    "device": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/DeviceRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents"
     }
    },
    "required": [
@@ -10967,7 +11527,8 @@
     "label",
     "version"
    ],
-   "additionalProperties": false
+   "additionalProperties": false,
+   "description": "One host acting for one person, or for an integrating system, on one device or connector (R46.9, D528). It is working now while it has a live session (Session.state active or idle)"
   },
   "DistributionPreview": {
    "type": "object",
@@ -11097,8 +11658,10 @@
         "type": "string",
         "enum": [
          "lead",
-         "member"
-        ]
+         "member",
+         "viewer"
+        ],
+        "description": "A viewer has no work, so their load is 0 and they are never a candidate (D200)"
        },
        "capabilities": {
         "type": "array",
@@ -11118,7 +11681,8 @@
            "type": "array",
            "items": {
             "$ref": "#/$defs/SessionRef"
-           }
+           },
+           "description": "Its sessions that are active or idle; the agent is working now while this is not empty (R46.9)"
           }
          },
          "required": [
@@ -11126,7 +11690,8 @@
           "live_sessions"
          ],
          "additionalProperties": false
-        }
+        },
+        "description": "Only the member's agents that ran a session in, or are responsible for open work in, the team's projects (R46.9, D530); agents, never devices or sessions, so the team's line counts these (\"4 people and 7 agents in its 3 projects\"), over exactly the rows the reader may see (M3228)"
        },
        "availability": {
         "anyOf": [
@@ -11623,7 +12188,7 @@
     "text": {
      "type": "string",
      "maxLength": 300,
-     "description": "Fixed words, such as \"Ben Ortiz has 6 of 5.\" or \"In progress is over its limit of 3.\""
+     "description": "Fixed words, such as \"Ben Okafor has 6 of 5.\" or \"In progress is over its limit of 3.\""
     }
    },
    "required": [
@@ -11699,7 +12264,7 @@
     "why": {
      "type": "string",
      "maxLength": 300,
-     "description": "Fixed words: \"has research; free capacity 3\", \"No available agent has code: Raj Mehta is away until Jan 6.\", \"Ben Ortiz is working on it.\""
+     "description": "Fixed words: \"has research; free capacity 3\", \"No one with code has free capacity: Raj Mehta is away until Jan 6.\", \"Ben Okafor is working on it.\""
     },
     "offered": {
      "type": "boolean",
@@ -12205,7 +12770,7 @@
    "properties": {
     "key": {
      "type": "string",
-     "description": "unassigned, all, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority)"
+     "description": "unassigned, all, unknown, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority); listBoardCards takes it as lane. unknown is the one lane of a board by plan for every plan the reader may not see and every plan that no longer exists (D666): it names no plan, by id or otherwise"
     },
     "kind": {
      "type": "string",
@@ -12221,7 +12786,8 @@
      ]
     },
     "label": {
-     "type": "string"
+     "type": "string",
+     "description": "The lane's name: a person's display name, an agent's as \"Ana Ruiz's agent\", a team's or a milestone's name, a plan's P- id and title, a priority, All, Unassigned, No plan or No milestone. A board by plan labels the unknown lane \"Unknown plan\", with no id and no title of any plan in it, so a plan the reader may not see reads as one that does not exist (R1.5, D659, D666); a member who left labels their lane \"Former member\""
     },
     "holder": {
      "anyOf": [
@@ -12274,6 +12840,17 @@
       "null"
      ],
      "description": "Opaque cursor of the next page; null on the last page"
+    },
+    "counts": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/WorkUnitCounts"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "On the first page (no cursor) of a read with role responsible, open true and no as_of; null on every other page and read"
     }
    },
    "required": [
@@ -12345,7 +12922,7 @@
       ],
       "additionalProperties": false
      },
-     "description": "Deciders skipped, as \"Cara Diaz has your request. Lea Park is away until Jan 5.\" says"
+     "description": "Deciders skipped, as \"Cara Lind has your request. Lea Park is away until Jan 5.\" says"
     },
     "warnings": {
      "type": "array",
@@ -12564,7 +13141,8 @@
       "id",
       "title"
      ],
-     "additionalProperties": false
+     "additionalProperties": false,
+     "description": "As WorkItem.plan: the plan that holds the item, null when none does and when the reader may not see it (R1.5, D659); the card then sits in the Unknown plan lane of a board by plan"
     },
     "labels": {
      "type": "array",
@@ -12606,6 +13184,17 @@
     "take_requested": {
      "type": "boolean",
      "description": "The reader has an open take request for it"
+    },
+    "take_requested_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The open take request on the card that the reader may see: its requester's member id and display name (the person, also when their agent asked), the oldest when there are several; null when none (D403)"
     },
     "rank": {
      "type": "string",
@@ -12764,6 +13353,88 @@
       "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
      ]
     },
+    "item_type": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "key": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9-]{0,39}$",
+       "examples": [
+        "research"
+       ]
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 80
+      }
+     },
+     "required": [
+      "key",
+      "name"
+     ],
+     "additionalProperties": false,
+     "description": "An item's type: its key and the display name the organization gives it (ItemType.key and ItemType.name, R41.1), which an item's row shows; null for a step"
+    },
+    "item": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+       "examples": [
+        "RS-ihu5cyodam75"
+       ]
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "additionalProperties": false,
+     "description": "A step's run's item, whose title the step's row shows (R57.15); null for an item, for a step of a run with no item, and when the reader may not see the item's project, and then no other member of the unit names it. The title is plain text, sanitized for one line, as every name in WorkUnit"
+    },
+    "run_goal": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "A step's run's goal, which a step of a run with no item shows in place of its item (R57.15, AC-421); null for an item"
+    },
+    "waits_for": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "number": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "number",
+      "name"
+     ],
+     "additionalProperties": false,
+     "description": "The first step not yet closed that a pending step waits for, read from its run's own steps in number order (\"Waits for 6 Fact check\", R49.3, R57.15, D516); null for an item, a step in any other state, and a pending step no open step holds back. Entry criteria that name no step (a check, an approval, a fact) are not named here: the Run view shows them"
+    },
     "project": {
      "type": [
       "string",
@@ -12825,10 +13496,12 @@
       "string",
       "null"
      ],
-     "format": "date"
+     "format": "date",
+     "description": "An item's due date; a step has none of its own and reads its run's item's (R28.1, D473): null for a step of a run with no item"
     },
     "overdue": {
-     "type": "boolean"
+     "type": "boolean",
+     "description": "The due date above is before today in the project's time zone"
     },
     "milestone": {
      "anyOf": [
@@ -12866,6 +13539,9 @@
     "kind",
     "id",
     "title",
+    "item",
+    "run_goal",
+    "waits_for",
     "state",
     "responsible",
     "accountable",
@@ -13100,6 +13776,88 @@
    },
    "additionalProperties": false,
    "description": "Where a session works (ADR 0044): a source and a part of it, either left out; a git branch is one kind of part"
+  },
+  "ResultRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "commit",
+      "pull_request",
+      "ci_run",
+      "release_tag",
+      "deployment",
+      "document_version",
+      "file",
+      "test_report",
+      "dataset_version",
+      "analysis",
+      "finding",
+      "decision",
+      "report",
+      "deck"
+     ]
+    },
+    "title": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 200,
+     "examples": [
+      "DE fees"
+     ],
+     "description": "Its name from its details, never from a statement: a finding's topic without its topic: or question: prefix, null without one; a decision's question; an analysis's method_uri file name; a dataset version's dataset name; a document version's, report's or deck's file name from its uri; a file's path; a commit's first 12 characters of sha; a pull request's #number; a release tag's tag; a deployment's environment and deploy_version; a CI run's system and run_id; a test report's format. Cut to 200 characters"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "title"
+   ],
+   "additionalProperties": false,
+   "description": "A result as people name it, beside its id"
+  },
+  "WorkUnitCounts": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The items every page of this read lists"
+    },
+    "steps": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The steps every page of this read lists"
+    },
+    "team_items": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Open items given to a team the holder is a working member of, in the projects the reader may see, that nobody has taken; never listed (R57.14, D472); 0 when the holder is an agent or a team"
+    },
+    "team_steps": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Open steps given to such a team that nobody has taken; never listed (D472); 0 when the holder is an agent or a team"
+    }
+   },
+   "required": [
+    "items",
+    "steps",
+    "team_items",
+    "team_steps"
+   ],
+   "additionalProperties": false,
+   "description": "My work's context line (R57.16): items and steps count the units the list shows, with the same filters, and equal the first number of the holder's own load on People on this plan read at the same moment (R59.6)"
   }
  }
 }

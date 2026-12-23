@@ -327,6 +327,18 @@
           "type": "step_closed",
           "step": "developmental-review",
           "outcome": "approved"
+        },
+        {
+          "type": "step_closed",
+          "step": "fact-check"
+        },
+        {
+          "type": "step_closed",
+          "step": "copyedit"
+        },
+        {
+          "type": "step_closed",
+          "step": "proof"
         }
       ],
       "inputs": [],

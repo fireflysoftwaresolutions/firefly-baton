@@ -30,8 +30,8 @@ uv run python tools/check_contract_documents.py
 ```
 
 CI runs both on every pull request that touches `contracts/` (Release engineer). The server's contract tests
-validate real answers against `openapi.yaml` (R15.1), and the MCP tests compare each tool's structured content with
-the REST answer of its operation (R11.3).
+validate real answers against `openapi.yaml`, and the MCP tests compare each tool's structured content with
+the REST answer of its operation.
 
 ## Rules for changing a contract
 
@@ -41,7 +41,7 @@ the REST answer of its operation (R11.3).
 3. A new journal entry type goes into [events.md](events.md) with its subject, payload and emitting operation.
 4. Re-run the checks above and record the change in the ADR it touches.
 5. A registry document is immutable once released: change it by adding `<name>.v<n+1>.json`, never by editing a
-   released version (R48.3).
+   released version.
 6. Every new list operation declares `x-baton-sort` with the id last, and a key that can be null says where nulls go
    (`nulls: last`, as `listInbox`); every new read of state takes `AsOf` and
    `MinPosition` and answers `Baton-Journal-Position`; every new mutating operation takes `Idempotency-Key` or says

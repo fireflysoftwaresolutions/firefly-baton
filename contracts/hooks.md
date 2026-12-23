@@ -112,7 +112,7 @@ matcher for older clients. PreToolUse can fire twice for one `tool_use_id` on Wi
 deduplicates by `tool_use_id` for 60 seconds. Bash is never checked before it runs (R12.5): the briefing says so and
 the git hooks catch its result.
 
-### Codex (0.177.4; plugin `hooks.json`)
+### Codex (0.177.4; `baton hooks install --codex`)
 
 | Host event (matcher) | Canonical event | What the parser takes | Server call |
 | --- | --- | --- | --- |
@@ -198,18 +198,43 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 | Field | Rules |
 | --- | --- |
 | `decision` | `allow`, `warn` (allowed with text for the model), `deny` (enforce, or fail closed decided locally) |
-| `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2; the briefing has its own 2,000-character limit, R29.4); built by the server from fixed templates (C-BE-16); every person- or agent-written free text through `frame()` and every name, title, label, branch, path or key through `sanitize_inline()`, as [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3); ASCII-safe JSON escaping on the wire |
+| `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2), except a `session.start` answer, whose whole text is the briefing with the session handle and the line on what is checked: at most 2,000 characters (R29.4, D330), cut as [the briefing](#the-briefing-and-how-it-is-cut) says; built by the server from fixed templates (C-BE-16); every person- or agent-written free text through `frame()` and every name, title, label, branch, path or key through `sanitize_inline()`, as [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3); ASCII-safe JSON escaping on the wire |
 | `notices` | Pending session notices, each delivered once (grant from the queue, break, lease and maximum-hold warnings, handoffs, requests, decisions for this person, claims lost) (R10.3) |
 | `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3); another member's lesson only when it is `shared` (recorded through the console or the CLI, or confirmed by a person in the console, D47); each carries its author, `recorded_trust` and `confirmed_by`, its title through `sanitize_inline()` and its prevention framed |
 | `policy` | The project's effective policy subset the CLI caches for fail-closed decisions and local filters; refreshed on each answer |
 | `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4) |
 
 The briefing (in `SessionStarted.answer.text`) follows R29.4's order and limits: pending handoffs for this member,
-the note's current state digest, the member's Now items, items locked by others, other live sessions, claims by
-others overlapping the session's place (in a git source, its branch scope), the 3 most relevant lessons; each list at most 5 entries and the count
+the member's unverified steps ("Your unverified steps"), the note's current state digest, the member's Now items, the
+member's other claims here ("Your other claims here"), items locked by others, other live sessions, claims by
+others overlapping the session's place (in a git source, its branch scope), the 3 most relevant lessons; each list at most 5 entries, other live sessions at most 3 (D649), and the count
 of the rest; the session handle (`baton session: ses_…`); for hook-less hosts the line "changes are not checked
 automatically: claim the parts of shared work you will change; for files and folders, call baton_check first" (R11.5); "shell commands that write files are not checked before
 they run; the git hooks catch them at commit" (R12.5).
+
+### The briefing and how it is cut
+
+The whole `SessionStarted.answer.text` is at most 2,000 characters: the briefing's sections and the fixed lines
+together ([ADR 0051](../docs/adr/0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md)
+decision 6). The fixed lines are the header, the session handle, the line on what is checked (R12.5) or the
+hook-less host's line (R11.5) or, for a source bound to no project, the uncoordinated line, and each section's title
+with its count; they are never cut, and the sections get 2,000 minus their length. When the text is over, the
+server cuts it in this order, each step only while it is still over:
+
+1. Framed texts shrink, by halves, down to 40 characters each.
+2. Each list shows one entry fewer at a time, every list together, down to one entry, followed by `and N more`.
+3. Whole sections collapse to their title and count (`Other live sessions: 4, not shown`), in this order: other live
+   sessions, the member's Now items, recorded decisions (R29.5), the note's current state, the lessons, the items
+   locked by others, the handoffs the member accepted (R35.8), the member's other claims here ("Your other claims
+   here"), last. Pending handoffs for this member, the member's unverified steps ("Your unverified steps") and claims
+   by others overlapping the session's place never collapse.
+4. Whole lines drop from the end of the sections, never a fixed line; a line is never cut inside, so no frame loses
+   its closing mark.
+
+The display order stays R29.4's. `answer.lessons` holds only the lessons the text shows, and only those are
+journaled as `lesson.recalled` with surface `briefing`. A read of the briefing later (`getBriefing`,
+`baton_briefing`) shows the lessons the session was not shown this hour and journals nothing (D628). The cut is
+deterministic: the same data at the same journal position gives the same text (ADR 0035 decision 5).
 
 ## Rendering answers per host
 
@@ -237,13 +262,35 @@ Windows searches the current directory before `PATH` in `cmd.exe`, `CreateProces
 
 | Entry | Who writes it | Command | Why |
 | --- | --- | --- | --- |
-| The plugins' `hooks/hooks.json` (Claude Code) and `hooks.json` (Codex) | Shipped static in the plugin | the bare `baton` | A static file in a marketplace cannot know where a member installed the CLI; the Codex command text must never change across versions (re-trust, [ADR 0008](../docs/adr/0008-integration-surfaces-and-fail-open.md)) |
-| `baton hooks install` (without the plugins) and `baton hooks install --git` | The CLI on the member's machine | the absolute path of the installed launcher, resolved at install time (for example `C:\Users\ana\.local\bin\baton.exe`, `/Users/ana/.local/bin/baton`), in exec form where the host has it | Nothing is searched, so a repository cannot shadow it (C-DX-01) |
+| The Claude Code plugin's `hooks/hooks.json` | Shipped static in the plugin | the bare `baton` | A static file in a marketplace cannot know where a member installed the CLI |
+| `baton hooks install` (Claude Code without the plugin, and always for Codex) and `baton hooks install --git` | The CLI on the member's machine | the absolute path of the installed launcher, resolved at install time (for example `C:\Users\ana\.local\bin\baton.exe`, `/Users/ana/.local/bin/baton`), in exec form where the host has it | Nothing is searched, so a repository cannot shadow it (C-DX-01) |
 
 `baton hooks install` rewrites its entries when the launcher moves (an upgrade, another installer), and `baton
 doctor` reports an entry whose path no longer exists. Until the Windows spike shows whether Claude Code's exec-form
 spawn and Codex's hook shell search the working directory, `baton doctor` on Windows recommends `baton hooks
-install` over the plugin's hooks and says why; the spike's result decides whether the plugins' entries change.
+install` over the plugin's hooks and says why; the spike's result decides whether the plugin's entries change.
+
+### Codex: hooks and the MCP server from the CLI (D312)
+
+Codex 0.177.4 does not expand variables in a plugin's MCP address, and it trusts a plugin's hooks by a hash of the
+plugin's files too, so every plugin update leaves them `modified` and skipped until the member trusts them again in
+`/hooks`. The Codex plugin therefore ships neither hooks nor an MCP server ([packaging.md](packaging.md)), and
+`baton hooks install --codex` writes both into the member's Codex home (`$CODEX_HOME`, default `~/.codex`):
+
+| File | What it writes | Why |
+| --- | --- | --- |
+| `hooks.json` (`.codex/hooks.json` of a trusted project with `--repo`) | The eight entries of the table above, each the absolute launcher path and `hook codex <event>` | Codex trusts a user hook by the hash of its entry alone, so the trust holds across baton updates while the launcher stays where it is; when it moves, the CLI rewrites the entries and Codex asks once |
+| `config.toml`, user scope only | One table, `[mcp_servers.baton]`, with `url = "<login origin>/mcp"` and `http_headers_helper` set to the absolute launcher path and `mcp-headers` | The address is the origin of `baton login`, never `BATON_URL`, so it is known and right; a user table named `baton` is the one MCP server Codex starts under that name |
+
+- The CLI changes only the `[mcp_servers.baton]` table and keeps everything else in `config.toml` as it was; when the
+  table held values the CLI does not write, the command says which and replaces them.
+- Without a login there is no origin: the command writes the hooks, skips the table and says "Run baton login, then
+  baton hooks install --codex again." `baton login` to another origin says to run it again too.
+- `baton hooks uninstall --codex` removes the entries and the table. `baton doctor` checks the entries' trust (a
+  `modified` or untrusted entry names `/hooks`), that the table exists, and that its `url` is the login origin's
+  `/mcp`.
+- Codex runs the header helper with a filtered environment (`PATH` reaches it, other variables do not), so
+  `baton mcp-headers` reads nothing but its own state: the login origin and the credential store (C-DX-03, C-DX-04).
 
 ## Git hooks
 
@@ -295,6 +342,13 @@ with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
 | Git pre-push | — | 1.5 s per batch, 15 s total (EC-16) | — | fail policy for the unchecked remainder |
 | Heartbeat | — | 5 s | — | retried at the next interval |
 
+The heartbeat (`baton heartbeat`, started detached by the session start) beats every 30 s and stops when the host
+process ends (a crash or a closed window: the leases then expire), when the session ends, or when the server no longer
+knows the session or the token. The host process is the agent host (Claude Code, Codex): from the hook's parent the
+heartbeat walks up at most 8 parents, past shells (`sh`, `bash`, `zsh`, `dash`, `fish`, `ksh`, `tcsh`, `pwsh`,
+`powershell`, `cmd`, `conhost`), launchers (`baton`, `uv`, `uvx`, `env`) and Python (any `python…`), to the first
+other process, and watches that one.
+
 After a network failure the CLI skips the network for 30 seconds (calls answer in under 50 ms from the buffer) and
 then sends one probe (`GET /v1/meta`); success ends the outage and starts the replay (NFR-4, UC-11). The CLI process
 must reach the network call within 100 ms of start: the hook entry imports only `baton_cli.hook` and the standard
@@ -317,8 +371,10 @@ library (lazy imports for everything else).
   "server_session?", "start": <session.start event>, "events": [<HookEvent>…]}], "gap?"}`, at most 500 events per
   call across at most 50 sessions (a larger batch answers 422), and 10,000 per device per day. An `install_id_hash`
   that is not the device token's device is refused and journaled (C-BE-14). The server creates a
-  session for a local session that never reached it (started at the replay time, `client_time` kept as
-  information), records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
+  session for a local session that never reached it: the session starts at the replay time, and the start's
+  `client.time` is kept as the session's outage start, never later than its start and never earlier than the replay
+  buffer's 7-day limit before the replay arrives (D643). Every call of a replay split over several calls counts from
+  that outage start, the CLI's later calls that bring no start and no server session included (R8.12, D456). It records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
   and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
   granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). A replay from a
   revoked device answers 403 and is journaled (`access.refused`, EC-15). Replayed work item changes based on an old
@@ -348,7 +404,7 @@ never imports it.
 | `baton watch add <source> <local path>` | Maps a folder source of a project the member contributes to onto a local folder (R42.2) |
 | `baton watch remove <source>` | Stops watching it on this device |
 | `baton watch install` / `uninstall` | Registers the per-user agent: a macOS LaunchAgent (`ProcessType` Background), a Windows scheduled task at logon, a Linux `systemd --user` unit; no administrator rights |
-| `baton watch run` | The agent's entry point (foreground); `baton watch status` shows each folder, its mode (`native` or `polling`), the last batch and the buffer |
+| `baton watch run` | The agent's entry point (foreground). The per-user agent runs it as `baton watch run --agent` (a hidden flag): it then ends as done, exit 0, when it cannot watch until the member acts (another watcher runs, the `watch` extra is missing), so the system does not restart it every 30 seconds. `baton watch status` shows each folder, its mode (`native` or `polling`), the last batch and the buffer |
 
 Each observation goes through: event hint → `lstat` (never follow a link) → skip placeholders and ignored files
 (R47.5) → hash only on a changed size, mtime or inode (git blob form; no hash under 64 bytes or over 2 GiB) →
@@ -361,6 +417,11 @@ to the same outage buffer as hook events and are replayed in `client_seq` order 
 `outage: true`; nothing ever blocks or delays a save. A `scandir` sweep runs every 5 minutes and after wake; on Linux,
 a folder that needs more than 80% of the free inotify watches, and every network share, is watched by the sweep only,
 and `baton doctor` names the limit and the `sysctl` an administrator can run (OQ-56).
+
+With `BATON_WATCH_NOTIFY_FILE` set to an absolute path, each desktop notification is also written there as one JSON
+line: the time, its kind, the text and, for a conflict, the file's path, the claim and how the save was attributed;
+never the file's content. The file is its owner's only (0600), written only when it is a regular file and never
+through a link at its name. It is for test harnesses and scripts where no person sees the desktop.
 
 ## CLI commands of the multipurpose work
 
@@ -414,6 +475,7 @@ takes `--json` and `--as-of`; the reads with a Markdown form take `--markdown`.
 | `baton team ls`, `baton team show <team> [--markdown]` | `listTeams`, `reportTeam` |
 | `baton team create <name> [--lead <member>]…`, `baton team set <team> [--name "…"] [--archive]` | `createTeam`, `updateTeam` (admins with `baton login --admin`) |
 | `baton team add <team> <member> [--lead]`, `baton team remove <team> <member> --reason "…" [--work-to <member>]` | `addTeamMember`, `removeTeamMember` (admins with an admin token; a lead uses the console, D143); `remove` first shows `previewTeamMemberRemoval` |
+| `baton invite ls`, `baton invite add <email> [--role member\|auditor\|admin] [--team <team> [--team-role lead\|member\|viewer]]`, `baton invite revoke <inv_ id or email>` | `listInvitations`, `createInvitation`, `deleteInvitation` (admins with `baton login --admin`, outside any agent session; `add --team` reads `listTeams`; a 409 `invitation-open` names the open invitation, which `ls` shows with who invited) |
 | `baton me capacity <n> [--capabilities a,b]`, `baton me away add <from> <to> [--note "…"]`, `baton me away ls`, `baton me away remove <awy_ id>` | `setMemberWork`, `addAwayPeriod`, `listAwayPeriods`, `removeAwayPeriod` |
 
 **Never buffered (R54.9).** Assignments, take requests and their answers, distributions, board moves, lock renewals
@@ -475,6 +537,26 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-23: replayed sessions, the heartbeat's host, the briefing read
+
+- **Changed:** a replay that creates a session keeps the start's `client.time` as its outage start, between 7 days
+  before the replay and its start, for every call of the replay (D456, D643).
+- **Added:** which process the heartbeat watches; a later read of the briefing journals nothing (D628); the briefing
+  lists at most 3 other live sessions (D649).
+
+### 2026-12-22: one limit for the session-start text
+
+- **Changed:** a `session.start` answer's whole text, the session handle and the line on what is checked included,
+  is the briefing's 2,000 characters; every other answer keeps 1,200. The fixed lines are never cut, and the
+  sections are cut in a fixed order that keeps the handoffs and the overlapping claims (D330,
+  [ADR 0051](../docs/adr/0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md)).
+
+### 2026-12-22: Codex hooks and MCP server from the CLI
+
+- **Changed:** Codex gets its hooks and its MCP server only from `baton hooks install --codex`, which writes the user
+  `hooks.json` entries and a `[mcp_servers.baton]` table at the login origin; the Codex plugin no longer ships either
+  (D312, [ADR 0050](../docs/adr/0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)).
 
 ### 2026-12-21: person confirmations and places
 

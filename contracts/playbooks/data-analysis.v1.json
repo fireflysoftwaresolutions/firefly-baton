@@ -201,6 +201,10 @@
           "type": "step_closed",
           "step": "validate",
           "outcome": "done"
+        },
+        {
+          "type": "step_closed",
+          "step": "preparation"
         }
       ],
       "inputs": [],

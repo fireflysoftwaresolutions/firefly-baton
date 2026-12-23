@@ -11,13 +11,13 @@ Implementer: DevEx engineer (Kid), the `packaging` step; files under `integratio
 | Claude Code plugin `baton` | `integrations/claude-code-plugin/` | `.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`, `skills/baton/SKILL.md`, `commands/` |
 | Claude Code marketplace | `integrations/claude-code-marketplace/.claude-plugin/marketplace.json` | One entry: the plugin, pinned to a release tag |
 | Claude Code web and cloud | `integrations/claude-code-cloud/` | `.claude/settings.json` hooks and `.mcp.json` to commit in a repository, the connector-token note (no runner identity in v1, ADR 0041), the network allowlist entry |
-| Codex plugin `baton` | `integrations/codex-plugin/` | plugin manifest, `hooks.json` (stable wrapper commands), `mcp.json` with `http_headers_helper`, `skills/baton/SKILL.md`, an AGENTS.md snippet |
+| Codex plugin `baton` | `integrations/codex-plugin/` | `.codex-plugin/plugin.json` (the legacy layout: the Agent Plugins format's `mcp.json` takes only `url` and `headers`, D301), `skills/baton/SKILL.md`, an AGENTS.md snippet; no hooks and no MCP server, which `baton hooks install --codex` writes (D312) |
 | Codex marketplace | `integrations/codex-marketplace/.agents/plugins/marketplace.json` | One entry: the plugin |
 | Codex cloud setup | `integrations/codex-cloud/setup.sh` | Installs the CLI and the git hooks in the environment |
 | Portable skill | `integrations/skill/baton/SKILL.md` (+ `references/`) | The one source of the skill; copied into both plugins at build time |
 | ChatGPT app definition | `integrations/chatgpt-app/` | App metadata (name, description, icons from `brand/`), the MCP URL, auth notes, tool list check |
 | Claude connector guide | `integrations/claude-connector/README.md` | How a member adds the connector to their own Claude account (R40): OAuth with dynamic registration by default, `baton-claude` as the public fallback client (D48), or a connector token from the console sent as a fixed bearer header (D45); and how they upload the skill |
-| Python SDK helpers | `packages/sdk/src/baton_sdk/integrations/claude_agent_sdk.py`, `openai_agents.py` | In-process hook callbacks and a tool guardrail calling the same endpoints as the CLI hooks |
+| Python SDK helpers | `packages/sdk/src/baton_sdk/integrations/claude_agent_sdk.py`, `openai_agents.py` | An async context manager that starts and ends the baton session, the Claude Agent SDK's tool hooks, and the OpenAI Agents SDK's tool guardrail and run hooks, calling the same endpoints as the CLI hooks ([SDK sessions](#python-sdk-helpers)) |
 | Git hooks | installed by `baton hooks install --git` | Config-defined hooks (git 2.54+) or LF `sh` shims, with the absolute launcher path |
 | Pull request check (D46) | `integrations/github-action/action.yml` | A composite action that runs `baton ci check-pr` with a read-only service token ([ADR 0027](../docs/adr/0027-pull-request-check.md)) |
 | `baton watch` (R47) | the CLI's extra `firefly-baton-cli[watch]` (`watchfiles==1.3.0`, abi3 wheels on macOS, Windows and Linux) | `baton watch install` writes the per-user agent: `~/Library/LaunchAgents/dev.firefly.baton.watch.plist` (`ProcessType` Background), a Windows scheduled task `baton watch` at logon, `~/.config/systemd/user/baton-watch.service`; no administrator rights ([ADR 0039](../docs/adr/0039-baton-watch-companion.md)) |
@@ -51,14 +51,38 @@ session of this host session, or a new session started for it; never the device 
 server URL in the helper's environment, the helper refuses (prints `{}` and a warning on stderr) unless the URL is the
 login origin's `/mcp`; it never prints a token for an origin the member did not log in to (C-DX-03).
 
-## Codex `hooks.json`
+## Codex: the plugin and `baton hooks install --codex`
 
-`command` and `commandWindows` are the same shell-neutral string, `baton hook codex <event>`, with no quotes, `$`,
-`%`, paths or plugin root variables; the matcher for PreToolUse and PostToolUse is `^apply_patch$`. The plugin keeps
-the bare `baton`, because the command text must never change across versions (Codex re-trust); `baton hooks install`
-writes the absolute launcher path instead, and the Windows spike decides whether the plugin's entry changes (C-DX-01).
-`mcp.json` points at `${BATON_URL}/mcp` with `http_headers_helper = "baton mcp-headers"`, under the same rules as
-Claude Code's helper.
+Codex 0.177.4 settles two things the first design assumed otherwise (the DevEx engineer's spikes, M1707):
+
+- It never expands `${BATON_URL}` in a plugin's MCP address: the server reports the literal text and fails to
+  start, saying the URL is relative and has no base.
+- It trusts a plugin's hook by two hashes, one of the hook entry and one of the plugin's files. The second changes
+  with every plugin version, so after each update the hooks show `modified` and Codex skips them until the member
+  trusts them again in `/hooks`. A user hook in `$CODEX_HOME/hooks.json` is trusted by its entry alone.
+
+The Codex plugin therefore carries the skill and the AGENTS.md snippet, and `baton hooks install --codex` writes what depends
+on the member's device and server: the eight hook entries, `command` and `commandWindows` both the absolute launcher
+path and `hook codex <event>`, with the matcher `^apply_patch$` for PreToolUse and PostToolUse, and the
+`[mcp_servers.baton]` table of `config.toml` at the login origin's `/mcp` with `http_headers_helper` running
+`baton mcp-headers` under the same rules as Claude Code's helper ([hooks.md](hooks.md#codex-hooks-and-the-mcp-server-from-the-cli-d312)).
+The member runs the command once per device after `baton login`, and again only when the launcher moves.
+
+## Python SDK helpers
+
+The Python Claude Agent SDK (0.2.200) has no session start or end callbacks, so the helpers do not use hook callbacks
+for them (D287):
+
+- `baton_sdk.integrations.claude_agent_sdk` and `openai_agents` each give an async context manager, used with
+  `async with`, that calls `startSession` with `host_kind` `claude-agent-sdk` or `openai-agents-sdk`
+  (a `SessionStartRequest` with the hooks active) on entry and `endSession` on exit, the exit included when the
+  agent's code raises.
+- Inside it, the Claude Agent SDK's PreToolUse and PostToolUse hooks send `edit.intent` and `edit.done` through
+  `postSessionEvent`, parsed by `baton_protocol`'s Claude Code parser; the OpenAI Agents SDK gets a
+  `ToolInputGuardrail` for intents and `RunHooks` for the rest.
+- No outage buffer (D288): the helpers run in the operator's process, where the CLI's per-device buffer does not
+  exist. On a network failure they answer as the CLI's hooks do (ADR 0008 decision 6) and replay nothing later, so
+  the journal has no record of what the agent did during the outage.
 
 ## The skill
 
@@ -74,29 +98,69 @@ inside it; while drafting in a chat, call `baton_renew` each turn (connector cla
 
 ## Versions
 
-Plugin, marketplace and skill versions follow the CLI's version (CalVer `YY.MM.PATCH`); the hook command text never
-changes across versions (Codex re-trust, ADR 0008). `baton doctor` checks the installed plugins, trust state, the
-heartbeat process and the git hooks.
+Plugin, marketplace and skill versions follow the CLI's version (CalVer `YY.MM.PATCH`). Codex re-trusts a plugin's
+hooks after every plugin update whatever their text, so baton's Codex hooks live outside the plugin, written by
+`baton hooks install --codex`, whose stable command text keeps their trust across baton updates (ADR 0008,
+[ADR 0050](../docs/adr/0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md)). `baton doctor` checks
+the installed plugins, the hooks' trust state, Codex's `[mcp_servers.baton]` table, the heartbeat process and the git
+hooks.
 
 ## Pull request check (D46)
 
-`integrations/github-action/action.yml`, a composite action pinned by commit SHA in the workflows that use it:
+`integrations/github-action/action.yml`, a composite action pinned by commit SHA in the workflows that use it, on
+the `pull_request` event only:
 
 ```yaml
 - uses: fireflysoftwaresolutions/firefly-baton/integrations/github-action@<commit sha>
   with:
     baton-url: https://baton.example.org
     token: ${{ secrets.BATON_CHECK_TOKEN }}   # a service token with the read scope only
+    on-unreachable: pass                       # the default; fail where the project's fail policy is closed
 ```
 
-It installs the pinned CLI and runs `baton ci check-pr --base <base sha> --head <head sha> --base-branch <base>
---head-branch <head>`, which lists the changed paths (`git diff --name-status -M <base>...<head>`, both sides of
-renames), calls `checkPaths` with `branch` set to the base branch and `own_branch` to the head branch, and exits 1 when the answer is `deny` (paths under another
-holder's exclusive claim in an enforce project), 0 otherwise, writing the answer's text to the job summary. Without
-`pull-requests: write` or any other permission beyond `contents: read`. [ADR 0027](../docs/adr/0027-pull-request-check.md)
-has the rules.
+It installs the CLI of its own commit with `uv sync --frozen --package firefly-baton-cli` from that commit's
+`uv.lock`, so the versions and file hashes are the lock's. Then it runs this, with `--fork` added when the pull
+request's head repository is not the workflow's repository or is gone (`--fork` is not an input):
+
+```bash
+baton ci check-pr --base <base sha> --head <head sha> --base-branch <base> --head-branch <head> --on-unreachable <pass|fail>
+```
+
+The CLI lists the changed paths with `git diff --name-status -M <base>...<head>` (both sides of renames), calls
+`checkPaths` with `branch` set to the base branch and `own_branch` to the head branch (no `own_branch` with
+`--fork`), and writes the answer's text to the job summary. The workflow grants `contents: read` and no other
+permission.
+
+| Exit | When |
+| --- | --- |
+| 0 | baton answers `allow` or `warn`, or the change is `not checked` with `--on-unreachable pass` |
+| 1 | baton answers `deny`: a path under another holder's exclusive claim in an enforce project |
+| 2 | A setup error: no token outside a fork, a refused token (401, 403), or another 4xx answer |
+| 6 | The change is `not checked` with `--on-unreachable fail` |
+
+`not checked` means baton could not answer (no connection within the client's timeout, a 5xx, or a 429 after the
+client's retries), or a fork's run has no token, as GitHub passes no secrets to it. The job summary and the log say
+`not checked`, and on GitHub a warning annotation (`pass`) or an error annotation (`fail`) says it in the pull
+request. The summary and the annotations never print the head branch's name. `--json` adds `checked`, `reason`
+(`unreachable` or `no_token`), `on_unreachable` and `fork` to `decision`, `text` and `results`; `decision` is `null`
+when baton gave no answer. [ADR 0027](../docs/adr/0027-pull-request-check.md) has the rules.
 
 ## Changelog
+
+### 2026-12-22: the pull request check's outage and fork rules
+
+- **Added:** the action's `on-unreachable` input and the CLI's `--on-unreachable` (`pass` by default, `fail` exits 6),
+  `not checked` in the summary, the log and an annotation, and `--fork`, set by the action, which sends no
+  `own_branch` (ADR 0027 decisions 5 and 6).
+- **Changed:** the action installs the CLI from its own `uv.lock` with `uv sync --frozen`; the Codex cloud setup
+  installs the release's CLI from PyPI and pins uv.
+
+### 2026-12-22: Codex setup from the CLI and SDK sessions
+
+- **Changed:** the Codex plugin ships no hooks and no MCP server; `baton hooks install --codex` writes the user hooks
+  and the `[mcp_servers.baton]` table at the login origin (D312); the plugin keeps the legacy manifest layout (D301).
+- **Changed:** the Python SDK helpers start and end the session with an async context manager and keep no outage
+  buffer (D287, D288).
 
 ### 2026-12-21: baton watch and multipurpose work
 

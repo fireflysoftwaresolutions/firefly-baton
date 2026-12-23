@@ -30,14 +30,41 @@ a session.
 | The session-start hook's briefing ("baton session: ses_…") | Claude Code and Codex with the plugin |
 | `baton_session` (R38.5) | claude.ai, Claude Desktop chat and Cowork, ChatGPT, API and SDK clients, hosts whose hooks are inactive |
 
-A `session` argument resolves only to a session of the caller's principal: the session token's own session, a
-session of the device token's device, or a session of the member's connector device for this client; any other id,
-including a colleague's real session id, answers exactly like an unknown id (problem `not-found`, "No such session.") (C-AI-02, TM-12).
+A `session` argument resolves only to a live session the caller acts in (D613):
 
-When `session` is omitted: a session token's own session is used; otherwise the only live session of the caller's
-device in the given project (and, for a git session, branch); otherwise the tool answers with `isError: true`, problem type
-`session-required` and the text "Start a baton session first: call baton_session." `Mcp-Session-Id` (2025-11-25)
-never stands for a baton session.
+| Caller | The sessions it acts in |
+| --- | --- |
+| A session token | Its own session |
+| A device token, a connector's included | A session of its device: a connector's sessions run on its connector device |
+| A delegated token (no session, no device) | A deviceless session its own service account started with `baton_session`, which issues no session token |
+
+Any other id answers exactly like an unknown id (problem `not-found`, "No such session."): a colleague's real
+session id, and also a session of the caller's own member on another device, such as her laptop's coding session
+(C-AI-02, TM-12, D613). A service token acting for nobody opens no session: `baton_session` answers 403 `forbidden`
+"A baton session belongs to a person: a service token acting for nobody opens none." (D614).
+
+A call that names its session acts in it: the journal names the session and its agent for every entry the call
+writes (D562). A call whose session is resolved as below is bound the same way.
+
+When `session` is omitted: a session token's own session is used; otherwise the only live session in the given project
+(and, for a git session, branch) that the caller acts in by the table above, so a delegated token counts only the
+sessions its own service account started; otherwise the tool answers with `isError: true`, problem type
+`session-required` and the text "Start a baton session first: call baton_session." A live session of the member's
+that the caller does not act in never counts. `Mcp-Session-Id` (2025-11-25) never stands for a baton session.
+
+REST follows the same rule (D613): every command that acts in or for a named session reads it through this rule, and
+any other session of the member's answers 404 `not-found`. Only the member-scoped reads (her own sessions, any device)
+and three writes the person asks for in the console keep the member's reach: ending a session, carrying a run into
+one (`carryRun`, D615), and accepting a handoff into one (`acceptHandoff`'s `session`).
+
+- **A delegated token, whatever its member's role, binds for those three as well** (D617, D622).
+  `baton_session_end`, `carryRun` and `baton_handoff_respond`'s `claims_session` answer `not-found` ("No such
+  session.") for a session of its member's that it does not act in, before any other check, and nothing changes. It
+  carries only an orphaned run or a run of a session it acts in: a run live in its member's laptop session stays
+  there (D625).
+- **An admin's forced stop is the person's alone** (`endSession` with `reason: admin`, D623, D636): a member with no
+  service account, signed in to the console or holding an admin token. A session, device or delegated token an admin's
+  agent holds reads the session as any other end does, so another member's session answers `not-found` and stays live.
 
 Liveness: sessions from connectors and SDKs use call liveness (R38.7, D28): each tool call renews their leases;
 they go stale only after the lease time without a call; their queued requests stay while stale, and a grant that
@@ -51,15 +78,15 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 
 | Tool | Read-only | Destructive | REST operation | Notes |
 | --- | --- | --- | --- | --- |
-| `baton_session` | no | no | `startSession` | Opens or resumes; `place` says where it works (a source and a part), `repo` only for a coding session; returns the handle, the briefing, the lost claims |
-| `baton_briefing` | yes | no | `getBriefing` | The briefing as a tool (surfaces research correction) |
+| `baton_session` | no | no | `startSession` | Opens or resumes; `place` says where it works (a source and a part), `repo` only for a coding session; a session in a project with no source opens with no place; returns the handle, the briefing, the lost claims |
+| `baton_briefing` | yes | no | `getBriefing` | The briefing as a tool (surfaces research correction); shows the lessons the session was not shown this hour without recording a recall: only `baton_session`'s start records one (D628) |
 | `baton_status` | yes | no | composed | Linked to `ui://baton/board` (R38.9); hosts without MCP Apps get the text form (R38.12) |
 | `baton_board` | yes | no | composed | App-only (`_meta.ui.visibility: ["app"]`): the board's data, every 10 s while visible |
 | `baton_check` | yes | no | `checkPaths` (no auto claim) | Call before editing in hook-less hosts (R11.5) |
 | `baton_claim` | no | no | `createClaim` | Idempotent by key; a repeated request renews the claim (UC-4) |
 | `baton_renew` | no | no | `renewClaim` | Needs the fencing token |
 | `baton_release` | no | yes | `releaseClaim` | Needs the fencing token; the next waiter gets the claim (C-AI-04) |
-| `baton_who` | yes | no | `reportWho`, `checkPaths` | — |
+| `baton_who` | yes | no | `reportWho`, `checkPaths` | Each session with the step it runs (`run_step`, as `WhoReport`, D547); the who report stops reading claims once the listed sessions alone pass the tool's 64 KiB structured ceiling, which the tool hands it (D610) |
 | `baton_handoff` | no | yes | `createHandoff` | `accept_now` for one's own next session (R35.10); claims move to someone else (C-AI-04) |
 | `baton_handoff_respond` | no | yes | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11); accepting moves claims and tokens (C-AI-04) to `claims_session`, else the latest coding session, else reserves them for the next one (D63, D65, D66) |
 | `baton_request_handoff` | no | no | `createRequest` (kind handoff) | Board action (R38.11) |
@@ -79,7 +106,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state; another member's lesson only when shared (D47) |
 | `baton_lesson_record` | no | no | `createLesson`, `recurLesson` | — |
 | `baton_status_post` | no | no | `postStatusBlock` | — |
-| `baton_session_end` | no | yes | `endSession` | Releases the session's claims |
+| `baton_session_end` | no | yes | `endSession` | Releases the session's claims; a delegated token ends only a session it acts in (D617) |
 | `baton_delivery_policy` | yes | no | `getDeliveryPolicy` | AC-136 |
 | `baton_search` | yes | no | `search` | Returns matching text (titles, notes, plans, comments): through connectors only while that surface is on (D44) |
 | `baton_finding_record` | no | no | `recordFinding` | A statement with at least one citation; the quote (at most 500 characters) is stored as erasable text and hashed by baton; baton never fetches the source (D87, D89, ADR 0032) |
@@ -107,7 +134,8 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
 Every read-only tool takes `as_of` (a journal position or an RFC 3339 time, R51), except `baton_check`,
-`baton_lessons_recall`, `search` and `fetch`, which serve the work now and say so in `x-baton.as_of`. Every answer's
+`baton_lessons_recall`, `baton_briefing` (D645), `search` and `fetch`, which serve the work now and say so in
+`x-baton.as_of`; a call that sends it anyway answers `validation` (`/as_of`, not supported). Every answer's
 `_meta` carries `io.firefly.baton/journal_position` (and `io.firefly.baton/as_of` when the call named one), so the
 structured content stays equal to the REST body (R11.3) while the position travels as the REST header does. Each
 tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inlines the `$defs` a schema reaches;
@@ -141,12 +169,19 @@ through any other tool answers 403 `person-required` with `how` the person does 
   part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered once.
 - Errors that are about the call's content (a conflict, a stale token, a forbidden action) are tool results with
   `isError: true` and a `problem` object in `structuredContent` (the REST problem details), never protocol errors;
-  protocol errors are reserved for malformed requests.
+  protocol errors are reserved for malformed requests. A refusal only the person can lift says in its text what the
+  person does next: the console page and command of `how`, or the confirmation page and its end.
+- Viewers: a call is marked as its REST operation's request is (`x-baton-authorization.viewer: refused`), so a
+  viewer's agent gets 403 `forbidden` from every write a viewer may not make; a tool of more than one operation is
+  marked by the one its arguments pick (declining or withdrawing stays open to a viewer).
 - Idempotency: mutating tools take `idempotency_key` (and the server derives one from the MCP request id when it is
   absent and the transport retries).
 - Optimistic concurrency: tools that change versioned records take `base_version` instead of `If-Match`.
 - Surface switches (D31): a call through a surface family that is off answers 403 `surface-disabled` naming the
-  surface and the organization, as a tool error with the problem.
+  surface, as a tool error with the problem. To an active member's credential, its own or delegated, that the
+  sign-in window does not suspend, the problem adds `organization` and `contact`: whom to ask, as the
+  organization's `surface_contact` setting says (nobody by default; up to 3 active admins' display names; or the
+  admins' text), never a member id or an email (D521). REST answers the same problem (D515).
 - Content: tool results never hold file contents, diffs, prompts or transcripts (R9.7, R38.13). They do hold
   people's display names and project text (reasons, status blocks, handoff context, note digests, lessons, and,
   from `baton_plan_get` and `baton_search`, plan bodies and comments), and the host sends all of it to its vendor
@@ -218,6 +253,42 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-23: sessions a call acts in, the briefing read, the step on the who report
+
+- **Changed:** "Sessions" says which sessions a caller acts in (a session token, a device token, a delegated token's
+  own deviceless sessions), that a call acts in the session it names or resolves, that a member-less service token
+  opens none, and which writes keep the member's reach in the console (D562, D613 to D617, D622, D623, D625, D636).
+- **Changed:** `baton_briefing` takes no `as_of` and records no recall (D628, D645).
+- **Added:** `$defs` `WhoResult.sessions[].run_step` (D547); `WorkUnit.item`, `run_goal` and `waits_for` are
+  required (D580); `Briefing.live_sessions` lists at most 3 (D649); `Run.session` may be null (D573);
+  `Step.transitions` lands past skipped steps.
+- **Removed:** `$defs` `LessonAnchors.resources`, which v1 does not answer (D631).
+- **Removed:** `$defs` `Request.approver_inputs`, `Approval.approver_wrote` and `ApproverInputs`, which v1 does not
+  answer: the approver's list of the inputs they wrote is later (D630, OQ-162); a producer's own approval stays
+  refused with 409 `self-approval` (R33.6).
+
+### 2026-12-23: My work's steps, the Run view, a session with no place
+
+- **Changed:** `baton_assignments` orders steps by their item's due date, items before steps and one run's steps
+  by number; each item names its type and each step its item, its run's goal and the open step it waits for;
+  the first page counts team work nobody took (`$defs` `WorkUnit`, `WorkUnitCounts`, `WorkUnitPage`).
+- **Added:** `$defs` `Run.started_by`, `Step.started_at`, `Step.ended_at` and `Step.transitions`; `Run.ended_by`,
+  `Run.end_reason` and `Step.skip_reason` are required.
+- **Added:** a session in a project with no source opens with no place.
+
+### 2026-12-22: reasons framed, viewers refused at the tool, what the person does next
+
+- **Added:** `$defs` follow openapi.yaml: `InboxItem.reason` (`AuthoredText`, D258), which `baton_inbox`'s text
+  frames after baton's own summary, the `viewer` role of `TeamView`'s rows, and `WorkItem.description`'s own
+  sections of the item's template (such as `sources_to_use`, at most 12). `tools/check_mcp_tools.py` now fails
+  when a definition validates differently from the openapi.yaml component of its name.
+- **Changed:** a call whose operation refuses viewers (`x-baton-authorization.viewer`) is marked so before its
+  handler runs, as REST marks a request, so a viewer's agent is refused centrally (ADR 0048); `baton_handoff_respond`,
+  `baton_answer` and `baton_take_answer` are marked by the operation their arguments pick.
+- **Changed:** the text part of a `person-required` or `session-not-eligible` refusal names the console page and
+  command the person uses, and of a `person-confirmation-required` refusal the console page where the person approves
+  the request and until when; `baton_take` takes a run step (`takeStep`).
 
 ### 2026-12-22: plans from chat, a claim's source, the inbox's order
 

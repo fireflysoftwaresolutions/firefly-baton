@@ -15,6 +15,13 @@ the MCP middleware.
 
 baton never issues OAuth tokens for MCP and never passes a token on to another service.
 
+**Who signs the person in (ADR 0049, R61.11).** The realm holds no people and no organization settings: its one
+identity provider, `baton`, is baton's broker (`<public url>/auth/broker`), and the Identity Provider Redirector is
+the first step of its browser flow, so every connector sign-in reaches baton, which signs the person in exactly as
+the console does: through the organization's provider when it is on (routed by email, the chooser for deployment
+provider sign-ins), with a live console session used as it is. A connector of a member of an Entra ID organization
+therefore signs in at Entra ID, and the connector's address stays one per deployment.
+
 ## Discovery
 
 `GET /.well-known/oauth-protected-resource/mcp` (and the same document at `/.well-known/oauth-protected-resource`),
@@ -31,9 +38,12 @@ filter's public list names exactly these three paths and no other `/.well-known/
   "scopes_supported": ["baton.read", "baton.claims", "baton.work", "baton.ledger", "baton.handoffs", "baton.inbox", "offline_access"],
   "bearer_methods_supported": ["header"],
   "resource_name": "firefly baton",
-  "resource_documentation": "https://baton.example.org/docs/connectors"
+  "resource_documentation": "https://help.example.org/baton/connectors"
 }
 ```
+
+`resource_documentation` is there only when `baton.mcp.oauth.documentation-url` names a page about connecting a chat
+host; unset, the document leaves it out (RFC 9728 makes it optional), so it never names a page baton does not serve.
 
 Keycloak serves the authorization server metadata (`/.well-known/oauth-authorization-server` and OpenID discovery
 under the realm).
@@ -44,8 +54,9 @@ under the realm).
 | --- | --- |
 | No token, malformed, wrong issuer, wrong audience, unknown or inactive member | `401` with `WWW-Authenticate: Bearer resource_metadata="https://baton.example.org/.well-known/oauth-protected-resource/mcp", scope="baton.read baton.claims"` |
 | Expired or revoked token (OQ-48) | the same `401`, adding `error="invalid_token", error_description="Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept."`, the only place a host can show baton's words once every call answers 401; the release check (R38.16) records what each host shows |
+| A baton session token whose session has ended (ADR 0037 decision 3) | `409` with problem `session-ended` (**The session has ended; start a new one.**) and no `WWW-Authenticate`: signing in again does not renew it; the client starts a new session and calls with that session's token. Any other revocation of a baton token answers the `401` above |
 | Valid token without the scope a tool needs | `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="baton.claims", resource_metadata="…"` |
-| Surface family switched off for the organization (D31) | a tool error with problem `surface-disabled` naming the surface and the organization (403 at the HTTP level for initialize and discovery calls) |
+| Surface family switched off for the organization (D31) | a tool error with problem `surface-disabled` naming the surface (403 at the HTTP level for initialize and discovery calls); to an active member's own or delegated credential that the sign-in window does not suspend, also `organization` and `contact`, whom to ask as the organization's `surface_contact` says (nobody by default, D521), never a member id or an email; a service token gets the plain problem |
 
 At `/mcp/all` every challenge names that resource's own document,
 `https://baton.example.org/.well-known/oauth-protected-resource/mcp/all`, so a client derives the right resource from
@@ -70,12 +81,23 @@ pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front o
 Connectors request every scope by default (the person consents once). Effective rights are still the member's
 organization and project roles (R17.5).
 
+Keycloak shows its consent screen to every dynamically registered connector and, of the pre-registered clients, to
+those whose redirect is a web page: `baton-claude` and `baton-vscode` (`https://vscode.dev/redirect`), so a sign-in
+link someone else sent never completes silently through a live console session (D486). `baton-claude-code` and
+`baton-codex` redirect only to the loopback of the person's own machine and show none.
+
 ## Token validation
 
 On every request: a JWT signed by the realm (RS256 or ES256) through pyfly's bounded JWKS validation; `iss` equal to
-the configured issuer; `aud` contains one of the two canonical resource URIs, `/mcp` or `/mcp/all`, and nothing with a query counts as either (RFC 8707 resources carry no query); `exp` and `nbf` with 30 seconds of leeway; `azp`
-is a known client (pre-registered or registered through the dynamic registration policy below); `sub` with `iss`
-maps to an active member of the organization (2-second cache, evicted on member deactivation). The first call of a
+`baton.mcp.oauth.issuer`, which has no fallback (`baton.oidc.issuer` names the deployment provider the console signs
+in at, never the connectors' realm); `aud` contains one of the two canonical resource URIs, `/mcp` or `/mcp/all`, and nothing with a query counts as either (RFC 8707 resources carry no query); `exp` and `nbf` with 30 seconds of leeway; `azp`
+is a known client (pre-registered or registered through the dynamic registration policy below); the claim
+`baton_member` (the member id the broker's ID token named, imported by the realm into the brokered user's
+attribute of that name with sync mode force and mapped by the `baton-mcp` scope) names an active member, whose
+organization the call acts in (2-second cache, evicted on member deactivation); a token without it is refused.
+While the member's organization has its provider on and the member holds an identity at it, a token whose
+`auth_time` is older than the organization's suspension window is refused with the same 401 as an expired one
+(R61.10, ADR 0049 decision 10). The first call of a
 client creates the member's `connector` device for that client and the agent `mcp:<host>` (R38.6), where `<host>`
 comes from the client: `claude-ai` (also used by Claude Desktop), `chatgpt`, `claude-code`, `codex`, `vscode`,
 `other`.
@@ -194,8 +216,17 @@ records the result; it needs the developer's accounts (overview, Decisions neede
 - PKCE method S256 required on every client that uses the authorization code flow.
 - Access token lifespan 10 minutes; refresh tokens rotate; offline access allowed for connectors; SSO session idle
   8 hours.
-- The console client `baton-console` (confidential, authorization code, PKCE, redirect `https://<baton>/auth/callback`)
-  lives in the same realm.
+- The identity provider `baton` (OpenID Connect, client `baton-broker` with its secret; with `baton.mcp.oauth.enabled`
+  the server does not start without the `baton.broker` settings (client secret, redirect URI, signing keys and the
+  active key), so a connector never meets a broker that cannot sign; discovery at
+  `<public url>/auth/broker/.well-known/openid-configuration`, PKCE S256, signature validation through the broker's
+  JWKS, user info off), the Identity Provider Redirector with `baton` as the default provider at the top of the
+  browser flow, no username and password form, a first broker login flow that creates the user from `sub` with no
+  profile review and no linking by email, an identity provider mapper that imports `sub` into the user attribute
+  `baton_member` (sync mode force), the user profile making `baton_member` admin-only, and a `baton-mcp` scope
+  mapper that adds `baton_member` to access tokens (ADR 0049 decision 13).
+- The console no longer signs in at this realm: it signs in at the deployment provider (`baton.oidc`) or the
+  organization's provider directly, so `baton-console` and the `baton-groups` scope leave the realm.
 - Brute-force detection on; Keycloak 26.8.2 or later (device grant fixes; baton hosts its own device flow, but the
   realm is shared).
 
@@ -221,6 +252,22 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-23: consent for local tools
+
+- **Added:** which pre-registered clients show Keycloak's consent screen (D486).
+
+### 2026-12-22: an ended session's token
+
+- **Added:** a baton session token whose session has ended answers HTTP `409` `session-ended` at `/mcp` and `/mcp/all`,
+  as on every REST operation (ADR 0037 decision 3, contracts/openapi.yaml, Authentication), with no challenge header.
+
+### 2026-12-22: the realm federates to baton
+
+- **Changed:** the realm holds no people; its one identity provider is baton's broker, so connector sign-ins reach
+  each organization's provider (R61.11, ADR 0049); baton resolves the member from the `baton_member` claim, not from
+  `sub`; a member past the organization's suspension window is refused (R61.10).
+- **Removed:** `baton-console` and the `baton-groups` scope from the realm.
 
 ### 2026-12-22: the full tool set's resource, the vendor path
 
