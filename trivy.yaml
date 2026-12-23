@@ -1,0 +1,11 @@
+# trivy's settings for this repository. `dev sec scan` reads this file from the root, and CI's security job passes it
+# with --config, so both leave out the same files.
+#
+# reports/ and .pytest_cache/ hold the JUnit files and test ids of a local run (dev ci --run), and the ids of the
+# packaging check's refusal tests quote made-up tokens. They are skipped as files, not as folders: a --skip-dirs flag
+# on the command line, which dev sec scan and CI both pass, replaces this file's skip-dirs instead of adding to them.
+# The patterns are relative to the scanned folder: only the root's reports/ matches, and a pytest cache at any depth.
+scan:
+  skip-files:
+    - "**/.pytest_cache/**"
+    - "reports/**"

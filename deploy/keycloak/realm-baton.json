@@ -6,10 +6,10 @@
   "registrationAllowed": false,
   "registrationEmailAsUsername": false,
   "rememberMe": false,
-  "verifyEmail": true,
-  "loginWithEmailAllowed": true,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": false,
   "duplicateEmailsAllowed": false,
-  "resetPasswordAllowed": true,
+  "resetPasswordAllowed": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,
   "permanentLockout": false,
@@ -51,14 +51,7 @@
   ],
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
-  "groups": [
-    {
-      "name": "baton-members",
-      "path": "/baton-members",
-      "attributes": {},
-      "subGroups": []
-    }
-  ],
+  "groups": [],
   "clientScopes": [
     {
       "name": "kc-admin-api",
@@ -233,6 +226,24 @@
             "introspection.token.claim": "true",
             "lightweight.claim": "false"
           }
+        },
+        {
+          "name": "baton-member",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "baton_member",
+            "claim.name": "baton_member",
+            "jsonType.label": "String",
+            "multivalued": "false",
+            "aggregate.attrs": "false",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true",
+            "lightweight.claim": "false"
+          }
         }
       ]
     },
@@ -301,31 +312,6 @@
         "consent.screen.text": "Ask and answer requests for you"
       },
       "protocolMappers": []
-    },
-    {
-      "name": "baton-groups",
-      "description": "The realm groups a person belongs to (admin managed), for joining on first sign-in",
-      "protocol": "openid-connect",
-      "attributes": {
-        "include.in.token.scope": "false",
-        "display.on.consent.screen": "true"
-      },
-      "protocolMappers": [
-        {
-          "name": "groups",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-group-membership-mapper",
-          "consentRequired": false,
-          "config": {
-            "claim.name": "groups",
-            "full.path": "false",
-            "id.token.claim": "true",
-            "access.token.claim": "false",
-            "userinfo.token.claim": "false",
-            "multivalued": "true"
-          }
-        }
-      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -404,41 +390,6 @@
     }
   ],
   "clients": [
-    {
-      "clientId": "baton-console",
-      "name": "firefly baton console",
-      "enabled": true,
-      "publicClient": false,
-      "clientAuthenticatorType": "client-secret",
-      "secret": "${BATON_CONSOLE_CLIENT_SECRET}",
-      "protocol": "openid-connect",
-      "standardFlowEnabled": true,
-      "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
-      "frontchannelLogout": true,
-      "fullScopeAllowed": false,
-      "consentRequired": false,
-      "redirectUris": [
-        "${BATON_PUBLIC_URL}/auth/callback"
-      ],
-      "webOrigins": [],
-      "attributes": {
-        "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "${BATON_PUBLIC_URL}/sign-in",
-        "use.refresh.tokens": "false",
-        "client_credentials.use_refresh_token": "false",
-        "oauth2.device.authorization.grant.enabled": "false",
-        "id.token.signed.response.alg": "RS256"
-      },
-      "defaultClientScopes": [
-        "basic",
-        "profile",
-        "email",
-        "baton-groups"
-      ],
-      "optionalClientScopes": []
-    },
     {
       "clientId": "baton-resource",
       "name": "firefly baton server",
@@ -606,7 +557,7 @@
       "serviceAccountsEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
-      "consentRequired": false,
+      "consentRequired": true,
       "redirectUris": [
         "https://vscode.dev/redirect",
         "http://127.0.0.1/*"
@@ -824,10 +775,121 @@
         "subComponents": {},
         "config": {
           "kc.user.profile.config": [
-            "{\"unmanagedAttributePolicy\":\"ADMIN_VIEW\",\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{}}},{\"name\":\"email\",\"displayName\":\"${email}\",\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"email\":{},\"length\":{\"max\":255}}},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}}],\"groups\":[]}"
+            "{\"unmanagedAttributePolicy\":\"ADMIN_VIEW\",\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{}}},{\"name\":\"email\",\"displayName\":\"${email}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"email\":{},\"length\":{\"max\":255}}},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"baton_member\",\"displayName\":\"baton member\",\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"validations\":{\"pattern\":{\"pattern\":\"^mbr_[0-7][0-9a-hjkmnp-tv-z]{25}$\"}}}],\"groups\":[]}"
           ]
         }
       }
     ]
-  }
+  },
+  "identityProviders": [
+    {
+      "alias": "baton",
+      "displayName": "firefly baton",
+      "providerId": "oidc",
+      "enabled": true,
+      "trustEmail": false,
+      "storeToken": false,
+      "addReadTokenRoleOnCreate": false,
+      "authenticateByDefault": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "baton first broker login",
+      "postBrokerLoginFlowAlias": "",
+      "config": {
+        "issuer": "${BATON_PUBLIC_URL}/auth/broker",
+        "authorizationUrl": "${BATON_PUBLIC_URL}/auth/broker/authorize",
+        "tokenUrl": "${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}/auth/broker/token",
+        "jwksUrl": "${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}/auth/broker/jwks",
+        "useJwksUrl": "true",
+        "validateSignature": "true",
+        "clientId": "baton-broker",
+        "clientSecret": "${BATON_BROKER_CLIENT_SECRET}",
+        "clientAuthMethod": "client_secret_basic",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "defaultScope": "openid",
+        "syncMode": "FORCE",
+        "disableUserInfo": "true",
+        "userInfoUrl": "",
+        "loginHint": "true",
+        "backchannelSupported": "false",
+        "sendIdTokenOnLogout": "false",
+        "allowedClockSkew": "30",
+        "guiOrder": "1"
+      }
+    }
+  ],
+  "identityProviderMappers": [
+    {
+      "name": "baton-member",
+      "identityProviderAlias": "baton",
+      "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+      "config": {
+        "syncMode": "FORCE",
+        "claim": "sub",
+        "user.attribute": "baton_member"
+      }
+    },
+    {
+      "name": "username-from-sub",
+      "identityProviderAlias": "baton",
+      "identityProviderMapper": "oidc-username-idp-mapper",
+      "config": {
+        "syncMode": "IMPORT",
+        "template": "${CLAIM.sub}"
+      }
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "baton broker",
+      "config": {
+        "defaultProvider": "baton"
+      }
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "baton browser",
+      "description": "Keycloak's session, else the baton identity provider; no form of its own",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "identity-provider-redirector",
+          "authenticatorConfig": "baton broker",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "baton first broker login",
+      "description": "Creates the user from the broker's sub; no profile review, never links an account",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "browserFlow": "baton browser",
+  "firstBrokerLoginFlow": "baton first broker login"
 }

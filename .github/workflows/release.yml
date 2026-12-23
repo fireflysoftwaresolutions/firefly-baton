@@ -1,0 +1,663 @@
+# Publish a release from its tag. dev release tags main vYY.MM.PATCH (the delivery policy) once CI and the restore
+# drill passed on that commit; this workflow builds what the tagged commit holds, checks it again, and publishes it.
+# Each job does one thing, so a red job says what broke:
+#
+#   verify          the tag is on main and names the version of every distribution and a CHANGELOG section; the
+#                   test gate of the delivery policy and the client suites
+#   python          the protocol, SDK, devkit importer and CLI as wheels and sdists, checked; the CLI's requirements
+#                   file, every package it installs pinned with its hashes; the CLI installed with uv tool and with
+#                   pipx (its uv and its pip backend), which checks those hashes, and refused by uv pip and pipx once
+#                   the hash of the CLI's wheel or of a package it installs differs
+#   image           the server image: its contracts, console and live board, licenses and notices, migrations, health
+#                   check, a start on PostgreSQL, a vulnerability scan, an SBOM with the console's npm packages
+#   integrations    the integrations people install from a file, as zips, and the release notes
+#   pypi            PyPI by trusted publishing (OIDC, no token), with PEP 740 attestations      [environment pypi]
+#   ghcr            the image on ghcr.io, signed with cosign (keyless) and its SBOM attested     [environment release]
+#   github-release  the files on the GitHub release, the CLI's requirements file among them, their checksums and the
+#                   checksums' signature                                                       [environment release]
+#   verify-pypi     the published CLI installed from PyPI with the requirements file (pipx, with each backend, checks
+#                   every file's hash), and the attestations of every file verified
+#   homebrew-formula the tap's formula written from the published wheels, audited, installed and tested; off until
+#                   the HOMEBREW_TAP variable names the tap
+#   homebrew-tap    the formula pushed to the tap by a job that builds nothing             [environment homebrew]
+#
+# Nothing is published until every build job passed, and each publish job waits for a reviewer of its environment.
+# The server is not on PyPI: it depends on pyfly from a git tag (ADR 0002), which no index can hold, so it ships as
+# the image. No caches: a release is built from the lockfiles alone, never from a cache a pull request could write.
+#
+# On the release branch, before the tag: `uv run python tools/release_version.py set <version>`, `uv lock`,
+# `uv run python tools/build_integrations.py`, and the CHANGELOG section `## [<version>] - <date>`. The same commands
+# this workflow runs build every artifact locally for a dry run: tools/release_dists.py build and check,
+# tools/check_packaging.py, tools/export_requirements.py, packaging/homebrew/formula.py, tools/release_bundle.py, and
+# the docker build below.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9][0-9].[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # a release that started finishes
+
+env:
+  IMAGE: ghcr.io/fireflysoftwaresolutions/firefly-baton-server
+
+jobs:
+  verify:
+    name: the tag, the versions and the test gate
+    # Always true on GitHub, where only release tags start this workflow. It keeps the release out of `dev ci --run`,
+    # which runs locally what a pull request runs.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tagged commit must be on main
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor "${GITHUB_SHA}" origin/main
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: The tag names the version of every distribution and a CHANGELOG section (tools/release_version.py)
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/release_version.py check "${TAG}" --github-output "${GITHUB_OUTPUT}"
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: pyfly comes from its git tag, never from PyPI
+        run: uv run --frozen python tools/check_pyfly_source.py --installed
+      - name: ruff check
+        run: uv run --frozen ruff check --output-format=github .
+      - name: ruff format
+        run: uv run --frozen ruff format --check .
+      - name: pyright
+        run: uv run --frozen pyright
+      - name: import-linter
+        run: uv run --frozen lint-imports
+      - name: No unfinished work outside tests and docs
+        run: uv run --frozen python tools/ci_unfinished_work.py
+      - name: docs/cli.md is what the CLI prints
+        run: uv run --frozen python tools/cli_reference.py --check
+      - name: docs/reference/configuration.md lists the server's configuration
+        run: uv run --frozen python tools/docs_configuration.py --check
+      - name: docs/reference/mcp-tools.md lists the MCP tools of contracts/mcp-tools.json
+        run: uv run --frozen python tools/docs_mcp_tools.py --check
+      - name: Every failure of the catalog has a complete runbook
+        run: uv run --frozen python tools/check_runbooks.py
+      - name: The integrations match contracts/packaging.md and carry the CLI's version
+        run: uv run --frozen python tools/check_integrations.py
+      - name: Tests of the repository tools, the packaging and the dependency rules
+        run: uv run --frozen pytest tools packaging
+      - name: Client suites (protocol, SDK, CLI, devkit importer)
+        run: >-
+          uv run --frozen python tools/pytest_suites.py packages/protocol packages/sdk packages/cli packages/devkit-import
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: OpenAPI (Redocly 2.97.0)
+        working-directory: contracts
+        run: npx --yes @redocly/cli@2.97.0 lint openapi.yaml
+      # p/default, as `dev sec scan` runs it, so the SQL rules (formatted-sql-query, sqlalchemy-execute-raw-query) run on
+      # every file .semgrepignore does not list. --timeout 0: no per-rule time limit, so a slow rule never drops out
+      # of the scan with only a warning; --jobs 1: serial, as the qualification gate runs it.
+      - name: Static analysis (semgrep)
+        run: >-
+          uvx --from semgrep==1.183.0 semgrep scan --config p/default --metrics off --error --disable-version-check
+          --timeout 0 --jobs 1
+      # .semgrepignore lists the revisions whose findings of two rules were reviewed (docs/security/threat-model.md).
+      # This step scans every revision with every other rule: --project-root reads no ignore file above the folder,
+      # and, with no .gitignore read either, --exclude keeps the bytecode out.
+      - name: Semgrep of the reviewed revisions
+        run: >-
+          uvx --from semgrep==1.183.0 semgrep scan --config p/default --metrics off --error --disable-version-check
+          --timeout 0 --jobs 1
+          --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+          --exclude-rule python.lang.security.audit.formatted-sql-query.formatted-sql-query
+          --exclude __pycache__ --project-root packages/server/migrations/versions packages/server/migrations/versions
+
+  python:
+    name: Python distributions (build, check, install)
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') # with the verify job's gate, the release stays out of `dev ci --run`
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Build the protocol, the SDK, the devkit importer and the CLI (uv build --no-sources)
+        run: python3 tools/release_dists.py build dist
+      - name: Exactly the four distributions at the tag's version, with their pins and the license
+        run: python3 tools/release_dists.py check dist "${TAG}"
+      - name: Each file holds the license and the notice, no tests, caches or secrets, and the metadata PyPI shows
+        run: python3 tools/check_packaging.py dist "${TAG}"
+      # People install with it so they get the versions this release tested, never a newer httpx, keyring or
+      # platformdirs. It stays out of dist/, which the pypi job uploads whole.
+      - name: >-
+          The CLI's requirements file: every package of the CLI and its extras at the version uv.lock pins, with its
+          hashes, and the hashes of these wheels (tools/export_requirements.py)
+        run: python3 tools/export_requirements.py --dist dist --out requirements
+      # uv tool install takes the versions of a constraints file but not its hashes (uv 0.13.7).
+      - name: The CLI installs from these files with uv tool install at the requirements file's versions, and baton runs
+        env:
+          UV_TOOL_DIR: ${{ runner.temp }}/uv-tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/uv-tools/bin
+        run: |
+          uv tool install "firefly-baton-cli[devkit]==${VERSION}" --find-links dist \
+            --constraints requirements/firefly-baton-cli-requirements.txt
+          uv tool list | grep -Fx "firefly-baton-cli v${VERSION}"
+          "${UV_TOOL_BIN_DIR}/baton" --help > /dev/null
+          "${UV_TOOL_DIR}/firefly-baton-cli/bin/python" -c "import baton_cli, baton_import, baton_protocol, baton_sdk"
+      # pipx installs with uv when uv is on the PATH, as here, and with pip otherwise. With pip, pipx 1.6 and newer pass
+      # --pip-args to the upgrade of their shared libraries too, where the file's hashes refuse pip's own unpinned
+      # `pip>=` on a new PIPX_HOME: the install guide runs `pipx upgrade-shared` first, and so does each install here.
+      - name: >-
+          The CLI installs from these files with pipx (1.22.0) as the install guide gives it, with pipx's uv backend
+          and with its pip backend, each in a new PIPX_HOME and every file checked against the requirements file's
+          hashes, and baton runs
+        run: |
+          for backend in uv pip; do
+            export PIPX_DEFAULT_BACKEND="${backend}" PIPX_HOME="${RUNNER_TEMP}/pipx-${backend}"
+            export PIPX_BIN_DIR="${PIPX_HOME}/bin" PIPX_MAN_DIR="${PIPX_HOME}/man"
+            uvx --from "pipx==1.22.0" pipx environment | grep -Fx "PIPX_RESOLVED_BACKEND=${backend}"
+            uvx --from "pipx==1.22.0" pipx upgrade-shared
+            uvx --from "pipx==1.22.0" pipx install --backend "${backend}" \
+              --pip-args="--find-links dist -c requirements/firefly-baton-cli-requirements.txt" \
+              "firefly-baton-cli[devkit,watch]==${VERSION}"
+            "${PIPX_BIN_DIR}/baton" --help > /dev/null
+            "${PIPX_HOME}/venvs/firefly-baton-cli/bin/python" -c "import baton_cli, baton_import, baton_protocol, baton_sdk, watchfiles"
+          done
+      # The CLI's wheel comes from dist/ and httpx from PyPI, so the hashes of both sources are shown to be checked.
+      # Each pipx install is the guide's two commands in a new PIPX_HOME, so it stops at the hash and nowhere else.
+      - name: >-
+          A changed hash of the CLI's wheel, or of httpx, which the CLI installs, stops uv pip install and pipx with
+          either backend (tools/release_tamper.py)
+        run: |
+          # The installer failed: it must have stopped at the hash of the package, which the log names.
+          stopped_at_the_hash() { # <installer> <log> <grep -E pattern>
+            if ! grep -E "$3" "$2"; then
+              echo "::error::$1 failed, but not at the hash of ${package}:"
+              cat "$2"
+              exit 1
+            fi
+          }
+          for package in firefly-baton-cli httpx; do
+            tampered="${RUNNER_TEMP}/tampered-${package}.txt"
+            python3 tools/release_tamper.py requirements/firefly-baton-cli-requirements.txt "${package}" --out "${tampered}"
+            uv venv --quiet --clear "${RUNNER_TEMP}/tampered"
+            if uv pip install --no-cache --python "${RUNNER_TEMP}/tampered" --find-links dist -c "${tampered}" \
+              "firefly-baton-cli==${VERSION}" > "${RUNNER_TEMP}/tampered.log" 2>&1; then
+              echo "::error::uv pip install installed the CLI although the hash of ${package} differs"
+              exit 1
+            fi
+            stopped_at_the_hash "uv pip install" "${RUNNER_TEMP}/tampered.log" "Hash mismatch for \`${package}=="
+            for backend in uv pip; do
+              export PIPX_DEFAULT_BACKEND="${backend}" PIPX_HOME="${RUNNER_TEMP}/pipx-tampered-${package}-${backend}"
+              export PIPX_BIN_DIR="${PIPX_HOME}/bin" PIPX_MAN_DIR="${PIPX_HOME}/man"
+              uvx --from "pipx==1.22.0" pipx upgrade-shared > /dev/null
+              if uvx --from "pipx==1.22.0" pipx install --backend "${backend}" \
+                --pip-args="--find-links dist -c ${tampered}" "firefly-baton-cli==${VERSION}" \
+                > "${RUNNER_TEMP}/tampered-pipx.log" 2>&1; then
+                echo "::error::pipx (${backend} backend) installed the CLI although the hash of ${package} differs"
+                exit 1
+              fi
+              if [ "${backend}" = uv ]; then
+                stopped_at_the_hash "pipx (uv backend)" "${RUNNER_TEMP}/tampered-pipx.log" "Hash mismatch for \`${package}=="
+              else
+                # pip's refusal, and below it the file it refused, are in the log pipx keeps of the failed pip run
+                cp "${RUNNER_TEMP}/tampered-pipx.log" "${RUNNER_TEMP}/tampered-pip.log"
+                for log in "${PIPX_HOME}"/logs/*_pip_errors.log; do
+                  if [ -f "${log}" ]; then cat "${log}" >> "${RUNNER_TEMP}/tampered-pip.log"; fi
+                done
+                stopped_at_the_hash "pipx (pip backend)" "${RUNNER_TEMP}/tampered-pip.log" \
+                  "THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE"
+                stopped_at_the_hash "pipx (pip backend)" "${RUNNER_TEMP}/tampered-pip.log" "^    ${package}==[^ ]+ from "
+              fi
+            done
+          done
+      - name: Keep the distributions for the publish jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep the CLI's requirements file for the GitHub release and the PyPI check
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-requirements
+          path: requirements/
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: server image (build, check, scan, SBOM)
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') # with the verify job's gate, the release stays out of `dev ci --run`
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Install the workspace from uv.lock (it prepares the database for the start check)
+        run: uv sync --locked
+      - name: Build the server image (deploy/docker/Dockerfile)
+        run: >-
+          docker build --file deploy/docker/Dockerfile
+          --label "org.opencontainers.image.version=${VERSION}"
+          --label "org.opencontainers.image.revision=${GITHUB_SHA}"
+          --tag "${IMAGE}:${VERSION}" .
+      - name: >-
+          Contracts, console, live board, licenses and notices, migrations and health check of the image, and a start
+          on PostgreSQL 17 with the test profile (tools/ci_image.py)
+        run: uv run --frozen python -m tools.ci_image "${IMAGE}:${VERSION}"
+      - name: Vulnerabilities and secrets in the image (trivy, fixable HIGH and CRITICAL)
+        run: >-
+          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock:ro
+          ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+          image --quiet --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          "${IMAGE}:${VERSION}"
+      - name: Save the image, and its SBOM (syft, SPDX JSON) with the console's npm packages (tools/release_sbom.py)
+        run: |
+          mkdir -p image
+          docker save --output image/server-image.tar "${IMAGE}:${VERSION}"
+          docker run --rm --volume "${PWD}/image:/image:ro" \
+            ghcr.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a \
+            scan docker-archive:/image/server-image.tar --quiet --output spdx-json \
+            > "${RUNNER_TEMP}/server-image.spdx.json"
+          uv run --frozen python tools/release_sbom.py "${RUNNER_TEMP}/server-image.spdx.json" \
+            --lockfile console/package-lock.json --out "image/firefly-baton-server-${VERSION}.spdx.json"
+          test -s "image/firefly-baton-server-${VERSION}.spdx.json"
+      - name: Keep the image and its SBOM for the publish jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image
+          path: image/
+          if-no-files-found: error
+          retention-days: 7
+
+  integrations:
+    name: integration archives and release notes
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') # with the verify job's gate, the release stays out of `dev ci --run`
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The plugins, the skill, the ChatGPT app and the cloud setups as zips; the notes from the CHANGELOG
+        run: python3 tools/release_bundle.py --version "${VERSION}" --out bundle
+      - name: Keep them for the GitHub release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integrations
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi:
+    name: publish to PyPI (trusted publishing, attestations)
+    needs: [verify, python, image, integrations]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # PyPI's trusted publisher for each of the four projects names this workflow and this environment.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/firefly-baton-cli/${{ needs.verify.outputs.version }}/
+    permissions:
+      id-token: write # the OIDC token PyPI exchanges for a short-lived upload token, and the attestations' signature
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist/
+      - name: Upload the wheels and sdists with their PEP 740 attestations
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          attestations: true
+          print-hash: true
+
+  ghcr:
+    name: publish the image to ghcr.io (cosign signature, SBOM attestation)
+    needs: [verify, python, image, integrations]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: release
+      url: https://github.com/fireflysoftwaresolutions/firefly-baton/pkgs/container/firefly-baton-server
+    permissions:
+      packages: write # push the image to this repository's package
+      id-token: write # sign with this workflow's identity (Sigstore keyless)
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      # The identity cosign verifies: this workflow file at this tag.
+      IDENTITY: https://github.com/${{ github.workflow_ref }}
+      ISSUER: https://token.actions.githubusercontent.com
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-image
+          path: image/
+      - name: Install cosign v3.1.6 (checksum-verified release binary)
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "${RUNNER_TEMP}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  ${RUNNER_TEMP}/cosign" | sha256sum --check
+          chmod +x "${RUNNER_TEMP}/cosign"
+          echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
+      - name: Push the image that the image job built and checked
+        id: push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load --input image/server-image.tar
+          printf '%s' "${GITHUB_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          docker push "${IMAGE}:${VERSION}"
+          ref="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")"
+          if ! printf '%s' "${ref}" | grep -Eq "^${IMAGE}@sha256:[0-9a-f]{64}$"; then
+            echo "::error::the pushed image has no digest of ${IMAGE}: ${ref}"
+            exit 1
+          fi
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+      - name: Sign the image and attest its SBOM (keyless, recorded in Sigstore's public log)
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign sign --yes "${REF}"
+          cosign attest --yes --type spdxjson --predicate "image/firefly-baton-server-${VERSION}.spdx.json" "${REF}"
+      - name: Verify the published signature and the SBOM attestation
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign verify --certificate-identity "${IDENTITY}" --certificate-oidc-issuer "${ISSUER}" "${REF}" > /dev/null
+          cosign verify-attestation --type spdxjson \
+            --certificate-identity "${IDENTITY}" --certificate-oidc-issuer "${ISSUER}" "${REF}" > /dev/null
+          echo "Image: \`${REF}\`, signed and its SBOM attested by \`${IDENTITY}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+  github-release:
+    name: attach the files to the GitHub release
+    needs: [verify, pypi, ghcr]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: release
+      url: https://github.com/fireflysoftwaresolutions/firefly-baton/releases/tag/${{ github.ref_name }}
+    permissions:
+      contents: write # create the release if dev release did not, and upload its files
+      id-token: write # sign the checksums with this workflow's identity (Sigstore keyless)
+    # The token (contents: write) is set on the two gh steps only, never for the cosign download or the checksums.
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      REF: ${{ needs.ghcr.outputs.ref }}
+      IDENTITY: https://github.com/${{ github.workflow_ref }}
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: assets/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-requirements
+          path: requirements/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integrations
+          path: bundle/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-image
+          path: image/
+      - name: Install cosign v3.1.6 (checksum-verified release binary)
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "${RUNNER_TEMP}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  ${RUNNER_TEMP}/cosign" | sha256sum --check
+          chmod +x "${RUNNER_TEMP}/cosign"
+          echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
+      - name: Collect the files, write their checksums and sign them
+        run: |
+          mv bundle/*.zip "image/firefly-baton-server-${VERSION}.spdx.json" \
+            requirements/firefly-baton-cli-requirements.txt assets/
+          printf '%s\n' "${REF}" > "assets/firefly-baton-server-${VERSION}.image.txt"
+          (cd assets && sha256sum -- * > SHA256SUMS)
+          cosign sign-blob --yes --bundle assets/SHA256SUMS.sigstore.json assets/SHA256SUMS
+      - name: Create the release from the CHANGELOG section if dev release did not, and upload the files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          created=false
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
+              --title "${TAG}" --notes-file bundle/release-notes.md
+            created=true
+          fi
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber assets/*
+          if [ "${created}" = true ]; then
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
+          fi
+      - name: Download the published files again, and verify their checksums and the checksums' signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/published"
+          cd "${RUNNER_TEMP}/published"
+          sha256sum --check --strict SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "${IDENTITY}" --certificate-oidc-issuer "${ISSUER}" SHA256SUMS
+          echo "Release ${TAG}: $(wc -l < SHA256SUMS) files, checksums signed by \`${IDENTITY}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+  verify-pypi:
+    name: install the published CLI from PyPI and verify the attestations
+    needs: [verify, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: The CLI's requirements file this release publishes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-requirements
+          path: requirements/
+      - name: >-
+          uv tool install firefly-baton-cli from PyPI at the requirements file's versions (PyPI's index can take a few
+          minutes to list a new release)
+        env:
+          UV_TOOL_DIR: ${{ runner.temp }}/uv-tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/uv-tools/bin
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if uv tool install --refresh --constraints requirements/firefly-baton-cli-requirements.txt \
+              "firefly-baton-cli[devkit]==${VERSION}"; then break; fi
+            if [ "${attempt}" = 6 ]; then echo "::error::firefly-baton-cli ${VERSION} is not installable from PyPI"; exit 1; fi
+            sleep 30
+          done
+          uv tool list | grep -Fx "firefly-baton-cli v${VERSION}"
+          "${UV_TOOL_BIN_DIR}/baton" --help > /dev/null
+      # As the install guide gives it: `pipx upgrade-shared`, then no version in the spec, as the requirements file pins
+      # the CLI too; with pipx's uv backend, which it takes when uv is on the PATH, and with its pip backend.
+      - name: >-
+          pipx install firefly-baton-cli from PyPI with the requirements file, with pipx's uv backend and with its pip
+          backend, every file checked against its hashes
+        run: |
+          for backend in uv pip; do
+            export PIPX_DEFAULT_BACKEND="${backend}" PIPX_HOME="${RUNNER_TEMP}/pipx-${backend}"
+            export PIPX_BIN_DIR="${PIPX_HOME}/bin" PIPX_MAN_DIR="${PIPX_HOME}/man"
+            uvx --from "pipx==1.22.0" pipx environment | grep -Fx "PIPX_RESOLVED_BACKEND=${backend}"
+            uvx --from "pipx==1.22.0" pipx upgrade-shared
+            uvx --from "pipx==1.22.0" pipx install --backend "${backend}" \
+              --pip-args="-c requirements/firefly-baton-cli-requirements.txt" "firefly-baton-cli[devkit,watch]"
+            uvx --from "pipx==1.22.0" pipx list --short | grep -Fx "firefly-baton-cli ${VERSION}"
+            "${PIPX_BIN_DIR}/baton" --help > /dev/null
+          done
+      - name: Every published file carries a PEP 740 attestation from this repository (pypi-attestations 0.0.32)
+        run: |
+          for stem in firefly_baton_protocol firefly_baton_sdk firefly_baton_devkit_import firefly_baton_cli; do
+            for file in "${stem}-${VERSION}-py3-none-any.whl" "${stem}-${VERSION}.tar.gz"; do
+              uvx --from pypi-attestations==0.0.32 pypi-attestations verify pypi \
+                --repository "https://github.com/${GITHUB_REPOSITORY}" "pypi:${file}"
+            done
+          done
+
+  homebrew-formula:
+    # Off until the tap exists. To turn it on, the tech lead creates the public tap repository
+    # fireflysoftwaresolutions/homebrew-baton (a main branch; the homebrew-tap job adds Formula/firefly-baton-cli.rb),
+    # sets the repository variable HOMEBREW_TAP to it, and gives the homebrew environment the secret
+    # HOMEBREW_TAP_TOKEN: a fine-grained token with contents read and write on the tap only. People then install the
+    # CLI with `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`.
+    # packaging/homebrew/formula.py writes the formula from the wheels this release published, and every other package
+    # at the version uv.lock pins: from an sdist, Homebrew would build uv_build from source with a Rust toolchain.
+    # This job builds the formula from source, which runs the build code of every package it installs, so it holds no
+    # secret: the homebrew-tap job, which builds nothing, pushes the formula with the tap's token.
+    name: homebrew formula (off until the HOMEBREW_TAP variable names the tap repository)
+    needs: [verify, verify-pypi, github-release]
+    if: startsWith(github.ref, 'refs/tags/v') && vars.HOMEBREW_TAP != ''
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # the tagged commit, for packaging/homebrew/formula.py and uv.lock
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP }}
+      FORMULA: firefly-baton-cli
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The wheels this release published to PyPI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist/
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Write the formula from the published wheels and uv.lock (packaging/homebrew/formula.py)
+        run: |
+          mkdir -p "${RUNNER_TEMP}/formula"
+          uv run --no-project --python 3.13 python packaging/homebrew/formula.py --dist dist \
+            --out "${RUNNER_TEMP}/formula/${FORMULA}.rb"
+      # Kept as written, before Homebrew runs any build code that could change it.
+      - name: Keep the formula for the homebrew-tap job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula
+          path: ${{ runner.temp }}/formula/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Tap it, and put the formula in it
+        run: |
+          owner="${TAP_REPOSITORY%%/*}"
+          name="${TAP_REPOSITORY#*/}"
+          tap="${owner}/${name#homebrew-}"
+          echo "TAP_NAME=${tap}" >> "${GITHUB_ENV}"
+          brew tap "${tap}" "https://github.com/${TAP_REPOSITORY}"
+          # Homebrew loads a formula from another tap only once it is trusted, where its version has brew trust.
+          if brew trust --help > /dev/null 2>&1; then brew trust --tap "${tap}"; fi
+          formulae="$(brew --repository "${tap}")/Formula"
+          mkdir -p "${formulae}"
+          cp "${RUNNER_TEMP}/formula/${FORMULA}.rb" "${formulae}/${FORMULA}.rb"
+      - name: Audit, install and test the formula, with baton's wheels as PyPI serves them
+        run: |
+          brew audit --strict --online "${TAP_NAME}/${FORMULA}"
+          brew install --build-from-source "${TAP_NAME}/${FORMULA}"
+          brew test "${TAP_NAME}/${FORMULA}"
+
+  homebrew-tap:
+    # Pushes the formula the homebrew-formula job wrote, audited, installed and tested. It runs no build code, so the
+    # tap's token never meets code from a package; git runs no hooks for the push either.
+    name: push the formula to the homebrew tap
+    needs: [verify, homebrew-formula]
+    if: startsWith(github.ref, 'refs/tags/v') && vars.HOMEBREW_TAP != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: homebrew
+    permissions: {}
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP }}
+      FORMULA: firefly-baton-cli
+    steps:
+      - name: The tap repository exists and the token can write to it
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ "$(gh api "repos/${TAP_REPOSITORY}" --jq .permissions.push)" != true ]; then
+            echo "::error::${TAP_REPOSITORY} does not exist, or HOMEBREW_TAP_TOKEN cannot push to it"
+            exit 1
+          fi
+      - name: The formula the homebrew-formula job wrote and checked
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew-formula
+          path: formula/
+      - name: Push the formula to the tap, unless it already holds this release's
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        # GitHub masks the token but not its base64 form: mask the header value too, before any command can print it.
+        run: |
+          auth="$(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          git -c core.hooksPath=/dev/null -c http.extraheader="AUTHORIZATION: basic ${auth}" \
+            clone --depth 1 --branch main "https://github.com/${TAP_REPOSITORY}" "${RUNNER_TEMP}/tap"
+          mkdir -p "${RUNNER_TEMP}/tap/Formula"
+          cp "formula/${FORMULA}.rb" "${RUNNER_TEMP}/tap/Formula/${FORMULA}.rb"
+          cd "${RUNNER_TEMP}/tap"
+          git add "Formula/${FORMULA}.rb"
+          if git diff --cached --quiet; then
+            echo "${TAP_REPOSITORY} already has ${FORMULA} ${VERSION}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          git -c core.hooksPath=/dev/null -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --message "${FORMULA} ${VERSION}"
+          git -c core.hooksPath=/dev/null -c http.extraheader="AUTHORIZATION: basic ${auth}" \
+            push "https://github.com/${TAP_REPOSITORY}" HEAD:main
+          echo "${TAP_REPOSITORY}: ${FORMULA} ${VERSION}" >> "${GITHUB_STEP_SUMMARY}"

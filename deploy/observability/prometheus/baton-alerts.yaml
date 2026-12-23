@@ -1,0 +1,186 @@
+# Prometheus alerting rules for the baton server (ADR 0037, NFR-14): one rule for each detection of the failure
+# catalog (docs/architecture/overview.md) that has a metric, and two for the scheduled jobs: one across the replicas,
+# and one for a job that runs on every replica and stops on one. Load the file with `rule_files` in prometheus.yml
+# and scrape every replica's management port at /actuator/prometheus (port 9090; keep it on the internal network).
+#
+# Every metric is defined in packages/server/src/baton_server/shared/observability/metrics.py, and
+# packages/server/tests/unit/observability/test_alert_rules.py checks that each expression uses only those names and
+# that each runbook_url is a runbook that names its alert. runbook_url is the runbook's path in the repository:
+# replace the prefix with the address where you publish the docs. baton-alerts.test.yaml holds promtool's tests of
+# these rules (promtool test rules baton-alerts.test.yaml; tools/tests/test_alert_rules_promtool.py runs it).
+groups:
+  - name: baton
+    rules:
+      - alert: BatonListenConnectionDown
+        # A replica's LISTEN connection has been down for more than 5 seconds; its readiness fails at the same time.
+        expr: max by (instance) (baton_live_listen_down_seconds) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "The LISTEN connection of {{ $labels.instance }} has been down for {{ $value | humanizeDuration }}"
+          description: >-
+            Live streams and caches on this replica fall behind until the connection is back; writes are not
+            affected.
+          runbook_url: docs/operations/runbooks/listen-connection-lost.md
+
+      - alert: BatonClaimExpiryLag
+        # NFR-2: a claim is expired within seconds of its end. The lag keeps growing while a sweeper does not run.
+        expr: max(baton_claim_expiry_lag_seconds) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ended claims wait {{ $value | humanizeDuration }} for the sweeper"
+          description: >-
+            Waiting requests are promoted late; every grant still expires ended claims lazily, so no decision is
+            wrong.
+          runbook_url: docs/operations/runbooks/sweeper-stopped.md
+
+      - alert: BatonCheckpointWriteFailures
+        # Any failed write to the checkpoint sink in the last 2 hours; it stays firing 2 hours after the last one.
+        expr: sum(increase(baton_checkpoint_write_failures_total[2h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} checkpoint writes to the sink failed in the last 2 hours"
+          description: >-
+            Checkpoints wait on their replica and are retried every 30 seconds; journal verification answers
+            sink_unreadable until the sink takes writes again.
+          runbook_url: docs/operations/runbooks/checkpoint-sink-unreachable.md
+
+      - alert: BatonCheckpointsStale
+        # An entry has waited more than 2 hours for a checkpoint written to the sink: the hourly checkpoint job does
+        # not run, or its writes keep failing.
+        expr: max(baton_checkpoint_stale_chains) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} journal chains have no checkpoint in the sink for more than 2 hours"
+          description: >-
+            The external anchor of these chains is behind; verification still checks every link, but a rewrite of
+            the newest entries would not be caught against the sink until a checkpoint is written.
+          runbook_url: docs/operations/runbooks/checkpoint-sink-unreachable.md
+
+      - alert: BatonJournalVerificationFailed
+        # Any verifyJournal that did not verify (an unreadable sink is the checkpoint sink's alert, not this one).
+        # The second term catches a project's first failure: its series starts at 1, which increase() cannot see.
+        expr: >-
+          sum by (project) (increase(baton_journal_verification_failures_total[1h])) > 0
+          or
+          sum by (project) (baton_journal_verification_failures_total
+            unless baton_journal_verification_failures_total offset 1h) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A journal chain did not verify (project {{ $labels.project }}; empty is the organization's or an initiative's chain)"
+          description: >-
+            The journal may have been altered. Freeze writes to the chain, compare it with the sink and follow the
+            incident process.
+          runbook_url: docs/operations/runbooks/journal-verification-failed.md
+
+      - alert: BatonBreakerOpen
+        # ADR 0037 decision 6: an outbound dependency's circuit breaker stays open; calls to it fail at once.
+        expr: max by (dependency) (baton_breaker_open) == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The circuit breaker of {{ $labels.dependency }} is open"
+          description: >-
+            For the identity provider: tokens already issued keep working, new console sign-ins wait until it
+            answers again.
+          runbook_url: docs/operations/runbooks/identity-provider-down.md
+
+      - alert: BatonSignInAttemptsNearCap
+        # D478: every GET /auth/login and every anonymous GET /auth/broker/authorize holds a login attempt until its
+        # callback or for 10 minutes, and console_login_attempts_cap refuses one past 1,000: then every console and
+        # connector sign-in of the deployment fails. 800 is 80% of the cap. Every replica counts the deployment's
+        # attempts every 30 seconds, so the rule reads the highest; a replica whose count failed serves NaN, which
+        # max ignores.
+        expr: max(baton_sign_in_attempts_held) > 800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} of the 1,000 login attempts the deployment allows are held"
+          description: >-
+            At 1,000 every console and connector sign-in fails until attempts end, at most 10 minutes after each
+            started. Signed-in sessions and issued tokens keep working.
+          runbook_url: docs/operations/runbooks/sign-in-attempts-fill-up.md
+
+      - alert: BatonSignInStartsRateLimited
+        # D478: a client address may start 20 sign-ins at once, then one every 30 seconds (2 a minute) per replica.
+        # A client that waits for Retry-After gets about one refusal per start it is let through, so at most 2 a
+        # minute. More than 30 refusals a minute across the replicas for 5 minutes is 15 times that: a client that
+        # ignores Retry-After and calls again at least every 2 seconds, 15 or more addresses past their allowance, or
+        # every person behind one bucket because baton.trusted-proxies does not list the proxy. A busy morning stays
+        # below it: 100 people behind one office address starting within 10 minutes, 60 of them refused and
+        # retrying 3 times, make about 18 a minute. A flood that starts at once fires after about 8 minutes: the
+        # 5-minute rate passes 30 while its window fills, then holds for 5 minutes.
+        expr: sum(rate(baton_sign_in_starts_rate_limited_total[5m])) * 60 > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} sign-in starts a minute are refused for their client address's rate limit"
+          description: >-
+            People behind the refused addresses wait up to 30 seconds for each sign-in start. When the refusals all
+            come from your proxy's own address, every person shares one bucket.
+          runbook_url: docs/operations/runbooks/sign-in-attempts-fill-up.md
+
+      - alert: BatonScheduledJobStale
+        # A scheduled job has not succeeded on any replica for more than twice the longest gap its schedule leaves
+        # between two runs, and at least 10 minutes: two runs in a row failed or never started. A run fails when it
+        # raises, logs an error or runs past its lock's ttl. A job with no success since the replicas started counts
+        # from the oldest replica's start, because each replica keeps its job metrics in memory.
+        expr: >-
+          time() - (
+            max by (scheduled_job) (baton_job_last_success_timestamp_seconds)
+            or
+            min by (scheduled_job) (baton_job_scheduled_since_timestamp_seconds)
+          )
+          > on (scheduled_job)
+          clamp_min(2 * max by (scheduled_job) (baton_job_interval_seconds), 600)
+        labels:
+          severity: warning
+        annotations:
+          summary: "The scheduled job {{ $labels.scheduled_job }} has not succeeded for {{ $value | humanizeDuration }}"
+          description: >-
+            What the job keeps up is falling behind: rows past their retention, notices, checks or checkpoints.
+            Its log lines name it; baton-server job ls shows its schedule and lock.
+          runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+      - alert: BatonScheduledJobStaleOnReplica
+        # A job that runs on every replica, each for its own part (`-` in the LOCK column of baton-server job ls),
+        # has not succeeded on one replica for more than twice the longest gap its schedule leaves between two runs,
+        # and at least 10 minutes, while another replica still succeeds: BatonScheduledJobStale stays quiet, because
+        # it reads the newest success of any replica. A job with a lock runs on whichever replica takes the lock, so
+        # an old success on one replica says nothing about it. When the job stops on every replica, this rule goes
+        # quiet and BatonScheduledJobStale fires. The selector lists exactly the jobs without a lock;
+        # packages/server/tests/unit/observability/test_alert_rules.py checks it against the server's jobs.
+        expr: >-
+          (
+            time() - (
+              max by (instance, scheduled_job) (baton_job_last_success_timestamp_seconds)
+              or
+              max by (instance, scheduled_job) (baton_job_scheduled_since_timestamp_seconds)
+            )
+            > on (instance, scheduled_job)
+            clamp_min(2 * max by (instance, scheduled_job) (baton_job_interval_seconds{scheduled_job=~`ClaimSweeper\.sweep|DataRequestJobs\.run|HandoffTimers\.sweep|JournalJobs\.sink_health|JournalJobs\.stale_chains|LiveFanOut\.poll|PresenceDigests\.publish|SessionSweeper\.sweep|SignInAttemptsGauge\.count`}), 600)
+          )
+          and on (scheduled_job)
+          (
+            time() - max by (scheduled_job) (baton_job_last_success_timestamp_seconds)
+            <= on (scheduled_job)
+            clamp_min(2 * max by (scheduled_job) (baton_job_interval_seconds), 600)
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "The scheduled job {{ $labels.scheduled_job }} has not succeeded on {{ $labels.instance }} for {{ $value | humanizeDuration }}"
+          description: >-
+            The other replicas still run it and take this replica's share of sweeps and data requests. What the
+            replica does for itself falls behind: its live readers' digests and polls, its gauges, its checkpoint
+            retries. Restart this replica.
+          runbook_url: docs/operations/runbooks/scheduled-job-stopped.md

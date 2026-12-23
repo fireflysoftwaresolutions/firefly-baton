@@ -2,7 +2,8 @@
 # tools and their configuration; each distribution lives under packages/ with its own pyproject.toml, and uv.lock
 # locks them all together (ADR 0002, docs/architecture/layout.md).
 
-[tool.uv]
+# Dependabot's 14-day cooldown covers lock updates; a manual uv lock is reviewed in its pull request.
+[tool.uv]  # nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown
 required-version = ">=0.13.7"
 
 [tool.uv.workspace]
@@ -21,7 +22,8 @@ dev = [
     "firefly-baton-protocol",
     "firefly-baton-server",
     "firefly-baton-sdk",
-    "firefly-baton-cli",
+    # With the watch extra, so every platform's suite runs the folder watcher's adapter (ADR 0039).
+    "firefly-baton-cli[watch]",
     "firefly-baton-devkit-import",
     { include-group = "test" },
     "ruff>=0.17.8",
@@ -95,7 +97,7 @@ ban-relative-imports = "all"
 # ---------------------------------------------------------------------------------------------------------------
 
 [tool.pyright]
-include = ["packages", "tools", "e2e"]
+include = ["packages", "tools", "packaging", "e2e"]
 exclude = ["**/node_modules", "**/__pycache__", "**/.*", "packages/server/migrations"]
 venvPath = "."
 venv = ".venv"
@@ -176,6 +178,7 @@ containers = [
     "baton_server.inbox",
     "baton_server.knowledge",
     "baton_server.journal",
+    "baton_server.privacy",
 ]
 published_modules = ["application.api", "domain.events"]
 broken_contract_guidance = "Call the other context through its application/api.py, or react to its domain events."
@@ -226,5 +229,5 @@ id = "persistence-in-adapters"
 name = "9. Database libraries only in adapters/persistence and shared/persistence"
 type = "restricted_imports"
 restricted_modules = ["sqlalchemy", "asyncpg", "alembic", "psycopg", "psycopg2"]
-allowed_importers = ["baton_server.*.adapters.persistence", "baton_server.shared.persistence"]
+allowed_importers = ["baton_server.*.adapters.persistence", "baton_server.integration.*.adapters.persistence", "baton_server.shared.persistence"]
 broken_contract_guidance = "SQL lives in adapters/persistence/, shared/persistence/ and migrations/: call a port from the application layer instead."
