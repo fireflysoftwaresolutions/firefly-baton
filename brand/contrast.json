@@ -1,7 +1,7 @@
 {
   "standard": "WCAG 2.2 AA",
   "tokensVersion": "0.3.0",
-  "checked": 1008,
+  "checked": 1032,
   "lowest": [
     {
       "theme": "light",
@@ -3343,6 +3343,54 @@
     },
     {
       "theme": "light",
+      "what": "runs.ended ink on its bg",
+      "fg": "#62645b",
+      "bg": "#efede7",
+      "ratio": 5.13,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "runs.ended ink on canvas",
+      "fg": "#62645b",
+      "bg": "#f3f1eb",
+      "ratio": 5.32,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "runs.ended ink on surface",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "runs.ended ink on raised",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "runs.ended edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "runs.ended edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
       "what": "runs.orphaned ink on its bg",
       "fg": "#62645b",
       "bg": "#efede7",
@@ -4059,6 +4107,54 @@
       "fg": "#858580",
       "bg": "#ffffff",
       "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed ink on its bg",
+      "fg": "#a33325",
+      "bg": "#fbe5e1",
+      "ratio": 5.69,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed ink on canvas",
+      "fg": "#a33325",
+      "bg": "#f3f1eb",
+      "ratio": 6.08,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed ink on surface",
+      "fg": "#a33325",
+      "bg": "#ffffff",
+      "ratio": 6.87,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed ink on raised",
+      "fg": "#a33325",
+      "bg": "#ffffff",
+      "ratio": 6.87,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed edge on canvas",
+      "fg": "#b93a2b",
+      "bg": "#f3f1eb",
+      "ratio": 5.02,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.failed edge on surface",
+      "fg": "#b93a2b",
+      "bg": "#ffffff",
+      "ratio": 5.67,
       "min": 3
     },
     {
@@ -7351,6 +7447,54 @@
     },
     {
       "theme": "dark",
+      "what": "runs.ended ink on its bg",
+      "fg": "#9d9c97",
+      "bg": "#272725",
+      "ratio": 5.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "runs.ended ink on canvas",
+      "fg": "#9d9c97",
+      "bg": "#10110f",
+      "ratio": 6.88,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "runs.ended ink on surface",
+      "fg": "#9d9c97",
+      "bg": "#1a1b17",
+      "ratio": 6.29,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "runs.ended ink on raised",
+      "fg": "#9d9c97",
+      "bg": "#1f201c",
+      "ratio": 5.96,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "runs.ended edge on canvas",
+      "fg": "#767672",
+      "bg": "#10110f",
+      "ratio": 4.15,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "runs.ended edge on surface",
+      "fg": "#767672",
+      "bg": "#1a1b17",
+      "ratio": 3.8,
+      "min": 3
+    },
+    {
+      "theme": "dark",
       "what": "runs.orphaned ink on its bg",
       "fg": "#9d9c97",
       "bg": "#272725",
@@ -8067,6 +8211,54 @@
       "fg": "#8d8d86",
       "bg": "#1a1b17",
       "ratio": 5.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed ink on its bg",
+      "fg": "#f0938a",
+      "bg": "#33231f",
+      "ratio": 6.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed ink on canvas",
+      "fg": "#f0938a",
+      "bg": "#10110f",
+      "ratio": 8.34,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed ink on surface",
+      "fg": "#f0938a",
+      "bg": "#1a1b17",
+      "ratio": 7.62,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed ink on raised",
+      "fg": "#f0938a",
+      "bg": "#1f201c",
+      "ratio": 7.21,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed edge on canvas",
+      "fg": "#f0938a",
+      "bg": "#10110f",
+      "ratio": 8.34,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.failed edge on surface",
+      "fg": "#f0938a",
+      "bg": "#1a1b17",
+      "ratio": 7.62,
       "min": 3
     },
     {

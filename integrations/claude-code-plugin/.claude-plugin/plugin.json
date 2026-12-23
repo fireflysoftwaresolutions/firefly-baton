@@ -1,0 +1,14 @@
+{
+  "name": "baton",
+  "displayName": "baton",
+  "version": "26.12.0",
+  "description": "Coordinate shared work with your team in baton: claim a document's section, a dataset, a question or files before you change them, see who works on what, and hand work over with its context.",
+  "author": {
+    "name": "Firefly Software Foundation",
+    "url": "https://github.com/fireflysoftwaresolutions"
+  },
+  "homepage": "https://github.com/fireflysoftwaresolutions/firefly-baton",
+  "repository": "https://github.com/fireflysoftwaresolutions/firefly-baton",
+  "license": "Apache-2.0",
+  "keywords": ["coordination", "claims", "handoffs", "research", "documents", "data", "code"]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "firefly-baton",
+  "owner": {
+    "name": "Firefly Software Foundation",
+    "url": "https://github.com/fireflysoftwaresolutions"
+  },
+  "description": "The baton plugin for Claude Code: coordinate shared work with your team.",
+  "version": "26.12.0",
+  "plugins": [
+    {
+      "name": "baton",
+      "description": "Claim a document's section, a dataset, a question or files before you change them, see who works on what, and hand work over with its context.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/fireflysoftwaresolutions/firefly-baton.git",
+        "path": "integrations/claude-code-plugin",
+        "ref": "v26.12.0"
+      }
+    }
+  ]
+}

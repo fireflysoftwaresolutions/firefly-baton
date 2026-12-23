@@ -112,7 +112,8 @@ const missing = [];
 for (const name of iconNames) {
   let svg;
   try { svg = readFileSync(resolve(lucide, 'icons', `${name}.svg`), 'utf8'); } catch { missing.push(name); continue; }
-  const inner = svg.replace(/<!--[\s\S]*?-->/g, '').replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>[\s\S]*$/, '');
+  // `<[!]--`, not `<!--`: Semgrep's JavaScript parser reads `<!--` in a regular expression as an HTML-like comment.
+  const inner = svg.replace(/<[!]--[\s\S]*?-->/g, '').replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>[\s\S]*$/, '');
   iconBody[name] = inner.split('\n').map(l => l.trim()).filter(Boolean).join('');
 }
 if (missing.length) {

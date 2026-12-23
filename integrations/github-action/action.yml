@@ -1,0 +1,80 @@
+# The baton pull request check (contracts/packaging.md, ADR 0027): fails a pull request whose changed paths sit under
+# another holder's exclusive claim in an enforce project, and writes baton's answer to the job summary.
+# It installs the baton CLI of this action's own commit from that commit's uv.lock, versions and file hashes, so
+# pinning the action by commit SHA pins the CLI and everything it runs with.
+# The workflow that uses it runs on pull_request, grants `contents: read` and nothing else; see README.md.
+name: baton pull request check
+description: Checks a pull request's changed paths against live baton claims, with a read-only service token.
+author: Firefly Software Foundation
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  baton-url:
+    description: The baton server, https://host[:port].
+    required: true
+  token:
+    description: A baton service token with the read scope only. Pass it from a secret.
+    required: true
+  base:
+    description: The base commit SHA. Defaults to the pull request's base.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: The head commit SHA. Defaults to the pull request's head.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  base-branch:
+    description: The branch the change lands on. Defaults to the pull request's base branch.
+    required: false
+    default: ${{ github.event.pull_request.base.ref }}
+  head-branch:
+    description: The branch of the change; claims of a session on it count as the change's own, unless it comes from a fork.
+    required: false
+    default: ${{ github.event.pull_request.head.ref }}
+  on-unreachable:
+    description: >-
+      What the check does when baton cannot answer, or when a fork's pull request has no token: pass (default) with a
+      warning, or fail. Set fail where the project's fail policy is closed.
+    required: false
+    default: pass
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.7"
+    - name: Install the baton CLI of this action's commit, as its uv.lock pins it
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      # Only the CLI and what it needs, at the versions and file hashes of the action's own uv.lock, into the job's
+      # own temporary folder, called by its path: no write to GITHUB_PATH or GITHUB_ENV.
+      run: |
+        set -euo pipefail
+        UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/baton-cli" uv sync --frozen --no-dev --no-editable --quiet \
+          --package firefly-baton-cli --project "$ACTION_PATH/../.."
+    - name: Check the changed paths against live claims
+      shell: bash
+      env:
+        BATON_URL: ${{ inputs.baton-url }}
+        BATON_TOKEN: ${{ inputs.token }}
+        BASE_SHA: ${{ inputs.base }}
+        HEAD_SHA: ${{ inputs.head }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        HEAD_BRANCH: ${{ inputs.head-branch }}
+        ON_UNREACHABLE: ${{ inputs.on-unreachable }}
+        # Not an input, so no workflow can switch it off. A deleted fork, or an event without a pull request, gives
+        # true: only the literal false means the change comes from this repository.
+        FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      run: |
+        set -euo pipefail
+        baton="$RUNNER_TEMP/baton-cli/bin/baton"
+        [ -e "$baton" ] || baton="$RUNNER_TEMP/baton-cli/Scripts/baton.exe"
+        flags=(--on-unreachable "$ON_UNREACHABLE")
+        if [ "$FORK" != "false" ]; then
+          flags+=(--fork)
+        fi
+        "$baton" ci check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --base-branch "$BASE_BRANCH" \
+          --head-branch "$HEAD_BRANCH" "${flags[@]}"

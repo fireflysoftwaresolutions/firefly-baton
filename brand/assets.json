@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "13bb39ab62fc1902e5dbea7249fdeeec8d7d4fd4e2f172a653ea7b74de212373",
-      "bytes": 19664
+      "sha256": "e567beaa2ca038e3311861c69da973c8d09f46f4bccd5e6ce43137a2ced2be92",
+      "bytes": 19931
     },
     {
       "path": "contrast.json",
-      "sha256": "7c459b0e81dfe3439fa2998df957c8f5343e5835aca8c3f91d2b2afff8129366",
-      "bytes": 169388
+      "sha256": "7c416d3ead805cfd1a6aa3005f258c7d274fb5cc2fc1966495d7d7345bd510f5",
+      "bytes": 173394
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -412,6 +412,11 @@
       "path": "icons/circle-slash.svg",
       "sha256": "81d0f2297c3c4380a559a998ed7c7230a992d1b5ba125b97a6cbc10c6e8d7e12",
       "bytes": 378
+    },
+    {
+      "path": "icons/circle-stop.svg",
+      "sha256": "b9d9e1e54b630c6133ce1363a6be6f7b1b85c91fef93f22073bc9c430ce6a5e0",
+      "bytes": 388
     },
     {
       "path": "icons/circle-x.svg",
@@ -825,8 +830,8 @@
     },
     {
       "path": "icons/sprite.svg",
-      "sha256": "7032c3eb0bb44e6b7b9c3dc26804417ad489be67984e2149a1f54890648c7392",
-      "bytes": 39792
+      "sha256": "f2e8a278860f46b892a4a76d842571d9b10b0ffdb36f921d9dc5e742dc8af455",
+      "bytes": 40028
     },
     {
       "path": "icons/square-kanban.svg",
@@ -930,8 +935,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "ab1b86eea5c6196a9716f8e99bbd35dd28a21a4118b320ad3d8c97e4ccaf329c",
-      "bytes": 166367
+      "sha256": "0226bf378f5174534782aa21010d444a60a439dfbdca51c668770f1dbe8c59c7",
+      "bytes": 169162
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -1050,13 +1055,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "123eca8da290d8dcc7eb4580b55b9f283300b63df025b05edc3009f7cd6cc89a",
-      "bytes": 28464
+      "sha256": "d4049bed78a83fddf348f20f3b52549c68c1f8be87af2dacd9388e8335f94612",
+      "bytes": 29058
     },
     {
       "path": "tokens.json",
-      "sha256": "6f70f77ebb7da92663a2824b646fee53b87f0de6cfc990c045a5a29ea5280181",
-      "bytes": 39793
+      "sha256": "136a9ff49c29a3317b2e5f71cab2eebf64e198ec2aa52897e11b03916aa34b37",
+      "bytes": 40622
     },
     {
       "path": "tools/.gitignore",
@@ -1065,8 +1070,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "33925275dbb8eeae8412270be4ab51473544f83748002bb5da2802b9e44e2128",
-      "bytes": 41759
+      "sha256": "10ef664891d3874b0ea0c3d0c1bf72c2f08009b15a6bb3079de900bcd5c199cc",
+      "bytes": 41878
     },
     {
       "path": "tools/package-lock.json",

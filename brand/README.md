@@ -228,12 +228,14 @@ for double), and its icon in `ink` before the label.
 | Running | baton is preparing the export or erasing the data | Solid border, slate | `refresh-cw` |
 | Completed | Done. An export can be downloaded once, within 24 hours | Solid border, green | `circle-check` |
 | Refused | An admin refused it, with a reason | Solid border, gray | `x` |
+| Failed | The export failed 5 times in a row; the member may ask for a new one | Solid border, red | `circle-x` |
 
 | Runs | Means | Cue | Icon |
 | --- | --- | --- | --- |
 | Running | At least one step runs or can start | Solid border, slate | `circle-play` |
 | Blocked | A step waits on a decision, an approval or something outside the run | Solid border, ochre | `octagon-alert` |
 | Done | Every step closed with its evidence | Solid border, green | `circle-check` |
+| Ended | Its owner ended it, with a reason, before its steps closed; it is final and never reads as done | Dotted border, muted gray | `circle-stop` |
 | Orphaned | Its session ended; it waits for its owner to carry it into a new session | Dotted border, muted gray | `unlink` |
 
 | Run steps | Means | Cue | Icon |
