@@ -329,14 +329,58 @@ async def test_an_invitation_is_found_open_and_accepted_once(identity: Any, orga
     assert gone is None
 
 
-async def test_concurrent_first_sessions_of_one_identity_create_one_agent(identity: Any, organization: Any) -> None:
+@pytest.mark.parametrize(
+    ("stored", "signed_in_as", "found"),
+    [
+        ("  Lea@Acme.test ", "lea@ACME.TEST", True),
+        ("stra\u00dfe@acme.test", "STRASSE@acme.test", True),
+        ("lea@acme.test", "lea@acme.test.evil", False),
+    ],
+)
+async def test_an_invitation_email_compares_trimmed_nfc_and_case_folded(
+    identity: Any, organization: Any, stored: str, signed_in_as: str, found: bool
+) -> None:
+    """One comparison for invitations, joins and the member check (D342): ``joining.email_key``."""
+    invitations = SqlInvitations()
+    invitation = Invitation(
+        organization.id,
+        uuid.uuid4(),
+        OrgRole.MEMBER,
+        organization.member_id,
+        T0 + dt.timedelta(days=365),
+        T0,
+        email=stored,
+    )
+    await in_unit(settings(organization), lambda: invitations.add(invitation))
+
+    answer = await in_unit(
+        settings(organization),
+        lambda: invitations.find_open_for(organization.id, email=signed_in_as, issuer="https://idp", subject="s"),
+    )
+
+    assert (answer is not None) is found
+
+
+async def test_concurrent_first_sessions_of_one_host_on_one_device_create_one_agent(
+    identity: Any, organization: Any
+) -> None:
     agents = SqlAgents()
 
-    def first() -> Agent:
+    def first(label: str) -> Agent:
         later = dt.datetime(2030, 1, 1, tzinfo=dt.UTC)  # after the organization's own agent, whatever today is
-        return Agent(organization.id, uuid.uuid4(), "codex", "laptop", later, member_id=organization.member_id)
+        return Agent(
+            organization.id,
+            uuid.uuid4(),
+            "codex",
+            label,
+            later,
+            member_id=organization.member_id,
+            device_id=organization.device_id,
+        )
 
-    await asyncio.gather(*(in_unit(settings(organization), lambda: agents.add(first())) for _ in range(4)))
+    added = await asyncio.gather(
+        *(in_unit(settings(organization), lambda label=label: agents.add(first(label))) for label in ("a", "b", "c"))
+    )
     found = await in_unit(
         settings(organization),
         lambda: agents.find(
@@ -344,7 +388,7 @@ async def test_concurrent_first_sessions_of_one_identity_create_one_agent(identi
             member_id=organization.member_id,
             service_account_id=None,
             host_kind="codex",
-            label="laptop",
+            device_id=organization.device_id,
         ),
     )
     page = await in_unit(
@@ -352,7 +396,42 @@ async def test_concurrent_first_sessions_of_one_identity_create_one_agent(identi
         lambda: agents.list(organization.id, PageRequest(limit=10), member_id=organization.member_id),
     )
     assert found is not None
+    assert {stored.id for stored in added} == {found.id}  # three labels on one device: one agent (R46.9)
+    assert found.device_id == organization.device_id
     assert [agent.host_kind for agent in page.items] == ["claude-code", "codex"]  # oldest first (listAgents)
+
+
+async def test_an_agent_is_found_by_its_device_whatever_its_label(identity: Any, organization: Any) -> None:
+    agents = SqlAgents()
+
+    async def on_the_laptop() -> Agent | None:
+        return await agents.find(
+            organization.id,
+            member_id=organization.member_id,
+            service_account_id=None,
+            host_kind="claude-code",
+            device_id=organization.device_id,
+        )
+
+    agent = await in_unit(settings(organization), on_the_laptop)
+    assert agent is not None
+    assert (agent.id, agent.device_id) == (organization.agent_id, organization.device_id)
+    agent.relabel("Ledger Claude")
+    await in_unit(settings(organization), lambda: agents.save(agent, 1))
+    renamed = await in_unit(settings(organization), on_the_laptop)
+    elsewhere = await in_unit(
+        settings(organization),
+        lambda: agents.find(
+            organization.id,
+            member_id=organization.member_id,
+            service_account_id=None,
+            host_kind="claude-code",
+            device_id=None,
+        ),
+    )
+    assert renamed is not None
+    assert (renamed.id, renamed.label) == (organization.agent_id, "Ledger Claude")
+    assert elsewhere is None, "the console's agent runs on no device; Claude Code on ana-mbp is not it"
 
 
 async def test_an_agents_capabilities_and_surfaces_are_stored_and_read_back_by_every_read(
@@ -589,6 +668,28 @@ async def test_a_sign_in_attempt_is_taken_once_with_its_organization_and_its_sta
     assert twice is None
 
 
+async def test_a_sign_in_attempt_keeps_only_the_hash_of_its_browser_secret(baton: Any, identity: Any) -> None:
+    attempts = SqlLoginAttempts()
+    attempt = LoginAttempt.start(return_to="/board", now=T0)
+    browser = attempt.browser_secret
+    assert browser is not None
+    resolver = TransactionSettings.resolver("login")
+    await in_unit(resolver, lambda: attempts.put(attempt))
+    async with baton.connect() as connection:
+        stored = await connection.fetchval(
+            "SELECT browser_hash FROM baton.console_login_attempts WHERE state_hash = $1", sha(attempt.state)
+        )
+        holding = await connection.fetchval(
+            "SELECT count(*) FROM baton.console_login_attempts a WHERE strpos(a::text, $1) > 0", browser
+        )
+    taken = await in_unit(resolver, lambda: attempts.take(attempt.state))
+    assert stored == sha(browser)
+    assert holding == 0
+    assert taken is not None
+    assert taken.started_in(browser)
+    assert not taken.started_in(LoginAttempt.start(return_to="/", now=T0).browser_secret)
+
+
 async def _database_now(baton: Any) -> dt.datetime:
     async with baton.connect() as connection:
         return await connection.fetchval("SELECT now()")
@@ -741,9 +842,13 @@ async def test_the_agents_of_several_members_are_read_in_one_query_by_id(identit
     agents, members = SqlAgents(), SqlMembers()
     bea = Member(organization.id, uuid.uuid4(), MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Bea", T0)
     nobody = Member(organization.id, uuid.uuid4(), MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Cai", T0)
-    made = [
-        Agent(organization.id, uuid.UUID(int=number, version=4), "codex", label, T0, member_id=owner)
-        for number, owner, label in ((2, organization.member_id, "laptop"), (1, bea.id, "desk"), (3, bea.id, "lab"))
+    made = [  # one agent per person, host kind and device (R46.9): Bea's two run two hosts on no device
+        Agent(organization.id, uuid.UUID(int=number, version=4), host_kind, label, T0, member_id=owner)
+        for number, owner, host_kind, label in (
+            (2, organization.member_id, "codex", "laptop"),
+            (1, bea.id, "codex", "desk"),
+            (3, bea.id, "claude-code", "lab"),
+        )
     ]
 
     async def add() -> None:

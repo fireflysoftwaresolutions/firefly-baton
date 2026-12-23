@@ -35,6 +35,8 @@ SCOPES = frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK, Scope.HANDOFFS})
 
 
 def person(session: str | None, member: str, *, role: OrgRole = OrgRole.MEMBER) -> Principal:
+    """A member's session token, or with no ``session`` the member signed in to the console, shaped as identity
+    builds it: the console's principal names its console session and the execution session behind the sign-in."""
     return Principal(
         org_id=ORG,
         kind=PrincipalKind.MEMBER,
@@ -42,7 +44,8 @@ def person(session: str | None, member: str, *, role: OrgRole = OrgRole.MEMBER) 
         trust=TrustLevel.DEVICE_HOOK if session else TrustLevel.CONSOLE,
         surface=Surface.LOCAL if session else Surface.CONSOLE,
         member_id=uuid.uuid5(uuid.NAMESPACE_URL, f"member:{member}"),
-        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"session:{session}") if session else None,
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"session:{session or f'console:{member}'}"),
+        console_session_id=None if session else uuid.uuid5(uuid.NAMESPACE_URL, f"console-session:{member}"),
         org_role=role,
     )
 

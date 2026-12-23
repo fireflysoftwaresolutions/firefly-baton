@@ -4,11 +4,13 @@ claims.md P1, P2, P11, P15). Every answer is checked against the contract's ``Ho
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import cast
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.api import CoordinationApi
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
 from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
@@ -19,10 +21,11 @@ from baton_server.execution.domain.sessions import Session, SessionState
 from baton_server.identity.domain.devices import Device, DeviceKind, DeviceStatus
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.tokens import TokenKind
-from baton_server.integration.hooks.service import HolderLookup, HookService
+from baton_server.integration.hooks.service import HolderLookup, HookService, client_time
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
@@ -50,21 +53,39 @@ INSTALL = "1f" * 32
 
 
 class ClientEvents:
-    def __init__(self) -> None:
-        self.seen_keys: set[tuple[uuid.UUID, int]] = set()
+    """The client event log with each sequence's arrival in database time, as ``client_events.received_at``, and
+    whether a replay brought it, as ``client_events.replayed``."""
 
-    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
+    def __init__(self, clock: FixedClock) -> None:
+        self.clock = clock
+        self.received: dict[tuple[uuid.UUID, int], dt.datetime] = {}
+        self.replayed: set[tuple[uuid.UUID, int]] = set()
+
+    async def seen(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str, *, replayed: bool = False
+    ) -> bool:
         key = (session_id, client_seq)
-        if key in self.seen_keys:
+        if key in self.received:
             return False
-        self.seen_keys.add(key)
+        self.received[key] = await self.clock.now()
+        if replayed:
+            self.replayed.add(key)
         return True
+
+    async def received_before(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int) -> dt.datetime | None:
+        earlier = [
+            seq
+            for session, seq in self.received
+            if session == session_id and seq < client_seq and (session, seq) not in self.replayed
+        ]
+        return self.received[(session_id, max(earlier))] if earlier else None
 
 
 class HookRecords:
     def __init__(self) -> None:
         self.activity: list[uuid.UUID] = []
         self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
+        self.committed: list[PathMention] = []
 
     async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
         self.activity.append(session.id)
@@ -81,8 +102,28 @@ class HookRecords:
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        committed: Sequence[PathMention] = (),
     ) -> None:
         self.commits.append((sha, session.id if session else None, author_member_id))
+        self.committed.extend(committed)
+
+
+class HolderNotes:
+    """The inbox notices the hooks send claim holders: (member, claim, project, summary)."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None, str]] = []
+
+    async def tell(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        claim_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        summary: str,
+    ) -> None:
+        self.told.append((member_id, claim_id, project_id, summary))
 
 
 class Authors:
@@ -164,9 +205,10 @@ class World:
             journal,
             self.clock,
         )
-        self.client_events = ClientEvents()
+        self.client_events = ClientEvents(self.clock)
         self.records = HookRecords()
         self.authors = Authors()
+        self.inbox = HolderNotes()
         self.hooks = HookService(
             self.sessions,
             self.coordination,
@@ -177,6 +219,7 @@ class World:
             Knowledge(),
             self.records,
             self.authors,
+            self.inbox,
             self.clock,
         )
 
@@ -250,6 +293,23 @@ async def test_an_edit_inside_a_foreign_claim_warns_in_advise_and_denies_in_enfo
         assert conflict["holder"]["member"]["display_name"] == "Ben"
         assert conflict["holder"]["session"]["id"] == encode("ses", ben.session_id)  # type: ignore[arg-type]
         assert ("edit.inside_foreign_claim" in world.types()) is (enforcement is Enforcement.ENFORCE)
+
+
+async def test_a_denied_edit_names_its_path_so_the_journal_finds_it_by_path() -> None:
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+
+    await world.hooks.handle(ana, ana.session_id, event("edit.intent", "src/API/Users.py"))
+
+    (denied,) = world.entries("edit.inside_foreign_claim")
+    assert [(p.source_id, p.path, p.path_key, p.role) for p in denied.paths] == [  # type: ignore[attr-defined]
+        (SOURCE, "src/API/Users.py", "src/api/users.py", "edited")
+    ]
 
 
 async def test_a_viewers_edit_intent_claims_nothing_and_answers_as_a_refused_claim() -> None:
@@ -376,6 +436,153 @@ async def test_a_commit_hook_records_the_commit_with_its_author_and_never_the_em
     assert digest not in str(world.journal_store.entries_by_chain)
 
 
+def delegated_principal(name: str) -> Principal:
+    """A service account's delegated token acting for ``name``: no device and no session of its own."""
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+        trust=TrustLevel.SERVICE,
+        surface=Surface.API_TOKENS,
+        member_id=member(name),
+        service_account_id=uuid.uuid5(uuid.NAMESPACE_URL, "service-account:reporting"),
+        on_behalf_of=member(name),
+        token_kind=TokenKind.DELEGATED.value,
+    )
+
+
+def console_principal(name: str) -> Principal:
+    """The person signed in to the console, with no baton session."""
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+        trust=TrustLevel.CONSOLE,
+        surface=Surface.CONSOLE,
+        member_id=member(name),
+        console_session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console:{name}"),
+        org_role=OrgRole.MEMBER,
+    )
+
+
+DEVICELESS = pytest.mark.parametrize(
+    "caller", [delegated_principal("ana"), console_principal("ana")], ids=["delegated", "console"]
+)
+
+
+def commit_done(hint: str | None) -> dict[str, object]:
+    return {
+        "v": 1,
+        "event": "commit.done",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": hint},
+        "paths": [{"path": "src/a.py", "op": "modify"}],
+        "commit": {"sha": "e" * 40, "parents": ["d" * 40]},
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": "git:3:0"},
+    }
+
+
+@DEVICELESS
+async def test_a_deviceless_caller_cannot_post_a_hook_event_into_its_members_laptop_session(caller: Principal) -> None:
+    """A delegated token or the console naming Ana's laptop session is refused like an unknown id: the session is not
+    renewed and nothing is journaled, so the journal never names the laptop's agent for what the caller did."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    before = (world.types(), world.state.sessions[ana.session_id].last_heartbeat_at)
+    world.clock.advance(minutes=1)
+    with pytest.raises(NotFound):
+        await world.hooks.handle(caller, ana.session_id, event("edit.intent", "src/a.py"))
+    laptop = world.state.sessions[ana.session_id]
+    assert (world.types(), laptop.last_heartbeat_at) == before
+    assert world.records.activity == []
+
+
+async def test_the_devices_own_hook_event_still_acts_in_its_session() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    wire = (await world.hooks.handle(device_principal("ana"), ana.session_id, event("edit.intent", "src/a.py"))).wire()
+    validate(wire, schema_named("HookAnswer"))
+    assert world.records.activity == [ana.session_id]
+    assert "claim.granted" in world.types()
+
+
+@DEVICELESS
+@pytest.mark.parametrize("hinted", [True, False], ids=["hinted", "left-out"])
+async def test_a_deviceless_callers_commit_is_never_its_members_laptop_sessions(
+    caller: Principal, hinted: bool
+) -> None:
+    """The hinted laptop session is not the caller's, and a deviceless caller has no session on this device to take
+    as the only match (contracts/hooks.md "Session resolution"): the commit is recorded with no session."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    hint = encode("ses", ana.session_id) if hinted else None
+    await world.hooks.git_event(caller, commit_done(hint))
+    assert world.records.commits == [("e" * 40, None, None)]
+
+
+async def test_a_commit_names_each_valid_file_once_as_committed_with_the_projects_path_key() -> None:
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    done = {
+        "v": 1,
+        "event": "commit.done",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": None},
+        "paths": [
+            {"path": "Docs/Guide.md", "op": "modify"},
+            {"path": "Docs/Guide.md", "op": "modify"},
+            {"path": "../outside.md", "op": "add"},
+            {"path": "src/b.py", "op": "add"},
+        ],
+        "commit": {"sha": "e" * 40, "parents": [], "author_email_sha256": None},
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": "git:3:0"},
+    }
+    await world.hooks.git_event(device_principal("ana"), done)
+    assert [(m.source_id, m.path, m.path_key, m.role) for m in world.records.committed] == [
+        (SOURCE, "Docs/Guide.md", "docs/guide.md", "committed"),
+        (SOURCE, "src/b.py", "src/b.py", "committed"),
+    ]
+
+
+def commit_of(*names: str) -> dict[str, object]:
+    return {
+        "v": 1,
+        "event": "commit.done",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": None},
+        "paths": [{"path": name, "op": "add"} for name in names],
+        "commit": {"sha": "f" * 40, "parents": [], "author_email_sha256": None},
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": "git:4:0"},
+    }
+
+
+async def test_names_that_differ_only_by_case_are_one_committed_path_where_case_does_not_count() -> None:
+    world = World(CoordinationPolicy())  # case-insensitive, the default: both names have the key readme.md
+    await world.session_of("ana")
+
+    await world.hooks.git_event(device_principal("ana"), commit_of("README.md", "readme.md"))
+
+    assert [(m.path, m.path_key) for m in world.records.committed] == [("README.md", "readme.md")]
+
+
+async def test_names_that_differ_only_by_case_stay_two_committed_paths_where_case_counts() -> None:
+    world = World(CoordinationPolicy(case_sensitive=True))
+    await world.session_of("ana")
+
+    await world.hooks.git_event(device_principal("ana"), commit_of("README.md", "readme.md"))
+
+    assert [(m.path, m.path_key) for m in world.records.committed] == [
+        ("README.md", "README.md"),
+        ("readme.md", "readme.md"),
+    ]
+
+
 def replay_batch(session_id: uuid.UUID, *events: dict[str, object], install: str = INSTALL) -> dict[str, object]:
     return {
         "install_id_hash": install,
@@ -414,6 +621,216 @@ async def test_a_replay_never_claims_and_reports_edits_inside_claims_granted_dur
     assert [n.kind for n in notices] == ["conflict_after_outage"]
 
 
+async def test_the_holders_member_hears_in_the_inbox_which_path_was_edited_inside_the_claim_during_the_outage() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *offline_edit("src/a.py", 9)))
+
+    # A session that ends or goes quiet never reads its notices; the person still hears of it (D331).
+    assert world.inbox.told == [
+        (
+            member("ben"),
+            held.claim.id,
+            PROJECT,
+            "baton: a session edited src/a.py inside your claim while it was offline",
+        )
+    ]
+
+
+def offline_edit(path: str, seq: int) -> list[dict[str, object]]:
+    """The buffered pair of one edit made while baton was unreachable."""
+    intent = event("edit.intent", path, seq=seq, tool={"name": "Write", "kind": "modify"})
+    done = event("edit.done", path, seq=seq + 1, tool={"name": "Write", "kind": "modify"}, done={"outcome": "ok"})
+    return [intent, done]
+
+
+async def test_the_holder_hears_of_one_replays_edits_inside_one_claim_in_one_inbox_notice() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    buffered = [*offline_edit("src/a.py", 9), *offline_edit("src/b.py", 11), *offline_edit("src/a.py", 13)]
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    summary = "baton: a session edited src/a.py and src/b.py inside your claim while it was offline"
+    assert world.inbox.told == [(member("ben"), held.claim.id, PROJECT, summary)]  # not one per edit (OQ-121)
+
+
+async def test_the_outage_starts_at_the_last_event_before_the_buffered_ones_whatever_reached_baton_since() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    ben = await world.session_of("ben")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    await world.coordination.claims.request(  # granted before Ana's last contact: she could know of it
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("docs/**",))
+    )
+    world.clock.advance(minutes=1)
+    await world.hooks.handle(ana, ana.session_id, event("turn.start", seq=7))  # Ana's last contact
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    world.clock.advance(minutes=1)
+    await world.hooks.handle(ana, ana.session_id, event("turn.start", seq=12))  # the call whose probe ended it
+    buffered = [*offline_edit("docs/guide.md", 8), *offline_edit("src/a.py", 10)]
+
+    result = (await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))).wire()
+
+    assert result["conflicts_after_outage"] == [{"path": "src/a.py", "claims": [encode("clm", meanwhile.claim.id)]}]
+
+
+async def test_a_replay_split_over_three_calls_counts_the_outage_from_the_last_live_event_in_each_call() -> None:
+    """The CLI sends at most 500 events per call: the events an earlier call of the same replay brought are not a
+    contact, so the last call still finds the claim granted during the outage (D367)."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    ben = await world.session_of("ben")
+    assert ana.session_id is not None
+    await world.hooks.handle(ana, ana.session_id, event("turn.start", seq=7))  # Ana's last contact
+    last_contact = world.clock.current
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    calls = [offline_edit("docs/a.md", 8), offline_edit("docs/b.md", 10), offline_edit("src/a.py", 12)]
+
+    results: list[dict[str, object]] = []
+    for buffered in calls:
+        world.clock.advance(minutes=1)
+        replayed = await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+        results.append(replayed.wire())
+
+    assert [result["conflicts_after_outage"] for result in results] == [
+        [],
+        [],
+        [{"path": "src/a.py", "claims": [encode("clm", meanwhile.claim.id)]}],
+    ]
+    (conflict,) = world.entries("conflict.after_outage")
+    assert conflict.payload["outage_from"] == format_time(last_contact)  # type: ignore[attr-defined]
+
+
+async def test_the_holders_session_hears_once_per_claim_however_many_replayed_paths_fall_inside_it() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    assert ben.session_id is not None
+    held = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    buffered = [*offline_edit("src/a.py", 9), *offline_edit("src/b.py", 11), *offline_edit("src/c.py", 13)]
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    notices = await world.sessions.take_notices(ORG, ben.session_id)
+    assert [(n.kind, n.ref) for n in notices] == [("conflict_after_outage", encode("clm", held.claim.id))]
+    assert len(world.entries("conflict.after_outage")) == 3, "the journal still names each path"
+
+
+async def test_the_holders_session_hears_once_for_each_of_its_claims_the_replay_edited_inside() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    assert ben.session_id is not None
+    code = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    guide = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("docs/**",))
+    )
+    buffered = [*offline_edit("src/a.py", 9), *offline_edit("docs/guide.md", 11)]
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    notices = await world.sessions.take_notices(ORG, ben.session_id)
+    assert sorted((n.kind, n.ref) for n in notices) == sorted(
+        [
+            ("conflict_after_outage", encode("clm", code.claim.id)),
+            ("conflict_after_outage", encode("clm", guide.claim.id)),
+        ]
+    ), "one notice per claim, not one per session"
+
+
+async def test_the_outage_starts_before_the_lowest_buffered_sequence_of_the_call() -> None:
+    """The buffered events of one call need not be the newest: one may come after a live event (seq 13 after 12).
+    The outage starts at the last live event before the lowest buffered one (seq 7), so the claim granted after seq 7
+    is one Ana could not know of when she made the seq 8 edit."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    ben = await world.session_of("ben")
+    assert ana.session_id is not None
+    await world.hooks.handle(ana, ana.session_id, event("turn.start", seq=7))
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    world.clock.advance(minutes=1)
+    await world.hooks.handle(ana, ana.session_id, event("turn.start", seq=12))
+    buffered = [*offline_edit("src/a.py", 8), *offline_edit("docs/b.md", 13)]
+
+    result = (await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))).wire()
+
+    assert result["conflicts_after_outage"] == [{"path": "src/a.py", "claims": [encode("clm", meanwhile.claim.id)]}]
+
+
+async def test_a_replay_of_many_long_paths_names_three_shortened_and_counts_the_rest_within_the_inbox_limit() -> None:
+    """The inbox keeps 300 characters of a summary: each named path is shortened so the count of the others and the
+    end of the sentence always fit, as the handoff notices do."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    deep = "src/" + "/".join(["quarterly-revenue-analysis"] * 6)
+    buffered = [edit for n in range(5) for edit in offline_edit(f"{deep}/part-{n}.md", 9 + 2 * n)]
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    ((who, claim_id, project, summary),) = world.inbox.told
+    assert (who, claim_id, project) == (member("ben"), held.claim.id, PROJECT)
+    assert len(summary) <= 300
+    assert summary.startswith("baton: a session edited src/quarterly")
+    assert summary.endswith(" and 2 more inside your claim while it was offline")
+    assert summary.count("src/") == 3, "three paths named"
+
+
+async def test_a_conflict_after_the_outage_names_its_path_so_the_journal_finds_it_by_path() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *offline_edit("src/API/A.py", 9)))
+
+    (conflict,) = world.entries("conflict.after_outage")
+    assert [(p.source_id, p.path, p.path_key, p.role) for p in conflict.paths] == [  # type: ignore[attr-defined]
+        (SOURCE, "src/API/A.py", "src/api/a.py", "edited")
+    ]
+
+
 async def test_each_client_sequence_is_recorded_once_live_or_replayed() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
@@ -440,6 +857,201 @@ async def test_a_local_session_the_server_never_saw_is_started_by_its_replay() -
     assert created["local_key"] == "offline"
     started = [s for s in world.state.sessions.values() if s.host_session_id == "offline"]
     assert [encode("ses", s.id) for s in started] == [created["session"]]
+
+
+OFFLINE_HOST = {"kind": "claude-code", "detected_by": "payload", "event_name": "PreToolUse", "session_id": "offline"}
+
+
+def born_offline_start(at: dt.datetime, *, remote: str = "github.com/acme/payments") -> dict[str, object]:
+    """The buffered start of a host session that began while baton was unreachable, at ``at`` on the device."""
+    return event(
+        "session.start",
+        seq=1,
+        host={**OFFLINE_HOST, "event_name": "SessionStart"},
+        repo={"remote": remote, "branch": "main"},
+        client={"seq": 1, "idempotency_key": "k:1", "time": format_time(at)},
+    )
+
+
+def offline_session_edit(path: str, seq: int, at: dt.datetime) -> list[dict[str, object]]:
+    """``offline_edit`` in the session born offline, made at ``at`` on the device."""
+    tool = {"name": "Write", "kind": "modify"}
+
+    def client(number: int) -> dict[str, object]:
+        return {"seq": number, "idempotency_key": f"k:{number}", "time": format_time(at)}
+
+    intent = event("edit.intent", path, seq=seq, tool=tool, host=OFFLINE_HOST, client=client(seq))
+    done = event("edit.done", path, tool=tool, done={"outcome": "ok"}, host=OFFLINE_HOST, client=client(seq + 1))
+    return [intent, done]
+
+
+def offline_batch(
+    events: Sequence[dict[str, object]],
+    *,
+    start: dict[str, object] | None = None,
+    server_session: str | None = None,
+    install: str = INSTALL,
+) -> dict[str, object]:
+    """A replay call of the session born offline as the CLI builds it: its buffered records keep the server session
+    they had, none for a session that never reached baton, and only the first call holds the start."""
+    entry = {"local_key": "offline", "server_session": server_session, "start": start, "events": list(events)}
+    return {"install_id_hash": install, "sessions": [entry]}
+
+
+@pytest.mark.parametrize("names_the_session", [False, True], ids=["as-the-cli-sends-it", "naming-the-session"])
+async def test_every_call_of_a_split_replay_of_a_session_born_offline_counts_the_outage_from_its_buffered_start(
+    names_the_session: bool,
+) -> None:
+    """A session that started while baton was unreachable has no live event before its replay, and the calls after
+    the first bring no start: they count the outage from the start the first call kept (D456, AC-426)."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    ben = await world.session_of("ben")
+    born = world.clock.advance(minutes=2)  # a session starts on Ana's laptop, offline
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    edited = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=6)  # baton answers again
+    first = offline_batch(offline_session_edit("docs/a.md", 2, edited), start=born_offline_start(born))
+    created = (await world.hooks.replay(device_principal("ana"), first)).wire()["sessions"]
+    world.clock.advance(minutes=1)
+    named = created[0]["session"] if names_the_session else None
+
+    second = (
+        await world.hooks.replay(
+            device_principal("ana"), offline_batch(offline_session_edit("src/a.py", 4, edited), server_session=named)
+        )
+    ).wire()
+
+    assert second["sessions"] == created
+    assert second["conflicts_after_outage"] == [{"path": "src/a.py", "claims": [encode("clm", meanwhile.claim.id)]}]
+    (conflict,) = world.entries("conflict.after_outage")
+    assert conflict.payload["outage_from"] == format_time(born)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        lambda at: at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        lambda at: at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond // 1000:03d}Z",
+        lambda at: at.astimezone(dt.timezone(dt.timedelta(hours=1))).isoformat(),
+        lambda at: at.strftime("%Y-%m-%dt%H:%M:%Sz"),
+        lambda at: at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond:06d}0000Z",
+    ],
+    ids=["whole-seconds", "milliseconds", "with-an-offset", "lower-case-t-and-z", "ten-fraction-digits"],
+)
+async def test_a_session_born_offline_counts_its_outage_from_a_start_time_written_as_rfc_3339_allows(
+    written: Callable[[dt.datetime], str],
+) -> None:
+    """``client.time`` is an RFC 3339 date-time (contracts/openapi.yaml ``HookEvent``), not only baton's canonical
+    six-digit form: a buffered start that writes its time another way is still the session's outage start, so a
+    claim granted after it is found in the replay's one call (R8.12, D643)."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    ben = await world.session_of("ben")
+    born = world.clock.advance(minutes=2)  # a session starts on Ana's laptop, offline
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    edited = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=6)  # baton answers again
+    start = born_offline_start(born)
+    start["client"] = {**cast(dict[str, object], start["client"]), "time": written(born)}
+
+    result = (
+        await world.hooks.replay(
+            device_principal("ana"), offline_batch(offline_session_edit("src/a.py", 2, edited), start=start)
+        )
+    ).wire()
+
+    assert result["conflicts_after_outage"] == [{"path": "src/a.py", "claims": [encode("clm", meanwhile.claim.id)]}]
+    (conflict,) = world.entries("conflict.after_outage")
+    assert conflict.payload["outage_from"] == format_time(born)  # type: ignore[attr-defined]
+
+
+NO_MOMENT = pytest.mark.parametrize(
+    "written",
+    [
+        lambda at: at.strftime("%Y-%m-%dT%H:%M:%S"),
+        lambda _: "9999-12-31T23:59:59-23:59",
+        lambda _: "0001-01-01T00:00:00+00:01",
+    ],
+    ids=["without-an-offset", "past-the-last-moment", "before-year-one"],
+)
+
+
+@NO_MOMENT
+async def test_a_buffered_start_time_that_names_no_moment_is_no_outage_start(
+    written: Callable[[dt.datetime], str],
+) -> None:
+    """A laptop's local time is not read as UTC, and a time whose moment in UTC falls outside the years 1 to 9999 is
+    no time either: the outage then counts from the session's start on baton, and a claim granted before that is
+    not reported."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    ben = await world.session_of("ben")
+    born = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=1)
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    edited = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=6)
+    start = born_offline_start(born)
+    start["client"] = {**cast(dict[str, object], start["client"]), "time": written(born)}
+
+    result = (
+        await world.hooks.replay(
+            device_principal("ana"), offline_batch(offline_session_edit("src/a.py", 2, edited), start=start)
+        )
+    ).wire()
+
+    assert result["conflicts_after_outage"] == []
+    assert world.entries("conflict.after_outage") == []
+
+
+@pytest.mark.parametrize("sent", ["9999-12-31T23:59:59-23:59", "0001-01-01T00:00:00+00:01"])
+def test_a_client_time_whose_moment_in_utc_falls_outside_the_calendar_is_no_time(sent: str) -> None:
+    assert client_time(sent) is None
+
+
+async def test_a_session_born_offline_counts_a_later_outage_from_its_last_live_event() -> None:
+    """The kept outage start is only the fallback of a session with no live event: once the session born offline
+    reaches baton live, its next outage counts from that contact, and a claim granted before it is not reported."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    ben = await world.session_of("ben")
+    born = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=1)
+    await world.coordination.claims.request(  # granted during the first outage, before Ana's live contact
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/**",))
+    )
+    world.clock.advance(minutes=8)
+    first = offline_batch(offline_session_edit("docs/a.md", 2, born), start=born_offline_start(born))
+    (created,) = (await world.hooks.replay(device_principal("ana"), first)).wire()["sessions"]
+    session_id = decode(created["session"], "ses")
+    world.clock.advance(minutes=1)
+    live = session_principal(device_principal("ana"), session_id)
+    await world.hooks.handle(live, session_id, event("turn.start", seq=6, host=OFFLINE_HOST))  # the last contact
+    last_contact = world.clock.current
+    world.clock.advance(minutes=1)
+    meanwhile = await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("docs/**",))
+    )
+    edited = world.clock.advance(minutes=1)
+    world.clock.advance(minutes=5)
+    buffered = [*offline_session_edit("src/b.py", 7, edited), *offline_session_edit("docs/b.md", 9, edited)]
+
+    result = (
+        await world.hooks.replay(device_principal("ana"), offline_batch(buffered, server_session=created["session"]))
+    ).wire()
+
+    assert result["conflicts_after_outage"] == [{"path": "docs/b.md", "claims": [encode("clm", meanwhile.claim.id)]}]
+    (conflict,) = world.entries("conflict.after_outage")
+    assert conflict.payload["outage_from"] == format_time(last_contact)  # type: ignore[attr-defined]
 
 
 async def test_a_replay_from_another_installation_is_refused() -> None:

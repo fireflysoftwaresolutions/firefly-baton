@@ -5,7 +5,7 @@ import copy
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
 from baton_protocol.problems import ProblemType
 from baton_server.inbox.domain.events import Decider
@@ -14,21 +14,32 @@ from baton_server.shared.kernel.errors import Conflict, Forbidden, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.ports import (
+    AssignmentRole,
     BoardRow,
     BoardScopeKind,
     DependencyRow,
     DuplicateRecord,
+    HeldBy,
     ItemCounts,
     ItemQuery,
+    ListedStep,
     LoadCount,
+    LockChanges,
     MilestoneCounts,
+    OpenTake,
     PlanQuery,
     SearchHit,
+    Seen,
     TitleRow,
+    UnitCounts,
+    UnitKind,
+    UnitPlace,
+    UnitQuery,
+    UnitRow,
     WipLimit,
 )
 from baton_server.work.domain.comments import Comment
-from baton_server.work.domain.items import WorkItem
+from baton_server.work.domain.items import ItemState, WorkItem
 from baton_server.work.domain.labels import Label, label_key
 from baton_server.work.domain.plans import Plan, Revision
 from baton_server.work.domain.search import DocumentKind, SearchDocument
@@ -492,6 +503,28 @@ class FakeCoordination:
         return held
 
 
+class MemoryUnitLockChanges:
+    """One open unit's lock changes, flushed when the test ends the unit with ``commit``."""
+
+    def __init__(self) -> None:
+        self._changes: LockChanges | None = None
+        self._flush: Callable[[LockChanges], Awaitable[None]] | None = None
+
+    def current(self) -> LockChanges | None:
+        return self._changes
+
+    def begin(self, flush: Callable[[LockChanges], Awaitable[None]]) -> LockChanges:
+        if self._changes is None:
+            self._changes, self._flush = LockChanges(), flush
+        return self._changes
+
+    async def commit(self) -> None:
+        changes, flush = self._changes, self._flush
+        self._changes, self._flush = None, None
+        if changes is not None and flush is not None:
+            await flush(changes)
+
+
 @dataclasses.dataclass(frozen=True)
 class Target:
     member_id: uuid.UUID | None
@@ -505,6 +538,8 @@ class RecordingInbox:
         self.handles = dict(handles)
         self.notified: list[dict[str, object]] = []
         self.summaries: list[tuple[tuple[uuid.UUID, ...], str, str]] = []
+        self.reasons: list[tuple[tuple[uuid.UUID, ...], str, uuid.UUID | None]] = []
+        """Each entry's reason and its author, beside the summary (D258)."""
         """``(members, kind, summary)`` of each notice, in order."""
         self.mentions: list[dict[str, object]] = []
 
@@ -517,6 +552,7 @@ class RecordingInbox:
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
+        written: str | None = None,
     ) -> Sequence[Target]:
         found = [Target(member, None) for handle, member in self.handles.items() if f"@{handle}" in text]
         self.mentions.append({"source_type": source_type, "source_id": source_id, "ref": ref, "found": found})
@@ -534,7 +570,11 @@ class RecordingInbox:
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
     ) -> None:
+        if reason is not None:
+            self.reasons.append((tuple(sorted(m for m in member_ids if m != exclude)), reason, reason_author_member_id))
         self.notified.append(
             {
                 "members": sorted(m for m in member_ids if m != exclude),
@@ -574,6 +614,8 @@ class RecordingTakes(RecordingInbox):
         super().__init__(handles)
         self.takes: dict[uuid.UUID, TakeRecord] = {}
         self.kept: dict[int, dict[uuid.UUID, TakeRecord]] = {}
+        self.requester_reads: list[tuple[str, ...]] = []
+        """The units of each read of a page's take requesters (``TakeRequesters``)."""
 
     async def open_take(
         self,
@@ -614,6 +656,23 @@ class RecordingTakes(RecordingInbox):
             takes = self.kept[max(positions)] if positions else {}
         return [t for t in takes.values() if t.unit == unit and t.state == "open"]
 
+    async def open_take_requests(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, Sequence[OpenTake]]:
+        """As the board's one read: every open take request of the units, oldest (first opened) first."""
+        self.requester_reads.append(tuple(sorted(units)))
+        found = {
+            unit: [OpenTake(t.from_member_id, t.project_id) for t in await self.open_takes(org_id, unit, moment=moment)]
+            for unit in units
+        }
+        return {unit: takes for unit, takes in found.items() if takes}
+
+    async def open_take_counts(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, int]:
+        counted = {unit: len(await self.open_takes(org_id, unit, moment=moment)) for unit in units}
+        return {unit: count for unit, count in counted.items() if count}
+
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> Sequence[uuid.UUID]:
@@ -652,6 +711,93 @@ class RecordingTakes(RecordingInbox):
         return [{"id": str(r.id), "kind": "take", "subject": r.unit} for r in requests]
 
 
+OPEN_WORK = frozenset({ItemState.READY, ItemState.IN_PROGRESS, ItemState.BLOCKED, ItemState.IN_REVIEW})
+
+
+def open_work(item: WorkItem) -> bool:
+    """Open work as a load and My work count it (R59.6): not the backlog, not closed."""
+    return item.state in OPEN_WORK
+
+
+def item_seen(item: WorkItem, seen: Seen) -> bool:
+    if item.project_id is not None:
+        return item.project_id in seen.projects
+    return item.initiative_id in seen.initiatives
+
+
+def held_item(item: WorkItem, held: HeldBy) -> bool:
+    if held.role is AssignmentRole.RESPONSIBLE:
+        return (
+            item.assignee_member_id in held.people
+            or item.assignee_agent_id in held.agents
+            or item.assignee_team_id in held.teams
+        )
+    if held.role is AssignmentRole.ACCOUNTABLE:
+        return item.accountable_member_id in held.people
+    holders = item.consulted if held.role is AssignmentRole.CONSULTED else item.informed
+    return any(holder.id in held.ids for holder in holders)
+
+
+class MemoryUnits:
+    """My work's units as ``SqlHeldUnits`` reads them, over the fake's items (it holds no run steps): the role read
+    on the item, by due date with undated items last, then by human id; the present only."""
+
+    def __init__(self, items: "MemoryItems", type_names: Mapping[str, str]) -> None:
+        self._items = items
+        self._names = dict(type_names)
+
+    def _matching(self, org_id: uuid.UUID, query: UnitQuery) -> list[WorkItem]:
+        def key(item: WorkItem) -> tuple[dt.date, str]:
+            return item.due_date or dt.date.max, item.human_id
+
+        return sorted(
+            (
+                item
+                for item in self._items.rows.values()
+                if item.org_id == org_id
+                and item_seen(item, query.seen)
+                and held_item(item, query.held)
+                and (open_work(item) or not query.open)
+                and query.project_id in (None, item.project_id)
+                and query.plan_id in (None, item.plan_id)
+            ),
+            key=key,
+        )
+
+    async def page(
+        self, org_id: uuid.UUID, query: UnitQuery, *, after: UnitPlace | None, limit: int, moment: AsOf | None = None
+    ) -> Sequence[UnitRow]:
+        if moment is not None:
+            raise ValueError("the in-memory items keep no history")
+        rows = [
+            UnitRow(UnitPlace(i.due_date, UnitKind.ITEM, None, None, i.human_id), i.id)
+            for i in self._matching(org_id, query)
+        ]
+        if after is not None:
+            if after.kind is not UnitKind.ITEM:
+                raise ValueError("the in-memory units hold no steps")
+            last = (after.due_date or dt.date.max, after.key)
+            rows = [row for row in rows if (row.place.due_date or dt.date.max, row.place.key) > last]
+        return rows[:limit]
+
+    async def counts(self, org_id: uuid.UUID, query: UnitQuery, *, teams: Collection[uuid.UUID]) -> UnitCounts:
+        team = dataclasses.replace(query, held=HeldBy(AssignmentRole.RESPONSIBLE, teams=frozenset(teams)), open=True)
+        return UnitCounts(len(self._matching(org_id, query)), 0, len(self._matching(org_id, team)) if teams else 0, 0)
+
+    async def items(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, WorkItem]:
+        return {i: copy.deepcopy(self._items.rows[i]) for i in item_ids if i in self._items.rows}
+
+    async def steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, ListedStep]:
+        return {}
+
+    async def type_names(self, org_id: uuid.UUID, keys: Collection[str]) -> Mapping[str, str]:
+        return {key: self._names[key] for key in keys if key in self._names}
+
+
 class MemoryLoad:
     """Load counted from the items the fake holds (open items whose responsible is the person or their agent)."""
 
@@ -660,12 +806,12 @@ class MemoryLoad:
         self.renewals: list[tuple[uuid.UUID, str]] = []
 
     async def load(
-        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, visible_projects: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, seen: Seen
     ) -> Mapping[uuid.UUID, LoadCount]:
         counts: dict[uuid.UUID, int] = {}
         for item in self._items.rows.values():
             person = item.assignee_member_id
-            if person is not None and person in member_ids and item.state.open and item.project_id in visible_projects:
+            if person is not None and person in member_ids and open_work(item) and item_seen(item, seen):
                 counts[person] = counts.get(person, 0) + 1
         return {person: LoadCount(items=count) for person, count in counts.items()}
 
@@ -709,6 +855,9 @@ class MemoryPlans:
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         wanted = set(human_ids)
         return {p.human_id: copy.deepcopy(p) for p in self.rows.values() if p.org_id == org_id and p.human_id in wanted}
+
+    async def human_ids(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {p.id: p.human_id for p in self.rows.values() if p.org_id == org_id and p.id in set(plan_ids)}
 
     async def add(self, plan: Plan, revision: Revision) -> None:
         self.rows[plan.id] = copy.deepcopy(plan)
@@ -875,6 +1024,11 @@ class MemoryWorkHistory:
 
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None:
         return await self._at(moment)[1].get_by_human_id(org_id, human_id)
+
+    async def plan_human_ids(
+        self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, str]:
+        return await self._at(moment)[1].human_ids(org_id, plan_ids)
 
     async def board_limits(
         self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, *, moment: AsOf

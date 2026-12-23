@@ -3,10 +3,11 @@
 ``import_records``.
 
 One open import per organization is the schema's rule (``imports_open_uq``): a second ``open`` fails on the index
-and answers ``Conflict`` with the ``transition-not-allowed`` slug (the port's choice: the contract has no plain
-``conflict`` slug). A record
-is applied at most once per source version (the primary key): ``add_records`` inserts ``ON CONFLICT DO NOTHING``,
-and ``latest`` reads each source id's highest version from the same key.
+and answers ``Conflict`` with the ``import-open`` slug, and ``open_import`` reads the one that is open, so the service
+can name it (D337). A record is applied at most once per source version (the primary key): ``add_records`` inserts
+``ON CONFLICT DO NOTHING``, and ``latest`` reads each source id's highest version from the same key.
+``chain_heads`` reads how far the organization's imports took each devkit audit chain, from their reports' private
+state, so a later import's chain check starts there (C-MG-04).
 """
 
 from __future__ import annotations
@@ -19,8 +20,8 @@ from typing import Any
 
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
-from sqlalchemy import Select, func, insert, select, update
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import Integer, Select, Text, column, func, insert, select, true, update
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
@@ -91,11 +92,18 @@ class SqlImports(Repository[ImportModel, tuple[uuid.UUID, uuid.UUID]], ImportSto
                 ).one()
         except IntegrityError as error:
             if _open_taken(error):
-                raise Conflict(
-                    ProblemType.TRANSITION_NOT_ALLOWED, "An import is already open in this organization."
-                ) from error
+                raise Conflict(ProblemType.IMPORT_OPEN, "An import is already open in this organization.") from error
             raise
         return _row(model)
+
+    async def open_import(self, org_id: uuid.UUID) -> ImportRow | None:
+        """The organization's open import, if any (``imports_open_uq`` allows one)."""
+        model = await self._require_session().scalar(
+            select(ImportModel)
+            .where(ImportModel.org_id == org_id, ImportModel.state == OPEN)
+            .execution_options(populate_existing=True)
+        )
+        return _row(model) if model is not None else None
 
     async def get(self, org_id: uuid.UUID, import_id: uuid.UUID, *, for_update: bool = False) -> ImportRow | None:
         """The job; ``for_update`` locks its row, which serializes the batches of one import."""
@@ -205,6 +213,33 @@ class SqlImports(Repository[ImportModel, tuple[uuid.UUID, uuid.UUID]], ImportSto
             )
             for row in rows
         }
+
+    async def chain_heads(self, org_id: uuid.UUID, chains: Sequence[str]) -> Mapping[str, tuple[int, str]]:
+        """Each chain's furthest head in the private ``_state.chains`` (chain -> [position, hash]) of the
+        organization's imports that are not dry runs, the earliest import first among equal positions. One read: the
+        organization's imports by the primary key, each report's chains expanded once and kept for these chains."""
+        if not chains:
+            return {}
+        held = (
+            func.jsonb_each(ImportModel.report["_state"]["chains"])
+            .table_valued(column("key", Text), column("value", JSONB))
+            .lateral("held")
+        )
+        at = held.c.value[0].astext.cast(Integer)
+        rows = await self._require_session().execute(
+            select(held.c.key, at, held.c.value[1].astext)
+            .select_from(ImportModel)
+            .join(held, true())
+            .where(
+                ImportModel.org_id == org_id,
+                ImportModel.dry_run.is_(False),
+                held.c.key.in_(sorted(set(chains))),
+                func.jsonb_typeof(held.c.value) == "array",
+            )
+            .ext(distinct_on(held.c.key))
+            .order_by(held.c.key, at.desc(), ImportModel.created_at, ImportModel.id)
+        )
+        return {chain: (position, digest) for chain, position, digest in rows}
 
     async def add_records(self, records: Sequence[AppliedRecord]) -> None:
         """Insert the applied records; one already there (its source version) is kept as it is."""

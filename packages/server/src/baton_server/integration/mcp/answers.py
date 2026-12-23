@@ -15,7 +15,17 @@ from typing import Any, cast
 
 from mcp import types
 
-from baton_server.integration.mcp.text import CONFLICT_LIMIT, Lines, baton_line, holder_name, name, quoted, until
+from baton_server.integration.mcp.text import (
+    CONFLICT_LIMIT,
+    Lines,
+    baton_line,
+    holder_name,
+    member_name,
+    name,
+    quoted,
+    until,
+    whole_name,
+)
 from baton_server.shared.kernel.text import frame
 from baton_server.shared.web.problems import problem_response, unwrap
 
@@ -28,6 +38,12 @@ MIN_REASON = 20
 DETAIL_CONFLICTS = 3
 DETAIL_REASON_LIMIT = 120
 START_A_SESSION = "Start a baton session first: call baton_session."
+PARKED = "parked"
+WAYS_ON = "Wait for it (baton_claim with wait), ask for a handoff (baton_request_handoff) or pick other work."
+WAYS_ON_BESIDE_RESERVED = (
+    "Wait for it (baton_claim with wait), ask for a handoff of a held claim (baton_request_handoff) or pick other work."
+)
+WAYS_ON_RESERVED = "Wait for it (baton_claim with wait) or pick other work."
 AS_OF_META = "io.firefly.baton/as_of"
 
 
@@ -67,7 +83,7 @@ def problem_of(error: BaseException) -> dict[str, Any]:
 
 def reason_in_detail(conflict: Mapping[str, Any], detail: str) -> bool:
     """Whether coordination's detail framed this conflict's reason: the frame it writes for the conflict's own reason
-    and author (a reserved claim's line has none, and a detail cut short may have lost one)."""
+    and author (a parked claim's line has none, and a detail cut short may have lost one)."""
     reason = conflict.get("reason")
     if not isinstance(reason, Mapping):
         return False
@@ -75,16 +91,110 @@ def reason_in_detail(conflict: Mapping[str, Any], detail: str) -> bool:
     author = cast("Mapping[str, Any]", authored.get("author") or {}).get("display_name")
     holder = cast("Mapping[str, Any]", conflict.get("holder") or {})
     name_of = author or cast("Mapping[str, Any]", holder.get("member") or {}).get("display_name") or ""
-    return frame(str(authored.get("text") or ""), str(name_of), None, DETAIL_REASON_LIMIT) in detail
+    # The detail is one of baton's lines, so the frame is looked for as it reads there: without its newlines.
+    return baton_line(frame(str(authored.get("text") or ""), str(name_of), None, DETAIL_REASON_LIMIT)) in detail
+
+
+def person_next(problem: Mapping[str, Any]) -> list[str]:
+    """What the person does next when only they may make the change: the console page and the command a
+    ``person-required`` (or ``session-not-eligible``) problem names in ``how``, or the confirmation page a
+    ``person-confirmation-required`` problem names, so the model tells the person instead of trying again."""
+    lines: list[str] = []
+    how = problem.get("how")
+    if isinstance(how, Mapping):
+        named = cast("Mapping[str, Any]", how)
+        command = named.get("command")
+        console = whole_name(named.get("console_path")) or "the page the structured answer names (how.console_path)"
+        if command:
+            whole = whole_name(command)
+            console += (
+                f", or with the command {whole}"
+                if whole
+                else ", or with the command in the structured answer (how.command)"
+            )
+        lines.append(f"Your person does it in the baton console at {console}; nothing changed.")
+    confirmation = problem.get("confirmation")
+    if isinstance(confirmation, Mapping):
+        pending = cast("Mapping[str, Any]", confirmation)
+        page = (
+            whole_name(pending.get("console_path"))
+            or "the page the structured answer names (confirmation.console_path)"
+        )
+        lines.append(
+            f"Your person approves this exact request in the baton console at {page}"
+            f" until {name(pending.get('expires_at'), 40)}; nothing changed, so do not send it again until they do."
+        )
+    return lines
+
+
+def reserved(held: Mapping[str, Any]) -> bool:
+    """Whether the claim is parked for its member's next session after an accepted handoff (``lease_class``
+    parked): no session holds it, and the handoff it came from already happened."""
+    return held.get("lease_class") == PARKED
+
+
+def conflict_line(held: Mapping[str, Any]) -> str:
+    """One conflict as baton names it, without its reason: the parts, the mode, the claim, who holds it or whose next
+    session it is parked for, and the lease. A parked claim reads in the glossary's word with its project and no
+    pronoun, which baton does not know: "parked for Ben Okafor's next session in Payments, until …" (D413)."""
+    patterns = ", ".join(str(pattern) for pattern in cast("list[Any]", held.get("patterns") or []))
+    if reserved(held):
+        member = cast("Mapping[str, Any]", held.get("holder") or {}).get("member")
+        project = cast("Mapping[str, Any]", held.get("parked_project") or {}).get("name")
+        where = f" in {name(project, 80)}" if project else ""
+        holder = f"parked for {member_name(member)}'s next session{where},"
+    else:
+        holder = f"held by {holder_name(held.get('holder'))}"
+    return (
+        f"- {name(patterns or '-', 60)}: {name(held.get('mode'), 20)} claim {name(held.get('claim'), 40)} "
+        f"{holder} {until(held.get('lease_end'))}"
+    )
+
+
+def ways_on(conflicts: list[Mapping[str, Any]]) -> str:
+    """The closing line: a handoff is suggested only for a claim a session holds, never for a parked one."""
+    parked = sum(1 for held in conflicts if reserved(held))
+    if parked == len(conflicts):
+        return WAYS_ON_RESERVED
+    return WAYS_ON_BESIDE_RESERVED if parked else WAYS_ON
+
+
+def lines_that_fit(candidates: list[str], room: int) -> int:
+    """How many of ``candidates``, from the first, fit in ``room`` characters, each after a newline but the first."""
+    used = 0
+    for count, line in enumerate(candidates):
+        used += len(line) + (1 if count else 0)
+        if used > room:
+            return count
+    return len(candidates)
+
+
+def framed_reason(reason: object, room: int) -> str:
+    """``; reason`` and the reason framed with its author in at most ``room`` characters, or nothing when less than
+    ``MIN_REASON`` of the text would fit.
+
+    ``frame()`` cuts the text first and then escapes each ``[baton`` and starts each later line with its quote mark,
+    so the framed text can be longer than its cut: the cut shrinks by what the frame overshoots until it fits.
+    """
+    overhead = len(REASON) + len(quoted(reason, 1)) - 1  # the prefix and the frame around one character of text
+    limit = min(room - overhead, 160)
+    while limit >= MIN_REASON:
+        text = REASON + quoted(reason, limit)
+        if len(text) <= room:
+            return text
+        limit -= len(text) - room
+    return ""
 
 
 def problem_text(problem: Mapping[str, Any]) -> str:
     """The text part of a refusal: what was refused and why, then what the problem names that a model acts on.
 
     A claim conflict's detail is coordination's own answer for agents (the holder, the lease, the reason framed with
-    its author, the options); it comes first when it fits, and the conflict lines after it add each claim's id, mode
-    and lease, without the reasons the detail already framed: every reason reaches the model framed once. A reason
-    the detail does not carry (it did not fit the budget, or coordination named fewer conflicts) goes on its line.
+    its author, the options); it comes first when the conflict lines still fit after it, and those lines add each
+    claim's id, mode and lease, without the reasons the detail already framed: every reason reaches the model framed
+    once. The holder and the lease always reach the model: a detail that would leave no room for the conflict lines
+    is left out, and a reason the detail does not carry (it was left out, or coordination named fewer conflicts) goes
+    on its line in what the budget leaves once the holder lines after it are kept.
     """
     conflict = problem.get("slug") == CLAIM_CONFLICT
     lines = Lines(CONFLICT_LIMIT if conflict else 1200)
@@ -94,30 +204,29 @@ def problem_text(problem: Mapping[str, Any]) -> str:
     slug = name(problem.get("slug") or "error", 60)
     if not conflict:
         detail = baton_line(str(problem.get("detail") or ""), 400)
-        return lines.add(f"Refused ({slug}): {title}. {detail}".rstrip()).text()
+        lines.add(f"Refused ({slug}): {title}. {detail}".rstrip())
+        return lines.extend(person_next(problem)).text()
     lines.add(f"Refused ({slug}): {title}.")
+    conflicts = cast("list[Mapping[str, Any]]", problem.get("conflicts") or [])[:5]
+    held_lines = [conflict_line(held) for held in conflicts]
     detail = baton_line(str(problem.get("detail") or "")).strip()
-    fits = bool(detail) and len(detail) <= lines.room()
+    # The detail goes first only when the conflict lines still fit after it, so it never crowds out the holder and
+    # the lease; otherwise the conflict lines carry the reasons.
+    fits = bool(detail) and len(detail) + sum(len(line) + 1 for line in held_lines) <= lines.room()
     if fits:
         lines.add(detail)
-    for index, held in enumerate(cast("list[Mapping[str, Any]]", problem.get("conflicts") or [])[:5]):
-        patterns = ", ".join(str(pattern) for pattern in cast("list[Any]", held.get("patterns") or []))
-        line = (
-            f"- {name(patterns or '-', 60)}: {name(held.get('mode'), 20)} claim {name(held.get('claim'), 40)} "
-            f"held by {holder_name(held.get('holder'))} {until(held.get('lease_end'))}"
-        )
+    kept = lines_that_fit(held_lines, lines.room())
+    for index, (held, line) in enumerate(zip(conflicts, held_lines, strict=True)):
         reason = held.get("reason")
         framed = fits and index < DETAIL_CONFLICTS and reason_in_detail(held, detail)
-        # A reason the detail does not carry takes what the line leaves of the budget, so the holder and the lease
-        # always reach the model.
         if reason and not framed:
-            overhead = len(quoted(reason, 1)) - 1  # the frame around one character of the text
-            room = lines.room() - len(line) - len(REASON) - overhead
-            if room >= MIN_REASON:
-                line += REASON + quoted(reason, min(room, 160))
+            # A reason the detail does not carry takes what is left once the holder lines after it are kept.
+            later = sum(len(after) + 1 for after in held_lines[index + 1 : kept])
+            line += framed_reason(reason, lines.room() - later - len(line))
         lines.add(line)
-    if problem.get("conflicts"):
-        lines.add("Wait for it (baton_claim with wait), ask for a handoff (baton_request_handoff) or pick other work.")
+    if conflicts:
+        # Every conflict counts, not only the five named: a held one past them can still be handed over.
+        lines.add(ways_on(cast("list[Mapping[str, Any]]", problem["conflicts"])))
     return lines.text()
 
 

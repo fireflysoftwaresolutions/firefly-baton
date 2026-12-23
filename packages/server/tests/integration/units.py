@@ -29,7 +29,7 @@ from packages.server.tests.integration.conftest import fixture_entry
 FIXTURE_KEY = "tests.fixture-journal"
 
 
-def config_for(database: Any, *, pool_size: int = 10, role: str = "baton_app") -> Config:
+def config_for(database: Any, *, pool_size: int = 10, role: str = "baton_app", scheduling: bool = False) -> Config:
     return Config(
         {
             "pyfly": {
@@ -39,17 +39,26 @@ def config_for(database: Any, *, pool_size: int = 10, role: str = "baton_app") -
                         "url": database.url(role, driver="asyncpg"),
                         "pool": {"size": pool_size},
                     }
-                }
+                },
+                "scheduling": {"enabled": scheduling},
             }
         }
     )
 
 
 @contextlib.asynccontextmanager
-async def slice_of(database: Any, *beans: type, pool_size: int = 10) -> AsyncIterator[ApplicationContext]:
-    """A started context with ``beans`` and the tenant customizer, on ``database`` as ``baton_app``."""
+async def slice_of(
+    database: Any, *beans: type, pool_size: int = 10, scheduling: bool = False
+) -> AsyncIterator[ApplicationContext]:
+    """A started context with ``beans`` and the tenant customizer, on ``database`` as ``baton_app``.
+
+    pyfly's scheduler stays off unless ``scheduling``: it would run the ``@scheduled`` jobs of the sliced beans at
+    once and on their schedules, beside the test's own calls of them (``pyfly.scheduling.enabled`` is true unless
+    set)."""
     async with await data_slice(
-        TransactionSettingsCustomizer, *beans, config=config_for(database, pool_size=pool_size)
+        TransactionSettingsCustomizer,
+        *beans,
+        config=config_for(database, pool_size=pool_size, scheduling=scheduling),
     ) as context:
         yield context
 

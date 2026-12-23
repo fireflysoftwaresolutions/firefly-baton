@@ -1,5 +1,5 @@
 """Playbook runs over HTTP (contracts/openapi.yaml): ``startPlaybookRun``, ``postCheckpoint``,
-``listStepCheckpoints`` and ``resumeStep``.
+``postActivityCheckpoint``, ``listStepCheckpoints`` and ``resumeStep``.
 
 Each operation sends its command or query on pyfly's buses; the writes go through the command gateway (one unit with
 the idempotency key). ``listStepCheckpoints`` reads now or ``as_of`` a past moment in one read-only unit
@@ -20,6 +20,7 @@ from baton_server.execution.adapters.web.models import CheckpointCreateBody, Pla
 from baton_server.execution.application.assignments import AssigneeSpec
 from baton_server.execution.application.commands import (
     ListStepCheckpoints,
+    PostActivityCheckpoint,
     PostCheckpoint,
     ResumeStep,
     StartPlaybookRun,
@@ -35,6 +36,7 @@ from baton_server.shared.web.representation import body_id, json_answer, path_id
 
 READ = "hasPermission('scope:read')"
 WORK = "hasPermission('scope:work')"
+LEDGER = "hasPermission('scope:ledger')"
 NAMESPACES = ("baton", "org")
 
 
@@ -93,6 +95,19 @@ class PlaybookRunController:
             current_principal(),
             path_id(run_id, "run", "run"),
             path_id(step_id, "stp", "step"),
+            body.note,
+            session_id=body_id(body.session, "ses", "/session"),
+        )
+        return await self._gateway.send(request, command, lambda checkpoint: Answer(checkpoint, 201))
+
+    @post_mapping("/activities/{activity_id}/checkpoints")
+    @pre_authorize(LEDGER)
+    async def post_activity_checkpoint(
+        self, request: Request, activity_id: PathVar[str], body: Valid[Body[CheckpointCreateBody]]
+    ) -> Response:
+        command = PostActivityCheckpoint(
+            current_principal(),
+            path_id(activity_id, "act", "activity"),
             body.note,
             session_id=body_id(body.session, "ses", "/session"),
         )

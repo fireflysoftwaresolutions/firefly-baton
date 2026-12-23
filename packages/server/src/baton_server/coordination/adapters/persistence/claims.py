@@ -1,6 +1,7 @@
 """Claims and their patterns on PostgreSQL (claims.md, data-model.md "Coordination"), as a pyfly ``@repository``.
 
-:class:`ClaimRepository` implements ``ClaimScopes``, ``ClaimReader``, ``ClaimHistory`` and ``ClaimCounts``.
+:class:`ClaimRepository` implements ``ClaimScopes``, ``ClaimReader``, ``ClaimHistory``, ``ClaimCounts`` and
+``MemberClaims``.
 ``open`` takes every scope lock of the command in one statement, in ascending key order, and reads the decision time
 right after (shared.persistence.locks); each :class:`LockedClaimScope` it returns reads the scope's candidates and
 writes its claims through the repository's methods, so every statement runs in the command's unit, after its scope
@@ -41,6 +42,7 @@ from sqlalchemy import (
     bindparam,
     case,
     column,
+    exists,
     func,
     insert,
     literal,
@@ -49,6 +51,8 @@ from sqlalchemy import (
     select,
     table,
     text,
+    true,
+    union_all,
     update,
 )
 from sqlalchemy.sql.elements import ColumnElement
@@ -62,6 +66,7 @@ from baton_server.coordination.application.ports import (
     ClaimReader,
     ClaimScope,
     ClaimScopes,
+    MemberClaims,
 )
 from baton_server.coordination.domain.claims import (
     Claim,
@@ -91,7 +96,15 @@ STALE_SESSION_STATES = ("stale", "ended")
 SWEEP_LIMIT = 500
 
 # Read-only clauses for the tables a claim's liveness reads; execution and handoffs own and write them.
-_sessions = table("sessions", column("org_id"), column("id"), column("lease_end"), column("state"), schema="baton")
+_sessions = table(
+    "sessions",
+    column("org_id"),
+    column("id"),
+    column("lease_end"),
+    column("state"),
+    column("device_id"),
+    schema="baton",
+)
 _handoffs = table("handoffs", column("org_id"), column("id"), column("expires_at"), schema="baton")
 _SESSION_COLUMNS = (("org_id", Uuid()), ("id", Uuid()), ("lease_end", DateTime(timezone=True)), ("state", Text()))
 _HANDOFF_COLUMNS = (("org_id", Uuid()), ("id", Uuid()), ("expires_at", DateTime(timezone=True)))
@@ -217,10 +230,13 @@ def _pattern_rows(claim: Claim, start: int) -> list[dict[str, Any]]:
 
 
 def _effective_end(decided: ColumnElement[Any] | None = None) -> ColumnElement[Any]:
-    """claims.md "Leases and effective expiry", in SQL (the claim joined to its session and carrying handoff)."""
+    """claims.md "Leases and effective expiry", in SQL (the claim joined to its session and carrying handoff), as
+    ``Claim.effective_end`` decides it: a connector claim ends by its own lease, not its session's (ADR 0040);
+    ``least`` skips a null, as the domain skips a missing end."""
     return case(
         (ClaimModel.carried_by_handoff_id.is_not(None), _handoffs.c.expires_at),
         (ClaimModel.lease_class.in_(("member", "parked")), ClaimModel.lease_end),
+        (ClaimModel.lease_class == LeaseClass.CONNECTOR.value, func.least(ClaimModel.lease_end, ClaimModel.hold_until)),
         else_=func.least(_sessions.c.lease_end, ClaimModel.hold_until),
     )
 
@@ -266,6 +282,32 @@ def _listed(columns: Any, org_id: uuid.UUID, claim_filter: ClaimFilter) -> list[
         criteria.append(columns.kind == claim_filter.kind.value)
     if claim_filter.item_ids:
         criteria.append(columns.item_id.in_(list(claim_filter.item_ids)))
+    if claim_filter.visible_projects is not None:
+        criteria.append(
+            or_(columns.project_id.is_(None), columns.project_id.in_(sorted(claim_filter.visible_projects, key=str)))
+        )
+    return criteria
+
+
+def _others(
+    org_id: uuid.UUID,
+    source_id: uuid.UUID,
+    besides_session: uuid.UUID | None,
+    project_id: uuid.UUID,
+    branch_keys: Sequence[str] | None,
+) -> list[ColumnElement[bool]]:
+    """The others' live granted claims of a source in a project (``claims_source_live_ix``), on one of
+    ``branch_keys`` when given; over :func:`_with_liveness`."""
+    criteria: list[ColumnElement[bool]] = [
+        ClaimModel.org_id == org_id,
+        ClaimModel.source_id == source_id,
+        ClaimModel.state == ClaimState.GRANTED.value,
+        ClaimModel.holder_session_id.is_distinct_from(besides_session),
+        ClaimModel.project_id == project_id,
+        _effective_end() > func.now(),
+    ]
+    if branch_keys is not None:
+        criteria.append(ClaimModel.branch_key.in_(sorted(set(branch_keys))))
     return criteria
 
 
@@ -283,6 +325,10 @@ def held_statement(org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> Select
     )
 
 
+_PROBED = literal_column("0")
+"""``OFFSET 0`` in a ``LATERAL`` subquery: PostgreSQL does not pull a subquery with an offset up into its join."""
+
+
 def _range_under(prefix: str) -> ColumnElement[bool]:
     """Pattern prefixes strictly below ``prefix`` (``'' `` covers every prefix)."""
     if prefix == "":
@@ -290,11 +336,103 @@ def _range_under(prefix: str) -> ColumnElement[bool]:
     return and_(ClaimPatternModel.prefix_key >= prefix + "/", ClaimPatternModel.prefix_key < prefix + "0")
 
 
+def _near(org_id: uuid.UUID, near: Mapping[uuid.UUID, Collection[str]]) -> ColumnElement[bool]:
+    """The claims that can overlap a path claim of one of ``near``'s sources with one of its prefixes: two patterns
+    overlap only when one literal prefix is the other or an ancestor of it, so a pattern on a prefix's line to the
+    root or under the prefix; and every claim the prefixes cannot narrow (another kind, a synced folder's path claim
+    compared in its library's key space).
+
+    The prefixes travel as array parameters joined through ``unnest`` on ``claim_patterns_candidates_ix``, so the
+    statement's text, and its planning, are the same for two prefixes or for thousands (one range condition per
+    prefix planned for seconds behind thousands of claims). The patterns under a prefix are a ``LATERAL`` probe of
+    that index per range, fenced with ``OFFSET 0`` (:data:`_PROBED`): a plain join, or a plain ``LATERAL`` the
+    planner flattens back into one, gave the plan for the values asyncpg runs a statement's first five times a
+    Merge Join on the source alone that filtered every pattern of the source against every range (89 million rows,
+    4.7 s, for a 10,000-path check at NFR-6 scale against 17 ms probed). A source with the root's prefix (``''``)
+    is near every pattern of it: the root's line holds ``''`` and every other prefix lies under it."""
+    everywhere: list[uuid.UUID] = []
+    line_sources: list[uuid.UUID] = []
+    line_keys: list[str] = []
+    under_sources: list[uuid.UUID] = []
+    under_from: list[str] = []
+    under_to: list[str] = []
+    for source_id, prefixes in sorted(near.items(), key=lambda pair: str(pair[0])):
+        wanted = sorted(set(prefixes))
+        if "" in wanted:
+            everywhere.append(source_id)
+            continue
+        for key in sorted({key for prefix in wanted for key in ancestor_keys(tuple(prefix.split("/")))}):
+            line_sources.append(source_id)
+            line_keys.append(key)
+        for prefix in wanted:  # strictly under: from "prefix/" up to "prefix0", '0' following '/' in "C" order
+            under_sources.append(source_id)
+            under_from.append(prefix + "/")
+            under_to.append(prefix + "0")
+    patterns = ClaimPatternModel
+    line = (
+        func.unnest(literal(line_sources, ARRAY(Uuid)), literal(line_keys, ARRAY(Text)))
+        .table_valued("source_id", "prefix_key")
+        .render_derived(name="line")
+    )
+    under = (
+        func.unnest(
+            literal(under_sources, ARRAY(Uuid)), literal(under_from, ARRAY(Text)), literal(under_to, ARRAY(Text))
+        )
+        .table_valued("source_id", "low", "high")
+        .render_derived(name="under")
+    )
+    mine = (patterns.org_id == org_id, patterns.live)
+    hit = (
+        select(patterns.claim_id)
+        .where(
+            *mine,
+            patterns.source_id == under.c.source_id,
+            patterns.prefix_key >= under.c.low,
+            patterns.prefix_key < under.c.high,
+        )
+        .offset(_PROBED)
+        .lateral("hit")
+    )
+    matching = union_all(
+        select(patterns.claim_id).where(*mine, patterns.source_id == any_(literal(everywhere, ARRAY(Uuid)))),
+        select(patterns.claim_id)
+        .join(line, and_(patterns.source_id == line.c.source_id, patterns.prefix_key == line.c.prefix_key))
+        .where(*mine),
+        select(hit.c.claim_id).select_from(under).join(hit, true()),
+    )
+    return or_(ClaimModel.kind != ResourceKind.PATH.value, ClaimModel.doc_uri.is_not(None), ClaimModel.id.in_(matching))
+
+
+def waiting_statement(
+    org_id: uuid.UUID,
+    keys: Sequence[int],
+    scopes: Sequence[str],
+    near: Mapping[uuid.UUID, Collection[str]] | None,
+) -> Select[*tuple[Any, ...]]:
+    """The waiting claims of ``scopes`` (whose scope keys are ``keys``) on ``claims_scope_live_ix``, in queue order
+    (``queued_at``, then id), loaded as :func:`_loaded` loads them; with ``near``, only those :func:`_near` names."""
+    statement = _loaded().where(
+        ClaimModel.org_id == org_id,
+        ClaimModel.scope_key.in_(keys),
+        ClaimModel.scope.in_(scopes),
+        ClaimModel.state == literal_column(f"'{ClaimState.WAITING.value}'"),
+    )
+    if near is not None:
+        statement = statement.where(_near(org_id, near))
+    return statement.order_by(ClaimModel.queued_at, ClaimModel.id)
+
+
 @repository
 class ClaimRepository(
-    Repository[ClaimModel, tuple[uuid.UUID, uuid.UUID]], ClaimScopes, ClaimReader, ClaimHistory, ClaimCounts
+    Repository[ClaimModel, tuple[uuid.UUID, uuid.UUID]],
+    ClaimScopes,
+    ClaimReader,
+    ClaimHistory,
+    ClaimCounts,
+    MemberClaims,
 ):
-    """``ClaimScopes``, ``ClaimReader``, ``ClaimHistory`` and ``ClaimCounts`` on ``claims`` and ``claim_patterns``.
+    """``ClaimScopes``, ``ClaimReader``, ``ClaimHistory``, ``ClaimCounts`` and ``MemberClaims`` on ``claims`` and
+    ``claim_patterns``.
     The reads ``ClaimHistory`` shares with ``ClaimReader`` take ``moment``: None reads the present."""
 
     # -- mapping ---------------------------------------------------------------------------------------------------
@@ -568,6 +706,138 @@ class ClaimRepository(
         loaded = await self._by_ids(org_id, [model.id for model in window.items])
         return page_of(window, lambda model: loaded[model.id], sort_property="requested_at")
 
+    async def others_in_source(
+        self,
+        org_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID | None,
+        branch_keys: Sequence[str] | None,
+        limit: int,
+        project_id: uuid.UUID,
+    ) -> list[Claim]:
+        """The newest ``limit`` live granted claims of the source in ``project_id`` held by anyone but
+        ``besides_session``, in ``list``'s order: one limited read on ``claims_source_live_ix`` (data-model.md
+        "Briefing"). A source several projects share holds the others' claims too, which a reader may not see
+        (D185)."""
+        statement = (
+            _loaded()
+            .where(*_others(org_id, source_id, besides_session, project_id, branch_keys))
+            .order_by(ClaimModel.requested_at.desc(), ClaimModel.id)
+            .limit(max(limit, 0))
+        )
+        rows = (await self._require_session().execute(statement)).all()
+        return await self._claims(rows)
+
+    async def others_by_branch(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, *, besides_session: uuid.UUID | None, project_id: uuid.UUID
+    ) -> dict[str, int]:
+        """How many of the claims ``others_in_source`` reads there are on each stored branch key: one count over the
+        claims and what their liveness reads, without loading a claim."""
+        statement = _with_liveness(select(ClaimModel.branch_key, func.count()).select_from(ClaimModel)).where(
+            *_others(org_id, source_id, besides_session, project_id, None)
+        )
+        rows = await self._require_session().execute(statement.group_by(ClaimModel.branch_key))
+        return {str(key): int(count) for key, count in rows.all()}
+
+    async def of_member_in_project(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID | None,
+        limit: int,
+    ) -> tuple[list[Claim], int]:
+        """The newest ``limit`` live granted claims the member holds in the project, work item locks aside, not held
+        by ``besides_session``, in ``list``'s order, and how many there are: one read, the count a window over the
+        same rows (``claims_member_live_ix``)."""
+        statement = (
+            _loaded()
+            .add_columns(func.count().over().label("total"))
+            .where(
+                ClaimModel.org_id == org_id,
+                ClaimModel.holder_member_id == member_id,
+                ClaimModel.project_id == project_id,
+                ClaimModel.state == ClaimState.GRANTED.value,
+                ClaimModel.kind != ResourceKind.ITEM.value,
+                ClaimModel.holder_session_id.is_distinct_from(besides_session),
+                _effective_end() > func.now(),
+            )
+            .order_by(ClaimModel.requested_at.desc(), ClaimModel.id)
+            .limit(max(limit, 1))
+        )
+        rows = (await self._require_session().execute(statement)).all()
+        total = int(rows[0].total) if rows else 0
+        return (await self._claims(rows))[: max(limit, 0)], total
+
+    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        """How many live granted claims the project holds, counted in SQL (``claims_project_live_ix``)."""
+        statement = _with_liveness(
+            select(func.count())
+            .select_from(ClaimModel)
+            .where(
+                ClaimModel.org_id == org_id,
+                ClaimModel.project_id == project_id,
+                ClaimModel.state == ClaimState.GRANTED.value,
+                _effective_end() > func.now(),
+            )
+        )
+        return int((await self._require_session().execute(statement)).scalar_one())
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+    ) -> list[Claim]:
+        """The live granted claims of every session in one read (``claims_session_live_ix``), by session, then in
+        ``list``'s order; with ``limit``, each session's newest ``limit`` only (a window over its claims)."""
+        if not session_ids:
+            return []
+        criteria: list[ColumnElement[bool]] = [
+            ClaimModel.org_id == org_id,
+            ClaimModel.holder_session_id.in_(sorted(set(session_ids))),
+            ClaimModel.state == ClaimState.GRANTED.value,
+            _effective_end() > func.now(),
+        ]
+        if limit is not None:
+            newest = func.row_number().over(
+                partition_by=ClaimModel.holder_session_id, order_by=(ClaimModel.requested_at.desc(), ClaimModel.id)
+            )
+            ranked = _with_liveness(select(ClaimModel.id, newest.label("rank")).select_from(ClaimModel))
+            window = ranked.where(*criteria).subquery()
+            criteria = [
+                ClaimModel.org_id == org_id,
+                ClaimModel.id.in_(select(window.c.id).where(window.c.rank <= limit)),
+            ]
+        statement = _loaded().where(*criteria)
+        ordered = statement.order_by(ClaimModel.holder_session_id, ClaimModel.requested_at.desc(), ClaimModel.id)
+        rows = (await self._require_session().execute(ordered)).all()
+        return await self._claims(rows)
+
+    async def any_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """Whether any claim row, in any state and any project, names the member as its holder: one ``EXISTS`` on
+        ``claims_member_ix`` (org_id, holder_member_id), which stops at the first row."""
+        statement = select(exists().where(ClaimModel.org_id == org_id, ClaimModel.holder_member_id == member_id))
+        return bool((await self._require_session().execute(statement)).scalar_one())
+
+    async def live_counts_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, int]:
+        """How many live granted claims each session holds, counted in SQL; a session holding none is absent."""
+        if not session_ids:
+            return {}
+        statement = _with_liveness(
+            select(ClaimModel.holder_session_id, func.count())
+            .select_from(ClaimModel)
+            .where(
+                ClaimModel.org_id == org_id,
+                ClaimModel.holder_session_id.in_(sorted(set(session_ids))),
+                ClaimModel.state == ClaimState.GRANTED.value,
+                _effective_end() > func.now(),
+            )
+        ).group_by(ClaimModel.holder_session_id)
+        rows = await self._require_session().execute(statement)
+        return {session: int(count) for session, count in rows if session is not None}
+
     async def _by_ids(self, org_id: uuid.UUID, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Claim]:
         if not ids:
             return {}
@@ -576,15 +846,43 @@ class ClaimRepository(
         ).all()
         return {claim.id: claim for claim in await self._claims(rows)}
 
-    async def scopes_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[str]:
-        """Scopes of the session's granted (not carried) and waiting claims (``claims_session_live_ix``)."""
+    async def carried_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> dict[uuid.UUID, str]:
+        """The granted session-bound and connector claims a handoff carries whose holder session ran on the device
+        and has ended (D323): the device's sessions by ``sessions_host_uq``, their claims by ``claims_carried_ix``. A
+        live session's claims end in its own session end (P13); an item lock is the member's, whichever session
+        started it (P12)."""
+        rows = await self._require_session().execute(
+            select(ClaimModel.id, ClaimModel.scope)
+            .join(
+                _sessions, and_(_sessions.c.org_id == ClaimModel.org_id, _sessions.c.id == ClaimModel.holder_session_id)
+            )
+            .where(
+                ClaimModel.org_id == org_id,
+                _sessions.c.device_id == device_id,
+                _sessions.c.state == "ended",
+                ClaimModel.state == ClaimState.GRANTED.value,
+                ClaimModel.carried_by_handoff_id.is_not(None),
+                ClaimModel.lease_class.in_((LeaseClass.SESSION.value, LeaseClass.CONNECTOR.value)),
+            )
+            .order_by(ClaimModel.scope, ClaimModel.id)
+        )
+        return {row.id: row.scope for row in rows}
+
+    async def scopes_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, carried: bool = False) -> list[str]:
+        """Scopes of the session's granted (not carried) and waiting claims (``claims_session_live_ix``); with
+        ``carried``, of its carried granted claims too, which a revocation releases (P13)."""
+        kept = (
+            ()
+            if carried
+            else (or_(ClaimModel.state == ClaimState.WAITING.value, ClaimModel.carried_by_handoff_id.is_(None)),)
+        )
         rows = await self._require_session().scalars(
             select(ClaimModel.scope)
             .where(
                 ClaimModel.org_id == org_id,
                 ClaimModel.holder_session_id == session_id,
                 ClaimModel.state.in_(LIVE_STATES),
-                or_(ClaimModel.state == ClaimState.WAITING.value, ClaimModel.carried_by_handoff_id.is_(None)),
+                *kept,
             )
             .distinct()
             .order_by(ClaimModel.scope)
@@ -682,6 +980,50 @@ class ClaimRepository(
                     scopes.append(scope)
         return scopes[:limit]
 
+    async def oldest_due(self, org_id: uuid.UUID) -> float:
+        """Seconds since the earliest end among the granted claims ``due_scopes`` finds due, by ``now()``; 0.0 when
+        none is. One statement of indexed minimums, one per sweep query: the holder session's lease
+        (``sessions_lease_due_ix``), the maximum hold, the lock and parked leases, the carrying handoff's expiry."""
+        now = func.now()
+        granted = ClaimModel.state == ClaimState.GRANTED.value
+        sessions = (
+            select(func.min(_sessions.c.lease_end))
+            .where(
+                _sessions.c.org_id == org_id,
+                _sessions.c.state != "ended",
+                _sessions.c.lease_end <= now,
+                select(ClaimModel.id)
+                .where(
+                    ClaimModel.org_id == _sessions.c.org_id,
+                    ClaimModel.holder_session_id == _sessions.c.id,
+                    granted,
+                    ClaimModel.carried_by_handoff_id.is_(None),
+                )
+                .exists(),
+            )
+            .scalar_subquery()
+        )
+
+        def earliest(due: Any, *where: ColumnElement[bool]) -> Any:
+            return select(func.min(due)).where(ClaimModel.org_id == org_id, granted, due <= now, *where)
+
+        holds = earliest(ClaimModel.hold_until, ClaimModel.lease_class == LeaseClass.SESSION.value).scalar_subquery()
+        locks = earliest(ClaimModel.lease_end, ClaimModel.lease_class == LeaseClass.MEMBER.value).scalar_subquery()
+        parked = earliest(ClaimModel.lease_end, ClaimModel.lease_class == LeaseClass.PARKED.value).scalar_subquery()
+        carried = (
+            select(func.min(_handoffs.c.expires_at))
+            .select_from(ClaimModel)
+            .join(
+                _handoffs,
+                and_(_handoffs.c.org_id == ClaimModel.org_id, _handoffs.c.id == ClaimModel.carried_by_handoff_id),
+            )
+            .where(ClaimModel.org_id == org_id, granted, _handoffs.c.expires_at <= now)
+            .scalar_subquery()
+        )
+        oldest = func.least(sessions, holds, locks, parked, carried)
+        waited = func.coalesce(func.extract("epoch", now - oldest), 0)
+        return float((await self._require_session().execute(select(func.greatest(waited, 0)))).scalar_one())
+
     async def parked_of(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> list[Claim]:
         """Granted parked claims of the member in the project, no row lock (P16 step 2,
         ``claims_parked_member_ix``)."""
@@ -733,10 +1075,18 @@ class ClaimRepository(
         return await self.find_scope_candidates(org_id, int(key), request)
 
     async def waiting_in_scopes(
-        self, org_id: uuid.UUID, scopes: Sequence[str], *, moment: Moment | None = None
+        self,
+        org_id: uuid.UUID,
+        scopes: Sequence[str],
+        *,
+        moment: Moment | None = None,
+        near: Mapping[uuid.UUID, Collection[str]] | None = None,
     ) -> list[Claim]:
         """Waiting claims of every scope in ``scopes``, in queue order (``queued_at``, then id): the scope keys computed
-        by PostgreSQL, then one read on ``claims_scope_live_ix`` (as of ``moment``, and ``claims_history_scope_ix``)."""
+        by PostgreSQL, then one read on ``claims_scope_live_ix`` (as of ``moment``, and ``claims_history_scope_ix``).
+        With ``near`` (each source's pattern prefixes), only the waiting claims that can overlap a path claim with
+        those prefixes, as ``find_scope_candidates`` reads them (through ``claim_patterns_candidates_ix``), and every
+        waiter that is not a plain path claim; as of ``moment``, every waiter."""
         wanted = sorted(set(scopes))
         if not wanted:
             return []
@@ -750,13 +1100,7 @@ class ClaimRepository(
             return await self._waiting_as_of(
                 org_id, moment, lambda t: and_(t.c.scope_key.in_(keys), t.c.scope.in_(wanted))
             )
-        statement = _loaded().where(
-            ClaimModel.org_id == org_id,
-            ClaimModel.scope_key.in_(keys),
-            ClaimModel.scope.in_(wanted),
-            ClaimModel.state == literal_column(f"'{ClaimState.WAITING.value}'"),
-        )
-        rows = (await self._require_session().execute(statement.order_by(ClaimModel.queued_at, ClaimModel.id))).all()
+        rows = (await self._require_session().execute(waiting_statement(org_id, keys, wanted, near))).all()
         return await self._claims(rows)
 
     async def _waiting_as_of(self, org_id: uuid.UUID, moment: Moment, scoped: Any) -> list[Claim]:
@@ -797,8 +1141,9 @@ class ClaimRepository(
 
     async def ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
         """Granted claims whose end falls in ``[start, end)``, earliest end first, then id: the session-bound ones by
-        their maximum hold (``claims_hold_due_ix``) and the connector ones by their own lease
-        (``claims_connector_due_ix``, R38.24), the claims to warn 10 minutes ahead (R4.6)."""
+        their maximum hold (``claims_hold_due_org_ix``), the connector ones by their own lease
+        (``claims_connector_due_ix``, R38.24) and the parked ones by theirs, the maximum hold set at the acceptance
+        (``claims_parked_due_ix``, R35.15): the claims to warn 10 minutes ahead (R4.6)."""
         granted = ClaimModel.state == literal_column(f"'{ClaimState.GRANTED.value}'")
         holds = select(ClaimModel.id).where(
             ClaimModel.org_id == org_id,
@@ -814,10 +1159,18 @@ class ClaimRepository(
             ClaimModel.lease_end >= start,
             ClaimModel.lease_end < end,
         )
-        ending = case(
-            (ClaimModel.lease_class == LeaseClass.CONNECTOR.value, ClaimModel.lease_end), else_=ClaimModel.hold_until
+        parked = select(ClaimModel.id).where(
+            ClaimModel.org_id == org_id,
+            granted,
+            ClaimModel.lease_class == literal_column(f"'{LeaseClass.PARKED.value}'"),
+            ClaimModel.lease_end >= start,
+            ClaimModel.lease_end < end,
         )
-        statement = _loaded().where(ClaimModel.org_id == org_id, ClaimModel.id.in_(holds.union_all(leases)))
+        ending = case(
+            (ClaimModel.lease_class.in_((LeaseClass.CONNECTOR.value, LeaseClass.PARKED.value)), ClaimModel.lease_end),
+            else_=ClaimModel.hold_until,
+        )
+        statement = _loaded().where(ClaimModel.org_id == org_id, ClaimModel.id.in_(union_all(holds, leases, parked)))
         rows = (await self._require_session().execute(statement.order_by(ending, ClaimModel.id))).all()
         return await self._claims(rows)
 

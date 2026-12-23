@@ -8,6 +8,7 @@ journal.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
@@ -27,6 +28,7 @@ from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.api import WorkApi
 
 TRANSITION_PAGE: Final = 500
@@ -148,6 +150,8 @@ class ProjectOverview:
     needs_new_responsible: Sequence[Mapping[str, Any]]
     """``WorkUnit`` bodies of items; the steps are in ``steps_needing``."""
     steps_needing: list[OpenStep]
+    step_items: Mapping[uuid.UUID, RunItem]
+    """The items the runs of ``steps_needing`` serve, by id, for those the reader may see (D580)."""
     live_sessions: int
     latest_status: Mapping[str, Any] | None
     names: dict[uuid.UUID, str]
@@ -204,12 +208,26 @@ class ReportService:
             raise NotFound("project")
         return [project_id]
 
-    async def who(self, principal: Principal, *, project_id: uuid.UUID | None, team_id: uuid.UUID | None) -> WhoReport:
-        """Every live session the reader may see, with its step and claims (R31.1)."""
+    async def who(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None,
+        team_id: uuid.UUID | None,
+        claims_per_session: int | None = None,
+        listed_bytes: int | None = None,
+    ) -> WhoReport:
+        """Every live session the reader may see, with its step and claims (R31.1): every claim, or each session's
+        newest ``claims_per_session``, read only as far as an answer of ``listed_bytes`` can list them."""
         require_scope(principal, Scope.READ)
         projects = await self._scope(principal, project_id)
         members = list(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
-        rows = await self._sources.who(principal, projects, members)
+        if claims_per_session is None:
+            rows = await self._sources.who(principal, projects, members)
+        else:
+            rows = await self._sources.who(
+                principal, projects, members, claims_per_session=claims_per_session, listed_bytes=listed_bytes
+            )
         return WhoReport(await self._clock.now(), rows)
 
     async def _transitions(
@@ -333,19 +351,23 @@ class ReportService:
         )
 
     async def team(self, principal: Principal, team_id: uuid.UUID) -> TeamReport:
-        """The team view (R31.6): each person in name order, never by load (R36.2), with their agents and their
-        live sessions, the availability this reader may see (D152), their load and items in progress over the
-        projects the reader may see, their running steps and how many claims they hold. No measured time."""
+        """The team view (R31.6): each person in name order, never by load (R36.2), with their agents at work in
+        the team's projects and their live sessions, the availability this reader may see (D152), their load and
+        items in progress over the projects the reader may see, their running steps and how many claims they hold.
+        No measured time."""
         require_scope(principal, Scope.READ)
         roster = await self._directory.team_roster(principal, team_id)
         people = [row.member.id for row in roster.rows]
+        at_work = await self._agents_at_work(
+            principal, roster.team_id, people, [a.id for r in roster.rows for a in r.agents]
+        )
         loads = await self._work.load(principal, people)
         progress = await self._work.in_progress_of(principal, people)
         now = await self._now.team_now(principal.org_id, people) if people else {}
         claims = await self._now.claims_held(principal.org_id, people) if people else {}
         rows = [
             TeamRow(
-                row,
+                dataclasses.replace(row, agents=tuple(agent for agent in row.agents if agent.id in at_work)),
                 (loads[m].items + loads[m].steps) if (m := row.member.id) in loads else 0,
                 progress.get(m, []),
                 now.get(m, PersonNow()),
@@ -354,6 +376,26 @@ class ReportService:
             for row in roster.rows
         ]
         return TeamReport(roster.team_id, roster.name, rows)
+
+    async def _agents_at_work(
+        self,
+        principal: Principal,
+        team_id: uuid.UUID,
+        member_ids: Sequence[uuid.UUID],
+        agent_ids: Sequence[uuid.UUID],
+    ) -> frozenset[uuid.UUID]:
+        """The team's agents a team's page lists and counts (R46.9, D530): those that ran a session in, or are
+        responsible for an open item or step of, one of the team's projects, over the projects this reader may see
+        (M3228)."""
+        if not agent_ids:
+            return frozenset()
+        visible = await self._portfolio.visible_projects(principal)
+        projects = [p.id for p in await self._portfolio.team_projects(principal.org_id, team_id) if p.id in visible]
+        if not projects:
+            return frozenset()
+        working = await self._now.agents_at_work(principal.org_id, agent_ids, projects)
+        holding = await self._work.agents_responsible(principal.org_id, member_ids, projects)
+        return working | (holding & frozenset(agent_ids))
 
     async def project_overview(self, principal: Principal, project_id: uuid.UUID) -> ProjectOverview:
         """The overview a lead reads (R31.7, R58.9): health over the last week, the open milestones, open work by
@@ -386,6 +428,7 @@ class ReportService:
         unable |= {m for m, f in facts.items() if f.availability.away}
         stranded = [i for i in listing if i.assignee_member_id in unable and i.assignee_team_id is None]
         names = {m: summary.display_name for m, summary in known.items()}
+        needing = [s for s in steps if s.responsible is not None and s.responsible.member_id in unable]
         zones = await self._portfolio.project_time_zones(org_id, [project_id])
         statuses = await self._sources.latest_status(principal, [project_id])
         return ProjectOverview(
@@ -411,7 +454,8 @@ class ReportService:
             ],
             runs_active=sorted(await self._now.runs_active(org_id, project_id), key=str),
             needs_new_responsible=await self._work.unit_bodies(principal, stranded),
-            steps_needing=[s for s in steps if s.responsible is not None and s.responsible.member_id in unable],
+            steps_needing=needing,
+            step_items=await self._work.run_items(principal, {s.item_id for s in needing if s.item_id is not None}),
             live_sessions=await self._now.live_sessions(org_id, project_id),
             latest_status=statuses.get(project_id),
             names=names,

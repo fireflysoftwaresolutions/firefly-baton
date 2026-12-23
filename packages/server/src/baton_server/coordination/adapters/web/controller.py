@@ -320,12 +320,9 @@ class CheckController:
 
 
 def check_spec(principal: Principal, body: CheckRequestBody) -> CheckSpec:
-    """A ``CheckRequest`` as the check the handlers run; a session other than the token's is refused."""
-    session = body_id(body.session, "ses", "/session")
-    if session is not None and session != principal.session_id:
-        raise ValidationFailed(
-            "A check names the session of its token.", errors=[("/session", "not the token's session")]
-        )
+    """A ``CheckRequest`` as the check the handlers run. The handler checks the session it names against
+    ``principal`` by the claim holder rule (D315), so the MCP tools that build a check here get the same rule."""
+    del principal
     return CheckSpec(
         source_id=body_id(body.source, "src", "/source"),
         project_id=body_id(body.project, "prj", "/project"),
@@ -341,4 +338,5 @@ def check_spec(principal: Principal, body: CheckRequestBody) -> CheckSpec:
         ),
         auto_claim=body.auto_claim,
         own_branch=body.own_branch,
+        session_id=body_id(body.session, "ses", "/session"),
     )

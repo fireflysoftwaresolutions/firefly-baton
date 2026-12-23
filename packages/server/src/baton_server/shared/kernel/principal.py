@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
+from baton_server.shared.kernel.errors import Forbidden
 
 
 class Scope(StrEnum):
@@ -70,6 +71,18 @@ class PrincipalKind(StrEnum):
     SERVICE_ACCOUNT = "service_account"
 
 
+class ConsoleReach(StrEnum):
+    """What a console session reaches (ADR 0049 decisions 3 and 9): everything (``full``); a break-glass admin's
+    session (``break_glass``: the organization's reads, the sign-in settings and the members); or a member's session
+    that follows an identity link while the provider is required (``link_only``: that link). The web filter refuses
+    every other route with 403. Identity sets it from the session's purpose; a principal built without it is an
+    ordinary console session's (``full``)."""
+
+    FULL = "full"
+    BREAK_GLASS = "break_glass"
+    LINK_ONLY = "link_only"
+
+
 @dataclass(frozen=True, slots=True)
 class Principal:
     """Who calls, through what, with which scopes.
@@ -77,6 +90,7 @@ class Principal:
     ``member_id`` is the person the call acts for (the delegating member for a delegated token); ``service_account_id``
     is the service account acting (directly or for that member). ``step_up_until`` is set for a console session
     whose OIDC sign-in is under 15 minutes old, and for the one-hour admin token (C-BE-08).
+    ``confirmation_required`` is set by the authentication filter on a device token's mutating request.
     """
 
     org_id: uuid.UUID
@@ -99,6 +113,14 @@ class Principal:
     on_behalf_of: uuid.UUID | None = None
     lane_id: uuid.UUID | None = None
     extra: dict[str, str] = field(default_factory=dict[str, str])
+    confirmation_required: bool = False
+    """A device token's mutating REST request: the token counts as the person only once a person confirmation of
+    the request was used in the write's unit (ADR 0047, ``shared.kernel.confirmations``)."""
+    viewer_refused: bool = False
+    """The request's operation refuses a viewer of the project (``x-baton-authorization.viewer: refused``, ADR 0048):
+    the project access check answers 403 to a caller whose role there is viewer, whatever role the handler needs."""
+    console_reach: ConsoleReach = ConsoleReach.FULL
+    """A console session's reach, set by identity from the session's purpose; read only for a console session."""
 
     def has_scope(self, scope: Scope) -> bool:
         return scope in self.scopes
@@ -149,6 +171,9 @@ class Principal:
             on_behalf_of=self.on_behalf_of,
             lane_id=lane_id,
             extra=dict(self.extra),
+            confirmation_required=self.confirmation_required,
+            viewer_refused=self.viewer_refused,
+            console_reach=self.console_reach,
         )
 
 
@@ -197,3 +222,12 @@ class RefusedCallRecorder(Protocol):
     replay); the integration layer implements it, the authentication filter calls it."""
 
     async def refused(self, caller: RefusedCaller, operation: str, slug: str, request_id: str) -> None: ...
+
+
+@runtime_checkable
+class SurfaceRefusals(Protocol):
+    """Names whom to ask on a ``surface-disabled`` refusal of a credential that resolved to an active member
+    (R38.25): identity implements it, the authentication filters of REST and ``/mcp`` call it. It answers the
+    refusal it got whenever it cannot name anyone, so the refusal never depends on it."""
+
+    async def name_contacts(self, refused: Forbidden, request_id: str) -> Forbidden: ...

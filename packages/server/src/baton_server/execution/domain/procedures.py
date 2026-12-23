@@ -22,6 +22,7 @@ from pyfly.domain import ValueObject
 from baton_protocol.ids import is_typeid
 from baton_server.execution.domain.work import (
     DONE_OUTCOME,
+    END,
     Performer,
     ProgressRun,
     Step,
@@ -468,6 +469,36 @@ def first_criterion(definition: StepDefinition, needs: Sequence[Need], *, entry:
     criteria = definition.entry if entry else definition.exit
     matching = next((c for c in criteria if c.statement == first.criterion), None)
     return matching.body() if matching is not None else first.statement()
+
+
+def past_skipped(procedure: Procedure, run: ProgressRun, to: str) -> str:
+    """The step a transition to ``to`` lands on (ADR 0034 decision 5): a step the run skipped stays skipped, and
+    the transition passes on along its forward outcome to the next step the run takes, or ``end``."""
+    seen: set[str] = set()
+    while to != END and to not in seen:
+        seen.add(to)
+        instances = [step for step in run.steps if step.definition_key == to]
+        definition = procedure.step(to)
+        if not instances or definition is None or any(step.state is not StepState.SKIPPED for step in instances):
+            return to
+        to = definition.target(definition.forward) or to
+    return to
+
+
+def landings(procedure: Procedure, run: ProgressRun, definition: StepDefinition) -> list[tuple[str, Step | None]]:
+    """Where each of the step's outcomes leads, in the playbook's order (R49.2): the run's step its transition lands
+    on, past the steps the run skipped (its lowest number when the key has instances), or None when the run follows
+    ``end``; an outcome whose target the run holds no step of is left out."""
+    found: list[tuple[str, Step | None]] = []
+    for outcome, to in definition.transitions:
+        landing = past_skipped(procedure, run, to)
+        if landing == END:
+            found.append((outcome, None))
+            continue
+        instances = [step for step in run.steps if step.definition_key == landing]
+        if instances:
+            found.append((outcome, min(instances, key=lambda step: step.number)))
+    return found
 
 
 def requires_checks(definition: StepDefinition) -> bool:

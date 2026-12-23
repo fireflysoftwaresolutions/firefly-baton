@@ -20,7 +20,7 @@ from pyfly.container import component, service
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
+from baton_server.coordination.domain.events import ItemLockChanged, ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import (
     Decider,
@@ -74,6 +74,7 @@ from baton_server.work.application.ports import (
     ItemQuery,
     ItemSort,
     LabelRepository,
+    LockChanges,
     MentionTarget,
     MergeEvidence,
     PlanRepository,
@@ -82,6 +83,7 @@ from baton_server.work.application.ports import (
     Sessions,
     SpentTime,
     TakeRequest,
+    UnitLockChanges,
     WatchRepository,
     WorkHistory,
     WorkItemRepository,
@@ -124,6 +126,9 @@ from baton_server.work.domain.search import DocumentKind, comment_document, item
 from baton_server.work.domain.values import UNSET, Unset, parse_enum
 
 REASON_LIMIT = 2_000
+HIDING_KINDS = frozenset({"project", "initiative", "work item"})
+"""The scopes whose 404 an item's read answers as its own: whatever hides the item, the reader learns only that no
+such item exists."""
 SEARCH_WINDOW = 100
 _SUMMARY_LIMIT = 300  # the inbox's limit on an entry's summary
 
@@ -158,6 +163,7 @@ class WorkDeps:
     sessions: Sessions | None = None
     load: WorkLoad | None = None
     history: WorkHistory | None = None
+    lock_changes: UnitLockChanges | None = None
 
 
 def not_kept(what: str) -> ValidationFailed:
@@ -318,6 +324,15 @@ class WorkService:
             principal.org_id, field_name, text, author_member_id=principal.member_id, limit=limit
         )
 
+    async def _imported_text(
+        self, principal: Principal, field_name: str, text: str, limit: int, author: uuid.UUID | None
+    ) -> TextField:
+        """A text devkit holds, stored as written by its original member, or by nobody when devkit names none;
+        never by the importing member, whose journal entry records the import."""
+        return await self._d.journal.store_text(
+            principal.org_id, field_name, text, author_member_id=author, limit=limit
+        )
+
     async def _reason(self, principal: Principal, reason: str | None) -> TextField | None:
         if reason is None or reason == "":
             return None
@@ -338,13 +353,29 @@ class WorkService:
         events: Sequence[DomainEvent],
         *,
         attribution: Attribution | None = None,
+        locks: Mapping[uuid.UUID, ItemLock] | None = None,
     ) -> None:
+        """Journal ``events`` of ``item``; ``locks`` are the unit's item locks when the caller read them already, so
+        a unit that journals many items reads their locks once."""
         if not events:
             return
         who = attribution or (principal.attribution() if principal else Attribution.system(item.org_id))
+        # Every entry about the item carries its verified state after the change (ADR 0035): the item as stored,
+        # with the lock it holds once this unit's lock changes are made (so record after taking or releasing it).
+        lock = locks.get(item.id) if locks is not None else await self._lock_of(item)
+        after = item.verified(lock_claim=lock.claim_id if lock is not None else None)
+        stamped = [
+            event.with_payload(after=after)
+            if event.subject_type == "item" and str(event.subject_id) == str(item.id)
+            else event
+            for event in events
+        ]
         await self._d.journal.record(
-            item.org_id, self._chain(item), events, who.with_context(item_id=item.id), project_id=item.project_id
+            item.org_id, self._chain(item), stamped, who.with_context(item_id=item.id), project_id=item.project_id
         )
+        changes = self._d.lock_changes.current() if self._d.lock_changes is not None else None
+        if changes is not None:
+            changes.journaled[item.id] = after["lock_claim"]
 
     async def now(self) -> dt.datetime:
         """The database's time (due dates, windows)."""
@@ -413,21 +444,28 @@ class WorkService:
         if initiative_id is None:
             raise NotFound("work item")
         access = await self._d.portfolio.require_initiative(
-            principal, initiative_id, write=needed is not ProjectRole.VIEWER
+            principal, initiative_id, write=needed is not ProjectRole.VIEWER, scope=scope
         )
         return ProjectRole.CONTRIBUTOR if access.member else ProjectRole.VIEWER
 
     async def _item_role(
         self, principal: Principal, item: WorkItem, needed: ProjectRole, scope: Scope, writable: bool = False
     ) -> ProjectRole:
-        return await self._role(
-            principal,
-            project_id=item.project_id,
-            initiative_id=item.initiative_id,
-            needed=needed,
-            scope=scope,
-            writable=writable,
-        )
+        """The caller's role on an existing item's scope. A project or initiative the caller may not see answers as
+        an unknown item does, so no operation that names the item tells that it exists (R1.5)."""
+        try:
+            return await self._role(
+                principal,
+                project_id=item.project_id,
+                initiative_id=item.initiative_id,
+                needed=needed,
+                scope=scope,
+                writable=writable,
+            )
+        except NotFound as hidden:
+            if hidden.slug is not ProblemType.NOT_FOUND or getattr(hidden, "kind", None) not in HIDING_KINDS:
+                raise
+            raise NotFound("work item") from None
 
     async def _lock_of(self, item: WorkItem) -> ItemLock | None:
         return (await self._d.locks.item_locks(item.org_id, [item.id])).get(item.id)
@@ -547,17 +585,22 @@ class WorkService:
                 project_id=item.project_id,
             )
 
-    async def _mention(self, principal: Principal, item: WorkItem, texts: Sequence[str]) -> None:
-        body = "\n".join(text for text in texts if text)
-        if self._d.inbox is not None and "@" in body:
-            await self._d.inbox.mention(
-                principal,
-                source_type="item",
-                source_id=item.id,
-                text=body,
-                project_id=item.project_id,
-                ref=f"item:{item.human_id}",
-            )
+    async def _mention(self, principal: Principal, item: WorkItem, written: Sequence[str | None] | None = None) -> None:
+        """The item's mentions come from its whole description, every section, as the member's export reads them;
+        the people ``written`` names (the sections an update changed) are told, and on create every section. An
+        update records them even when no ``@`` is left, so a mention taken out of the text leaves the item's."""
+        body = "\n".join(text.text for text in item.description.values() if text.text)
+        if self._d.inbox is None or (written is None and "@" not in body):
+            return
+        await self._d.inbox.mention(
+            principal,
+            source_type="item",
+            source_id=item.id,
+            text=body,
+            project_id=item.project_id,
+            ref=f"item:{item.human_id}",
+            written=None if written is None else "\n".join(text for text in written if text),
+        )
 
     # -- views ---------------------------------------------------------------------------------------------------
 
@@ -605,7 +648,7 @@ class WorkService:
         role_teams = {h.team_id for i in items for h in (*i.consulted, *i.informed) if h.team_id is not None}
         if role_teams:
             teams.update(await self._d.directory.team_names(org_id, role_teams))
-        plans = {}
+        found_plans: list[Plan] = []
         for plan_id in {i.plan_id for i in items if i.plan_id is not None}:
             plan = (
                 await self._d.plans.get(org_id, plan_id)
@@ -613,7 +656,11 @@ class WorkService:
                 else await self.history().plan(org_id, plan_id, moment=moment)
             )
             if plan is not None:
-                plans[plan_id] = (plan.human_id, plan.title)
+                found_plans.append(plan)
+        # An item names its plan only to a reader who may see the plan: an initiative's plan holds the items linked to
+        # the initiative, of any project, so a reader of the item may not see the plan (R1.5).
+        seen = await seen_plans(self._d.portfolio, principal, found_plans)
+        plans = {plan.id: (plan.human_id, plan.title) for plan in found_plans if plan.id in seen}
         milestones = await self._d.portfolio.milestone_refs(org_id, {i.milestone_id for i in items if i.milestone_id})
         overdue = await self.overdue(org_id, items, at=moment.committed_at if moment is not None else None)
         takes: dict[uuid.UUID, int] = {}
@@ -760,7 +807,7 @@ class WorkService:
         await self._index(item)
         await self._record(principal, item, events)
         await self._notify_assignment(principal, item)
-        await self._mention(principal, item, [t.text for t in item.description.values()])
+        await self._mention(principal, item)
         return await self._view(principal, item, role)
 
     async def import_item(
@@ -787,8 +834,9 @@ class WorkService:
     ) -> uuid.UUID:
         """A devkit work item, created with its human id or moved to a newer devkit version in place (R32.4): its
         fields as devkit holds them, and each changelog entry newer than the stored version as its native entry.
-        Runs in the importer's batch unit; the principal carries trust ``imported``. devkit's item lock is history
-        only: no lock is taken."""
+        Runs in the importer's batch unit; the principal carries trust ``imported``. Its texts are stored as their
+        original members wrote them (a reason as its changelog entry's member), and an item devkit names nobody for
+        is created by nobody. devkit's item lock is history only: no lock is taken."""
         if not is_item_id(human_id):
             raise ValidationFailed("Not a work item's human id.", errors=[("/human_id", "not an item id")])
         if version < 1:
@@ -810,10 +858,15 @@ class WorkService:
         section = sections[0]
         now = await self._d.clock.now()
         item_links = [link_of(text, f"/links/{n}") for n, text in enumerate(links)]
-        reasons = [await self._reason(principal, change.why) for change in history]
+        reasons = [
+            await self._imported_text(principal, "reason", change.why, REASON_LIMIT, change.original_member)
+            if change.why
+            else None
+            for change in history
+        ]
         existing = await self._d.items.get_by_human_id(org_id, human_id)
         if existing is None:
-            text = await self._text(principal, section, body, SECTION_LIMIT) if body else None
+            text = await self._imported_text(principal, section, body, SECTION_LIMIT, original_member) if body else None
             item, events = WorkItem.create(
                 id=uuid7(),
                 org_id=org_id,
@@ -822,7 +875,7 @@ class WorkService:
                 project_id=project_id,
                 initiative_id=initiative_id,
                 title=title,
-                actor=Actor(original_member or principal.member_id, role),
+                actor=Actor(original_member, role),
                 now=now,
                 state=state,
                 bucket=bucket,
@@ -848,7 +901,7 @@ class WorkService:
             current = item.description.get(section)
             text = current if current is not None and current.text == body else None
             if text is None and body:
-                text = await self._text(principal, section, body, SECTION_LIMIT)
+                text = await self._imported_text(principal, section, body, SECTION_LIMIT, original_member)
             started = item.state
             changed = item.apply_imported(
                 title=title,
@@ -905,10 +958,19 @@ class WorkService:
         await self._record(principal, item, events)
         return await self._view(principal, item, role)
 
-    async def item(self, principal: Principal, ref: str) -> ItemView:
+    async def item(self, principal: Principal, ref: str, *, moment: AsOf | None = None) -> ItemView:
+        """``getItem``. As of ``moment``, the item as it was then (its version, title, state and roles, from the
+        history tables); who may read it is decided at the present, and 404 ``did_not_exist_as_of`` answers only
+        them (ADR 0036)."""
         item = await self.resolve_item(principal.org_id, ref)
         role = await self._item_role(principal, item, ProjectRole.VIEWER, Scope.READ)
-        return await self._view(principal, item, role)
+        if moment is None:
+            return await self._view(principal, item, role)
+        past = (await self.history().many(principal.org_id, [item.id], moment=moment)).get(item.id)
+        if past is None:
+            raise NotFound.did_not_exist("work item", moment.committed_at)
+        scope = past.project_id or past.initiative_id
+        return (await self.views(principal, [past], {scope: role} if scope else {}, moment=moment))[0]
 
     async def list_items(
         self, principal: Principal, filters: ItemFilters, *, limit: int | None, cursor: str | None
@@ -1073,10 +1135,11 @@ class WorkService:
         if item.depth != old_depth:
             await self._d.items.shift_depths(org_id, item.id, item.depth - old_depth)
         await self._index(item)
-        await self._record(principal, item, events)
-        if assignment is not None and assignment.release_lock:
+        released = assignment is not None and assignment.release_lock
+        if released:
             await self._d.locks.release_item_lock(principal, item_id=item.id, reason="released")
-        else:
+        await self._record(principal, item, events)
+        if not released:
             await self._renew(principal, item)
         if assignment is not None and assignment.responsible_changed:
             await self._tell_assignment(principal, item, assignment)
@@ -1236,8 +1299,8 @@ class WorkService:
         reason: str,
     ) -> None:
         """R55.5: each person whose work a distribution changed gets one inbox entry about the plan, listing the
-        units they or their agents got or lost, with who applied it and the reason (sanitized inline, D221). The
-        person who applied it is not told."""
+        units they or their agents got or lost and who applied it (sanitized inline, D221), with the reason beside
+        the summary as the applier's text (D258). The person who applied it is not told."""
         if self._d.inbox is None:
             return
         got: dict[uuid.UUID, list[str]] = {}
@@ -1253,7 +1316,6 @@ class WorkService:
         actor = principal.member_id
         who = await self._name_of(principal.org_id, actor)
         head = f"{plan} distributed" + (f" by {who}" if who else "")
-        why = sanitize_inline(reason)
         for member in sorted(got.keys() | lost.keys(), key=str):
             if member == actor:
                 continue
@@ -1263,8 +1325,10 @@ class WorkService:
                 kind="assignment",
                 ref_type="plan",
                 ref_id=plan,
-                summary=_distributed(head, got.get(member, []), lost.get(member, []), why),
+                summary=_distributed(head, got.get(member, []), lost.get(member, [])),
                 project_id=project_id,
+                reason=reason,
+                reason_author_member_id=actor,
             )
 
     async def _apply_assignment(
@@ -1319,21 +1383,24 @@ class WorkService:
     ) -> None:
         """The new and the previous responsible, the accountable and the informed, and a new accountable and the
         people newly consulted or informed hear of it (R54.6); a hand-back tells whoever assigned it, the accountable
-        and the informed (D159). A change of responsible says who made it and why, each sanitized inline (D221). The
-        actor (the caller's person, else ``actor``) is never told of their own change."""
+        and the informed (D159). A change of responsible says who made it, sanitized inline (D221), and carries the
+        reason beside the summary as the actor's text, never inside it (D258). The actor (the caller's person, else
+        ``actor``) is never told of their own change."""
         if self._d.inbox is None:
             return
         org_id = item.org_id
         actor = principal.member_id if principal is not None else actor
         told: set[uuid.UUID] = set()
         who = await self._name_of(org_id, actor) if principal is not None else None
-        why = sanitize_inline(assignment.reason) if assignment.reason else None
+        why = assignment.reason or None
 
         def said(text: str, by: str) -> str:
-            """``text``, who made the change (``by`` before the name) and the reason."""
-            return text + (f"{by}{who}" if who else "") + (f": {why}" if why else "")
+            """``text`` and who made the change (``by`` before the name)."""
+            return text + (f"{by}{who}" if who else "")
 
-        async def tell(members: Collection[uuid.UUID | None], kind: str, summary: str) -> None:
+        async def tell(
+            members: Collection[uuid.UUID | None], kind: str, summary: str, *, with_reason: bool = False
+        ) -> None:
             chosen = [m for m in dict.fromkeys(members) if m is not None and m != actor and m not in told]
             if not chosen or self._d.inbox is None:
                 return
@@ -1346,6 +1413,8 @@ class WorkService:
                 ref_id=item.human_id,
                 summary=summary,
                 project_id=item.project_id,
+                reason=why if with_reason else None,
+                reason_author_member_id=actor if with_reason and why else None,
             )
 
         if assignment.responsible_changed:
@@ -1355,10 +1424,12 @@ class WorkService:
             elif after is not None and assignment.via is Via.DELEGATE:
                 await tell([after.member_id], "delegated_item", f"{item.human_id} delegated to you")
             elif after is not None:
-                await tell([after.member_id], "assignment", said(f"{item.human_id} assigned to you", " by "))
+                await tell(
+                    [after.member_id], "assignment", said(f"{item.human_id} assigned to you", " by "), with_reason=True
+                )
             if before is not None and before.member_id is not None:
                 gone = said(f"{item.human_id} is no longer yours", ", changed by ")
-                await tell([before.member_id], "assignment", gone)
+                await tell([before.member_id], "assignment", gone, with_reason=True)
             if assignment.via is Via.HAND_BACK:
                 people = [_person(h) for h in assignment.informed]
                 await tell(
@@ -1370,7 +1441,10 @@ class WorkService:
                 kept = [_person(h) for h in assignment.informed if h not in assignment.informed_added]
                 answers = None if assignment.accountable_changed else assignment.accountable
                 await tell(
-                    [answers, *kept], "assignment", said(f"{item.human_id} has a new responsible", ", changed by ")
+                    [answers, *kept],
+                    "assignment",
+                    said(f"{item.human_id} has a new responsible", ", changed by "),
+                    with_reason=True,
                 )
         if assignment.accountable_changed and assignment.accountable is not None:
             await tell([assignment.accountable], "assignment", f"You answer for {item.human_id}")
@@ -1979,7 +2053,44 @@ class WorkService:
         )
         return MergeResult([item.human_id for item in items], results)
 
-    # -- the reaction to an expired lock -------------------------------------------------------------------------
+    # -- the reactions to a lock that ended or moved ---------------------------------------------------------------
+
+    async def on_item_lock_changed(self, fact: ItemLockChanged) -> None:
+        """Coordination ended or moved an item's lock (ADR 0051 decision 5, D329): kept until the unit's end, where
+        the item is journaled with ``item.lock_changed`` unless another entry of it in the unit holds that lock."""
+        if self._d.lock_changes is None:
+            raise RuntimeError("work was built without the unit's lock changes")
+        changes = self._d.lock_changes.begin(self._journal_lock_changes)
+        changes.ended.setdefault(fact.item_id, []).append(fact)
+
+    async def _journal_lock_changes(self, changes: LockChanges) -> None:
+        """At the unit's end, before its journal position: each item whose lock ended or moved, and whose latest
+        entry in the unit (an expiry's return to ready, a release, a handoff's assignment) does not already hold the
+        lock it holds now, gets one ``item.lock_changed`` per change, attributed as the claim's end was. The item's
+        version does not move: its lock is coordination's, not a field of its row. The unit's items and their locks
+        are read in one call each, however many locks it moved (a member's removal moves them all)."""
+        if not changes.ended:
+            return
+        org_id = next(iter(changes.ended.values()))[0].org_id
+        ids = list(changes.ended)
+        items = await self._d.items.many(org_id, ids)
+        locks = await self._d.locks.item_locks(org_id, ids)
+        for item_id, facts in changes.ended.items():
+            item = items.get(item_id)
+            if item is None:
+                continue
+            held = locks[item_id].claim_id if item_id in locks else None
+            if item_id in changes.journaled and changes.journaled[item_id] == held:
+                continue
+            for fact in facts:
+                payload: dict[str, Any] = {"cause": fact.cause, "claim": str(fact.claim_id)}
+                if fact.successor_claim_id is not None:
+                    payload["successor"] = str(fact.successor_claim_id)
+                if fact.holder_member_id is not None:
+                    payload["lock_holder"] = str(fact.holder_member_id)
+                event = DomainEvent("item.lock_changed", "item", item.id, payload)
+                attribution = fact.attribution or Attribution.system(org_id)
+                await self._record(None, item, [event], attribution=attribution, locks=locks)
 
     async def on_item_lock_expired(self, fact: ItemLockExpired) -> None:
         """Coordination expired a lock: an in-progress item returns to ready (R24.3), journaled by baton."""
@@ -2022,9 +2133,12 @@ class WorkService:
         """An accepted handoff gives its carried items to the receiver (R35.6), in the accept transaction, through
         the assignment rule as a handoff: the receiver (or their agent accepting for them) becomes responsible and
         nothing else changes, the lock goes with the work, and a receiver who may not work in the project refuses
-        the whole acceptance (422). An item someone reassigned meanwhile (to anyone but the sender) stays as it is."""
+        the whole acceptance (422). An item someone reassigned meanwhile (to anyone but the sender) stays as it is.
+        Only baton's own handover (``by_baton``) names no caller; any other fact without one is refused."""
+        if fact.principal is None and not fact.by_baton:
+            raise ValueError("An accepted handoff names the call that accepted it, unless baton handed the work over.")
         found = await self._d.items.many(fact.org_id, fact.item_ids)
-        actor = await self._d.assignments.receiver(fact.org_id, fact.to_member_id, agent_id=fact.attribution.agent_id)
+        actor = await self._d.assignments.receiver(fact.org_id, fact.to_member_id, principal=fact.principal)
         change = RoleChange(responsible=AssigneeSpec(member_id=fact.to_member_id), via=Via.HANDOFF)
         now = await self._d.clock.now()
         for item_id in fact.item_ids:
@@ -2113,13 +2227,13 @@ def _first_spec(agent: uuid.UUID | None, team: uuid.UUID | None, member: uuid.UU
     return None
 
 
-def _distributed(head: str, got: Sequence[str], lost: Sequence[str], why: str) -> str:
-    """``<plan> distributed by <name>, you got A, B; you lost C: <reason>``, listing in each part the units that
-    fit in the inbox's summary and then how many more (R55.5)."""
+def _distributed(head: str, got: Sequence[str], lost: Sequence[str]) -> str:
+    """``<plan> distributed by <name>, you got A, B; you lost C``, listing in each part the units that fit in the
+    inbox's summary and then how many more (R55.5); the reason goes beside it (D258)."""
     parts = [(label, refs) for label, refs in (("you got", got), ("you lost", lost)) if refs]
     fixed = len(head) + len(", ") + len("; ") * (len(parts) - 1) + sum(len(label) + 1 for label, _ in parts)
-    room = (_SUMMARY_LIMIT - fixed - len(f": {why}")) // len(parts)
-    return f"{head}, " + "; ".join(f"{label} {_listed(refs, room)}" for label, refs in parts) + f": {why}"
+    room = (_SUMMARY_LIMIT - fixed) // len(parts)
+    return f"{head}, " + "; ".join(f"{label} {_listed(refs, room)}" for label, refs in parts)
 
 
 def _listed(refs: Sequence[str], room: int) -> str:
@@ -2149,6 +2263,20 @@ class TakeOutcome:
     @property
     def taken(self) -> bool:
         return self.request is None
+
+
+async def seen_plans(portfolio: PortfolioApi, principal: Principal, plans: Collection[Plan]) -> frozenset[uuid.UUID]:
+    """The ids of the plans the caller may see (R1.5): a plan of a project it sees, or of an initiative it may read.
+    Anything that names a plan the caller did not look up itself (a board lane, an item's plan) names only these."""
+    if not plans:
+        return frozenset()
+    visible = await portfolio.visible_projects(principal)
+    readable = await portfolio.initiatives(principal) if any(p.project_id is None for p in plans) else {}
+    return frozenset(
+        plan.id
+        for plan in plans
+        if (plan.project_id in visible if plan.project_id is not None else plan.initiative_id in readable)
+    )
 
 
 def require_scope(principal: Principal, scope: Scope) -> None:

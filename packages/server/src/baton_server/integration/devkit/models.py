@@ -19,8 +19,15 @@ class Strict(BaseModel):
         return self.model_dump(mode="json", exclude_unset=True)
 
 
+# An audit file of one machine's month: the month file, a day file or a held day (D220); exactly
+# ``ImportCreate.chain_breaks[].file``'s pattern in contracts/openapi.yaml, which a test compares.
+AUDIT_FILE = (
+    r"^audit/[^/]{1,200}/([0-9]{4}-[0-9]{2}\.jsonl|[0-9]{4}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}(\.jsonl|\.held\.json))$"
+)
+
+
 class ChainBreakBody(Strict):
-    file: Annotated[str, StringConstraints(pattern=r"^audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl$")]
+    file: Annotated[str, StringConstraints(pattern=AUDIT_FILE)]
     first_bad_line: Annotated[int, Field(ge=0)]
     kind: Literal["edited", "unlinked", "unreadable"]
 
@@ -32,6 +39,7 @@ class ImportCreateBody(Strict):
     dry_run: bool
     identity_map: dict[str, dict[str, str]] = Field(default_factory=dict[str, dict[str, str]])
     chain_breaks: Annotated[list[ChainBreakBody], Field(max_length=2000)] = Field(default_factory=list[ChainBreakBody])
+    refuse_unverified: bool = False
 
 
 class ChangelogLineBody(Strict):

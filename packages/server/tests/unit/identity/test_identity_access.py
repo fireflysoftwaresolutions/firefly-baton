@@ -7,9 +7,11 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
+from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.accounts import DelegationService, ServiceAccountService
 from baton_server.identity.application.authentication import console_principal, require_recent_sign_in
@@ -21,10 +23,11 @@ from baton_server.identity.application.teams import TeamService
 from baton_server.identity.domain.accounts import ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession, IdTokenClaims, check_id_token, signed_in_at
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device
-from baton_server.identity.domain.events import MemberDeactivated
+from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated
 from baton_server.identity.domain.history import HistoryOperation
+from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
-from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import (
@@ -45,6 +48,7 @@ from packages.server.tests.unit.identity.fakes import (
     Delegations,
     Invitations,
     Notices,
+    Organizations,
     Projects,
     References,
     ServiceAccounts,
@@ -96,7 +100,9 @@ class Directory(World):
             self.facts,
             self.clock,
         )
-        self.invitation_service = InvitationService(Invitations(self.state), self.teams, self.journal, self.clock)
+        self.invitation_service = InvitationService(
+            Invitations(self.state), self.teams, self.journal, self.clock, self.members, Organizations(self.state)
+        )
         self.device_service = DeviceService(
             self.devices,
             Agents(self.state),
@@ -159,6 +165,7 @@ def _claims(**changes: object) -> IdTokenClaims:
         "audience": ("baton-console",),
         "authorized_party": "baton-console",
         "expires_at": START + dt.timedelta(minutes=5),
+        "issued_at": START,
         "nonce": "n" * 22,
         "auth_time": START,
         "email": None,
@@ -642,6 +649,19 @@ async def test_revoking_an_oauth_connector_records_the_watermark_and_ends_its_to
     assert world.state.watermarks[(ANA, CLIENT)] == world.clock.current
 
 
+async def test_revoking_a_device_locks_its_row_for_update_so_a_session_start_queues_behind_it() -> None:
+    """A session start reads the device ``FOR SHARE``: the revocation takes the row ``FOR UPDATE`` before it ends the
+    device's sessions, so a start either commits first and its session is ended, or reads the device revoked."""
+    world = Directory()
+    await world.login()
+    device_id = next(iter(world.state.devices))
+    own = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+
+    await world.device_service.revoke(own, device_id, lost=False, reason="I gave the laptop back")
+
+    assert world.devices.locked == [(device_id, False)]
+
+
 async def test_revoking_another_members_device_needs_a_fresh_admin_sign_in() -> None:
     world = Directory()
     await world.login()
@@ -696,3 +716,169 @@ def test_a_recent_sign_in_is_the_consoles_within_15_minutes_and_never_an_agents_
         with pytest.raises(Forbidden) as caught:
             require_recent_sign_in(refused, world.clock.current)
         assert caught.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+
+
+async def test_a_device_revocation_journals_what_its_listeners_ended_and_a_second_one_ends_nothing() -> None:
+    """ADR 0052 decision 1: the listeners of ``DeviceRevoked`` run in the revocation's unit and count what they
+    ended on the fact; ``device.revoked`` reports those counts, after the device's tokens were revoked."""
+    world = Directory()
+    await world.login()
+    device_id = next(iter(world.state.devices))
+    seen: list[bool] = []
+
+    async def ended_its_sessions(fact: DeviceRevoked) -> None:
+        seen.append(all(token.revoked_at is not None for token in world.state.tokens.values()))
+        fact.ended.sessions_ended += 2
+        fact.ended.claims_released += 3
+
+    world.facts.subscribe(DeviceRevoked, ended_its_sessions)
+    own = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+
+    await world.device_service.revoke(own, device_id, lost=True, reason="left it on the train")
+
+    revoked = [
+        entry.payload
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "device.revoked"
+    ]
+    assert revoked == [{"reason": "lost", "tokens_revoked": 1, "sessions_ended": 2, "claims_released": 3}]
+    assert seen == [True]
+    with pytest.raises(Conflict):
+        await world.device_service.revoke(own, device_id, lost=True, reason="left it on the train")
+    assert seen == [True], "a second revocation publishes nothing"
+
+
+@pytest.mark.parametrize("status", [MemberStatus.ACTIVE, MemberStatus.DEACTIVATED])
+async def test_inviting_an_email_a_member_holds_answers_already_member_and_invites_nobody(status: MemberStatus) -> None:
+    """D342, D355: the email of an active or deactivated member, compared trimmed, NFC and case-folded."""
+    world = Directory()
+    world.state.members[BEA].email = "Bea.Lopez@Example.org"
+    world.state.members[BEA].status = status
+    open_before = len(world.state.invitations)
+
+    with pytest.raises(Conflict) as refused:
+        await world.invitation_service.create(
+            world.stale_admin(), email="  bea.lopez@example.ORG ", org_role=OrgRole.MEMBER, team_id=None, team_role=None
+        )
+
+    assert refused.value.code == "already-member"
+    assert len(world.state.invitations) == open_before
+    name, organization = world.state.members[BEA].display_name, world.state.organizations[ORG].name
+    assert refused.value.detail == (
+        f"{name} is a deactivated member of {organization}. Reactivate them in People, then send them a link from "
+        "Organization > Sign-in."
+        if status is MemberStatus.DEACTIVATED
+        else f"{name} is already a member of {organization}. Send them a link from Organization > Sign-in to move "
+        "their sign-in."
+    )
+
+
+def _entries(world: Directory) -> list[tuple[str, str, dict[str, object]]]:
+    return [
+        (entry.type, str(entry.subject_id), dict(entry.payload))
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+    ]
+
+
+async def _invite(world: Directory, email: str) -> Invitation:
+    return await world.invitation_service.create(
+        world.stale_admin(), email=email, org_role=OrgRole.MEMBER, team_id=None, team_role=None
+    )
+
+
+async def test_an_email_with_an_open_invitation_answers_invitation_open_naming_it() -> None:
+    """D437: the email compared as sign-in compares it; the problem names the open invitation by its id only."""
+    world = Directory()
+    first = await _invite(world, "carla.ruiz@example.org")
+    world.clock.advance(days=13)
+    before = _entries(world)
+
+    with pytest.raises(Conflict) as refused:
+        await _invite(world, "  Carla.Ruiz@EXAMPLE.org ")
+
+    assert refused.value.code == "invitation-open"
+    assert refused.value.extensions == {"invitation": encode("inv", first.id)}
+    assert "carla" not in refused.value.detail.lower()
+    assert list(world.state.invitations) == [first.id]
+    assert _entries(world) == before
+
+
+async def test_an_expired_invitation_is_replaced_and_both_are_journaled() -> None:
+    """D437: the expired, unaccepted invitation goes in the same unit; member.invitation_replaced names the new one
+    and comes before its member.invited, and neither names the email."""
+    world = Directory()
+    old = await _invite(world, "ana@example.com")
+    world.clock.advance(days=14)
+
+    new = await _invite(world, "Ana@Example.com")
+
+    assert list(world.state.invitations) == [new.id]
+    assert _entries(world)[-2:] == [
+        ("member.invitation_replaced", str(old.id), {"replaced_by": str(new.id)}),
+        ("member.invited", str(new.id), {"org_role": "member"}),
+    ]
+    assert all("ana@" not in str(payload).lower() for _, _, payload in _entries(world))
+
+
+async def test_a_non_admin_learns_nothing_about_open_invitations() -> None:
+    """403 before any lookup: a member who sends an invited email gets the same refusal as any other email, and
+    nothing is read of invitations, of the members who hold the email, or of the team."""
+    world = Directory()
+    await _invite(world, "carla.ruiz@example.org")
+    team = Team(ORG, uuid.uuid4(), "Field research", START)
+    world.state.teams[team.id] = team
+    looked_up: list[str] = []
+    service = world.invitation_service
+    for owner, name in (
+        (service._invitations, "unaccepted_for"),
+        (service._members, "holding_email"),
+        (service._teams, "get"),
+    ):
+        original = getattr(owner, name)
+
+        async def spy(*args: Any, _name: str = name, _original: Any = original, **kwargs: Any) -> Any:
+            looked_up.append(_name)
+            return await _original(*args, **kwargs)
+
+        setattr(owner, name, spy)
+    member = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=1))
+    refusals = []
+    for email in ("carla.ruiz@example.org", "nobody@example.org"):
+        with pytest.raises(Forbidden) as refused:
+            await world.invitation_service.create(
+                member, email=email, org_role=OrgRole.MEMBER, team_id=team.id, team_role=TeamRole.MEMBER
+            )
+        refusals.append((refused.value.code, refused.value.detail))
+
+    assert refusals[0] == refusals[1]
+    assert refusals[0][0] == "forbidden"
+    assert looked_up == []
+
+
+async def test_withdrawing_an_invitation_journals_its_role_and_never_its_email() -> None:
+    """D455: deleteInvitation leaves member.invitation_withdrawn, subject the invitation."""
+    world = Directory()
+    invitation = await world.invitation_service.create(
+        world.as_member(ANA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1)),
+        email="erin@example.org",
+        org_role=OrgRole.AUDITOR,
+        team_id=None,
+        team_role=None,
+    )
+
+    await world.invitation_service.delete(world.stale_admin(), invitation.id)
+
+    assert invitation.id not in world.state.invitations
+    assert _entries(world)[-1] == ("member.invitation_withdrawn", str(invitation.id), {"org_role": "auditor"})
+    with pytest.raises(NotFound):
+        await world.invitation_service.delete(world.stale_admin(), invitation.id)
+    assert [kind for kind, _, _ in _entries(world)].count("member.invitation_withdrawn") == 1
+
+
+def test_emails_compare_trimmed_nfc_and_case_folded() -> None:
+    assert email_key(" STRASSE@example.org ") == email_key("straße@Example.org") == "strasse@example.org"
+    assert email_key("\u00e9mile@example.org") == email_key("e\u0301mile@example.org")  # NFC and NFD
+    assert email_key("ana@example.org") != email_key("ana@example.org.evil")
+    assert email_key("   ") is None

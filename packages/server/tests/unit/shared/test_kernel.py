@@ -144,6 +144,10 @@ def test_trust_levels_split_into_observed_and_reported() -> None:
     assert not TrustLevel.REPLAYED.observed
 
 
+def test_a_watched_file_change_is_shown_as_observed() -> None:
+    assert TrustLevel("device_watch").observed
+
+
 def test_request_ids_are_bounded_to_safe_characters() -> None:
     TransactionSettings(ORG, None, "req-1.a_b")
     with pytest.raises(ValueError, match="request id"):

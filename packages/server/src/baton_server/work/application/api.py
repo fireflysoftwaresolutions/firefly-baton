@@ -1,8 +1,8 @@
 """The work context's published interface (layout.md rule 3), in the caller's unit of work.
 
-The composition root subscribes ``on_item_lock_expired`` to coordination's ``ItemLockExpired`` fact; portfolio and
-knowledge keep their search documents through ``index`` and ``unindex``; the briefing and the reports read items
-through the rest.
+The composition root subscribes ``on_item_lock_expired`` and ``on_item_lock_changed`` to coordination's
+``ItemLockExpired`` and ``ItemLockChanged`` facts; portfolio and knowledge keep their search documents through
+``index`` and ``unindex``; the briefing and the reports read items through the rest.
 """
 
 from __future__ import annotations
@@ -16,20 +16,23 @@ from typing import Any
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
-from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
+from baton_server.coordination.domain.events import ItemLockChanged, ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.board import BoardFilters, BoardService
 from baton_server.work.application.bodies import WorkBodies
-from baton_server.work.application.plans import PlanService
+from baton_server.work.application.load import run_items, seen_by
+from baton_server.work.application.plans import ImportedPlan, PlanService
 from baton_server.work.application.ports import (
     ItemCounts,
     ItemLocks,
     ItemQuery,
+    ItemTitles,
     LoadCount,
     MilestoneCounts,
     PlanRepository,
@@ -50,6 +53,7 @@ OPEN_ITEMS_LIMIT = 5_000
 __all__ = [
     "DocumentKind",
     "ImportHistory",
+    "ImportedPlan",
     "InitiativeProgress",
     "ItemCounts",
     "ItemDirectory",
@@ -176,6 +180,7 @@ class WorkApi:
         bodies: WorkBodies,
         load: WorkLoad | None = None,
         board: BoardService | None = None,
+        titles: ItemTitles | None = None,
     ) -> None:
         self.service = service
         self.plans = plans
@@ -186,6 +191,34 @@ class WorkApi:
         self._bodies = bodies
         self._load = load
         self._board = board
+        self._titles = titles
+
+    # -- titles of items other records name (the live board's pending handoffs) ------------------------------------
+
+    async def item_titles(self, principal: Principal, refs: Sequence[str]) -> dict[str, str]:
+        """The titles of the items ``refs`` names (human ids) that the principal may read, as ``getItem`` decides
+        it: the read scope, and a project the principal sees or, for an initiative's own item, an initiative it may
+        read. Items that do not exist or that the principal may not read are absent, so an answer never says they
+        exist. One read of the items and one of the principal's projects, whatever the number of refs."""
+        if self._titles is None:
+            raise RuntimeError("the work context was built without the item titles read")
+        wanted = list(dict.fromkeys(refs))
+        if not wanted or not principal.has_scope(Scope.READ):
+            return {}
+        found = await self._titles.titles_by_human_id(principal.org_id, wanted)
+        if not found:
+            return {}
+        projects = frozenset(await self._portfolio.roles(principal))
+        initiatives: frozenset[uuid.UUID] = frozenset()
+        if any(row.project_id is None and row.initiative_id is not None for row in found.values()):
+            initiatives = frozenset(await self._portfolio.initiatives(principal))
+        readable = {
+            ref: row.title
+            for ref, row in found.items()
+            if (row.project_id is not None and row.project_id in projects)
+            or (row.project_id is None and row.initiative_id is not None and row.initiative_id in initiatives)
+        }
+        return {ref: readable[ref] for ref in wanted if ref in readable}
 
     # -- the team view and the project overview (R31.6, R31.7, R58.9) ----------------------------------------------
 
@@ -194,8 +227,16 @@ class WorkApi:
         (D152); people with nothing open are absent."""
         if self._load is None or not member_ids:
             return {}
-        visible = await self._portfolio.visible_projects(principal)
-        return await self._load.load(principal.org_id, member_ids, visible_projects=visible)
+        return await self._load.load(principal.org_id, member_ids, seen=await seen_by(self._portfolio, principal))
+
+    async def agents_responsible(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """The agents of these people responsible for an open item of those projects (R46.9, D530)."""
+        if not member_ids or not project_ids:
+            return frozenset()
+        found = await self._items.open_of(org_id, member_ids, project_ids)
+        return frozenset(item.assignee_agent_id for item in found if item.assignee_agent_id is not None)
 
     async def in_progress_of(
         self, principal: Principal, member_ids: Collection[uuid.UUID]
@@ -224,6 +265,15 @@ class WorkApi:
         view = await self._board.board(principal, BoardFilters(project_id=project_id, per_cell=1))
         columns = (await self._bodies.board(principal.org_id, view))["columns"]
         return [column for column in columns if column["over_limit"]]
+
+    async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, RunItem]:
+        """The items runs serve, as a step's ``WorkUnit`` names them (R57.15, D580), for those the reader may see now:
+        each one's id, title, due date and whether it is overdue; one read of the items, whatever their number."""
+        if not item_ids:
+            return {}
+        found = await self._items.many(principal.org_id, item_ids)
+        seen = await seen_by(self._portfolio, principal)
+        return await run_items(principal.org_id, found.values(), seen, self.service.overdue)
 
     async def unit_bodies(self, principal: Principal, items: Sequence[WorkItem]) -> list[dict[str, Any]]:
         """The contract's ``WorkUnit`` bodies of these items, in their order, as the reader sees them."""
@@ -291,8 +341,11 @@ class WorkApi:
         supersedes: str | None = None,
         created_at: dt.datetime | None = None,
         original_member: uuid.UUID | None = None,
+        approved_by: uuid.UUID | None = None,
         history: Sequence[ImportHistory] = (),
-    ) -> uuid.UUID:
+    ) -> ImportedPlan:
+        """One devkit version of a plan: the plan, and the plan its ``supersedes`` names when it stays as it was
+        because the importer does not maintain its project or initiative."""
         return await self.plans.import_plan(
             principal,
             human_id=human_id,
@@ -307,12 +360,18 @@ class WorkApi:
             supersedes=supersedes,
             created_at=created_at,
             original_member=original_member,
+            approved_by=approved_by,
             history=history,
         )
 
     @app_event_listener
     async def on_item_lock_expired(self, fact: ItemLockExpired) -> None:
         await self.service.on_item_lock_expired(fact)
+
+    @app_event_listener
+    async def on_item_lock_changed(self, fact: ItemLockChanged) -> None:
+        """An item's lock ended or moved: ``item.lock_changed`` at the unit's end when nothing else journals it."""
+        await self.service.on_item_lock_changed(fact)
 
     @app_event_listener
     async def on_team_assignment_taken(self, fact: TeamAssignmentTaken) -> None:

@@ -131,6 +131,21 @@ def test_waiters_are_served_first_come_first_served_without_overtaking() -> None
     assert decision.position == 2
 
 
+def test_a_claim_that_waits_queues_behind_its_own_holders_earlier_waiter_which_never_makes_it_wait_alone() -> None:
+    """AC-206, D519: a request that waits anyway counts its holder's own earlier overlapping waiter in its position
+    and its blockers; that waiter alone never makes a claim wait, since a session's claims never conflict (R5.2)."""
+    held = path_claim(CAI, "src/a.py")
+    own = path_claim(BEN, "src/a.py", state=ClaimState.WAITING, at=START)
+    later = START + dt.timedelta(seconds=1)
+    decision = decide_request(request(BEN, "src/**", at=later), [held, own], now=later, policy=POLICY, wait=True)
+    assert (decision.outcome, decision.position, decision.blocked_by) == (Outcome.QUEUE, 2, (held, own))
+    shared = path_claim(CAI, "src/a.py", mode=Mode.SHARED)
+    alone = decide_request(
+        request(BEN, "src/**", mode=Mode.SHARED, at=later), [shared, own], now=later, policy=POLICY, wait=True
+    )
+    assert alone.outcome is Outcome.GRANT, "only the holder's own waiter is in the way"
+
+
 def test_an_earlier_conflicting_waiter_blocks_a_request_on_a_free_resource() -> None:
     earlier = path_claim(CAI, "src/a.py", state=ClaimState.WAITING)
     decision = decide_request(request(ANA, "src/a.py"), [earlier], now=START, policy=POLICY, wait=False)
@@ -201,6 +216,19 @@ def test_promotion_grants_in_order_and_skips_blocked_waiters_without_overtaking(
     assert promotions([held, first, second, third], START) == [second]
     held.release(now=START)
     assert promotions([held, first, second, third], START) == [first, second]
+
+
+def test_promotion_keeps_a_waiter_behind_its_own_holders_earlier_waiter() -> None:
+    """AC-206, D519: a waiter is not granted ahead of its holder's earlier overlapping waiter that still waits, the
+    order its position promised; once that one is granted, both are."""
+    shared = path_claim(CAI, "src/a.py", mode=Mode.SHARED)
+    own = path_claim(BEN, "src/a.py", state=ClaimState.WAITING, at=START)
+    other = path_claim(session("dee"), "src/b.py")
+    later = path_claim(BEN, "src/**", mode=Mode.SHARED, state=ClaimState.WAITING, at=START + dt.timedelta(seconds=1))
+    other.release(now=START)
+    assert promotions([shared, own, other, later], START) == [], "Ben's own exclusive waiter is still ahead"
+    shared.release(now=START)
+    assert promotions([shared, own, other, later], START) == [own, later]
 
 
 def test_a_waiter_with_several_patterns_is_granted_only_when_all_are_free() -> None:

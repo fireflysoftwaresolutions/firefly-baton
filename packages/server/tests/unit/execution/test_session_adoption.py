@@ -121,7 +121,7 @@ async def test_a_session_back_from_stale_adopts_its_parked_claims_after_the_beat
     assert len(setup.adopted_by(session.id)) == 2
     assert units.outcomes()[beat:] == ["commit", "commit"], "the beat, then the adoption in a unit of its own"
     (notice,) = [n for n in setup.world.state.notices if n.session_id == session.id and n.kind == "handoff"]
-    assert notice.summary.startswith("baton: this session took over 2 claims")
+    assert notice.summary == "baton: this session took over 2 claims parked for you after a handoff", "D413's word"
 
 
 async def test_a_heartbeat_of_a_session_that_was_not_stale_adopts_nothing() -> None:

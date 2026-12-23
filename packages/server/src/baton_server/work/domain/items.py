@@ -600,6 +600,23 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         self.updated_at = now
         return ["assignee_member" if name == "assignee_member_id" else name for name in changed]
 
+    def verified(self, *, lock_claim: uuid.UUID | None) -> dict[str, Any]:
+        """The item's verified fields (events.md "The verified state") at its current version: the ``after`` of
+        every entry about it, which state verification folds. ``lock_claim`` is its granted ``item:`` claim."""
+        return {
+            "state": self.state.value,
+            "type": self.type.value,
+            "template": self.template_ref,
+            "bucket": self.bucket.value,
+            "priority": self.priority.value,
+            "assignee_member": self.assignee_member_id,
+            "assignee_team": self.assignee_team_id,
+            "assignee_agent": self.assignee_agent_id,
+            "parent": self.parent_id,
+            "lock_claim": lock_claim,
+            "version": self.version,
+        }
+
     def _texts(self, *extra: TextField | None) -> tuple[TextField, ...]:
         texts = [*self.description.values(), *(criterion.text for criterion in self.criteria)]
         texts.extend(text for text in extra if text is not None)
@@ -842,12 +859,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         self.version = require_version(self.version, based_on)
         source = self.state
         lock = LockAction.RELEASE if assignment.release_lock else None
-        if lock is not None and self.state is ItemState.IN_PROGRESS:
-            self.state = ItemState.READY
-        self.hold(assignment.responsible)
-        self.accountable_member_id = assignment.accountable
-        self.consulted = assignment.consulted
-        self.informed = assignment.informed
+        self._take_roles(assignment)
         self.updated_at = now
         texts = (reason,) if reason is not None else ()
         events: list[DomainEvent] = []
@@ -860,10 +872,26 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         roles = assignment.roles_payload(version=self.version, distribution=distribution)
         if roles is not None:
             events.append(DomainEvent("item.roles_changed", "item", self.id, roles, () if events else texts))
-        if self.state is not source:
-            via = "delegate" if assignment.via is Via.DELEGATE else ItemEvent.RELEASE.value
-            events.append(DomainEvent("item.transitioned", "item", self.id, self._transition_payload(via, source)))
+        events.extend(self._returned_to_ready(source, assignment))
         return TransitionOutcome(events, lock)
+
+    def _take_roles(self, assignment: Assignment) -> None:
+        """Who does the item, as the rule decided it, for every path that applies an assignment (``assignItem``,
+        ``updateItem``'s deprecated assignee fields and the rest): when the work changes hands under its holder's lock,
+        the lock goes and an item in progress returns to ready (R24.5, R54.7)."""
+        if assignment.release_lock and self.state is ItemState.IN_PROGRESS:
+            self.state = ItemState.READY
+        self.hold(assignment.responsible)
+        self.accountable_member_id = assignment.accountable
+        self.consulted = assignment.consulted
+        self.informed = assignment.informed
+
+    def _returned_to_ready(self, source: ItemState, assignment: Assignment) -> list[DomainEvent]:
+        """The ``item.transitioned`` entry of an item ``_take_roles`` returned to ready, at the change's version."""
+        if self.state is source:
+            return []
+        via = "delegate" if assignment.via is Via.DELEGATE else ItemEvent.RELEASE.value
+        return [DomainEvent("item.transitioned", "item", self.id, self._transition_payload(via, source))]
 
     # -- changes -------------------------------------------------------------------------------------------------
 
@@ -919,13 +947,11 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             old = {c.text.text_id for c in self.criteria}
             new_texts.extend(c.text for c in updates["criteria"] if c.text.text_id not in old)
         old_assignee = (self.assignee_member_id, self.assignee_team_id, self.assignee_agent_id)
+        source = self.state
         if assignment is not None and assignment.changed:
             if assignment.responsible_changed and not self.state.open:
                 raise TransitionNotAllowed("item", self.state.value, "assign", ["reopen"])
-            self.hold(assignment.responsible)
-            self.accountable_member_id = assignment.accountable
-            self.consulted = assignment.consulted
-            self.informed = assignment.informed
+            self._take_roles(assignment)
         for name in changed:
             setattr(self, name, updates[name])
         if "parent_id" in changed:
@@ -944,6 +970,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         if assignment is not None and assignment.responsible_changed:
             assigned = assignment.assigned_payload(version=self.version)
             events.append(DomainEvent("item.assigned", "item", self.id, assigned, (reason,) if reason else ()))
+            events.extend(self._returned_to_ready(source, assignment))
         elif (self.assignee_member_id, self.assignee_team_id, self.assignee_agent_id) != old_assignee:
             events.append(
                 DomainEvent(

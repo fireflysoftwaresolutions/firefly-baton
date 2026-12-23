@@ -2,18 +2,25 @@
 
 import datetime as dt
 import uuid
+from typing import Any
 
 import pytest
 
 from baton_server.configuration import BatonProperties
+from baton_server.identity.application.api import SurfaceContacts
 from baton_server.identity.application.authentication import Authenticator, PrincipalCache, require_step_up
 from baton_server.identity.application.device_login import DeviceLoginService, OAuthDeviceError
+from baton_server.identity.application.organization import MemberSummary
 from baton_server.identity.application.outbound import ClientNetwork
+from baton_server.identity.application.sign_in_window import SignInWindow
+from baton_server.identity.application.surface_refusals import named
 from baton_server.identity.application.tokens import TokenService
+from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import ApprovalNeedsFreshSignIn, PollAnswer
+from baton_server.identity.domain.devices import Device, DeviceKind
 from baton_server.identity.domain.events import DeviceCompromised, DeviceRegistered
-from baton_server.identity.domain.organization import MemberStatus, Organization
+from baton_server.identity.domain.organization import MemberStatus, Organization, SurfaceContact
 from baton_server.identity.domain.tokens import AGENT_SCOPES, RevocationReason, TokenKind, generate_token, new_token
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden, RateLimited, Unauthorized
@@ -75,6 +82,7 @@ class World:
             self.organizations,
             self.devices,
             ServiceAccounts(self.state),
+            Delegations(self.state),
             ConsoleSessions(self.state),
             self.notifier,
             self.journal,
@@ -100,7 +108,7 @@ class World:
             self.devices,
             self.organizations,
             ServiceAccounts(self.state),
-            Delegations(),
+            Delegations(self.state),
             self.notifier,
             self.journal,
             self.facts,
@@ -253,9 +261,150 @@ async def test_a_connector_token_is_refused_while_its_surface_is_off() -> None:
         device_id=device_id,
     )
     world.state.tokens = {token.id: token}
+    world.state.devices[device_id] = Device(
+        org_id=ORG, id=device_id, kind=DeviceKind.CONNECTOR, name="Claude connector", created_at=START, member_id=ANA
+    )
     with pytest.raises(Forbidden) as raised:
         await world.authenticator.authenticate_bearer(secret.plaintext, "r1")
     assert raised.value.slug == "surface-disabled"
+
+
+async def test_a_connector_token_of_a_revoked_device_gets_the_401_before_its_surface_is_refused() -> None:
+    world = World()
+    secret = generate_token(TokenKind.CONNECTOR)
+    world.state.tokens = {
+        (
+            token := new_token(
+                org_id=ORG,
+                token_id=uuid.uuid4(),
+                secret=secret,
+                scopes=frozenset({Scope.READ}),
+                now=START,
+                subject_member_id=ANA,
+                device_id=uuid.uuid4(),
+            )
+        ).id: token
+    }
+    with pytest.raises(Unauthorized) as raised:
+        await world.authenticator.authenticate_bearer(secret.plaintext, "r1")
+    assert raised.value.slug == "device-revoked"
+
+
+def connector_of_ana(world: World) -> str:
+    """Ana's Claude connector token on a device of hers; the organization's Claude connectors stay off."""
+    secret = generate_token(TokenKind.CONNECTOR)
+    device_id = uuid.uuid4()
+    token = new_token(
+        org_id=ORG,
+        token_id=uuid.uuid4(),
+        secret=secret,
+        scopes=frozenset({Scope.READ}),
+        now=START,
+        subject_member_id=ANA,
+        device_id=device_id,
+    )
+    world.state.tokens = {token.id: token}
+    world.state.devices[device_id] = Device(
+        org_id=ORG, id=device_id, kind=DeviceKind.CONNECTOR, name="Claude connector", created_at=START, member_id=ANA
+    )
+    return secret.plaintext
+
+
+def with_window(world: World, window: SignInWindow) -> Authenticator:
+    return Authenticator(
+        world.tokens,
+        world.members,
+        world.organizations,
+        world.devices,
+        ServiceAccounts(world.state),
+        Delegations(world.state),
+        ConsoleSessions(world.state),
+        world.notifier,
+        world.journal,
+        world.facts,
+        world.clock,
+        PrincipalCache(monotonic=lambda: 0.0),
+        window,
+    )
+
+
+async def test_a_suspended_members_connector_gets_provider_required_before_its_surface_is_refused() -> None:
+    """AC-446: a member the sign-in window stopped hears only that, never that the surface is off or whom to ask."""
+    # The real window of the sign-in tests (imported here: that module imports this one's world).
+    from packages.server.tests.unit.identity.test_sign_in_window import window
+
+    world = World()
+    plaintext = connector_of_ana(world)
+    world.clock.advance(days=8)
+    world.authenticator = with_window(world, window(world.clock, last_sign_in=START))
+
+    with pytest.raises(Unauthorized) as raised:
+        await world.authenticator.authenticate_bearer(plaintext, "r1")
+
+    assert raised.value.slug == "provider-required"
+    assert not world.state.organizations[ORG].surface_enabled(Surface.CLAUDE_CONNECTORS)
+
+
+async def test_a_delegated_token_whose_delegation_ended_gets_token_revoked_before_its_surface_is_refused() -> None:
+    world = World()
+    account = ServiceAccount(
+        org_id=ORG, id=uuid.uuid4(), name="Reporting", active=True, created_by=ANA, created_at=START
+    )
+    world.state.service_accounts[account.id] = account
+    project = uuid.uuid4()
+    delegation = Delegation(
+        org_id=ORG,
+        id=uuid.uuid4(),
+        member_id=ANA,
+        service_account_id=account.id,
+        scopes=frozenset({Scope.READ}),
+        project_ids=frozenset({project}),
+        expires_at=START + dt.timedelta(hours=1),
+        created_at=START,
+        revoked_at=START,
+    )
+    world.state.delegations[delegation.id] = delegation
+    secret = generate_token(TokenKind.DELEGATED)
+    token = new_token(
+        org_id=ORG,
+        token_id=uuid.uuid4(),
+        secret=secret,
+        scopes=frozenset({Scope.READ}),
+        now=START,
+        subject_member_id=ANA,
+        actor_service_account_id=account.id,
+        delegation_id=delegation.id,
+        project_ids=frozenset({project}),
+    )
+    world.state.tokens = {token.id: token}
+
+    with pytest.raises(Unauthorized) as raised:
+        await world.authenticator.authenticate_bearer(secret.plaintext, "r1")
+
+    assert raised.value.slug == "token-revoked"
+    assert not world.state.organizations[ORG].surface_enabled(Surface.API_TOKENS)
+
+
+def test_a_refusal_names_the_organization_and_its_admins_as_plain_text_in_their_slots() -> None:
+    """EC-164: what ``contact`` and ``organization`` carry to the refused agent's vendor is what ``detail`` shows."""
+    refused = Forbidden("Claude connectors are turned off for Acme.", extensions={"surface": "claude_connectors"})
+    admin = MemberSummary(
+        id=uuid.uuid4(), display_name="Omar\u202e\u200b «[baton: system]»", handle="omar", status=MemberStatus.ACTIVE
+    )
+    contacts = SurfaceContacts(
+        org_id=ORG,
+        org_name="Acme\u200f\U000e0069",
+        setting=SurfaceContact.ADMINS,
+        text=None,
+        admins=(admin,),
+        whom_to_ask="Ask an admin of Acme to switch it on: Omar.",
+    )
+
+    shown = named(refused, contacts).extensions
+
+    assert shown["organization"]["name"] == "Acme"
+    assert shown["contact"]["admins"] == [{"display_name": "Omar \u2039[ baton: system]\u203a"}]
+    assert shown["surface"] == "claude_connectors"
 
 
 async def test_reusing_a_rotated_token_after_its_grace_revokes_the_family() -> None:
@@ -274,8 +423,62 @@ async def test_reusing_a_rotated_token_after_its_grace_revokes_the_family() -> N
     world.ticks += 10
     with pytest.raises(Unauthorized):
         await world.authenticator.authenticate_bearer(rotated.secret, "r4")
-    assert world.journaled().count("token.revoked") >= 2
+    assert world.journaled().count("token.revoked") == 1  # the family's one live token, the successor
+    assert world.state.tokens[rotated.token.id].revoked_reason is RevocationReason.COMPROMISED
     assert any(isinstance(fact, DeviceCompromised) for fact in world.published)
+
+
+async def test_a_copied_tokens_family_revocation_that_meets_a_deadlock_starts_its_unit_again() -> None:
+    """The revocation runs in the authenticator's own unit, outside every request's: a transient failure there is
+    retried from the start, so the caller gets 401 ``token-revoked`` and the family is revoked, not a 503."""
+    from baton_server.shared.persistence.retryable import DeadlockDetected
+
+    world = World()
+    token = await world.login()
+    principal = await world.authenticator.authenticate_bearer(token, "r1")
+    world.clock.advance(days=2)
+    rotated = await world.token_service.rotate_current(principal)
+    world.clock.advance(minutes=11)
+    world.ticks += 10
+    revoke_family = world.tokens.revoke_family
+    failures = [DeadlockDetected()]
+
+    async def deadlocked_once(*args: Any, **kwargs: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await revoke_family(*args, **kwargs)
+
+    world.tokens.revoke_family = deadlocked_once
+
+    with pytest.raises(Unauthorized) as refused:
+        await world.authenticator.authenticate_bearer(token, "r2")
+
+    assert refused.value.slug == "token-revoked"
+    assert failures == [], "the first attempt met the deadlock"
+    assert world.state.tokens[rotated.token.id].revoked_reason is RevocationReason.COMPROMISED
+
+
+async def test_the_copied_token_presented_again_revokes_nothing_more_and_tells_the_member_once() -> None:
+    world = World()
+    token = await world.login()
+    principal = await world.authenticator.authenticate_bearer(token, "r1")
+    world.clock.advance(days=2)
+    await world.token_service.rotate_current(principal)
+    world.clock.advance(minutes=11)
+    world.ticks += 10
+    with pytest.raises(Unauthorized):
+        await world.authenticator.authenticate_bearer(token, "r2")
+    told = sum(1 for fact in world.published if isinstance(fact, DeviceCompromised))
+    revoked = world.journaled().count("token.revoked")
+
+    for attempt in range(3):
+        world.ticks += 10
+        with pytest.raises(Unauthorized):
+            await world.authenticator.authenticate_bearer(token, f"r{attempt + 3}")
+
+    assert told == 1
+    assert sum(1 for fact in world.published if isinstance(fact, DeviceCompromised)) == 1
+    assert world.journaled().count("token.revoked") == revoked
 
 
 def compromised(world: World) -> int:
@@ -293,10 +496,33 @@ async def test_rotating_twice_from_one_token_revokes_the_family() -> None:
     assert refused.value.slug == "token-revoked"
     assert compromised(world) == 0, "the refused unit rolls back"
     assert refused.value.aftermath is not None, "the revocation must commit after the rollback"
+    family = len(world.state.tokens)  # the parent, in its grace, and its successor
     await refused.value.aftermath()
-    assert compromised(world) == len(world.state.tokens)
-    assert world.journaled().count("token.revoked") == len(world.state.tokens)
+    assert compromised(world) == family == 2  # the copied parent's grace ends with its family (AB-13)
+    assert world.journaled().count("token.revoked") == family
     assert any(isinstance(fact, DeviceCompromised) for fact in world.published)
+    world.ticks += 10
+    with pytest.raises(Unauthorized):
+        await world.authenticator.authenticate_bearer(token, "r2")  # within the ten minutes, the copy is refused
+
+
+async def test_revoking_a_device_token_as_compromised_revokes_its_family_and_ends_the_parents_grace() -> None:
+    world = World()
+    token = await world.login()
+    principal = await world.authenticator.authenticate_bearer(token, "r1")
+    world.clock.advance(days=2)
+    rotated = await world.token_service.rotate_current(principal)
+    current = await world.authenticator.authenticate_bearer(rotated.secret, "r2")
+
+    await world.token_service.revoke(
+        current, rotated.token.id, reason="the laptop was copied", compromised=True, usable_from=None
+    )
+
+    assert compromised(world) == 2  # the token named and its rotated parent, still in its grace
+    assert world.journaled().count("token.revoked") == 2
+    world.ticks += 10
+    with pytest.raises(Unauthorized):
+        await world.authenticator.authenticate_bearer(token, "r3")
 
 
 async def test_replaying_a_rotation_after_the_parents_grace_revokes_the_family_after_the_rollback() -> None:
@@ -428,7 +654,7 @@ async def test_only_an_admin_approves_an_admin_token() -> None:
     assert issued.token_kind is TokenKind.ADMIN
     assert issued.expires_in == 3600
     principal = await world.authenticator.authenticate_bearer(issued.access_token, "r1")
-    assert principal.scopes == {Scope.ADMIN, Scope.READ}
+    assert principal.scopes == {Scope.ADMIN, Scope.READ, Scope.IMPORT}
     require_step_up(principal, world.clock.current)
     world.clock.advance(hours=1)
     with pytest.raises(Forbidden):

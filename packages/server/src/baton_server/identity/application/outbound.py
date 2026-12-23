@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
+from baton_server.identity.domain.providers import ProviderSettings, RefusalReason
+from baton_server.identity.domain.sign_in_policy import SealedSecret, SecretField
 
 
 class OidcProvider(Protocol):
@@ -48,6 +51,9 @@ class RevocationOutcome(StrEnum):
 
     REVOKED = "revoked"
     NOTHING_TO_REVOKE = "nothing_to_revoke"
+    """The realm user of the member holds no consent and no session for the client."""
+    NO_ACCOUNT = "no_account"
+    """The realm holds no user for the member, so nothing could be revoked and nothing is known to be gone."""
     NOT_CONFIGURED = "not_configured"
 
 
@@ -57,11 +63,14 @@ class AuthorizationServerRefusal(Exception):  # noqa: N818 - a refusal, not a pr
 
 
 class ConnectorSessionRevoker(Protocol):
-    async def revoke_offline_sessions(self, subject: str, client_id: str) -> RevocationOutcome:
-        """Revoke the consent and every offline and online session the person ``subject`` holds for ``client_id``,
-        so the client's refresh tokens stop working (C-SE-04). ``NOTHING_TO_REVOKE`` when the person holds none or is
-        unknown there. Raises ``Unavailable`` when the authorization server cannot be reached or asks to come back,
-        and ``AuthorizationServerRefusal`` when it refuses for good."""
+    async def revoke_offline_sessions(self, member_id: uuid.UUID, client_id: str) -> RevocationOutcome:
+        """Revoke the consent and every offline and online session the member's realm user holds for ``client_id``,
+        so the client's refresh tokens stop working (C-SE-04). The realm user is the one the broker's first sign-in
+        made for the member (its username and its ``baton_member`` attribute are the member's ``mbr_`` id), never
+        one found by the member's subject at the console's provider. ``NOTHING_TO_REVOKE`` when that user holds
+        nothing for the client, ``NO_ACCOUNT`` when the realm holds no user for the member. Raises ``Unavailable``
+        when the authorization server cannot be reached or asks to come back, and ``AuthorizationServerRefusal`` when
+        it refuses for good."""
         ...
 
 
@@ -124,3 +133,165 @@ class ClientNetwork:
     address: str | None
     network: str | None
     country: str | None
+
+
+# -- organization sign-in (ADR 0049) ---------------------------------------------------------------------------------
+
+
+class ProviderStep(StrEnum):
+    """A step of a provider sign-in or test as ``IdentityProviderTest.steps[].step`` names it."""
+
+    DISCOVERY = "discovery"
+    KEYS = "keys"
+    SIGN_IN = "sign_in"
+    TOKEN = "token"  # noqa: S105 - the name of a step, not a secret
+    ID_TOKEN = "id_token"  # noqa: S105 - the name of a step, not a secret
+    CLAIMS = "claims"
+
+
+class RefusedBy(StrEnum):
+    """What refused a provider call, in ``sign_in.refused``'s fixed words (ADR 0051 decision 1)."""
+
+    PROVIDER_ERROR = "provider_error"
+    TOKEN_REQUEST = "token_request"  # noqa: S105 - a reason word, not a secret
+    ISS_PARAMETER = "iss_parameter"
+    SIGNATURE = "signature"
+    DISCOVERY = "discovery"
+    """The discovery document or the key set could not be read: a test step, never a sign-in reason."""
+
+
+class ProviderStepFailed(Exception):  # noqa: N818 - a refusal a test reports and a sign-in journals
+    """A provider call that did not get as far as checked claims: the step, baton's fixed words, the setting to
+    check and at most the provider's short error code (through ``sanitize_inline()``), never its text."""
+
+    def __init__(
+        self,
+        step: ProviderStep,
+        message: str,
+        *,
+        refused_by: RefusedBy,
+        setting: str | None = None,
+        provider_code: str | None = None,
+        reason: RefusalReason | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.step = step
+        self.message = message
+        self.refused_by = refused_by
+        self.setting = setting
+        self.provider_code = provider_code
+        self._reason = reason
+
+    @property
+    def reason(self) -> RefusalReason:
+        """The word ``sign_in.refused`` journals: the one the check named (an ID token's ``issuer``, ``audience``,
+        ``expired`` or ``not_yet_valid`` its signature check found), else what refused the call. A discovery
+        document or key set that could not be read at a sign-in is a failed token request."""
+        if self._reason is not None:
+            return self._reason
+        return _REFUSED_BY_REASON[self.refused_by]
+
+
+_REFUSED_BY_REASON = {
+    RefusedBy.PROVIDER_ERROR: RefusalReason.PROVIDER_ERROR,
+    RefusedBy.TOKEN_REQUEST: RefusalReason.TOKEN_REQUEST,
+    RefusedBy.ISS_PARAMETER: RefusalReason.ISS_PARAMETER,
+    RefusedBy.SIGNATURE: RefusalReason.SIGNATURE,
+    RefusedBy.DISCOVERY: RefusalReason.TOKEN_REQUEST,
+}
+
+
+class OrganizationProviderClient(Protocol):
+    """An organization's provider, reached through the bounded fetcher under its own breaker (ADR 0049 decisions 2,
+    7, 12). Metadata and the key set validator are kept per provider and settings, so the key set is fetched at
+    most once a minute per provider (EP-28)."""
+
+    async def prepare(self, provider_id: uuid.UUID, settings: ProviderSettings) -> None:
+        """Read the discovery document and the key set (network, outside any unit); raises ``ProviderStepFailed``
+        at ``discovery`` or ``keys``."""
+        ...
+
+    def authorization_url(
+        self,
+        provider_id: uuid.UUID,
+        settings: ProviderSettings,
+        *,
+        redirect_uri: str,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        login_hint: str | None = None,
+        fresh: bool = False,
+    ) -> str | None:
+        """The authorization request from prepared metadata, without a network call; None when the provider was not
+        prepared (or its metadata aged out), so the caller prepares it first."""
+        ...
+
+    async def sign_in(
+        self,
+        provider_id: uuid.UUID,
+        settings: ProviderSettings,
+        *,
+        client_secret: str,
+        code: str,
+        code_verifier: str,
+        redirect_uri: str,
+        iss: str | None,
+    ) -> Mapping[str, Any]:
+        """RFC 9207 ``iss`` (required when the provider advertises it, compared exactly when sent), the code
+        exchange (never retried) and the ID token's signature, ``iss``, ``aud`` and ``exp`` with this provider's own
+        key set; answers the claims for ``check_sign_in``. Raises ``ProviderStepFailed`` otherwise."""
+        ...
+
+
+class SecretSealer(Protocol):
+    """The secret store of provider client secrets (``adapters.secrets``): AES-256-GCM, bound to the row and field."""
+
+    def seal(
+        self,
+        plaintext: str,
+        *,
+        org_id: uuid.UUID,
+        provider_id: uuid.UUID,
+        field: SecretField,
+        ends_on: dt.date | None,
+        now: dt.datetime,
+    ) -> SealedSecret: ...
+
+    def open(self, sealed: SealedSecret, *, org_id: uuid.UUID, provider_id: uuid.UUID) -> str: ...
+
+    def reseal(
+        self,
+        sealed: SealedSecret,
+        *,
+        org_id: uuid.UUID,
+        provider_id: uuid.UUID,
+        to_field: SecretField | None = None,
+    ) -> SealedSecret: ...
+
+
+class TxtLookup(Protocol):
+    async def txt(self, name: str) -> tuple[str, ...] | None:
+        """The TXT strings published at ``name`` (empty when none); None when no resolver answered."""
+        ...
+
+
+class DomainNames(Protocol):
+    """The form verified domains are kept and compared in, and their TXT challenge (``identity.adapters.dns``)."""
+
+    def claimable(self, typed: str) -> str:
+        """The kept form of a domain an admin claims (NFC, then a lowercase IDNA A-label): ``ValidationFailed`` at
+        ``/domain`` when it is no domain name, or a public suffix itself rather than a name registrable under one."""
+        ...
+
+    def new_challenge(self) -> str:
+        """A fresh challenge token, about 256 random bits."""
+        ...
+
+    def record(self, domain: str, challenge: str) -> tuple[str, str]:
+        """The TXT record to publish: its name and its value."""
+        ...
+
+    def found(self, records: tuple[str, ...], challenge: str) -> bool:
+        """Whether one of the TXT strings looked up is exactly the challenge's value."""
+        ...

@@ -22,6 +22,9 @@ class TrustLevel(StrEnum):
     SERVICE = "service"
     REPLAYED = "replayed"
     IMPORTED = "imported"
+    DEVICE_WATCH = "device_watch"
+    """baton watch on a registered device: the file change is observed, its actor is the signal's inference
+    (ADR 0039)."""
 
     @property
     def observed(self) -> bool:
@@ -37,6 +40,7 @@ _OBSERVED = frozenset(
         TrustLevel.DEVICE_CLI,
         TrustLevel.CONSOLE,
         TrustLevel.CLOUD_RUNNER,
+        TrustLevel.DEVICE_WATCH,
     }
 )
 

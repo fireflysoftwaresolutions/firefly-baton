@@ -3,9 +3,10 @@
 A chat host (claude.ai and Claude Desktop through the Claude connector, ChatGPT through its app) puts every listed
 tool's name, description and input schema in front of the model on every turn, where a person asks about the work:
 what needs them, who works on what, the boards, their inbox, a handoff, a claim, taking work or answering a take
-request, a step's approval, findings and their citations, and search. The core set is the tools of those jobs; the
-rest (sessions' activities, results and their checks, runs and playbooks, the registry, lessons, plans and who does
-what across a plan) is work an agent does in a coding or agent host, which gets every tool.
+request, a step's approval, a new plan, findings and their citations, and search. The core set is the tools of those
+jobs; the rest (sessions' activities, results and their checks, runs and playbooks, the registry, lessons, reading
+and revising plans, and who does what across a plan) is work an agent does in a coding or agent host, which gets
+every tool.
 
 - **Chat host:** the client calls itself claude.ai, Claude Desktop or ChatGPT (``clientInfo.name``, as
   ``baton_session`` reads it), or the credential is an OAuth grant to a chat connector, whatever the client says.
@@ -51,6 +52,8 @@ CHAT_CORE: tuple[str, ...] = (
     # take and answer a take request
     "baton_take",
     "baton_take_answer",
+    # a new plan, so a person who works only in chat saves the plan an empty Plans page asks for (D241)
+    "baton_plan_new",
     # findings and citations
     "baton_finding_record",
     "baton_citation_check",

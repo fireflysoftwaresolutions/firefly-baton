@@ -11,8 +11,9 @@ from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound, StaleVersion
-from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.shared.kernel.confirmations import confirmed
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, StaleVersion
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.domain.plans import PlanState, body_sha256
@@ -56,6 +57,9 @@ def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal
         member_id=member,
         org_role=OrgRole.MEMBER,
         agent_id=agent,
+        # The person's own CLI (a device token) unless an agent acts: the token kind channel_of reads.
+        token_kind="session" if agent is not None else "device",
+        token_id=uuid.UUID(int=0xD0) if agent is None else None,
     )
 
 
@@ -183,8 +187,20 @@ async def test_contributors_approve_only_when_the_policy_says_so(harness: Harnes
 
 async def test_an_agent_approves_only_when_the_policy_lets_agents_approve_plans(harness: Harness) -> None:
     human_id = await harness.spec()
-    with pytest.raises(Forbidden):
+    with pytest.raises(PersonRequired):
         await harness.service.approve_plan(principal(ANA, agent=AGENT), human_id, version=1, reason=None)
+
+
+async def test_the_device_token_approves_a_plan_only_with_a_used_person_confirmation(harness: Harness) -> None:
+    """The red team's device token approved a plan as the person, with no confirmation (ADR 0047)."""
+    human_id = await harness.spec()
+    ana = dataclasses.replace(principal(ANA), confirmation_required=True)
+    with pytest.raises(PersonRequired) as refused:
+        await harness.service.approve_plan(ana, human_id, version=1, reason=None)
+    assert refused.value.extensions["how"] == {"console_path": f"/plans/{human_id}"}
+    with confirmed(ana):
+        approved = await harness.service.approve_plan(ana, human_id, version=1, reason=None)
+    assert approved.plan.state is PlanState.APPROVED
 
 
 async def test_a_revision_against_an_old_version_is_stale(harness: Harness) -> None:
@@ -211,6 +227,25 @@ async def test_a_maintainer_supersedes_a_plan_with_another(harness: Harness) -> 
         await harness.service.supersede_plan(principal(BEN), old, by=new, reason="replaced by the v2 spec")
     view = await harness.service.supersede_plan(principal(ANA), old, by=new, reason="replaced by the v2 spec")
     assert (view.plan.state, view.superseded_by_human_id) == (PlanState.SUPERSEDED, new)
+
+
+async def test_superseding_needs_write_on_the_successor_too(harness: Harness) -> None:
+    old = await harness.spec()
+    web = await harness.portfolio.register_project(
+        principal(ANA), ProjectRegistration(key="acme/web", name="Web", team_id=TEAM)
+    )
+    viewed = await harness.service.create_plan(
+        principal(BEN), kind="spec", title="Checkout copy", body=SPEC, project_id=web.project.id, reason="first draft"
+    )
+    await harness.portfolio.put_grant(
+        principal(ANA), harness.project, CARL, role="maintainer", reason="Carl leads the invoice export"
+    )
+    with pytest.raises(Forbidden) as refused:
+        await harness.service.supersede_plan(
+            principal(CARL), old, by=viewed.plan.human_id, reason="replaced by the checkout copy"
+        )
+    assert refused.value.extensions["role"] == "viewer"
+    assert (await harness.service.plan(principal(CARL), old)).plan.state is PlanState.DRAFT
 
 
 async def test_a_body_hash_from_devkit_that_differs_is_recorded_as_drift(harness: Harness) -> None:
@@ -246,3 +281,35 @@ async def test_an_approval_is_recorded_in_the_ledger_and_named_by_plan_approved(
     assert harness.approvals.calls == [(view.plan.id, human_id, 1, harness.project)]
     (entry,) = harness.entries("plan.approved")
     assert entry.payload["approval"] == str(RecordingPlanApprovals.APPROVAL)
+
+
+UNKNOWN_PLAN = "P-ihu5cyodam75"
+
+
+def refusal(error: BaseException) -> tuple[object, ...]:
+    """What a caller learns from a refusal: its kind, status, problem slug, detail and extensions."""
+    assert isinstance(error, (NotFound, Forbidden))
+    return type(error), error.status, error.slug, error.detail, error.extensions
+
+
+async def test_a_token_without_the_plans_scope_learns_nothing_of_a_hidden_initiatives_plan(harness: Harness) -> None:
+    """R1.5: whether the plan exists is decided before the token's scope, so Carl's read-only token, refused a revision
+    of a plan of an initiative he may not see, gets the very refusal an unknown plan gets, not insufficient-scope."""
+    treasury = await harness.portfolio.register_project(
+        principal(ANA), ProjectRegistration(key="acme/treasury", name="Treasury", team_id=TEAM, visibility="team")
+    )
+    close = await harness.portfolio.create_initiative(
+        principal(ANA), slug="cash-close", name="Cash close", project_ids=[treasury.project.id]
+    )
+    plan = await harness.service.create_plan(
+        principal(ANA), kind="plan", title="Q1 cash forecast", body=SPEC, initiative_id=close.initiative.id
+    )
+    reader = dataclasses.replace(principal(CARL), scopes=ALL_SCOPES - {Scope.PLANS})
+    refused = []
+    for ref in (plan.plan.human_id, UNKNOWN_PLAN):
+        with pytest.raises((NotFound, Forbidden)) as caught:
+            await harness.service.revise_plan(reader, ref, body="new body", title=None, reason="rewrite", based_on=1)
+        refused.append(refusal(caught.value))
+
+    assert refused[0] == refused[1]
+    assert refused[0][2] is ProblemType.NOT_FOUND

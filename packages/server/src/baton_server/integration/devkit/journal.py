@@ -1,8 +1,9 @@
 """The import's own journal entries, on the organization chain (contracts/events.md, "imports"): ``import.started``
-with the SHA-256 of the identity map the admin approved (C-MG-02), ``import.completed`` with the counts, and one
-``imported.audit_record`` per verified devkit audit record: its original id, hash, previous hash, action, time and
-the member or placeholder its machine identity maps to, never the identity text (G-2). Each is attributed to the
-importing member with trust ``imported``.
+with the SHA-256 of the identity map the admin approved (C-MG-02), ``import.completed`` or ``import.abandoned`` with
+the counts and the audit records baton could not verify (D337, D339), and one ``imported.audit_record`` per devkit
+audit record imported: its original id, hash, previous hash, action, time, whether baton checked its hash and its
+link, and the member or placeholder its machine identity maps to, never the identity text (G-2). Each is attributed
+to the importing member with trust ``imported``.
 """
 
 from __future__ import annotations
@@ -36,11 +37,23 @@ class JournalImports(ImportJournal):
         payload = {"source_system": "devkit", "dry_run": dry_run, "identity_map_sha256": map_sha256}
         await self._record(principal, [EntryDraft("import.started", "import", import_id, payload)])
 
-    async def completed(
-        self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, counts: Mapping[str, int]
+    async def ended(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        state: str,
+        dry_run: bool,
+        counts: Mapping[str, int],
+        unverified: int,
     ) -> None:
-        payload = {"source_system": "devkit", "dry_run": dry_run, "counts": dict(sorted(counts.items()))}
-        await self._record(principal, [EntryDraft("import.completed", "import", import_id, payload)])
+        payload = {
+            "source_system": "devkit",
+            "dry_run": dry_run,
+            "counts": dict(sorted(counts.items())),
+            "unverified_audit_records": unverified,
+        }
+        await self._record(principal, [EntryDraft(f"import.{state}", "import", import_id, payload)])
 
     async def audit_records(
         self, principal: Principal, import_id: uuid.UUID, payloads: Sequence[Mapping[str, Any]]

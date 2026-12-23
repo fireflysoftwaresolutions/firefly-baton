@@ -14,7 +14,13 @@ from typing import Any
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import LockCause
-from baton_server.execution.application.ports import PlanTakeFacts, SessionFilter, SessionProject, SourceRef
+from baton_server.execution.application.ports import (
+    PlanTakeFacts,
+    ProjectName,
+    SessionFilter,
+    SessionProject,
+    SourceRef,
+)
 from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
@@ -41,6 +47,8 @@ from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
+from baton_server.shared.kernel.work_units import RunItem
+from packages.server.tests.unit.journal.fakes import MemoryJournal
 
 
 class MemoryExecution:
@@ -68,9 +76,17 @@ class Sessions:
     def __init__(self, state: MemoryExecution) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID | None) -> Session | None:
+    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID | None, *, moment: Any = None) -> Session | None:
+        """These fakes keep no history: as of a moment (``moment``), every read answers the state now."""
         found = self.state.sessions.get(session_id) if session_id else None
         return copy.copy(found) if found else None
+
+    async def locked(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
+        return await self.get(org_id, session_id)
+
+    async def locked_many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[Session]:
+        found = [await self.get(org_id, session_id) for session_id in sorted(set(session_ids))]
+        return [session for session in found if session is not None]
 
     async def find_live(
         self, org_id: uuid.UUID, device_id: uuid.UUID | None, host_kind: str, host_session_id: str
@@ -125,7 +141,31 @@ class Sessions:
     async def live_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
         return [s.id for s in self.state.sessions.values() if s.member_id == member_id and s.live]
 
-    async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    async def others_live_in_project(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID,
+        member_id: uuid.UUID | None,
+        limit: int,
+    ) -> tuple[list[Session], int]:
+        found = sorted(
+            (
+                s
+                for s in self.state.sessions.values()
+                if s.project_id == project_id
+                and s.live
+                and s.id != besides_session
+                and (member_id is None or s.member_id == member_id)
+            ),
+            key=lambda s: (-s.started_at.timestamp(), s.id),
+        )
+        return [copy.copy(s) for s in found[: max(limit, 0)]], len(found)
+
+    async def claims_held(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: Any = None
+    ) -> dict[uuid.UUID, int]:
         return dict.fromkeys(session_ids, 0)
 
     async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
@@ -162,7 +202,7 @@ class Lanes:
         return {i: self.state.lanes[i] for i in lane_ids if i in self.state.lanes}
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> dict[uuid.UUID, list[Lane]]:
         found: dict[uuid.UUID, list[Lane]] = {}
         for lane in self.state.lanes.values():
@@ -194,7 +234,7 @@ class Activities:
         return {i: self.state.activities[i] for i in activity_ids if i in self.state.activities}
 
     async def current_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> dict[uuid.UUID, Activity]:
         found: dict[uuid.UUID, Activity] = {}
         for activity in sorted(self.state.activities.values(), key=lambda a: a.started_at):
@@ -222,8 +262,24 @@ class Activities:
 
 
 class Runs:
-    def __init__(self, state: MemoryExecution) -> None:
+    """``journal``: the journal the runs' entries go to, which ``started_by`` reads; without it no start is known."""
+
+    def __init__(self, state: MemoryExecution, journal: MemoryJournal | None = None) -> None:
         self.state = state
+        self.journal = journal
+
+    async def started_by(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[Attribution, dt.datetime]]:
+        if self.journal is None:
+            return {}
+        found: dict[uuid.UUID, tuple[Attribution, dt.datetime]] = {}
+        wanted = {str(run_id) for run_id in run_ids}
+        entries = (entry for chain in self.journal.entries_by_chain.values() for entry in chain)
+        for entry in sorted(entries, key=lambda e: e.recorded_at):
+            if entry.type == "run.started" and entry.subject_id in wanted:
+                found.setdefault(uuid.UUID(entry.subject_id), (entry.attribution, entry.recorded_at))
+        return found
 
     async def latest_runs_of_items(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
@@ -243,15 +299,40 @@ class Runs:
             (run for run in self.state.runs.values() if run.plan_id == plan_id), key=lambda r: (r.started_at, r.id)
         )
 
+    async def at_work(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        steps = (step for run in self.state.runs.values() for step in run.steps)
+        running = any(step.state is StepState.RUNNING and step.session_id == session_id for step in steps)
+        return running or any(
+            a.session_id == session_id and a.state is ActivityState.RUNNING for a in self.state.activities.values()
+        )
+
+    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
+        found = {run.id: run for session_id in session_ids for run in await self.running_of_session(org_id, session_id)}
+        return [found[run_id] for run_id in sorted(found)]
+
     async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
         return sorted(
             (
                 run
                 for run in self.state.runs.values()
-                if any(s.state is StepState.RUNNING and s.session_id == session_id for s in run.steps)
+                if not run.finished
+                and any(s.state is StepState.RUNNING and s.session_id == session_id for s in run.steps)
             ),
             key=lambda run: run.id,
         )
+
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        ran = {s.agent_id for s in self.state.sessions.values() if s.project_id in project_ids}
+        held = {
+            step.assignee_agent_id
+            for run in self.state.runs.values()
+            if run.project_id in project_ids
+            for step in run.steps
+            if not step.state.closed and step.assignee_agent_id is not None
+        }
+        return frozenset((ran | held) & set(agent_ids))
 
     async def running_steps_of(
         self, org_id: uuid.UUID, *, member_ids: Collection[uuid.UUID], agent_ids: Collection[uuid.UUID]
@@ -267,11 +348,16 @@ class Runs:
     async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
         return self.state.runs.get(run_id)
 
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        return {run_id: self.state.runs[run_id].project_id for run_id in run_ids if run_id in self.state.runs}
+
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None:
         return next((r for r in self.state.runs.values() if r.session_id == session_id and r.live), None)
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> dict[uuid.UUID, ProgressRun]:
         return {r.session_id: r for r in self.state.runs.values() if r.session_id in session_ids and r.live}
 
@@ -299,7 +385,7 @@ class Runs:
         found = [
             r
             for r in self.state.runs.values()
-            if r.state is RunState.DONE
+            if r.state in (RunState.DONE, RunState.ENDED)
             and r.ended_at is not None
             and start <= r.ended_at < end
             and r.project_id in project_ids
@@ -313,6 +399,9 @@ class Runs:
     async def save(self, run: ProgressRun, based_on: int) -> None:
         self.state.runs[run.id] = run
 
+    async def move_to_plan(self, org_id: uuid.UUID, run_id: uuid.UUID, plan_id: uuid.UUID | None) -> None:
+        self.state.runs[run_id].plan_id = plan_id
+
     async def list(
         self,
         org_id: uuid.UUID,
@@ -323,6 +412,7 @@ class Runs:
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
+        item_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]:
         found = [
             r
@@ -332,6 +422,7 @@ class Runs:
             and (owner_member_id is None or r.owner_member_id == owner_member_id)
             and (project_id is None or r.project_id == project_id)
             and (states is None or r.state.value in states)
+            and (item_id is None or r.item_id == item_id)
         ]
         return _page(found, page)
 
@@ -435,7 +526,9 @@ class Statuses:
     async def add(self, block: StatusBlock) -> None:
         self.state.statuses.append(block)
 
-    async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]:
+    async def latest(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: Any = None
+    ) -> dict[uuid.UUID, StatusBlock]:
         return {block.session_id: block for block in self.state.statuses if block.session_id in session_ids}
 
     async def latest_of_projects(
@@ -500,26 +593,45 @@ class Projects:
         self.maintainers: set[uuid.UUID] = set()
         self.viewers: set[uuid.UUID] = set()
         """Members who only view the projects (ADR 0048)."""
+        self.viewers_in: dict[uuid.UUID, set[uuid.UUID]] = {}
+        """Members who only view one project, by project."""
         self.sources: dict[uuid.UUID, SourceRef] = {}
         self.also_visible: set[uuid.UUID] = set()
         self.members: set[uuid.UUID] = set()
         """Who works in the project, when a read lists them all (a playbook's routing)."""
+        self.lease_minutes: dict[uuid.UUID | None, int] = {}
+        """Each project's lease time in minutes, when it is not the default 10."""
+        self.lease_reads: list[uuid.UUID | None] = []
+        """One entry per read of a project's policy for its lease time: the project read."""
+        self.named: dict[uuid.UUID, ProjectName] = {}
+        """Other projects of the organization, by id, with their key and name; visible as ``also_visible`` says."""
+        self.hidden: dict[uuid.UUID, set[uuid.UUID]] = {}
+        """Projects one member may not see, by member."""
 
     async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
         return self.project
 
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta:
-        return dt.timedelta(minutes=10)
+        self.lease_reads.append(project_id)
+        return dt.timedelta(minutes=self.lease_minutes.get(project_id, 10))
 
     async def keys(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
-        if self.project is None:
-            return {}
-        return {self.project.project_id: self.project.key} if self.project.project_id in project_ids else {}
+        return {project_id: name.key for project_id, name in (await self.project_names(org_id, project_ids)).items()}
+
+    async def project_names(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectName]:
+        """The one project is named Payments; the ``named`` ones by their own names."""
+        known = dict(self.named)
+        if self.project is not None:
+            known[self.project.project_id] = ProjectName(self.project.key, "Payments")
+        return {project_id: known[project_id] for project_id in project_ids if project_id in known}
 
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         if self.project is None or principal.member_id in self.outsiders:
             return frozenset()
-        return frozenset({self.project.project_id, *self.also_visible})
+        hidden = self.hidden.get(principal.member_id, set()) if principal.member_id is not None else set()
+        return frozenset({self.project.project_id, *self.also_visible} - hidden)
 
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         if project_id not in await self.visible(principal):
@@ -531,7 +643,7 @@ class Projects:
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         if project_id not in await self.visible(principal):
             return None
-        if principal.member_id in self.viewers:
+        if principal.member_id in self.viewers or principal.member_id in self.viewers_in.get(project_id, set()):
             return ProjectRole.VIEWER
         return ProjectRole.MAINTAINER if principal.member_id in self.maintainers else ProjectRole.CONTRIBUTOR
 
@@ -571,12 +683,19 @@ class Identity:
         """Members of a team who only view it (ADR 0048): in ``teams`` too, never working in it."""
         self.team_titles: dict[uuid.UUID, str] = {}
         self.known_devices: dict[uuid.UUID, Device] = {}
+        self.revoked_devices: set[uuid.UUID] = set()
+        self.device_reads: list[uuid.UUID] = []
+        """Each device read under its shared row lock (a session start's), in order."""
         self.issued: list[TokenSecret] = []
         self.ended_tokens: list[uuid.UUID] = []
         self.history_reads: list[tuple[uuid.UUID, str, tuple[str, ...]]] = []
 
     async def organization(self, org_id: uuid.UUID) -> Organization:
         return self._organization
+
+    async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
+        self.device_reads.append(device_id)
+        return device_id not in self.revoked_devices
 
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
         key = (principal.member_id, host_kind, label)
@@ -686,6 +805,21 @@ class Coordination:
         self.locks: dict[uuid.UUID, list[dict[str, Any]]] = {}
         self.claims: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
         """Each session's granted claims: ``(claim id, resource kind)``."""
+        self.revocations: list[tuple[uuid.UUID, str, uuid.UUID | None, uuid.UUID | None]] = []
+        """Each session end a revocation asked for: ``(session, reason, device, token)``."""
+        self.scope_locks: list[list[uuid.UUID]] = []
+        """The sessions whose claim scopes each revocation locked first, in the order it named them."""
+        self.scope_checks: list[list[uuid.UUID]] = []
+        """The sessions whose claim scopes each revocation read again under its session row locks."""
+
+    async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        self.scope_locks.append(list(session_ids))
+        return frozenset()
+
+    async def confirm_scopes_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], locked: Collection[str]
+    ) -> None:
+        self.scope_checks.append(list(session_ids))
 
     async def end_session(
         self,
@@ -695,8 +829,13 @@ class Coordination:
         reason: str,
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
     ) -> tuple[int, int]:
         self.ended.append(session_id)
+        if device_id is not None or token_id is not None or reason in ("device_lost", "token_revoked"):
+            self.revocations.append((session_id, reason, device_id, token_id))
+        self.claims.pop(session_id, None)  # the end releases the session's claims
         if first_batch is not None:
             await first_batch(dt.datetime(2026, 12, 21, 11, 0, tzinfo=dt.UTC))
         return 3, 1
@@ -727,6 +866,9 @@ class Coordination:
     async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
         return sorted(claim for claim, _ in self.claims.get(session_id, []))
 
+    async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
+        return sorted(claim for claim, _ in self.claims.get(session_id, []))
+
 
 class Ledger:
     """The ledger's approvals and commits; ``approvals`` records each approval asked, ``evidence`` holds each step's
@@ -738,6 +880,9 @@ class Ledger:
         self.evidence: dict[uuid.UUID, StepEvidence] = {}
         self.marks: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
         self.now: Callable[[], dt.datetime] | None = None
+        self.answered: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
+        """Each step's ``Approval`` bodies, oldest first, as ``step_approvals`` answers them."""
+        self.approval_reads: list[list[uuid.UUID]] = []
 
     def approve(self, step_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime, verdict: str = "approved") -> None:
         found = self.evidence.get(step_id, StepEvidence())
@@ -753,6 +898,12 @@ class Ledger:
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> list[Mapping[str, Any]]:
         return self.marks.get(step_id, [])
+
+    async def step_approvals(
+        self, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        self.approval_reads.append(list(step_ids))
+        return {step_id: self.answered.get(step_id, []) for step_id in step_ids}
 
     async def approve_step(
         self,
@@ -783,6 +934,8 @@ class Inbox:
         self.opened: list[uuid.UUID] = []
         """Steps whose approval requests were opened, in order."""
         self.withdrawn: list[tuple[uuid.UUID, str]] = []
+        self.reasons: list[tuple[uuid.UUID, str | None, uuid.UUID | None]] = []
+        """Each entry's reason and its author, in the order ``told`` holds them."""
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None:
         self.waiting.append((decision.addressee_member_id, decision.id))
@@ -806,15 +959,27 @@ class Inbox:
         summary: str,
         project_id: uuid.UUID | None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
     ) -> None:
         self.told.extend((member, kind, ref_id, summary) for member in member_ids if member != exclude)
+        self.reasons.extend((member, reason, reason_author_member_id) for member in member_ids if member != exclude)
 
 
 class Knowledge:
     def __init__(self) -> None:
         self.recalls: list[uuid.UUID] = []
 
-    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Mapping[str, Any]:
         return {"session": encode("ses", session_id), "text": "baton briefing", "coordinated": True}
 
     async def recall_bodies(
@@ -825,15 +990,27 @@ class Knowledge:
 
 
 class Items:
-    """Work items by human id; ``add`` registers one."""
+    """Work items by human id; ``add`` registers one, in a project when given. ``served`` are the items runs serve
+    as every reader may see them (``RunItems``)."""
 
     def __init__(self) -> None:
         self.by_human: dict[str, uuid.UUID] = {}
+        self.projects: dict[uuid.UUID, uuid.UUID | None] = {}
+        self.served: dict[uuid.UUID, RunItem] = {}
 
-    def add(self, human_id: str) -> uuid.UUID:
+    async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
+        return {item_id: self.served[item_id] for item_id in item_ids if item_id in self.served}
+
+    def add(self, human_id: str, project_id: uuid.UUID | None = None) -> uuid.UUID:
         item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
         self.by_human[human_id] = item_id
+        self.projects[item_id] = project_id
         return item_id
+
+    async def item_projects(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        return {item_id: self.projects[item_id] for item_id in item_ids if item_id in self.projects}
 
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]:
         return {h: self.by_human[h] for h in human_ids if h in self.by_human}
@@ -878,8 +1055,18 @@ class Checkpoints:
     ) -> dict[uuid.UUID, StepCheckpoint]:
         latest: dict[uuid.UUID, StepCheckpoint] = {}
         for checkpoint in sorted(self.state.checkpoints, key=lambda c: (c.recorded_at, c.id)):
-            if checkpoint.step_id in step_ids:
+            if checkpoint.step_id is not None and checkpoint.step_id in step_ids:
                 latest[checkpoint.step_id] = checkpoint
+        return latest
+
+    async def latest_of_activities(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        """In the order recorded: the fixed clock gives every checkpoint of a test the same time."""
+        latest: dict[uuid.UUID, StepCheckpoint] = {}
+        for checkpoint in self.state.checkpoints:
+            if checkpoint.activity_id is not None and checkpoint.activity_id in activity_ids:
+                latest[checkpoint.activity_id] = checkpoint
         return latest
 
     async def of_step(

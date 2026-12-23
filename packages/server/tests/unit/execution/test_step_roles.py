@@ -95,7 +95,7 @@ def test_a_team_responsible_replaces_a_person_and_the_reason_is_kept_apart() -> 
     assert REASON not in str(assigned.payload)
 
 
-def test_roles_change_in_their_own_entry_and_bump_the_versions_once() -> None:
+def test_roles_change_in_their_own_entry_and_move_only_the_steps_version() -> None:
     run = run_with(Step(uuid.uuid4(), 0, "analysis"))
     step = run.steps[0]
     before = (step.version, run.version)
@@ -107,7 +107,7 @@ def test_roles_change_in_their_own_entry_and_bump_the_versions_once() -> None:
     assert roles.payload["accountable"] == {"from": str(OWNER), "to": str(BEN)}
     assert roles.payload["consulted_added"] == [{"kind": "team", "id": str(RESEARCH)}]
     assert (step.accountable_member_id, step.consulted) == (BEN, frozenset({Holder.team(RESEARCH)}))
-    assert (step.version, run.version) == (before[0] + 1, before[1] + 1)
+    assert (step.version, run.version) == (before[0] + 1, before[1])
 
 
 def test_a_change_that_changes_nothing_records_nothing() -> None:

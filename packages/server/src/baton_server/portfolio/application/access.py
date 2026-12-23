@@ -6,8 +6,11 @@ answers 404 like an unknown one (R1.5); a visible project the caller may not cha
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 from pyfly.container import service
 
@@ -17,7 +20,7 @@ from baton_server.portfolio.domain.access import TeamRole, project_role
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired
-from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope
 
 
 def require_scope(principal: Principal, scope: Scope) -> None:
@@ -33,6 +36,29 @@ def at_least(role: ProjectRole | None, needed: ProjectRole) -> bool:
     return role is not None and role.at_least(needed)
 
 
+@dataclass(slots=True)
+class _Remembered:
+    """The roles of one caller, read at most once while a :func:`remembering_roles` block runs."""
+
+    principal: Principal
+    roles: dict[uuid.UUID, ProjectRole] | None = field(default=None)
+
+
+_remembered: ContextVar[_Remembered | None] = ContextVar("baton_remembered_roles", default=None)
+
+
+@contextlib.contextmanager
+def remembering_roles(principal: Principal) -> Iterator[None]:
+    """For the block, ``ProjectAccess.roles`` of ``principal`` reads the roles once and answers a copy of them every
+    time after: for a read made of many lists that each check the caller's projects (the briefing), and that changes
+    no team, grant or project while it runs. Any other caller's roles are read as always."""
+    token = _remembered.set(_Remembered(principal))
+    try:
+        yield
+    finally:
+        _remembered.reset(token)
+
+
 @service
 class ProjectAccess:
     def __init__(self, projects: ProjectRepository, grants: GrantRepository, directory: Directory) -> None:
@@ -41,7 +67,16 @@ class ProjectAccess:
         self._directory = directory
 
     async def roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
-        """Every project the caller may see, with the caller's role on it."""
+        """Every project the caller may see, with the caller's role on it (read once in a
+        :func:`remembering_roles` block of the same caller)."""
+        remembered = _remembered.get()
+        if remembered is None or remembered.principal != principal:
+            return await self._read_roles(principal)
+        if remembered.roles is None:
+            remembered.roles = await self._read_roles(principal)
+        return dict(remembered.roles)
+
+    async def _read_roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
         rows = await self._projects.access_rows(principal.org_id)
         teams: Mapping[uuid.UUID, str] = {}
         grants: dict[uuid.UUID, ProjectRole] = {}
@@ -89,6 +124,25 @@ class ProjectAccess:
                 held.add(member_id)
         return frozenset(held)
 
+    async def audience(
+        self,
+        org_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID],
+        people: Mapping[uuid.UUID, OrgRole],
+        organization: bool,
+    ) -> frozenset[uuid.UUID]:
+        """Of ``people`` (each active person with their organization role), those who may see at least one of the
+        projects, auditors left out (D98): every admin, the owning teams' people and the members granted a role,
+        and everyone when a project has organization visibility or ``organization`` is set."""
+        seeing = frozenset(member for member, role in people.items() if role is not OrgRole.AUDITOR)
+        found = await self._projects.many(org_id, list(project_ids)) if project_ids else {}
+        if organization or any(project.visibility is Visibility.ORGANIZATION for project in found.values()):
+            return seeing
+        held = {member for member, role in people.items() if role is OrgRole.ADMIN}
+        for project in found.values():
+            held |= await self.members_with_role(org_id, project.id, ProjectRole.VIEWER, seeing)
+        return frozenset(held)
+
     async def active_projects(self, org_id: uuid.UUID) -> list[uuid.UUID]:
         """Every project of the organization that is not archived, by id (the organization's timers)."""
         rows = await self._projects.access_rows(org_id)
@@ -123,13 +177,17 @@ class ProjectAccess:
     async def require(
         self, principal: Principal, project_id: uuid.UUID, needed: ProjectRole, *, scope: Scope | None = None
     ) -> tuple[Project, ProjectRole]:
-        """The project and the caller's role on it; 404 when invisible, 403 below ``needed`` or without ``scope``."""
+        """The project and the caller's role on it; 404 when invisible, 403 below ``needed`` or without ``scope``,
+        and 403 to a viewer in an operation that refuses viewers (``Principal.viewer_refused``, ADR 0048) whatever
+        ``needed`` is."""
         project = await self._projects.get(principal.org_id, project_id)
         role = await self.role(principal, project_id) if project is not None else None
         if project is None or role is None:
             raise NotFound("project")
         if scope is not None:
             require_scope(principal, scope)
+        if principal.viewer_refused and role is ProjectRole.VIEWER:
+            raise Forbidden("You view this project, so you cannot change it.", extensions={"role": role.value})
         if not role.at_least(needed):
             detail = (
                 "You view this project, so you cannot change it."

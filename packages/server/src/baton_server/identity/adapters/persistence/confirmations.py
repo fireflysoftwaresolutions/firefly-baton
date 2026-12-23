@@ -9,54 +9,22 @@ are counted under the member row's lock (at most 5 pending and unexpired), read 
 ``person_confirmations_pending_ix``. The table is not tracked: a confirmation lives 5 minutes and serves one
 request, and the hourly cleanup removes it a day after it expired.
 
-The service that asks and confirms is identity's (the Security engineer's); its port takes this repository as its
-base when it is declared, and :class:`PersonConfirmation` is the record the repository answers until then.
+The service that asks and confirms is identity's ``PersonConfirmationService``, through the
+``PersonConfirmationRepository`` port; the record is the domain's :class:`PersonConfirmation`.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
-from enum import StrEnum
 
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository
 from sqlalchemy import func, insert, literal_column, select, update
 
 from baton_server.identity.adapters.persistence.models import MemberModel, PersonConfirmationModel
-
-PENDING_LIMIT = 5
-"""Pending and unexpired confirmations a member may have at once (else 429 rate-limited)."""
-
-
-class ConfirmationState(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    DECLINED = "declined"
-    USED = "used"
-
-
-@dataclass(frozen=True, slots=True)
-class PersonConfirmation:
-    org_id: uuid.UUID
-    id: uuid.UUID
-    member_id: uuid.UUID
-    device_id: uuid.UUID
-    operation: str
-    method: str
-    path: str
-    query_sha256: bytes
-    """SHA-256 of the request's query string, its parameters sorted by name then value (of the empty string when
-    there is none): a write whose target is in its query is confirmed for that target only."""
-    body_sha256: bytes
-    summary_text_id: uuid.UUID
-    expires_at: dt.datetime
-    state: ConfirmationState = ConfirmationState.PENDING
-    created_at: dt.datetime | None = None
-    decided_at: dt.datetime | None = None
-    used_at: dt.datetime | None = None
+from baton_server.identity.application.ports import PersonConfirmationRepository
+from baton_server.identity.domain.confirmations import PENDING_LIMIT, ConfirmationState, PersonConfirmation
 
 
 def _confirmation(row: PersonConfirmationModel) -> PersonConfirmation:
@@ -84,7 +52,9 @@ _PENDING = literal_column(f"'{ConfirmationState.PENDING.value}'")
 
 
 @repository
-class SqlPersonConfirmations(Repository[PersonConfirmationModel, tuple[uuid.UUID, uuid.UUID]]):
+class SqlPersonConfirmations(
+    Repository[PersonConfirmationModel, tuple[uuid.UUID, uuid.UUID]], PersonConfirmationRepository
+):
     """``person_confirmations``: the one writer of the table."""
 
     async def add(self, confirmation: PersonConfirmation) -> None:
@@ -189,3 +159,6 @@ class SqlPersonConfirmations(Repository[PersonConfirmationModel, tuple[uuid.UUID
             .execution_options(synchronize_session=False)
         )
         return int(result.rowcount) == 1  # type: ignore[attr-defined]
+
+
+__all__ = ["PENDING_LIMIT", "ConfirmationState", "PersonConfirmation", "SqlPersonConfirmations"]

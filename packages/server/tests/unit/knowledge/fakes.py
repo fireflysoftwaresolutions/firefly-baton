@@ -5,23 +5,29 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from baton_server.identity.application.api import TeamRoster
 from baton_server.knowledge.application.ports import (
+    ClaimsHere,
     Contribution,
     LessonQuery,
     Listing,
     OpenStep,
+    PendingAsks,
     PersonNow,
     SessionFacts,
+    StepsToResume,
+    StepToResume,
+    WaitingLessons,
     WaitingRequest,
 )
-from baton_server.knowledge.domain.lessons import Lesson, LessonStatus
+from baton_server.knowledge.domain.lessons import Lesson, LessonStatus, ScopeKind
 from baton_server.shared.kernel.errors import NotFound, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import OrgRole, Principal
 from packages.server.tests.unit.portfolio.fakes import FakeDirectory
 
 
@@ -29,6 +35,7 @@ class MemoryLessons:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Lesson] = {}
         self.active_reads = 0
+        self.locked: list[list[uuid.UUID]] = []
 
     async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID) -> Lesson | None:
         return copy.deepcopy(self.rows.get(lesson_id))
@@ -96,6 +103,92 @@ class MemoryLessons:
             )
         ]
 
+    async def waiting(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, WaitingLessons]:
+        """A project's lessons nobody confirmed that have not ended, as ``lessons_active_ix`` reads them."""
+        since: dict[uuid.UUID, list[dt.datetime]] = {}
+        for x in self.rows.values():
+            if (
+                x.org_id == org_id
+                and x.scope_kind is ScopeKind.PROJECT
+                and x.project_id in project_ids
+                and not x.shared
+                and x.status is not LessonStatus.RETIRED
+                and x.project_id is not None
+            ):
+                since.setdefault(x.project_id, []).append(x.created_at)
+        return {project: WaitingLessons(len(times), min(times)) for project, times in since.items()}
+
+    async def lock_waiting(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> None:
+        self.locked.append(sorted(project_ids))
+
+
+class MemoryUnitAsks:
+    """One open unit's pending lessons asks, flushed when the test ends the unit with ``commit``."""
+
+    def __init__(self) -> None:
+        self._pending: PendingAsks | None = None
+        self._flush: Callable[[PendingAsks], Awaitable[None]] | None = None
+
+    def begin(self, flush: Callable[[PendingAsks], Awaitable[None]]) -> PendingAsks:
+        if self._pending is None:
+            self._pending, self._flush = PendingAsks(), flush
+        return self._pending
+
+    async def commit(self) -> None:
+        pending, flush = self._pending, self._flush
+        self._pending, self._flush = None, None
+        if pending is not None and flush is not None:
+            await flush(pending)
+
+
+@dataclass(frozen=True)
+class KeptAsk:
+    project_id: uuid.UUID | None
+    member_ids: frozenset[uuid.UUID]
+    summary: str
+    since: dt.datetime
+
+
+class RecordingAskInbox:
+    """What the knowledge context asks the inbox to keep, by ref: the ask as last kept, or None once ended."""
+
+    def __init__(self) -> None:
+        self.asks: dict[tuple[str, str], KeptAsk | None] = {}
+        self.calls = 0
+
+    async def keep_ask(
+        self,
+        org_id: uuid.UUID,
+        *,
+        ref_type: str,
+        ref_id: str,
+        project_id: uuid.UUID | None,
+        member_ids: Collection[uuid.UUID],
+        summary: str,
+        since: dt.datetime,
+    ) -> None:
+        self.calls += 1
+        self.asks[(ref_type, ref_id)] = KeptAsk(project_id, frozenset(member_ids), summary, since)
+
+    async def end_ask(self, org_id: uuid.UUID, *, ref_type: str, ref_id: str) -> None:
+        self.calls += 1
+        self.asks[(ref_type, ref_id)] = None
+
+
+class FakePeople:
+    """The organization roles of the active people asked about, as ``SqlPeopleRoles`` answers; ``read`` keeps whom
+    each call asked about."""
+
+    def __init__(self, roles: Mapping[uuid.UUID, OrgRole]) -> None:
+        self.roles = dict(roles)
+        self.read: list[frozenset[uuid.UUID]] = []
+
+    async def roles_of(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, OrgRole]:
+        self.read.append(frozenset(member_ids))
+        return {member: self.roles[member] for member in member_ids if member in self.roles}
+
 
 class MemoryMarks:
     def __init__(self) -> None:
@@ -116,10 +209,12 @@ class MemoryMarks:
 class FakeSessions:
     def __init__(self) -> None:
         self.facts: dict[uuid.UUID, SessionFacts] = {}
+        self.elsewhere: set[uuid.UUID] = set()
+        """Sessions of the member's that the caller does not act in (another device's, D613)."""
 
-    async def session_facts(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts:
+    async def session_facts(self, principal: Principal, session_id: uuid.UUID, *, acting: bool = False) -> SessionFacts:
         facts = self.facts.get(session_id)
-        if facts is None or facts.member_id != principal.member_id:
+        if facts is None or facts.member_id != principal.member_id or (acting and session_id in self.elsewhere):
             raise NotFound("session")
         return facts
 
@@ -132,6 +227,9 @@ class FakeBriefingSources:
         self.sessions: list[Mapping[str, Any]] = []
         self.claims: list[Mapping[str, Any]] = []
         self.decisions: list[Mapping[str, Any]] = []
+        self.adopted: dict[uuid.UUID, Mapping[str, Any]] = {}
+        self.own: list[Mapping[str, Any]] = []
+        self.steps: list[StepToResume] = []
 
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         return Listing(self.handoffs[:limit], len(self.handoffs))
@@ -144,13 +242,21 @@ class FakeBriefingSources:
     ) -> Listing:
         return Listing(self.sessions[:limit], len(self.sessions))
 
-    async def claims_by_others(self, principal: Principal, session_id: uuid.UUID, limit: int) -> Listing:
-        return Listing(self.claims[:limit], len(self.claims))
-
     async def recent_decisions(
         self, principal: Principal, project_id: uuid.UUID, since: dt.datetime, limit: int
     ) -> Listing:
         return Listing(self.decisions[:limit], len(self.decisions))
+
+    async def adopted_claims(self, principal: Principal, claim_ids: Sequence[uuid.UUID], limit: int) -> Listing:
+        return Listing([self.adopted[claim] for claim in claim_ids[:limit] if claim in self.adopted], len(claim_ids))
+
+    async def unverified_steps(self, principal: Principal, project_id: uuid.UUID, limit: int) -> StepsToResume:
+        return StepsToResume(self.steps[:limit], len(self.steps))
+
+    async def claims_here(
+        self, principal: Principal, session_id: uuid.UUID, project_id: uuid.UUID, branch: str | None, limit: int
+    ) -> ClaimsHere:
+        return ClaimsHere(Listing(self.claims[:limit], len(self.claims)), Listing(self.own[:limit], len(self.own)))
 
 
 class FakeTeamSources:
@@ -166,10 +272,18 @@ class FakeTeamSources:
         self.asked_projects: list[Collection[uuid.UUID]] = []
 
     async def who(
-        self, principal: Principal, project_ids: Collection[uuid.UUID], member_ids: Collection[uuid.UUID] | None
+        self,
+        principal: Principal,
+        project_ids: Collection[uuid.UUID],
+        member_ids: Collection[uuid.UUID] | None,
+        *,
+        claims_per_session: int | None = None,
+        listed_bytes: int | None = None,
     ) -> Sequence[Mapping[str, Any]]:
         self.asked_projects.append(list(project_ids))
-        return self.rows
+        if claims_per_session is None:
+            return self.rows
+        return [{**row, "claims": list(row.get("claims") or [])[:claims_per_session]} for row in self.rows]
 
     async def session_lines(
         self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
@@ -218,6 +332,13 @@ class FakeWorkNow:
         self.sessions = 0
         self.takes: list[WaitingRequest] = []
         self.approvals: list[WaitingRequest] = []
+        self.at_work: dict[uuid.UUID, set[uuid.UUID]] = {}
+        """By project, the agents that ran a session in it or are responsible for an open step of its runs."""
+
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        return frozenset(a for p in project_ids for a in self.at_work.get(p, set()) if a in agent_ids)
 
     async def team_now(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonNow]:
         return {member: self.now.get(member, PersonNow()) for member in member_ids}

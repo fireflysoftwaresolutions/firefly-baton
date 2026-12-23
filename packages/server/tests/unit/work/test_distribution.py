@@ -134,6 +134,32 @@ async def test_someone_away_today_is_no_candidate(dist: Distribution) -> None:
     assert preview.proposals[0].proposed.member_id == DANA
 
 
+async def test_a_unit_nobody_with_its_capability_can_take_names_who_has_it_and_is_away(dist: Distribution) -> None:
+    """Only Ben's agent has code, and Ben is away, so neither is a candidate: the reason names Ben and his return.
+    Dana is away too but has no code, so it does not name her."""
+    dist.harness.directory.away(BEN, dt.date(2027, 1, 6))
+    dist.harness.directory.away(DANA, dt.date(2027, 1, 9))
+    plan, _ = await dist.plan_with("Fix the export job", capability="code")
+    preview = await dist.service.preview(principal(ANA), plan, by=("capability", "load"), reassign_not_started=False)
+    [proposal] = preview.proposals
+    assert (proposal.proposed, proposal.why) == (None, "No one with code has free capacity: Ben is away until Jan 6.")
+
+
+async def test_a_unit_nobody_has_the_capability_for_names_nobody_away_without_it(dist: Distribution) -> None:
+    dist.harness.directory.away(DANA, dt.date(2027, 1, 9))
+    plan, _ = await dist.plan_with("Translate the brief", capability="translation")
+    preview = await dist.service.preview(principal(ANA), plan, by=("capability", "load"), reassign_not_started=False)
+    assert preview.proposals[0].why == "No one with translation has free capacity."
+
+
+async def test_by_load_alone_a_unit_nobody_can_take_names_no_capability(dist: Distribution) -> None:
+    for member in (ANA, BEN, DANA):
+        dist.harness.directory.away(member, dt.date(2027, 1, 6))
+    plan, _ = await dist.plan_with("Fix the export job", capability="code")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    assert preview.proposals[0].why == "No one available has free capacity."
+
+
 async def test_applying_changes_exactly_the_previewed_units_as_one_change_set(dist: Distribution) -> None:
     plan, (first, second) = await dist.plan_with("Interview five distributors", "Draft the pricing section")
     preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
@@ -171,9 +197,11 @@ async def test_an_apply_tells_each_person_once_with_the_units_they_got_or_lost(d
         reason=STAFFING,
     )
     assert sorted(dist.harness.inbox.summaries[told:]) == [
-        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {first}, {second}, {third}: {STAFFING}"),
-        ((DANA,), "assignment", f"{plan} distributed by Ana, you lost {third}: {STAFFING}"),
+        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {first}, {second}, {third}"),
+        ((DANA,), "assignment", f"{plan} distributed by Ana, you lost {third}"),
     ]
+    # The reason is Ana's text: beside each summary with its author, never inside it (D258).
+    assert sorted(dist.harness.inbox.reasons) == [((BEN,), STAFFING, ANA), ((DANA,), STAFFING, ANA)]
 
 
 class _StepRuns(_PlanRuns):
@@ -254,7 +282,7 @@ async def test_an_apply_lists_a_step_in_the_persons_one_entry_and_the_step_sends
     )
     assert runs.applied == [(step_id, Holder.person(BEN), False)]
     assert dist.harness.inbox.summaries[told:] == [
-        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {encode('stp', step_id)}: {STAFFING}"),
+        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {encode('stp', step_id)}"),
     ]
 
 
@@ -273,7 +301,7 @@ async def test_a_large_apply_lists_what_fits_in_one_inbox_entry_and_counts_the_r
         reason=STAFFING,
     )
     [(members, _, summary)] = dist.harness.inbox.summaries[told:]
-    listed = summary.removeprefix(f"{plan} distributed by Ana, you got ").removesuffix(f": {STAFFING}")
+    listed = summary.removeprefix(f"{plan} distributed by Ana, you got ")
     shown, _, more = listed.partition(" and ")
     assert (members, len(summary) <= 300) == ((BEN,), True)
     assert shown.split(", ") == items[: len(shown.split(", "))]

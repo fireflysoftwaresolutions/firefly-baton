@@ -12,7 +12,9 @@ For every request under ``/mcp``, before the MCP transport runs:
    a chat app shows. A switched-off surface answers 403 ``surface-disabled``.
 3. A ``tools/call`` whose tool needs a scope the caller lacks answers 403 ``insufficient-scope`` with the step-up
    challenge. The tool comes from ``Mcp-Name`` (2026-07-28) or from the request body (2025-11-25), which is read
-   once, up to the transport's limit, and replayed to the transport.
+   once, up to the transport's limit, and replayed to the transport. A client that closes the connection while its
+   body is read answers 499 and is logged as a disconnect (``problem_response``), so the HTTP server metrics count no
+   server error for it.
 4. The caller's ``BatonSecurityContext`` is set on the request and its pyfly request context, and the rest of the
    chain runs inside it; ``BatonAuthenticationFilter`` leaves ``/mcp`` alone.
 
@@ -31,7 +33,7 @@ from pyfly.context.request_context import RequestContext
 from pyfly.security import SecurityContextHolder
 from pyfly.web import OncePerRequestFilter
 from pyfly.web.ports.filter import CallNext
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 
 from baton_protocol.problems import ProblemType
@@ -43,8 +45,13 @@ from baton_server.integration.mcp.oauth.scopes import oauth_scopes_for
 from baton_server.integration.mcp.oauth.tokens import ConnectorJwtAuthentication, TokenRefusedError, looks_like_jwt
 from baton_server.integration.mcp.settings import McpProperties
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, Unauthorized, Unavailable
-from baton_server.shared.kernel.principal import CallerAuthenticator, Principal, Scope
+from baton_server.shared.kernel.errors import Conflict, Forbidden, Unauthorized, Unavailable
+from baton_server.shared.kernel.principal import (
+    CallerAuthenticator,
+    Principal,
+    Scope,
+    SurfaceRefusals,
+)
 from baton_server.shared.web.principal import security_context_for
 from baton_server.shared.web.problems import problem_response
 from baton_server.shared.web.security import AUTHENTICATION_ORDER, checked_request_id, client_address, network_of
@@ -99,6 +106,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         jwts: Provider[ConnectorJwtAuthentication | None],
         catalog: Provider[Catalog | None],
         mcp: Provider[McpProperties | None],
+        surface_refusals: Provider[SurfaceRefusals | None] | None = None,
     ) -> None:
         self._authenticator = authenticator
         self._metadata_url = metadata_url(properties)
@@ -108,6 +116,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         self._jwts = jwts.get()
         self._catalog = catalog
         self._mcp = mcp
+        self._surface_refusals = surface_refusals
 
     def _metadata_of(self, request: Request) -> str:
         """The protected resource metadata of the resource the request calls: ``/mcp`` or ``/mcp/all``."""
@@ -127,10 +136,16 @@ class McpAuthenticationFilter(OncePerRequestFilter):
                 self._metadata_of(request), ended=refused.slug in ENDED
             )
             return response
-        except (Forbidden, Unavailable) as refused:
+        except Forbidden as refused:
+            if refused.slug is ProblemType.SURFACE_DISABLED:
+                refused = await self._with_contacts(refused, request_id)
+            return problem_response(refused)
+        except (Unavailable, Conflict) as refused:  # Conflict: an ended session's token, no challenge
             return problem_response(refused)
         except BodyTooLargeError:
             return Response(status_code=413)
+        except ClientDisconnect as gone:  # the client left while the body was read: 499, never a 500
+            return problem_response(gone)
         context = security_context_for(principal)
         request.state.security_context = context
         request_context = RequestContext.current()
@@ -147,6 +162,12 @@ class McpAuthenticationFilter(OncePerRequestFilter):
             return response
         with SecurityContextHolder.using(context):
             return cast("Response", await call_next(request))
+
+    async def _with_contacts(self, refused: Forbidden, request_id: str) -> Forbidden:
+        """``surface-disabled`` naming whom to ask, as identity says (``SurfaceRefusals``); the refusal as it was when
+        identity is not part of the application."""
+        namer = self._surface_refusals.get() if self._surface_refusals is not None else None
+        return await namer.name_contacts(refused, request_id) if namer is not None else refused
 
     async def _authenticate(self, request: Request, request_id: str) -> Principal:
         authorization = request.headers.get("authorization")

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
+from pyfly.cqrs.exceptions import QueryProcessingException
 from pyfly.security import pre_authorize
 from pyfly.web import (
     Body,
@@ -35,10 +36,11 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
 from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
+from baton_server.shared.web.problems import unwrap
 from baton_server.shared.web.representation import (
     based_on,
     body_id,
@@ -74,7 +76,7 @@ from baton_server.work.adapters.web.models import (
     WorkItemUpdate,
 )
 from baton_server.work.application.assignments import AssigneeSpec, RoleChange
-from baton_server.work.application.board import BoardFilters, BoardMove
+from baton_server.work.application.board import AssignmentFilters, BoardFilters, BoardMove, parse_holder, parse_role
 from baton_server.work.application.bodies import board_markdown, plan_work_markdown
 from baton_server.work.application.commands import (
     AddDependency,
@@ -94,6 +96,7 @@ from baton_server.work.application.commands import (
     GetPlan,
     GetPlanWork,
     GetReconcileReport,
+    ListAssignments,
     ListBoardCards,
     ListChildren,
     ListComments,
@@ -132,6 +135,8 @@ READ = "hasPermission('scope:read')"
 WORK = "hasPermission('scope:work')"
 PLANS = "hasPermission('scope:plans')"
 INBOX = "hasPermission('scope:inbox')"
+ITEM = "work item"
+"""The kind of every 404 getItem answers: an unknown id and an item the caller may not see read alike (CWE-204)."""
 
 
 _TEMPLATE = re.compile(r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")
@@ -438,9 +443,22 @@ class WorkController:
 
     @get_mapping("/items/{item_id}")
     @pre_authorize(READ)
-    async def get_item(self, item_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetItem(current_principal(), item_id))
-        return json_answer(body, version=body["version"])
+    async def get_item(self, item_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        try:
+            body, at = await self._reads.read(
+                principal,
+                parse_as_of(as_of),
+                lambda moment: self._queries.query(GetItem(principal, item_id, moment=moment)),
+            )
+        except (QueryProcessingException, NotFound) as wrapped:
+            refused = unwrap(wrapped)
+            if isinstance(refused, NotFound) and refused.kind != ITEM:
+                raise NotFound(ITEM) from None  # an item of a project the caller may not see answers as an unknown id
+            raise
+        answer = json_answer(body, version=body["version"])
+        answer.headers.update(at.headers())
+        return answer
 
     @patch_mapping("/items/{item_id}")
     @pre_authorize(WORK)
@@ -519,6 +537,38 @@ class WorkController:
         )
         if format == "markdown":
             return PlainTextResponse(plan_work_markdown(body), media_type="text/markdown", headers=at.headers())
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
+
+    @get_mapping("/assignments")
+    @pre_authorize(READ)
+    async def list_assignments(
+        self,
+        holder: QueryParam[str | None] = None,
+        role: QueryParam[str | None] = None,
+        project: QueryParam[str | None] = None,
+        plan: QueryParam[str | None] = None,
+        open: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        """My work: the items and plan steps someone holds a role on, by due date with undated units last; at one
+        date items before steps, a run's steps by number (R57.1, R57.15)."""
+        principal = current_principal()
+        filters = AssignmentFilters(
+            holder=parse_holder(holder, "/query/holder"),
+            role=parse_role(role, "/query/role"),
+            project_id=query_id(project, "prj", "project"),
+            plan=_plan_ref(plan),
+            open=query_bool(open, "open") is not False,
+        )
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ListAssignments(principal, filters, limit, cursor, moment=moment)),
+        )
         answer = json_answer(body)
         answer.headers.update(at.headers())
         return answer

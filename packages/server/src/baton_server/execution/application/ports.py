@@ -29,6 +29,7 @@ from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.work_units import RunItem
 
 # -- repositories ------------------------------------------------------------------------------------------------
 
@@ -43,7 +44,21 @@ class SessionFilter:
 
 
 class SessionRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None: ...
+    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID, *, moment: AsOf | None = None) -> Session | None:
+        """The session now, or as it stood at ``moment`` (None when it did not exist then)."""
+        ...
+
+    async def locked(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
+        """The session with its row locked until the unit ends (``FOR UPDATE``): a write that decides on the
+        session's state reads the state no other unit can change before it writes."""
+        ...
+
+    async def locked_many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[Session]:
+        """The sessions of ``session_ids`` with their rows locked until the unit ends (``FOR UPDATE``), locked and
+        answered in id order, so two units that lock several never wait for each other in a cycle; unknown ids
+        are left out (D513)."""
+        ...
+
     async def find_live(
         self, org_id: uuid.UUID, device_id: uuid.UUID | None, host_kind: str, host_session_id: str
     ) -> Session | None:
@@ -67,8 +82,22 @@ class SessionRepository(Protocol):
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]: ...
     async def live_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]: ...
-    async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]: ...
+    async def claims_held(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, int]: ...
     async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]: ...
+    async def others_live_in_project(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID,
+        member_id: uuid.UUID | None,
+        limit: int,
+    ) -> tuple[list[Session], int]:
+        """The newest ``limit`` live sessions of the project but ``besides_session`` (of ``member_id`` only, when
+        given), newest start first then by id, and how many there are."""
+        ...
 
 
 class LaneRepository(Protocol):
@@ -79,7 +108,7 @@ class LaneRepository(Protocol):
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]: ...
     async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]: ...
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, list[Lane]]: ...
 
 
@@ -90,9 +119,10 @@ class ActivityRepository(Protocol):
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]: ...
     async def many(self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Activity]: ...
     async def current_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, Activity]:
-        """Each session's running or paused activity, the newest when there are several."""
+        """Each session's running or paused activity, the newest when there are several; as of ``moment``, as it
+        stood then."""
         ...
 
     async def list(
@@ -117,18 +147,53 @@ class PlanRuns(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class UnverifiedStep:
+    """A step that the session running it left unverified (R52.8): its run, number and name, and when its newest
+    checkpoint was recorded (None: it has none)."""
+
+    step_id: uuid.UUID
+    run_id: uuid.UUID
+    number: int
+    name: str
+    checkpoint_at: dt.datetime | None
+
+
+class UnverifiedSteps(Protocol):
+    """The unverified steps a member's next session in a project names in its briefing (R52.8)."""
+
+    async def unverified_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, *, limit: int
+    ) -> tuple[list[UnverifiedStep], int]:
+        """The unverified steps of the project's running, blocked and orphaned runs whose responsible is the member
+        or one of the member's agents, newest run first and by number within a run, at most ``limit``, each with its
+        newest checkpoint's time, and how many there are: one read (``run_steps_assignee_ix``,
+        ``run_steps_agent_ix``, ``run_step_checkpoints_step_ix``)."""
+        ...
+
+
 class SessionStepRuns(Protocol):
     """The runs whose steps a session runs (``run_steps_session_ix``), so its end stops them (ADR 0037)."""
 
     async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
-        """The runs with a running step whose session is ``session_id``, with their steps, by id."""
+        """The runs not yet finished with a running step whose session is ``session_id``, with their steps, by id:
+        a run that ended with a reason keeps its steps as they were."""
+        ...
+
+    async def at_work(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        """Whether the session runs a step or a running activity, in one read (``run_steps_session_ix``,
+        ``activities_session_ix``)."""
         ...
 
 
 class SessionStepStops(Protocol):
     """What a session's end does to the steps it ran: unverified, each with its checkpoint (R52.8)."""
 
-    async def stop_steps_of_session(self, session: Session, *, attribution: Attribution) -> None: ...
+    async def stop_steps_of_session(
+        self, session: Session, *, attribution: Attribution, claim_ids: Sequence[uuid.UUID] = ()
+    ) -> None:
+        """``claim_ids``: the claims the session held before its end released them."""
+        ...
 
 
 class CheckpointRepository(Protocol):
@@ -139,6 +204,12 @@ class CheckpointRepository(Protocol):
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, StepCheckpoint]:
         """Each step's newest checkpoint (``recorded_at``, then id); steps without one are absent."""
+        ...
+
+    async def latest_of_activities(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        """Each activity's newest checkpoint (``recorded_at``, then id); activities without one are absent."""
         ...
 
     async def of_step(
@@ -179,16 +250,40 @@ class RunningSteps(Protocol):
         among those given, by step id."""
         ...
 
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """The agents among ``agent_ids`` that ran a session in one of the projects, or are the responsible agent of
+        a pending, running, blocked or unverified step of a run in one of them (R46.9, D530)."""
+        ...
+
 
 class RunRepository(Protocol):
     async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
         """The run with its steps."""
         ...
 
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        """Each run's project (None for a run of no project), in one read without its steps; unknown ids are
+        absent."""
+        ...
+
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None: ...
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, ProgressRun]: ...
+    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
+        """The runs not yet finished whose running steps the sessions run, with their steps, by id (R16.24)."""
+        ...
+
+    async def started_by(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[Attribution, dt.datetime]]:
+        """Who started each run and when, as its run.started entry attributes it; absent when it was erased."""
+        ...
+
     async def step_sites(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, str | None, int | None]]:
@@ -206,12 +301,17 @@ class RunRepository(Protocol):
         end: dt.datetime,
         limit: int = 500,
     ) -> list[ProgressRun]:
-        """Runs done in ``[start, end)``, oldest first."""
+        """Runs done or ended in ``[start, end)`` in ``project_ids`` (none for an empty collection), oldest first."""
         ...
 
     async def add(self, run: ProgressRun) -> None: ...
     async def save(self, run: ProgressRun, based_on: int) -> None:
-        """Write the run and its steps; raise ``StaleVersion`` when the run moved since ``based_on``."""
+        """Write the run and its steps, not its plan; raise ``StaleVersion`` when the run or one of its steps moved
+        since ``based_on``, the ``ProgressRun.revision`` the write read."""
+        ...
+
+    async def move_to_plan(self, org_id: uuid.UUID, run_id: uuid.UUID, plan_id: uuid.UUID | None) -> None:
+        """Write only the run's plan, which moves no version."""
         ...
 
     async def list(
@@ -224,6 +324,7 @@ class RunRepository(Protocol):
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
+        item_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]: ...
 
     async def with_open_steps_of(
@@ -276,7 +377,9 @@ class MessageRepository(Protocol):
 
 class StatusRepository(Protocol):
     async def add(self, block: StatusBlock) -> None: ...
-    async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]: ...
+    async def latest(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, StatusBlock]: ...
     async def latest_of_projects(
         self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID]
     ) -> dict[uuid.UUID, StatusBlock]:
@@ -312,8 +415,17 @@ class NoticeQueue(Protocol):
 
 
 class ClientEventLog(Protocol):
-    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
-        """Record a client sequence; False when it was recorded before (replays are idempotent)."""
+    async def seen(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str, *, replayed: bool = False
+    ) -> bool:
+        """Record a client sequence, ``replayed`` when an outage replay brought it; False when it was recorded before
+        (replays are idempotent), and the row keeps the mark it was first written with."""
+        ...
+
+    async def received_before(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int) -> dt.datetime | None:
+        """When the session's latest live event with a lower client sequence reached baton (database time), or None:
+        a replay's buffered events start at ``client_seq``, so this is the session's last contact before them. Events
+        a replay brought are left out: an earlier call of the same replay is no contact (D367)."""
         ...
 
 
@@ -341,6 +453,14 @@ class SessionProject:
     lease_time: dt.timedelta
 
 
+@dataclass(frozen=True, slots=True)
+class ProjectName:
+    """A project as a refusal names it: its key (``acme/eu-fee-launch``) and its name (``EU fee launch``)."""
+
+    key: str
+    name: str
+
+
 class ProjectResolver(Protocol):
     """What execution needs of the portfolio (``PortfolioApi``)."""
 
@@ -351,6 +471,12 @@ class ProjectResolver(Protocol):
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta: ...
     async def keys(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         """Each project's key (``acme/payments``) for the representations."""
+        ...
+
+    async def project_names(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectName]:
+        """Each project's key and name; unknown ids are absent."""
         ...
 
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
@@ -386,6 +512,10 @@ class IdentityGateway(Protocol):
 
     async def organization(self, org_id: uuid.UUID) -> Organization: ...
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]: ...
+    async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
+        """Whether the device is active, its row held shared until the unit ends (a revocation locks it first)."""
+        ...
+
     async def issue_session_token(
         self, principal: Principal, *, session_id: uuid.UUID, device_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> TokenSecret: ...
@@ -444,6 +574,18 @@ class IdentityGateway(Protocol):
 class CoordinationGateway(Protocol):
     """What execution asks of coordination (``CoordinationApi``)."""
 
+    async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        """A revocation's first locks: the scopes of every claim the sessions hold, in order, before any session
+        row (D513); returns the scopes it locked."""
+        ...
+
+    async def confirm_scopes_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], locked: Collection[str]
+    ) -> None:
+        """Once the revocation holds the session rows: raises a retryable failure when the sessions hold a claim in a
+        scope missing from ``locked``, so the retry locks it before the rows (D513). Locks nothing."""
+        ...
+
     async def end_session(
         self,
         org_id: uuid.UUID,
@@ -452,7 +594,12 @@ class CoordinationGateway(Protocol):
         reason: str,
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
-    ) -> tuple[int, int]: ...
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
+    ) -> tuple[int, int]:
+        """P13: with ``device_id`` or ``token_id`` (a revocation), the carried claims too, naming what was revoked."""
+        ...
+
     async def renew_locks_of_session(
         self,
         principal: Principal,
@@ -462,7 +609,9 @@ class CoordinationGateway(Protocol):
         worked: Mapping[uuid.UUID, LockCause],
         activity_items: Mapping[uuid.UUID, uuid.UUID],
     ) -> int:
-        """P4 after a heartbeat or call: the holder's locks of the items the session works on (``LockCause``)."""
+        """P4 after a heartbeat or call commits: the holder's locks of the items the session works on
+        (``LockCause``). Call it outside any unit: coordination chooses the locks in one unit and renews each in a
+        unit of its own inside its ``item:`` scope lock. Returns the locks renewed."""
         ...
 
     async def member_locks(
@@ -477,6 +626,11 @@ class CoordinationGateway(Protocol):
 
     async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
         """The ids of the granted claims the session holds, by id (a step's checkpoint)."""
+        ...
+
+    async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of the live claims the session holds, by id, whoever asks: what a checkpoint the system records
+        names (a note's, a result's, a claim change's, a session end's)."""
         ...
 
 
@@ -511,6 +665,12 @@ class LedgerGateway(Protocol):
         """``Step.marks``: the ``ResultMark`` bodies of the step's results (OQ-81)."""
         ...
 
+    async def step_approvals(
+        self, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        """``Step.approvals``: each step's ``Approval`` bodies, oldest first, in one read for all of them (D94)."""
+        ...
+
 
 class PlaybookRegistry(Protocol):
     """The playbook versions runs pin, from the registry (``RegistryApi``, D114)."""
@@ -530,6 +690,20 @@ class ItemDirectory(Protocol):
 
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]: ...
     async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+    async def item_projects(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        """Each known item's project; None for an item of an initiative only."""
+        ...
+
+
+class RunItems(Protocol):
+    """The items runs serve as a step's ``WorkUnit`` names them, for those the reader may see (``WorkApi.run_items``,
+    R57.15, D580)."""
+
+    async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
+        """Each item's id, title, due date and whether it is overdue; items the reader may not see are absent."""
+        ...
 
 
 class InboxGateway(Protocol):
@@ -558,16 +732,31 @@ class InboxGateway(Protocol):
         summary: str,
         project_id: uuid.UUID | None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
     ) -> None:
-        """One inbox entry for each person (an assignment, a consulted or informed notice, R54.6)."""
+        """One inbox entry for each person (an assignment, a consulted or informed notice, R54.6, a broken claim);
+        ``reason`` is a person's text with its author, kept beside the summary (D258)."""
         ...
 
 
 class KnowledgeGateway(Protocol):
     """What the session's answers show of knowledge (``KnowledgeApi``): the briefing and recalled lessons."""
 
-    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
-        """The contract's ``Briefing`` of the session (R29.4)."""
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Mapping[str, Any]:
+        """The contract's ``Briefing`` of the session (R29.4); ``reserve``: characters its text leaves free;
+        ``adopted``: the claims the session's start adopted, ``adopting``: how many it adopts after the start
+        commits (claims.md P16), which the first line names (R35.14); ``recall``: the start marks and journals the
+        lessons shown (R29.6), a read of the briefing writes nothing (D628)."""
         ...
 
     async def recall_bodies(

@@ -11,7 +11,7 @@ only group (H5).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
@@ -39,6 +39,9 @@ COLUMN_LABELS: Final[Mapping[ItemState, str]] = {
     ItemState.CANCELED: "Canceled",
 }
 PRIORITY_ORDER: Final = (Priority.HIGH, Priority.NORMAL, Priority.LOW)
+UNKNOWN_PLAN: Final = "unknown"
+"""The one lane of a board by plan for every plan the reader may not see and every plan that no longer exists
+(D666): its key names no plan, so the lanes show neither how many such plans there are nor when they were made."""
 
 
 def _midpoint(low: str, high: str | None) -> str:
@@ -101,8 +104,9 @@ class Placed:
     priority: Priority = Priority.NORMAL
 
 
-def lane_key(card: Placed, by: LaneBy) -> str:
-    """The lane a card falls in: ``all``, ``unassigned``, or the id (a priority's name) of what groups it."""
+def lane_key(card: Placed, by: LaneBy, seen_plans: Collection[uuid.UUID] = frozenset()) -> str:
+    """The lane a card falls in: ``all``, ``unassigned``, or the id (a priority's name) of what groups it; by plan,
+    a plan outside ``seen_plans`` (hidden from the reader, or gone) falls in the ``unknown`` lane."""
     match by:
         case LaneBy.NONE:
             return "all"
@@ -113,7 +117,9 @@ def lane_key(card: Placed, by: LaneBy) -> str:
         case LaneBy.TEAM:
             return str(card.team_id) if card.team_id is not None else "unassigned"
         case LaneBy.PLAN:
-            return str(card.plan_id) if card.plan_id is not None else "unassigned"
+            if card.plan_id is None:
+                return "unassigned"
+            return str(card.plan_id) if card.plan_id in seen_plans else UNKNOWN_PLAN
         case LaneBy.MILESTONE:
             return str(card.milestone_id) if card.milestone_id is not None else "unassigned"
         case LaneBy.PRIORITY:
@@ -140,13 +146,21 @@ class Lane:
         return sum(cell.count for cell in self.cells.values())
 
 
-def group(cards: Iterable[Placed], by: LaneBy, columns: Sequence[ItemState]) -> list[Lane]:
-    """The board's lanes with their cells, cards in rank order then id; lane order is the caller's (by name)."""
+def group(
+    cards: Iterable[Placed],
+    by: LaneBy,
+    columns: Sequence[ItemState],
+    *,
+    seen_plans: Collection[uuid.UUID] = frozenset(),
+) -> list[Lane]:
+    """The board's lanes with their cells, cards in rank order then id; lane order is the caller's (by name). By
+    plan, only the plans in ``seen_plans`` get their own lane: the cards of every other plan share the ``unknown``
+    lane."""
     lanes: dict[str, Lane] = {}
     for card in sorted(cards, key=lambda c: (c.rank, c.id)):
         if card.state not in columns:
             continue
-        key = lane_key(card, by)
+        key = lane_key(card, by, seen_plans)
         lane = lanes.get(key)
         if lane is None:
             lane = lanes[key] = Lane(key, {state: Cell(state) for state in columns})

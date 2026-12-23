@@ -2,7 +2,9 @@
 choice of an organization (``/auth/organizations``, D160), the device authorization grant hosted by baton (RFC 8628)
 and ``getMe`` (ADR 0009, ADR 0024, C-BE-03, C-BE-05).
 
-Every ``/auth/*`` answer carries ``Cache-Control: no-store``. The callback sets the session and CSRF cookies
+Every ``/auth/*`` answer carries ``Cache-Control: no-store``. ``/auth/login`` sets the login cookie (``HttpOnly``,
+``SameSite=Lax``, 10 minutes), which binds the callback to the browser that started the sign-in and which the
+callback clears once it goes on. The callback sets the session and CSRF cookies
 (``HttpOnly``, ``SameSite=Lax``, ``Path=/``, ``Secure`` with the ``__Host-`` names on an HTTPS origin) or, when the
 sign-in fails, sets none and redirects to ``/sign-in?problem=<slug>``. For a person of several organizations it sets
 the pending sign-in cookie (``HttpOnly``, ``SameSite=Strict``, 5 minutes) and a CSRF cookie the console reads to echo
@@ -43,18 +45,32 @@ from baton_server.identity.adapters.web.bodies import (
     DeviceApprovalBody,
     MeUpdateBody,
     approval_body,
+    confirmation_body,
     device_body,
     me_body,
+    path_id,
 )
-from baton_server.identity.adapters.web.support import AUTHENTICATED, PUBLIC, READ, ask
+from baton_server.identity.adapters.web.support import (
+    AUTHENTICATED,
+    PUBLIC,
+    READ,
+    ask,
+    clear_login_cookie,
+    login_cookie,
+    set_login_cookie,
+)
+from baton_server.identity.application.console_login import link_page
 from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken, OAuthDeviceError
 from baton_server.identity.application.messages import (
     ApproveDevice,
+    ApprovePersonConfirmation,
     ChooseSignInOrganization,
     CompleteConsoleLogin,
+    DeclinePersonConfirmation,
     EndConsoleSession,
     GetDeviceApproval,
     GetMe,
+    GetPersonConfirmation,
     ListSignInOrganizations,
     PollDeviceToken,
     RequestDeviceCode,
@@ -62,8 +78,8 @@ from baton_server.identity.application.messages import (
     UpdateMe,
 )
 from baton_server.identity.application.outbound import ClientNetwork
-from baton_server.identity.application.views import ChosenView, MeView, PendingSignInView, SignedInView
-from baton_server.identity.domain.console import PENDING_LIFETIME, organization_slug
+from baton_server.identity.application.views import ChosenView, MeView, PendingSignInView, SignedInView, TestedView
+from baton_server.identity.domain.console import PENDING_LIFETIME, LoginStart, organization_slug
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.versions import etag, parse_if_match
 from baton_server.shared.web.commands import Answer, CommandGateway
@@ -79,8 +95,14 @@ _SIGN_IN_PROBLEM_OF = {
     ProblemType.UNAUTHORIZED.value: ProblemType.EXPIRED_TOKEN.value,
     ProblemType.VALIDATION.value: ProblemType.BAD_REQUEST.value,
     ProblemType.BAD_REQUEST.value: ProblemType.BAD_REQUEST.value,
+    ProblemType.PROVIDER_REQUIRED.value: ProblemType.PROVIDER_REQUIRED.value,
+    ProblemType.SECOND_FACTOR_REQUIRED.value: ProblemType.SECOND_FACTOR_REQUIRED.value,
+    ProblemType.LINK_REQUIRED.value: ProblemType.LINK_REQUIRED.value,
+    ProblemType.TRANSITION_NOT_ALLOWED.value: ProblemType.TRANSITION_NOT_ALLOWED.value,
 }
 """The slug a refused sign-in redirects with; anything else, a missing invitation included, is ``access-denied``."""
+TESTED_PAGE = "/org/sign-in/tested"
+_PROVIDER_ERROR = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 SESSION_LIFETIME = 12 * 3600
 _INSTALL_HASH = re.compile(r"^[0-9a-f]{64}$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
@@ -144,14 +166,35 @@ class AuthController:
         return_to: QueryParam[str | None] = None,
         step_up: QueryParam[str | None] = None,
         organization: QueryParam[str | None] = None,
+        login_hint: QueryParam[str | None] = None,
+        provider: QueryParam[str | None] = None,
+        link: QueryParam[str | None] = None,
     ) -> Response:
+        """Always a redirect, never a list (ADR 0049 decision 4): the routing reads the organization, the typed
+        email's verified domain and, for a step-up, the browser's console session. ``link`` goes to the deployment
+        provider and returns to the link's console page, where only the link's own member gets on (D296)."""
+        problems: list[tuple[str, str]] = []
         if step_up not in (None, "true", "false"):
-            raise ValidationFailed("step_up is true or false.", errors=[("/step_up", "not a boolean")])
+            problems.append(("/step_up", "not a boolean"))
+        if provider not in (None, "deployment"):
+            problems.append(("/provider", "only deployment"))
+        if login_hint is not None and (len(login_hint) > 254 or login_hint.count("@") != 1):
+            problems.append(("/login_hint", "an email of at most 254 characters"))
+        if problems:
+            raise ValidationFailed("The sign-in request is not valid.", errors=problems)
         command = StartConsoleLogin(
-            checked_request_id(request), return_to=return_to, step_up=step_up == "true", organization=organization
+            checked_request_id(request),
+            return_to=link_page(link) if link is not None else return_to,
+            step_up=step_up == "true",
+            organization=organization,
+            login_hint=login_hint,
+            deployment=provider == "deployment" or link is not None,
+            session_cookie=request.cookies.get(self._properties.cookie_name),
         )
-        location: str = await _send(self._buses, command)
-        return RedirectResponse(location, status_code=302, headers=NO_STORE)
+        started: LoginStart = await _send(self._buses, command)
+        response = RedirectResponse(started.location, status_code=302, headers=NO_STORE)
+        set_login_cookie(response, self._properties, started.browser)
+        return response
 
     @get_mapping("/auth/callback")
     @pre_authorize(PUBLIC)
@@ -161,23 +204,38 @@ class AuthController:
         code: QueryParam[str | None] = None,
         state: QueryParam[str | None] = None,
         error: QueryParam[str | None] = None,
+        iss: QueryParam[str | None] = None,
     ) -> Response:
-        if error is not None:
-            return self._sign_in_failed(ProblemType.ACCESS_DENIED.value)
+        """Every provider returns here (D295). The callback goes on only in the browser that started the sign-in,
+        with its login cookie; a missing or different one answers as an expired sign-in and, with a code, uses the
+        attempt up. The provider's ``error`` reaches the handler only as a code-shaped word (a test shows it as its
+        step's ``provider_code``; a sign-in journals ``provider_error``), and ``iss`` (RFC 9207) at most 500
+        characters; a test's callback redirects to the test's page (D346)."""
+        if error is not None and not _PROVIDER_ERROR.fullmatch(error):
+            error = "error"
+        if iss is not None and len(iss) > 500:
+            return self._sign_in_failed(ProblemType.BAD_REQUEST.value)
         command = CompleteConsoleLogin(
             checked_request_id(request),
             code or "",
             state or "",
             replaces_cookie=request.cookies.get(self._properties.cookie_name),
+            browser=login_cookie(request, self._properties),
+            error=error,
+            iss=iss,
         )
         try:
-            signed: SignedInView | PendingSignInView = await _send(self._buses, command)
+            signed: SignedInView | PendingSignInView | TestedView = await _send(self._buses, command)
         except PyFlyException as refused:
             return self._sign_in_failed(refused.code)
-        if isinstance(signed, PendingSignInView):
-            return self._pending_sign_in(signed)
-        response = RedirectResponse(signed.return_to, status_code=302, headers=NO_STORE)
-        self._set_session_cookies(response, signed)
+        if isinstance(signed, TestedView):
+            response = self._tested(signed)
+        elif isinstance(signed, PendingSignInView):
+            response = self._pending_sign_in(signed)
+        else:
+            response = RedirectResponse(signed.return_to, status_code=302, headers=NO_STORE)
+            self._set_session_cookies(response, signed)
+        clear_login_cookie(response, self._properties)
         return response
 
     def _set_session_cookies(self, response: Response, signed: SignedInView) -> None:
@@ -251,10 +309,21 @@ class AuthController:
         return response
 
     @staticmethod
-    def _sign_in_failed(slug: str | None) -> Response:
-        """No cookie; the console shows the text of the slug (openapi ``consoleCallback``)."""
+    def _tested(tested: TestedView) -> Response:
+        """A test signs nobody in and sets no cookie: back to the test's page, or its problem (D346)."""
+        if tested.test_id is not None:
+            query = {"test": encode("ipt", tested.test_id)}
+        else:
+            query = {"problem": tested.problem or ProblemType.EXPIRED_TOKEN.value}
+        return RedirectResponse(f"{TESTED_PAGE}?{urlencode(query)}", status_code=302, headers=NO_STORE)
+
+    def _sign_in_failed(self, slug: str | None) -> Response:
+        """No session cookie, and the login cookie goes: a refused callback ends the sign-in this browser started (a
+        new start sets a new one); the console shows the text of the slug (openapi ``consoleCallback``)."""
         problem = _SIGN_IN_PROBLEM_OF.get(slug or "", ProblemType.ACCESS_DENIED.value)
-        return RedirectResponse("/sign-in?" + urlencode({"problem": problem}), status_code=302, headers=NO_STORE)
+        response = RedirectResponse("/sign-in?" + urlencode({"problem": problem}), status_code=302, headers=NO_STORE)
+        clear_login_cookie(response, self._properties)
+        return response
 
     @post_mapping("/auth/logout")
     @pre_authorize(AUTHENTICATED)
@@ -375,6 +444,30 @@ class AuthController:
     async def approve_device(self, request: Request, body: Valid[Body[DeviceApprovalBody]]) -> Response:
         command = ApproveDevice(current_principal(), body.user_code, body.approve, body.device_name)
         return await self._commands.send(request, command, lambda _: Answer(None, 204))
+
+    # -- person confirmations of the device CLI (ADR 0047) -----------------------------------------------------------
+
+    @get_mapping("/v1/auth/confirmations/{confirmation_id:typeid}")
+    @pre_authorize(READ)
+    async def get_person_confirmation(self, confirmation_id: PathVar[str]) -> JSONResponse:
+        wanted = path_id(confirmation_id, "pcf", "person confirmation")
+        view = await ask(self._queries, GetPersonConfirmation(current_principal(), wanted))
+        return JSONResponse(confirmation_body(view), headers=NO_STORE)
+
+    @post_mapping("/v1/auth/confirmations/{confirmation_id:typeid}:approve")
+    @pre_authorize(AUTHENTICATED)
+    async def approve_person_confirmation(self, request: Request, confirmation_id: PathVar[str]) -> Response:
+        """A console session only; the handler refuses every other credential with 403."""
+        wanted = path_id(confirmation_id, "pcf", "person confirmation")
+        command = ApprovePersonConfirmation(current_principal(), wanted)
+        return await self._commands.send(request, command, lambda view: Answer(confirmation_body(view)))
+
+    @post_mapping("/v1/auth/confirmations/{confirmation_id:typeid}:decline")
+    @pre_authorize(READ)
+    async def decline_person_confirmation(self, request: Request, confirmation_id: PathVar[str]) -> Response:
+        wanted = path_id(confirmation_id, "pcf", "person confirmation")
+        command = DeclinePersonConfirmation(current_principal(), wanted)
+        return await self._commands.send(request, command, lambda view: Answer(confirmation_body(view)))
 
     # -- the caller --------------------------------------------------------------------------------------------------
 

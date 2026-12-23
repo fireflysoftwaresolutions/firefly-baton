@@ -57,6 +57,7 @@ CHAT_JOBS = {
     "handoffs": {"baton_handoff", "baton_handoff_respond", "baton_request_handoff"},
     "claim and release": {"baton_claim", "baton_release"},
     "take and answer": {"baton_take", "baton_take_answer"},
+    "a new plan": {"baton_plan_new"},
     "findings and citations": {"baton_finding_record", "baton_citation_check"},
     "search": {"baton_search", "search", "fetch"},
 }

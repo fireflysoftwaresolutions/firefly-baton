@@ -33,10 +33,12 @@ from baton_server.shared.kernel.assignment import (
     Unit,
     UnitKind,
     Via,
+    channel_of,
     decide,
 )
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.work.application.load import seen_by
 from baton_server.work.application.ports import Directory, ItemLocks, PlanRepository, WorkLoad
 from baton_server.work.domain.items import WorkItem
 
@@ -128,13 +130,16 @@ class ItemAssignments:
         resolved = await self._resolve(org_id, item.project_id, change, actor=actor, loads=None)
         return decide(actor, unit, resolved)
 
-    async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID, *, agent_id: uuid.UUID | None) -> Actor:
+    async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID, *, principal: Principal | None) -> Actor:
         """Who accepted a handoff (R35.6): the receiving person, or their agent accepting for them, which the rule
-        lets take nothing but the work handed to its person."""
+        lets take nothing but the work handed to its person. ``principal`` is the call that accepted it: its channel
+        is ``channel_of``'s, so a device token without a used person confirmation, which names no agent, accepts as
+        an agent too. None is baton's own handover of a removed member's work, which acts as the receiving person."""
         roles = await self._directory.teams_of(org_id, member_id)
         teams = frozenset(team for team, role in roles.items() if role != VIEWER_ROLE)
-        channel = Channel.AGENT if agent_id is not None else Channel.PERSON
-        return Actor(member_id=member_id, channel=channel, agent_id=agent_id, team_ids=teams)
+        if principal is None:
+            return Actor(member_id=member_id, channel=Channel.PERSON, team_ids=teams)
+        return Actor(member_id=member_id, channel=channel_of(principal), agent_id=principal.agent_id, team_ids=teams)
 
     async def actor(
         self,
@@ -171,7 +176,7 @@ class ItemAssignments:
             people = await self._directory.members(item.org_id, [lock.holder_member_id])
             person = people.get(lock.holder_member_id)
             holder_ref = {
-                "member": _member_ref(lock.holder_member_id, person.display_name if person else None, person),
+                "member": member_ref(lock.holder_member_id, person.display_name if person else None, person),
                 "your_other_session": False,
             }
         takeable = item.responsible is None and item.state.open and (plan is None or plan.open_to_take)
@@ -294,7 +299,7 @@ class ItemAssignments:
                 may_work=holder.team_id is not None or (person is not None and person in working),
                 capabilities=frozenset(agent.capabilities) if agent is not None else None,
                 teammate=person in mates,
-                person_ref=_member_ref(person, summary.display_name, summary) if person and summary else None,
+                person_ref=member_ref(person, summary.display_name, summary) if person and summary else None,
                 open_units=open_units,
                 capacity=capacity,
             )
@@ -306,8 +311,9 @@ class ItemAssignments:
         if holder is None or holder.member_id is None or holder.kind is HolderKind.TEAM:
             return None, None
         person = holder.member_id
-        visible = await self._portfolio.visible_projects(principal)
-        load = (await self._load.load(principal.org_id, [person], visible_projects=visible)).get(person)
+        load = (await self._load.load(principal.org_id, [person], seen=await seen_by(self._portfolio, principal))).get(
+            person
+        )
         facts = (await self._directory.work_facts(principal.org_id, [person])).get(person)
         if facts is None:
             return None, None
@@ -340,6 +346,7 @@ class ItemAssignments:
         return frozenset(person for person in people if person != actor.member_id and person in working)
 
 
-def _member_ref(member_id: uuid.UUID, name: str | None, summary: object | None) -> dict[str, object]:
+def member_ref(member_id: uuid.UUID, name: str | None, summary: object | None) -> dict[str, object]:
+    """The member's ``MemberRef`` body; one the directory no longer knows reads as a former member."""
     former = bool(getattr(summary, "former", False)) if summary is not None else True
     return {"id": encode("mbr", member_id), "display_name": name or "former member", "former": former}

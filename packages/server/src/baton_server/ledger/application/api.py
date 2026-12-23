@@ -15,11 +15,18 @@ from typing import Any
 
 from pyfly.container import service
 
+from baton_protocol.ids import encode
 from baton_server.ledger.application.accounting import AccountingService
-from baton_server.ledger.application.bodies import LedgerBodies, mark_body
+from baton_server.ledger.application.bodies import LedgerBodies, approval_body, mark_body
 from baton_server.ledger.application.commands import RecordResult
-from baton_server.ledger.application.ports import IntervalQuery, IntervalStore, TraceEdge, TraceGraph
-from baton_server.ledger.application.results import ResultService
+from baton_server.ledger.application.ports import (
+    ApprovalRepository,
+    IntervalQuery,
+    IntervalStore,
+    TraceEdge,
+    TraceGraph,
+)
+from baton_server.ledger.application.results import ResultService, acts_as_person
 from baton_server.ledger.application.views import (
     Contribution,
     EvidenceApproval,
@@ -43,6 +50,7 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.references import References
 
 EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 
@@ -78,13 +86,18 @@ class LedgerApi:
         graph: TraceGraph,
         clock: DatabaseClock,
         bodies: LedgerBodies,
+        approvals: ApprovalRepository | None = None,
+        references: References | None = None,
     ) -> None:
+        """``approvals`` and ``references`` answer ``step_approvals`` (the Run view's steps)."""
         self._results = results
         self._accounting = accounting
         self._intervals = intervals
         self._graph = graph
         self._clock = clock
         self._bodies = bodies
+        self._approvals = approvals
+        self._references = references
 
     # -- results -------------------------------------------------------------------------------------------------
 
@@ -125,7 +138,8 @@ class LedgerApi:
     def check_approver(self, principal: Principal, producer: Producer, rules: ApprovalRules) -> bool:
         """R33.6 and R33.8 for a step's approval: 403 when the caller may not approve; True for the one-member
         organization's labeled self-approval."""
-        return self_approved(principal.attribution(), producer, rules)
+        approver = principal.attribution()
+        return self_approved(approver, producer, rules, as_person=acts_as_person(principal, approver))
 
     async def record_plan_approval(
         self, principal: Principal, *, plan_id: uuid.UUID, human_id: str, version: int, project_id: uuid.UUID | None
@@ -226,12 +240,38 @@ class LedgerApi:
         of its findings lack a citation whose latest fact check passed."""
         return await self._results.step_evidence(org_id, step_id, project_id)
 
+    async def step_approvals(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """``Step.approvals`` of a run's steps (the console's Run view, D94): each step's approvals and rejections as
+        the contract's ``Approval`` bodies, oldest first, in one read of the approvals and one reference book for all
+        of them; [] for a step nobody answered."""
+        if self._approvals is None or self._references is None:
+            raise RuntimeError("the ledger was built without the approvals of steps")
+        wanted = list(dict.fromkeys(step_ids))
+        found = await self._approvals.for_targets(org_id, TargetKind.STEP, wanted) if wanted else {}
+        every = [approval for approvals in found.values() for approval in approvals]
+        authors = [a.reason.author_member_id for a in every if a.reason is not None and a.reason.author_member_id]
+        book = await self._references.book(org_id, attributions=[a.approver for a in every], members=authors)
+        return {
+            step: [approval_body(approval, encode("stp", step), book) for approval in reversed(found.get(step, []))]
+            for step in wanted
+        }
+
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> list[dict[str, Any]]:
         """``Step.marks`` as the contract's ``ResultMark`` bodies (OQ-81, ADR 0043 decision 10): computed when read
         from the results the step produced and what they were derived from."""
         return [mark_body(mark) for mark in await self._results.step_marks(org_id, step_id, project_id)]
+
+    async def steps_marks(
+        self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """``Step.marks`` of many run steps (each step with its run's project), as ``step_marks`` answers each, read
+        at once: the inbox's approval items of a page carry them (``InboxItem.marks``)."""
+        found = await self._results.steps_marks(org_id, steps)
+        return {step: [mark_body(mark) for mark in marks] for step, marks in found.items()}
 
     async def item_marks(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible_projects: frozenset[uuid.UUID]

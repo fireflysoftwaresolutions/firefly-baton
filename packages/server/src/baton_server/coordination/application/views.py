@@ -18,7 +18,7 @@ from pyfly.container import service
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import VIEWER_REFUSAL, CheckResult, ClaimResult, LostToken
-from baton_server.coordination.application.ports import ClaimHistory, ClaimReader, Items, Projects
+from baton_server.coordination.application.ports import ClaimHistory, ClaimReader, Items, Projects, SourceInfo
 from baton_server.coordination.application.visibility import readable, readable_projects
 from baton_server.coordination.domain.claims import Claim, ClaimEnforcement, ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import Enforcement
@@ -36,6 +36,8 @@ TEXT_LIMIT = 600
 CHECK_TEXT_LIMIT = 1200
 REASON_LIMIT = 500
 OPTIONS = ("wait", "request_handoff", "pick_other_work")
+SOURCED = (ResourceKind.PATH, ResourceKind.DOC, ResourceKind.DOC_PART)
+"""The kinds whose claims name a source: a path's git or folder source, a document's library (``Claim.source``)."""
 OUTCOMES = {
     Outcome.GRANT: "granted",
     Outcome.RENEWED: "renewed",
@@ -59,6 +61,11 @@ class ClaimView:
     item_human_id: str | None
     now: dt.datetime
     show_parked_from: bool
+    source: SourceInfo | None = None
+    """``Claim.source``: the claimed resource's source while the claim's project binds it (read now)."""
+    parked_project: Mapping[str, str] | None = None
+    """``Conflict.parked_project``: a parked claim's project, ``{id, name}``, whose next session of the receiver
+    takes it (D413); None for any other claim, or when the project's name is not known."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,27 +125,105 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _bound_source(claim: Claim, sources: Mapping[uuid.UUID, SourceInfo]) -> SourceInfo | None:
+    """The claim's source when its kind names one, it has a name, and the claim's project binds it now."""
+    if claim.kind not in SOURCED or claim.source_id is None or claim.project_id is None:
+        return None
+    info = sources.get(claim.source_id)
+    if info is None or info.name is None or claim.project_id not in info.project_ids:
+        return None
+    return info
+
+
 def resource_label(claim: Claim) -> str:
     """The resource as agents read it: the first pattern of a path claim, else its key."""
-    if claim.kind is ResourceKind.PATH and claim.patterns:
-        return sanitize_inline(claim.patterns[0].text, 80)
-    return sanitize_inline(claim.resource_key(), 80)
+    return sanitize_inline(claim.resource_text(), 80)
 
 
 _QUEUED = (ClaimState.GRANTED, ClaimState.WAITING)
 
 
-def _overlapping_waiters(claim: Claim, waiting: Sequence[Claim]) -> list[Claim]:
-    return [waiter for waiter in waiting if waiter.id != claim.id and waiter.overlaps(claim)]
+class WaitingQueue:
+    """A scope's waiting claims in queue order, grouped by what an overlap test reads of them (``Claim.overlap_key``):
+    a claim is tested once against each group, so 200 identical root-like waiters cost one test, not 200.
+
+    The path groups are indexed by their patterns' prefix keys, as :class:`CheckIndex` indexes a check's candidates:
+    a path both patterns cover starts with both literal prefixes, so two patterns overlap only when one prefix is an
+    ancestor of the other or equal to it. A path claim is tested only against the groups on its prefixes' lines;
+    a synced folder's path claims, compared in their library's key space (D75), and every other kind are tested
+    against every claim, and are tested by every claim."""
+
+    def __init__(self, waiting: Sequence[Claim]) -> None:
+        self._waiting = tuple(waiting)
+        groups: dict[tuple[object, ...], list[int]] = {}
+        for order, waiter in enumerate(self._waiting):
+            groups.setdefault(waiter.overlap_key(), []).append(order)
+        self._groups = [(self._waiting[orders[0]], orders) for orders in groups.values()]
+        self._always: list[int] = []
+        self._at: dict[str, list[int]] = {}
+        """Prefix key → the path groups with a pattern of exactly that prefix."""
+        self._under: dict[str, list[int]] = {}
+        """Prefix key → the path groups with a pattern whose prefix is that key or lies under it."""
+        for index, (first, _) in enumerate(self._groups):
+            prefixes = _indexed_prefixes(first)
+            if prefixes is None:
+                self._always.append(index)
+                continue
+            for prefix in prefixes:
+                self._at.setdefault(prefix, []).append(index)
+                for ancestor in _prefix_line(prefix):
+                    self._under.setdefault(ancestor, []).append(index)
+
+    def overlapping(self, claim: Claim) -> list[Claim]:
+        """The waiters that overlap ``claim``, in queue order; ``claim`` itself is not in its own queue."""
+        found = sorted(order for index in self._candidates(claim) for order in self._tested(self._groups[index], claim))
+        return [self._waiting[order] for order in found if self._waiting[order].id != claim.id]
+
+    def _candidates(self, claim: Claim) -> Iterable[int]:
+        prefixes = _indexed_prefixes(claim)
+        if prefixes is None:
+            return range(len(self._groups))
+        picked = set(self._always)
+        for prefix in prefixes:
+            for ancestor in _prefix_line(prefix):
+                picked.update(self._at.get(ancestor, ()))
+            picked.update(self._under.get(prefix, ()))
+        return picked
+
+    @staticmethod
+    def _tested(group: tuple[Claim, list[int]], claim: Claim) -> list[int]:
+        first, orders = group
+        return orders if first.overlaps(claim) else []
 
 
-def queue_length(claim: Claim, waiting: Sequence[Claim]) -> int:
-    """How many claims wait for ``claim``'s resources: the waiting claims of its scope that overlap it, itself
-    counted when it waits; 0 for a claim that neither holds nor waits. ``waiting`` is its scope's waiting claims."""
+def _indexed_prefixes(claim: Claim) -> list[str] | None:
+    """A plain path claim's distinct pattern prefix keys; None for a claim the index does not narrow: another kind, a
+    synced folder's path claim or a path claim without patterns."""
+    if claim.kind is not ResourceKind.PATH or not claim.patterns or claim.synced_library is not None:
+        return None
+    return list(dict.fromkeys(pattern.pattern.prefix_key for pattern in claim.patterns))
+
+
+def _prefix_line(prefix: str) -> list[str]:
+    """The prefix key and its ancestors up to the root (``""``): "src/api" → "", "src", "src/api"."""
+    segments = prefix.split("/") if prefix else []
+    return ["/".join(segments[:size]) for size in range(len(segments) + 1)]
+
+
+def _length(claim: Claim, overlapping: int) -> int:
     if claim.state not in _QUEUED:
         return 0
-    overlapping = len(_overlapping_waiters(claim, waiting))
     return overlapping if claim.state is ClaimState.GRANTED else overlapping + 1
+
+
+def queue_length(claim: Claim, waiting: Sequence[Claim] | WaitingQueue) -> int:
+    """How many claims wait for ``claim``'s resources: the waiting claims of its scope that overlap it, itself
+    counted when it waits; 0 for a claim that neither holds nor waits. ``waiting`` is its scope's waiting claims (a
+    :class:`WaitingQueue` built once when several claims of one scope are counted)."""
+    if claim.state not in _QUEUED:
+        return 0
+    queue = waiting if isinstance(waiting, WaitingQueue) else WaitingQueue(waiting)
+    return _length(claim, len(queue.overlapping(claim)))
 
 
 async def waiting_by_scope(
@@ -150,17 +235,33 @@ async def waiting_by_scope(
     moment: AsOf | None = None,
 ) -> dict[str, list[Claim]]:
     """The waiting claims of the scopes of the held and waiting ``claims``, in queue order, in one read; as of
-    ``moment`` through ``history`` when one is given."""
+    ``moment`` through ``history`` when one is given. In the present, when every one is a plain path claim, only the
+    waiters that can overlap one of them are read (:func:`near_prefixes`): a busy source's queue is mostly waiters of
+    other files."""
     scopes = sorted({claim.scope for claim in claims if claim.state in _QUEUED})
     found: dict[str, list[Claim]] = {scope: [] for scope in scopes}
     if scopes:
         if moment is None:
-            waiting = await reader.waiting_in_scopes(org_id, scopes)
+            waiting = await reader.waiting_in_scopes(org_id, scopes, near=near_prefixes(claims))
         else:
             waiting = await require_history(history).waiting_in_scopes(org_id, scopes, moment=moment)
         for waiter in waiting:
             found.setdefault(waiter.scope, []).append(waiter)
     return found
+
+
+def near_prefixes(claims: Sequence[Claim]) -> dict[uuid.UUID, set[str]] | None:
+    """Each source's pattern prefix keys of the held and waiting ``claims``, when every one is a plain path claim
+    (one :class:`WaitingQueue` narrows by its prefixes); None when one is not, and every waiter of its scope counts."""
+    near: dict[uuid.UUID, set[str]] = {}
+    for claim in claims:
+        if claim.state not in _QUEUED:
+            continue
+        prefixes = _indexed_prefixes(claim)
+        if prefixes is None or claim.source_id is None:
+            return None
+        near.setdefault(claim.source_id, set()).update(prefixes)
+    return near
 
 
 def require_history(history: ClaimHistory | None) -> ClaimHistory:
@@ -211,7 +312,51 @@ class ClaimViews:
         humans = await self._items.human_ids(
             principal.org_id, [claim.item_id for claim in claims if claim.item_id is not None]
         )
-        return [self._view(principal, claim, book, queues.get(claim.scope, []), humans, at) for claim in claims]
+        sources = await self._sources(principal.org_id, claims)
+        parked_in = await self._parked_projects(principal, claims)
+        indexed = {scope: WaitingQueue(queue) for scope, queue in queues.items()}
+        empty = WaitingQueue(())
+        return [
+            self._view(principal, claim, book, indexed.get(claim.scope, empty), humans, at, sources, parked_in)
+            for claim in claims
+        ]
+
+    async def _parked_projects(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, dict[str, str]]:
+        """The project of each parked claim, ``{id, name}``, read once per project: what others read a parked claim
+        by (D413). Only a project the reader may see is named (D185): in a source two projects share, a parked claim
+        of the other project conflicts without its project's name. A project whose name the port does not give is
+        left out."""
+        if self._projects is None:
+            return {}
+        parked = [claim for claim in claims if claim.lease_class is LeaseClass.PARKED and claim.project_id is not None]
+        if not parked:
+            return {}
+        visible = await readable_projects(self._projects, principal, parked, shown=claims)
+        found: dict[uuid.UUID, dict[str, str]] = {}
+        for project_id in dict.fromkeys(claim.project_id for claim in parked):
+            if project_id is None or project_id not in visible:
+                continue
+            project = await self._projects.project(principal.org_id, project_id)
+            if project is not None and project.name:
+                found[project_id] = {"id": encode("prj", project_id), "name": project.name}
+        return found
+
+    async def _sources(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[uuid.UUID, SourceInfo]:
+        """Each source the claims name, read once with the projects its live bindings name now: a claim names its
+        source only while its project binds it, so a binding removed after the claim stops naming it, even as of a
+        past moment (the claim row's source id alone is never enough)."""
+        if self._projects is None:
+            return {}
+        wanted = dict.fromkeys(
+            claim.source_id
+            for claim in claims
+            if claim.kind in SOURCED and claim.source_id is not None and claim.project_id is not None
+        )
+        found: dict[uuid.UUID, SourceInfo] = {}
+        for source_id in wanted:
+            if source_id is not None and (info := await self._projects.source(org_id, source_id)) is not None:
+                found[source_id] = info
+        return found
 
     async def readable_queues(
         self, principal: Principal, claims: Sequence[Claim], *, moment: AsOf | None = None
@@ -230,8 +375,9 @@ class ClaimViews:
 
     async def queue_lengths(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, int]:
         """Each claim's ``queue_length`` as the reader may count it (``queue_length`` over ``readable_queues``)."""
-        queues = await self.readable_queues(principal, claims)
-        return {claim.id: queue_length(claim, queues.get(claim.scope, [])) for claim in claims}
+        readable_now = await self.readable_queues(principal, claims)
+        queues = {scope: WaitingQueue(queue) for scope, queue in readable_now.items()}
+        return {claim.id: queue_length(claim, queues.get(claim.scope, WaitingQueue(()))) for claim in claims}
 
     async def view(
         self, principal: Principal, claim: Claim, *, now: dt.datetime | None = None, moment: AsOf | None = None
@@ -255,11 +401,13 @@ class ClaimViews:
         principal: Principal,
         claim: Claim,
         book: ReferenceBook,
-        queue: Sequence[Claim],
+        queue: WaitingQueue,
         humans: Mapping[uuid.UUID, str],
         now: dt.datetime,
+        sources: Mapping[uuid.UUID, SourceInfo] | None = None,
+        parked_in: Mapping[uuid.UUID, Mapping[str, str]] | None = None,
     ) -> ClaimView:
-        overlapping = _overlapping_waiters(claim, queue)
+        overlapping = queue.overlapping(claim) if claim.state in _QUEUED else []
         position: int | None = None
         if claim.state is ClaimState.WAITING:
             ahead = [
@@ -270,16 +418,19 @@ class ClaimViews:
             ]
             position = len(ahead) + 1
         author = claim.reason.author_member_id if claim.reason is not None else None
+        parked = claim.lease_class is LeaseClass.PARKED
         receiver = claim.lease_class is LeaseClass.PARKED and claim.holder.member_id == principal.member_id
         return ClaimView(
             claim=claim,
             holder=self._holder(principal, claim, book, now),
             reason_author=book.member(author),
-            queue_length=queue_length(claim, queue),
+            queue_length=_length(claim, len(overlapping)),
             queue_position=position,
             item_human_id=humans.get(claim.item_id) if claim.item_id is not None else None,
             now=now,
             show_parked_from=receiver or principal.org_role is OrgRole.ADMIN,
+            source=_bound_source(claim, sources or {}),
+            parked_project=(parked_in or {}).get(claim.project_id) if parked and claim.project_id else None,
         )
 
     @staticmethod
@@ -354,6 +505,8 @@ class ClaimViews:
             f" Options: wait (you would be {_ordinal(position or 1)}), ask {name} to hand it over "
             f"(baton handoff request {encode('clm', first.claim.id)}), or pick other work."
         )
+        if first.claim.lease_class is LeaseClass.PARKED:  # handed over already: it waits for its receiver (D413)
+            options = f" Options: wait (you would be {_ordinal(position or 1)}) or pick other work."
         if outcome is Outcome.QUEUE:
             options = f" You are {_ordinal(position or 1)} in the queue until {_clock(mine.claim.wait_until)}."
         if outcome is Outcome.WARN:
@@ -366,10 +519,8 @@ class ClaimViews:
         claim = view.claim
         name = _holder_name(view)
         if claim.lease_class is LeaseClass.PARKED:
-            return (
-                f"baton: {resource} is reserved for {name}'s next session in this project after an accepted "
-                f"handoff, until {_clock(claim.effective_end())}."
-            )
+            parked = parked_words(name, view.parked_project)
+            return f"baton: {resource} is {parked}, until {_clock(claim.effective_end())}."
         agent = view.holder.get("agent") or {}
         device = view.holder.get("device") or {}
         where = ""
@@ -388,8 +539,10 @@ class ClaimViews:
         )
 
     async def check(self, principal: Principal, result: CheckResult) -> CheckView:
-        claims = [claim for answer in result.paths for claim in answer.claims]
-        claims += [lost.successor for lost in result.lost if lost.successor is not None]
+        # One view per claim: a claim in the way of 1,000 paths is in each of their answers.
+        found = {claim.id: claim for answer in result.paths for claim in answer.claims}
+        found.update((lost.successor.id, lost.successor) for lost in result.lost if lost.successor is not None)
+        claims = list(found.values())
         views = {view.claim.id: view for view in await self.views(principal, claims, now=result.checked_at)}
         granted = {claimed.claim.patterns[0].text: claimed for claimed in result.claimed if claimed.claim.patterns}
         results: list[PathResultView] = []
@@ -466,6 +619,14 @@ def _holder_attribution(claim: Claim) -> Attribution:
         lane_id=claim.holder.lane_id,
         service_account_id=claim.holder.service_account_id,
     )
+
+
+def parked_words(name: str, project: Mapping[str, str] | None) -> str:
+    """How others read a parked claim, in the glossary's word and with no pronoun, which baton does not know (D413):
+    "parked for Ben Okafor's next session in Payments"; without the project's name, "…'s next session". ``name`` is
+    already cleaned; the project's name is cleaned here."""
+    where = f" in {sanitize_inline(str(project['name']), 80)}" if project and project.get("name") else ""
+    return f"parked for {name}'s next session{where}"
 
 
 def _holder_name(view: ClaimView) -> str:

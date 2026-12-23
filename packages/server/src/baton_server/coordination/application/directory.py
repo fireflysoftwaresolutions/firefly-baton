@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import service
@@ -65,10 +65,19 @@ class PortfolioProjects(Projects):
         found = (await self._portfolio.projects(org_id, [project_id])).get(project_id)
         if found is None:
             return None
-        return PathProject(project_id, await self._policy(org_id, project_id), found.archived)
+        return PathProject(project_id, await self._policy(org_id, project_id), found.archived, name=found.name)
 
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         return (await self._portfolio.roles(principal)).get(project_id)
+
+    async def project_roles(
+        self, principal: Principal, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectRole]:
+        roles = await self._portfolio.roles(principal)
+        return {project_id: roles[project_id] for project_id in project_ids if project_id in roles}
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return frozenset(await self._portfolio.roles(principal))
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return await self._portfolio.single_source(org_id, project_id)
@@ -83,7 +92,7 @@ class PortfolioProjects(Projects):
 
     async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None:
         found = (await self._portfolio.source_refs(org_id, [source_id])).get(source_id)
-        return SourceInfo(found.id, found.kind, found.project_ids) if found is not None else None
+        return SourceInfo(found.id, found.kind, found.project_ids, found.name) if found is not None else None
 
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return await self._portfolio.single_source(org_id, project_id)

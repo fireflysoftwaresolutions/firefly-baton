@@ -61,6 +61,7 @@ from baton_server.execution.domain.sessions import (
 )
 from baton_server.execution.domain.work import (
     Activity,
+    CheckpointCause,
     Decision,
     DecisionState,
     Evidence,
@@ -70,6 +71,7 @@ from baton_server.execution.domain.work import (
     RunMode,
     RunState,
     Step,
+    StepCheckpoint,
     StepState,
 )
 from baton_server.journal.adapters.persistence import TextRepository
@@ -387,6 +389,45 @@ async def run_with_steps(org: Any, session: Session) -> ProgressRun:
     )
 
 
+async def test_an_activitys_checkpoints_read_back_newest_first_and_never_as_a_steps(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    session = session_of(organization)
+    activities, checkpoints = SqlActivities(), SqlCheckpoints()
+    item = await work_item(baton, organization)
+    activity = Activity(organization.id, uuid.uuid4(), session.id, item, "Survey the grid operators", T0)
+    made = [
+        StepCheckpoint(
+            organization.id,
+            uuid.uuid4(),
+            None,
+            None,
+            cause,
+            T0 + dt.timedelta(minutes=minutes),
+            result_ids=(uuid.uuid4(),),
+            session_id=session.id,
+            activity_id=activity.id,
+        )
+        for minutes, cause in ((1, CheckpointCause.CLAIM), (4, CheckpointCause.RESULT))
+    ]
+
+    async def add() -> None:
+        await sessions.add(session)
+        await activities.add(activity)
+        for checkpoint in made:
+            await checkpoints.add(checkpoint)
+
+    await in_unit(settings(organization), add)
+    latest = await in_unit(
+        settings(organization), lambda: checkpoints.latest_of_activities(organization.id, [activity.id, uuid.uuid4()])
+    )
+    as_steps = await in_unit(
+        settings(organization), lambda: checkpoints.latest_of_steps(organization.id, [activity.id])
+    )
+    assert latest == {activity.id: made[1]}  # a value object: every field compared
+    assert as_steps == {}
+
+
 async def test_a_run_reads_back_with_its_steps_dependencies_and_texts(execution: Any, organization: Any) -> None:
     session = session_of(organization)
 
@@ -399,6 +440,26 @@ async def test_a_run_reads_back_with_its_steps_dependencies_and_texts(execution:
     run, got, live = await in_unit(settings(organization), work)
     assert got == run
     assert live == run
+
+
+async def test_each_run_names_its_project_or_none_in_one_read_and_unknown_runs_are_absent(
+    execution: Any, organization: Any
+) -> None:
+    first, second = session_of(organization), session_of(organization)
+
+    async def work() -> tuple[ProgressRun, ProgressRun, dict[uuid.UUID, uuid.UUID | None], dict[Any, Any]]:
+        await sessions.add(first)
+        await sessions.add(second)
+        in_project = await run_with_steps(organization, first)
+        personal = dataclasses.replace(await run_with_steps(organization, second), project_id=None)
+        await runs.add(in_project)
+        await runs.add(personal)
+        found = await runs.run_projects(organization.id, [in_project.id, personal.id, uuid.uuid4()])
+        return in_project, personal, found, await runs.run_projects(organization.id, [])
+
+    in_project, personal, found, none = await in_unit(settings(organization), work)
+    assert found == {in_project.id: organization.project_id, personal.id: None}
+    assert none == {}
 
 
 async def test_a_run_keeps_its_pinned_playbook_with_that_versions_digest(
@@ -446,15 +507,127 @@ async def test_a_run_save_checks_its_version_and_rewrites_the_dependencies(execu
         return run
 
     run = await in_unit(settings(organization), add)
+    based_on = run.revision
     run.steps[2].depends_on = (2,)
     run.steps.append(Step(uuid.uuid4(), 4, "release", depends_on=(3,)))
-    run.version = 2
-    await in_unit(settings(organization), lambda: runs.save(run, 1))
+    await in_unit(settings(organization), lambda: runs.save(run, based_on))
     reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
     assert reloaded == run
-    run.version = 3
     with pytest.raises(StaleVersion):
-        await in_unit(settings(organization), lambda: runs.save(run, 1))
+        await in_unit(settings(organization), lambda: runs.save(run, based_on))
+
+
+async def test_of_two_writes_of_one_run_that_change_only_steps_the_second_is_stale(
+    execution: Any, organization: Any
+) -> None:
+    session = session_of(organization)
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    first = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    second = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert first is not None
+    assert second is not None
+    based_on = first.revision
+    first.steps[0].name, first.steps[0].version = "design the grid model", 2
+    second.steps[2].name, second.steps[2].version = "review the sources", 2
+    await in_unit(settings(organization), lambda: runs.save(first, based_on))
+    with pytest.raises(StaleVersion) as raised:
+        await in_unit(settings(organization), lambda: runs.save(second, based_on))
+    reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert raised.value.current_version == 1  # the run's own version: only a step changed
+    assert reloaded is not None
+    assert [step.name for step in reloaded.steps] == ["design the grid model", "build", "review"]
+
+
+async def blocked_on_a_lock(baton: Any) -> None:
+    """Return once some transaction of this database waits for a lock, each poll one round trip."""
+    async with baton.connect() as observer:
+        for _ in range(5000):
+            if await observer.fetchval(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            ):
+                return
+    raise AssertionError("no transaction ever waited for the run")
+
+
+async def test_a_write_of_a_run_waits_for_a_concurrent_one_and_then_finds_it_stale(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    session = session_of(organization)
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    first = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    second = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert first is not None
+    assert second is not None
+    based_on = first.revision
+    first.steps[0].name, first.steps[0].version = "design the grid model", 2
+    second.steps[2].name, second.steps[2].version = "review the sources", 2
+    saved, release = asyncio.Event(), asyncio.Event()
+
+    async def slow() -> None:
+        await runs.save(first, based_on)
+        saved.set()
+        await release.wait()  # commits only once the other write waits for it
+
+    async def concurrent() -> None:
+        await saved.wait()
+        waiter = asyncio.ensure_future(
+            in_unit(settings(organization), lambda: runs.save(second, based_on), retried=False)
+        )
+        await blocked_on_a_lock(baton)
+        release.set()
+        with pytest.raises(StaleVersion):
+            await waiter
+
+    await asyncio.gather(in_unit(settings(organization), slow, retried=False), concurrent())
+    reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert reloaded is not None
+    assert [step.name for step in reloaded.steps] == ["design the grid model", "build", "review"]
+
+
+async def test_a_run_moves_to_a_plan_without_a_version_and_a_later_step_write_keeps_it_there(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    session = session_of(organization)
+    plan_id = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO plans (org_id, id, human_id, kind, project_id, title, state, body_sha256, owner_member_id) "
+            "VALUES ($1, $2, $3, 'plan', $4, 'Grid study', 'draft', sha256('plan'::bytea), $5)",
+            organization.id,
+            plan_id,
+            f"P-{plan_id.hex[:12]}",
+            organization.project_id,
+            organization.member_id,
+        )
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    based_on = run.revision  # read before the move
+    await in_unit(settings(organization), lambda: runs.move_to_plan(organization.id, run.id, plan_id))
+    run.steps[0].name, run.steps[0].version = "design the grid model", 2
+    await in_unit(settings(organization), lambda: runs.save(run, based_on))
+    reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert reloaded is not None
+    assert (reloaded.plan_id, reloaded.version, reloaded.steps[0].name) == (plan_id, 1, "design the grid model")
 
 
 async def test_a_step_needs_approval_when_a_decision_names_it_and_is_approved_when_it_is_taken(
@@ -715,14 +888,15 @@ async def test_a_runs_plan_and_a_steps_team_accountable_consulted_and_informed_a
     review = run.steps[2]
     review.consulted = frozenset({Holder.agent(agent, person=ana)})  # Ana leaves the consulted
     review.informed = frozenset({Holder.team(team), Holder.person(ana)})  # and joins the informed
-    run.version = 2
+    based_on = run.revision
+    review.version += 1
     async with baton.connect() as connection:
         before = await connection.fetch(
             "SELECT role, holder_id, sys_from_txn FROM baton.run_step_roles WHERE org_id = $1 AND step_id = $2",
             organization.id,
             review.id,
         )
-    await in_unit(settings(organization), lambda: runs.save(run, 1))
+    await in_unit(settings(organization), lambda: runs.save(run, based_on))
     reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
     assert reloaded == run
     async with baton.connect() as connection:
@@ -829,6 +1003,73 @@ async def test_running_steps_of_people_and_agents_and_a_plans_runs_come_in_one_r
     assert [len(run.steps) for run in of_plan] == [3, 3]
 
 
+async def test_the_agents_at_work_in_projects_ran_a_session_or_hold_an_open_step_of_their_runs(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """Whom a team's page lists (R46.9, D530), in one read: Claude Cowork ran a session in the project and Codex
+    holds its running step; Claude Code on ana-studio ran only in another project, where a fourth agent holds a
+    step; the agent of the done step is not at work in it. An agent is one per person, host kind and device (the
+    full key of revision 0063), so each of Ana's five agents runs on a device of its own."""
+    cowork, codex, studio, finished, idle = (uuid.uuid4() for _ in range(5))
+    elsewhere = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for agent, label in ((cowork, "cowork"), (codex, "codex"), (studio, "studio"), (finished, "done"), (idle, "")):
+            device = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO devices (org_id, id, member_id, kind, name, platform) "
+                "VALUES ($1, $2, $3, 'local', $4, 'macos')",
+                organization.id,
+                device,
+                organization.member_id,
+                f"ana-{label or 'idle'}",
+            )
+            await connection.execute(
+                "INSERT INTO agents (org_id, id, member_id, host_kind, label, device_id) "
+                "VALUES ($1, $2, $3, 'codex', $4, $5)",
+                organization.id,
+                agent,
+                organization.member_id,
+                label,
+                device,
+            )
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, 'Ledger', $4)",
+            organization.id,
+            elsewhere,
+            f"{organization.slug}/ledger",
+            organization.team_id,
+        )
+    here = dataclasses.replace(session_of(organization), agent_id=cowork)
+    there = dataclasses.replace(session_of(organization), agent_id=studio, project_id=elsewhere, source_id=None)
+
+    async def add() -> None:
+        await sessions.add(here)
+        await sessions.add(there)
+        run = await run_with_steps(organization, here)
+        design, build, review = run.steps
+        design.state, design.assignee_agent_id = StepState.RUNNING, codex
+        build.assignee_agent_id = finished  # done: no open work
+        review.state = StepState.PENDING
+        await runs.add(run)
+        ledger = await run_with_steps(organization, there)
+        ledger.project_id = elsewhere
+        ledger.steps[0].state, ledger.steps[0].assignee_agent_id = StepState.RUNNING, idle
+        await runs.add(ledger)
+
+    await in_unit(settings(organization), add)
+    everyone = [cowork, codex, studio, finished, idle]
+    found = await in_unit(
+        settings(organization), lambda: runs.agents_at_work(organization.id, everyone, [organization.project_id])
+    )
+    both = await in_unit(
+        settings(organization),
+        lambda: runs.agents_at_work(organization.id, everyone, [organization.project_id, elsewhere]),
+    )
+    assert found == {cowork, codex}
+    assert both == {cowork, codex, studio, idle}
+    assert await in_unit(settings(organization), lambda: runs.agents_at_work(organization.id, everyone, [])) == set()
+
+
 async def as_of(baton: Any, org: Any, read: Any, *, position: int | None = None) -> Any:
     """``read`` in one ``REPEATABLE READ READ ONLY`` unit at ``position`` (the head when None)."""
     if position is None:
@@ -893,9 +1134,10 @@ async def test_a_plans_runs_read_as_of_a_position_with_their_steps_roles_and_app
 
     async def change() -> None:
         review = run.steps[2]
+        based_on = run.revision
         review.state, review.informed, review.depends_on = StepState.RUNNING, frozenset(), (1,)
-        run.version = 2
-        await runs.save(run, 1)
+        review.version += 1
+        await runs.save(run, based_on)
         decision.state, decision.chosen, decision.version = DecisionState.TAKEN, "A", 2
         await decisions.save(decision, 1)
         await sessions.add(later_session)

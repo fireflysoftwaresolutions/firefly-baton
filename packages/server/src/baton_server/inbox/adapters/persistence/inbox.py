@@ -2,11 +2,12 @@
 ``@repository`` classes, one per port and each the one writer of its table.
 
 A request keeps its sender and its answerer whole (``from_*`` and ``answered_by_*``, through
-``shared.persistence.attribution``). Lists are newest first, ``(created_at, id)`` as ``x-baton-sort`` declares, and
-read their indexes in order: a member's sent requests (``requests_from_ix``), what it, its teams and its agents
-received (``requests_addressee_ix`` on the one addressee), and its inbox (``inbox_items_member_ix``, or
-``inbox_items_open_ix`` for open items). ``mentions`` is shared: the work context reads a comment's mentions, and
-this context alone writes them.
+``shared.persistence.attribution``). Request lists are newest first, ``(created_at, id)`` as ``x-baton-sort``
+declares, and read their indexes in order: a member's sent requests (``requests_from_ix``) and what it, its teams and
+its agents received (``requests_addressee_ix`` on the one addressee). The inbox reads in its own order (D196):
+``waiting_since``, ``ends_at`` (both nulls last), ``created_at`` newest first, the id, on ``inbox_items_order_ix``
+for open items; the Done tab newest first on ``inbox_items_member_ix``. ``mentions`` is shared: the work context
+reads a comment's mentions, and this context alone writes them.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import repository
+from pyfly.data import Order
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from sqlalchemy import Select, and_, delete, func, insert, literal_column, or_, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from baton_server.inbox.adapters.persistence.models import InboxItemModel, RequestModel
 from baton_server.inbox.application.ports import (
@@ -32,8 +35,10 @@ from baton_server.inbox.application.ports import (
     RequestHistory,
     RequestQuery,
     RequestRepository,
+    RequestSubject,
+    RequestSubjects,
 )
-from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.inbox.domain.inbox import InboxItem, InboxKind, lock_warning_prefix
 from baton_server.inbox.domain.requests import (
     Addressee,
     DeciderBasis,
@@ -45,10 +50,11 @@ from baton_server.inbox.domain.requests import (
     TakeFor,
 )
 from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.models import MentionModel
-from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.pages import after_nulls_last, bound, page_of, position, sort, sort_by
 from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
@@ -58,6 +64,10 @@ ANSWERED_BY = "answered_by_"
 OPEN = literal_column(f"'{RequestState.OPEN.value}'")
 STEP_SUBJECT = "step:"
 """The ``subject_ref`` prefix of a request about a run step (``step:<stp_ id>``)."""
+INBOX_ORDER = sort_by(Order.asc("waiting_since"), Order.asc("ends_at"), Order.desc("created_at"))
+"""``listInbox``'s ``x-baton-sort`` (D196): ascending puts nulls last on PostgreSQL, as ``inbox_items_order_ix``."""
+INBOX_KEYS = ("waiting_since", "ends_at", "created_at")
+INBOX_NULLABLE = frozenset({"waiting_since", "ends_at"})
 
 
 # -- requests -----------------------------------------------------------------------------------------------------
@@ -153,7 +163,9 @@ _NEWEST_FIRST = (AsOfKey("created_at", descending=True),)
 
 
 @repository
-class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], RequestRepository, RequestHistory):
+class SqlRequests(
+    Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], RequestRepository, RequestHistory, RequestSubjects
+):
     """Requests between members, teams and agents (R37). As ``RequestHistory``, the reads that take a ``moment`` read
     ``requests`` and its history as of it (ADR 0036), with the current reads' filters and orders."""
 
@@ -185,6 +197,19 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
             )
             for row in rows
         ]
+
+    async def subjects(
+        self, org_id: uuid.UUID, request_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, RequestSubject]:
+        """Subject and project of the requests of these ids, in one query on the primary key."""
+        if not request_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(RequestModel.id, RequestModel.subject_ref, RequestModel.project_id).where(
+                RequestModel.org_id == org_id, RequestModel.id.in_(sorted(set(request_ids)))
+            )
+        )
+        return {row.id: RequestSubject(row.subject_ref, row.project_id) for row in rows}
 
     async def get(self, org_id: uuid.UUID, request_id: uuid.UUID, *, moment: Moment | None = None) -> Request | None:
         """The request; as of ``moment``, the version valid then (None when it did not exist then)."""
@@ -272,6 +297,34 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
         )
         return await self._requests(org_id, rows)
 
+    async def open_take_counts(
+        self, org_id: uuid.UUID, subject_refs: Collection[str], *, moment: Moment | None = None
+    ) -> Mapping[str, int]:
+        """How many open take requests each subject has (``requests_open_subject_ix``), now or as of ``moment``, in
+        one statement; a subject with none is left out."""
+        if not subject_refs:
+            return {}
+        wanted, take = sorted(set(subject_refs)), literal_column(f"'{RequestKind.TAKE.value}'")
+        if moment is None:
+            requests: Any = RequestModel.__table__
+        else:
+            requests = (
+                AsOfReader(self._require_session())
+                .union(
+                    RequestModel,
+                    moment,
+                    lambda t: and_(t.c.org_id == org_id, t.c.subject_ref.in_(wanted), t.c.state == OPEN),
+                )
+                .subquery("requests_then")
+            )
+        found = requests.c
+        rows = await self._require_session().execute(
+            select(found.subject_ref, func.count())
+            .where(found.org_id == org_id, found.subject_ref.in_(wanted), found.state == OPEN, found.kind == take)
+            .group_by(found.subject_ref)
+        )
+        return {str(subject): int(count) for subject, count in rows}
+
     async def _open_takes(self, org_id: uuid.UUID, *criteria: Any) -> Sequence[Request]:
         rows = list(
             await self._require_session().scalars(
@@ -355,7 +408,7 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
 
 
 # -- inbox items --------------------------------------------------------------------------------------------------
-def _item(row: InboxItemModel) -> InboxItem:
+def _item(row: InboxItemModel, texts: Mapping[uuid.UUID, TextField]) -> InboxItem:
     return InboxItem(
         id=row.id,
         org_id=row.org_id,
@@ -369,7 +422,16 @@ def _item(row: InboxItemModel) -> InboxItem:
         group_key=row.group_key,
         taken_by_member_id=row.taken_by_member_id,
         done_at=row.done_at,
+        reason=texts.get(row.reason_text_id) if row.reason_text_id is not None else None,
+        waiting_since=row.waiting_since,
+        ends_at=row.ends_at,
     )
+
+
+async def _items(session: AsyncSession, org_id: uuid.UUID, rows: Sequence[InboxItemModel]) -> list[InboxItem]:
+    """The items of ``rows`` with their reasons, read in one query."""
+    texts = await text_fields(session, org_id, [row.reason_text_id for row in rows])
+    return [_item(row, texts) for row in rows]
 
 
 @repository
@@ -383,7 +445,8 @@ class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRep
             .order_by(*order, InboxItemModel.id)
             .execution_options(populate_existing=True)
         )
-        return [_item(row) for row in rows]
+        found = list(rows)
+        return await _items(self._require_session(), found[0].org_id, found) if found else []
 
     async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> InboxItem | None:
         found = await self._where(InboxItemModel.org_id == org_id, InboxItemModel.id == item_id)
@@ -404,26 +467,54 @@ class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRep
                 created_at=item.created_at,
                 taken_by_member_id=item.taken_by_member_id,
                 done_at=item.done_at,
+                reason_text_id=text_id(item.reason, "inbox_items.reason_text_id"),
+                waiting_since=item.waiting_since,
+                ends_at=item.ends_at,
             )
         )
 
     async def save(self, item: InboxItem) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
-        """Stores ``taken_by_member_id`` and ``done_at``."""
+        """Stores ``taken_by_member_id``, ``done_at``, the order keys (cleared once done), and the ``summary`` and
+        ``created_at`` a standing ask restates (D493)."""
         result = await self._require_session().execute(
             update(InboxItemModel)
             .where(InboxItemModel.org_id == item.org_id, InboxItemModel.id == item.id)
-            .values(taken_by_member_id=item.taken_by_member_id, done_at=item.done_at)
+            .values(
+                taken_by_member_id=item.taken_by_member_id,
+                done_at=item.done_at,
+                waiting_since=item.waiting_since,
+                ends_at=item.ends_at,
+                summary=item.summary,
+                created_at=item.created_at,
+            )
             .execution_options(synchronize_session=False)
         )
         if result.rowcount != 1:  # type: ignore[attr-defined]
             raise LookupError(f"inbox item {item.id} does not exist")
 
     async def list(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
-        """``listInbox``: newest first, then id (``x-baton-sort``); open items through ``inbox_items_open_ix``,
-        others through ``inbox_items_member_ix``. Items of projects outside ``visible_projects`` are left out."""
+        """``listInbox`` in its ``x-baton-sort`` (D196), open items through ``inbox_items_order_ix``, with a cursor of
+        ``waiting_since``, ``ends_at`` (either may be null) and ``created_at``; the Done tab (``done=True``), whose
+        items keep no order keys, newest first through ``inbox_items_member_ix`` with a cursor of ``created_at``.
+        Items of projects outside ``visible_projects`` are left out."""
+        if query.done:
+            return await self._newest_first(org_id, query, page)
+        after = position(page, InboxItemModel, org_id=org_id, sort_property=INBOX_KEYS, nullable=INBOX_NULLABLE)
+        spec = Specification(self._inbox_filter(org_id, query)) & after_nulls_last(after, INBOX_ORDER, INBOX_NULLABLE)
+        window = await self.scroll(INBOX_ORDER, None, size=page.limit, spec=spec)
+        rows = page_of(window, lambda row: row, sort_property=INBOX_KEYS, nullable=INBOX_NULLABLE)
+        return Page(await _items(self._require_session(), org_id, rows.items), rows.next_cursor)
+
+    async def _newest_first(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
         order = sort("created_at")
         after = position(page, InboxItemModel, org_id=org_id, sort_property="created_at")
+        apply = self._inbox_filter(org_id, query)
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        rows = page_of(window, lambda row: row, sort_property="created_at")
+        return Page(await _items(self._require_session(), org_id, rows.items), rows.next_cursor)
 
+    @staticmethod
+    def _inbox_filter(org_id: uuid.UUID, query: InboxQuery) -> Any:
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
             criteria: list[Any] = [root.org_id == org_id, root.member_id == query.member_id]
             if query.done is not None:
@@ -439,8 +530,7 @@ class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRep
                 criteria.append(or_(*visible))
             return statement.where(*criteria)
 
-        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
-        return page_of(window, _item, sort_property="created_at")
+        return apply
 
     async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:
         """The open items of one team fan-out, oldest first (``inbox_items_group_ix``)."""
@@ -458,6 +548,20 @@ class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRep
             InboxItemModel.ref_type == ref_type,
             InboxItemModel.ref_id == ref_id,
             InboxItemModel.done_at.is_(None),
+            order=[InboxItemModel.created_at],
+        )
+
+    async def open_lock_warnings(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, claim_id: uuid.UUID
+    ) -> Sequence[InboxItem]:
+        """The member's open lock warnings about one lock, oldest first: its group keys start with the lock's
+        prefix (``inbox_items_order_ix`` bounds the read to the member's open items)."""
+        return await self._where(
+            InboxItemModel.org_id == org_id,
+            InboxItemModel.member_id == member_id,
+            InboxItemModel.done_at.is_(None),
+            InboxItemModel.kind == InboxKind.LOCK_EXPIRING.value,
+            InboxItemModel.group_key.startswith(lock_warning_prefix(claim_id), autoescape=True),
             order=[InboxItemModel.created_at],
         )
 

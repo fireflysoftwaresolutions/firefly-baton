@@ -342,13 +342,15 @@ async def test_a_sessions_end_leaves_its_step_unverified_and_the_assignee_resume
     await world.runs.transition_step(principal, run.id, plan.id, "start")
     session_id = principal.session_id
     assert session_id is not None
+    claim = uuid.uuid4()
+    world.coordination.claims[session_id] = [(claim, "doc_part")]  # the end releases it
     ended = world.state.sessions[session_id]
     await world.sessions.end_session(ended, reason=EndReason.HOST_END, attribution=principal.attribution())
     stopped = (await world.runs.run(device_principal(), run.id)).step(plan.id)
     assert stopped.state is StepState.UNVERIFIED
     (checkpoint,) = world.state.checkpoints
     assert checkpoint.cause.value == "session_ended"
-    assert checkpoint.session_id == session_id
+    assert (checkpoint.session_id, checkpoint.claim_ids) == (session_id, (claim,))
     assert journal(world, "step.unverified")[0]["checkpoint"] == str(checkpoint.id)
     fresh = await session_of(world, "host-2")
     await world.runs.carry_run(fresh, run.id, fresh.session_id or session_id)

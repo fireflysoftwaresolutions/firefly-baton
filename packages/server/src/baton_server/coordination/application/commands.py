@@ -14,7 +14,7 @@ from pyfly.cqrs import Command, Query
 from baton_server.coordination.application.claims import ClaimSpec, HeldToken
 from baton_server.coordination.application.claims_map import ClaimsMapView, MapRequest
 from baton_server.coordination.application.views import CheckView, ClaimView, OutcomeView
-from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
+from baton_server.coordination.domain.claims import Claim, ClaimState, Mode, ResourceKind
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -72,6 +72,8 @@ class CheckSpec:
     auto_claim: bool = False
     reason: str | None = None
     own_branch: str | None = None
+    session_id: uuid.UUID | None = None
+    """The session the check answers as: the token's own, or a live session of the caller's member (D315)."""
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,17 @@ class ClaimQuery:
 
 
 @dataclass(frozen=True)
+class WaitingBehind(Query[dict[uuid.UUID, list[ClaimView]]]):
+    """For each of ``claims`` the reader holds, the waiting claims of its scope that conflict with it, in line order
+    and whatever their kind or source: a document claim waits behind the path claim of a folder that syncs its
+    library (D75). Waiters of projects the reader may not see are left out (D185); a claim nobody waits behind is
+    absent."""
+
+    principal: Principal
+    claims: tuple[Claim, ...]
+
+
+@dataclass(frozen=True)
 class ListClaims(Query[Page[ClaimView]]):
     """``moment``: read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
@@ -129,6 +142,23 @@ class GetClaimQueue(Query[list[ClaimView]]):
     principal: Principal
     claim_id: uuid.UUID
     moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class MemberHasClaims(Query[bool]):
+    """Whether the caller's member holds or waits for a claim, or ever did, in the organization, in any state and any
+    project: the caller's own records only, so no project visibility applies (the board's ``first_time``)."""
+
+    principal: Principal
+
+
+@dataclass(frozen=True)
+class CountSessionClaims(Query[dict[uuid.UUID, int]]):
+    """How many live claims each of the sessions holds (0 for none): what an answer that lists a few claims of each
+    session says it leaves out."""
+
+    principal: Principal
+    session_ids: tuple[uuid.UUID, ...]
 
 
 @dataclass(frozen=True)

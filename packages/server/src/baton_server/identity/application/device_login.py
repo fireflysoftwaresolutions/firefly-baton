@@ -58,7 +58,9 @@ from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
 CODE_REQUESTS_PER_IP = 10
 CODE_ENTRIES_PER_CONSOLE_SESSION = 5
 WINDOW = dt.timedelta(minutes=10)
-ADMIN_SCOPES = frozenset({Scope.ADMIN, Scope.READ})
+ADMIN_SCOPES = frozenset({Scope.ADMIN, Scope.READ, Scope.IMPORT})
+"""The admin token's scopes (ADR 0024 decision 1, D255): ``import`` lets an admin who signed in again approve an
+import whose identity map names other members (C-MG-02); the import still checks the admin role and the step-up."""
 
 
 @dataclass(frozen=True, slots=True)

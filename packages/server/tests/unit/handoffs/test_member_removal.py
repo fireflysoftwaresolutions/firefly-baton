@@ -83,6 +83,7 @@ async def test_a_member_removed_from_a_team_hands_their_open_work_over_as_one_ac
         (item,),
         (run,),
     )
+    assert (fact.principal, fact.by_baton) == (None, True), "baton's own handover, named as such"
     assert entries(world).count("handoff.proposed") == entries(world).count("handoff.accepted") == 1
     assert [(d.member_id, d.kind, d.ref_id) for d in world.inbox.items] == [
         (member(CAI), "notice", encode("hof", HANDOFF))

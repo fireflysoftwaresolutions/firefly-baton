@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 
 from pyfly.container import service
 
@@ -26,6 +27,7 @@ from baton_server.identity.application.outbound import ConsoleSessionStarter
 from baton_server.identity.application.ports import (
     AgentRepository,
     DeviceRepository,
+    IdentityProviderRepository,
     MemberRepository,
     OrganizationRepository,
     ServiceAccountRepository,
@@ -41,11 +43,42 @@ from baton_server.identity.application.work_profiles import (
 from baton_server.identity.domain.availability import Availability
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.history import HistoryOperation, HistoryRead
-from baton_server.identity.domain.organization import MemberStatus, Organization, TeamRole
+from baton_server.identity.domain.organization import (
+    SURFACE_ADMINS,
+    MemberStatus,
+    Organization,
+    SurfaceContact,
+    TeamRole,
+)
+from baton_server.identity.domain.sign_in_policy import ProviderStatus
 from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound
-from baton_server.shared.kernel.principal import Principal, Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceContacts:
+    """Whom a ``surface-disabled`` refusal names (R38.25): the organization whose surface is off, its whom-to-ask
+    setting and text as a refusal shows them (``Organization.shown_contact``), the active admins the setting
+    ``admins`` names (display names only, never an email or id) and the sentence that ends the refusal's ``detail``."""
+
+    org_id: uuid.UUID
+    org_name: str
+    setting: SurfaceContact
+    text: str | None
+    admins: tuple[MemberSummary, ...]
+    whom_to_ask: str
+
+
+@dataclass(frozen=True, slots=True)
+class SignInProvider:
+    """An organization's provider as the signed-out sign-in page names it: its id, kind and name."""
+
+    id: uuid.UUID
+    kind: str
+    name: str
+
 
 __all__ = [
     "Agent",
@@ -69,6 +102,7 @@ __all__ = [
     "PrincipalCache",
     "References",
     "RosterRow",
+    "SignInProvider",
     "TeamRole",
     "TeamRoster",
     "TokenSecret",
@@ -98,7 +132,11 @@ class IdentityApi:
         imports: ImportIdentities,
         profiles: WorkProfileService,
         erasure: MemberErasure,
+        providers: IdentityProviderRepository | None = None,
     ) -> None:
+        """``providers`` is the application's (always registered); a slice without it names no organization
+        provider on the signed-out pages."""
+        self._providers = providers
         self.authenticator = authenticator
         self._organizations = organizations
         self._tokens = tokens
@@ -124,6 +162,23 @@ class IdentityApi:
             raise NotFound("organization")
         return organization
 
+    async def organization_id_by_slug(self, slug: str) -> uuid.UUID | None:
+        """In a resolver unit: the organization a sign-in page's slug names, or None (an unknown slug behaves as
+        none, so a slug cannot be probed)."""
+        organization = await self._organization_repository.get_by_slug(slug)
+        return organization.id if organization is not None else None
+
+    async def sign_in_provider(self, org_id: uuid.UUID) -> SignInProvider | None:
+        """In the organization's read-only unit: its provider while it is on, as the signed-out sign-in page names
+        it (``Meta.auth.organization_provider``), else None. Nothing else about the provider or its settings."""
+        if self._providers is None:
+            return None
+        stored = await self._providers.current(org_id)
+        provider = stored.provider if stored is not None else None
+        if stored is None or provider is None or provider.status is not ProviderStatus.ON or provider.live is None:
+            return None
+        return SignInProvider(provider.id, stored.kind.value, provider.name)
+
     async def organization_ids(self) -> list[uuid.UUID]:
         """Every organization of the deployment, oldest id first, in any unit (a resolver unit included): what the
         signed-out pages need to name the deployment's organization (``getMeta``)."""
@@ -132,9 +187,43 @@ class IdentityApi:
     async def require_surface(self, org_id: uuid.UUID, surface: Surface) -> None:
         (await self.organization(org_id)).require_surface(surface)
 
+    async def surface_contacts(self, org_id: uuid.UUID, member_id: uuid.UUID) -> SurfaceContacts | None:
+        """Whom an active member asks to switch a surface on, as the organization's whom-to-ask setting says
+        (R38.25): with the setting ``admins``, at most ``SURFACE_ADMINS`` of its active admins by display name, then
+        id, read now, at this refusal, and never kept (D577). None for anyone who is not an active member of it, so
+        a refused credential of a former member or another organization learns nothing."""
+        member = (await self._organizations.members(org_id, [member_id])).get(member_id)
+        if member is None or member.status is not MemberStatus.ACTIVE:
+            return None
+        organization = await self.organization(org_id)
+        named: list[MemberSummary] = []
+        if organization.surface_contact is SurfaceContact.ADMINS:
+            admins = await self._organizations.members(org_id, await self._members.active_admin_ids(org_id))
+            named = [admin for admin in admins.values() if admin.status is MemberStatus.ACTIVE]
+            named.sort(key=lambda admin: (admin.display_name, str(admin.id)))
+            named = named[:SURFACE_ADMINS]
+        setting, text = organization.shown_contact()
+        return SurfaceContacts(
+            org_id=organization.id,
+            org_name=organization.name,
+            setting=setting,
+            text=text,
+            admins=tuple(named),
+            whom_to_ask=organization.whom_to_ask([admin.display_name for admin in named]),
+        )
+
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, MemberSummary]:
         """One query for the whole collection; unknown ids are left out."""
         return await self._organizations.members(org_id, member_ids)
+
+    async def lock_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> MemberSummary | None:
+        """The member as it stands, its row locked ``FOR UPDATE`` until the unit ends (a reactivation locks it first,
+        so a decision on the member's status made under it waits for the reactivation's answer, D584); None when
+        unknown."""
+        member = await self._members.lock(org_id, member_id)
+        if member is None:
+            return None
+        return MemberSummary(member.id, member.display_name, handle_of(member.display_name), member.status)
 
     async def member_of_email_sha256(self, org_id: uuid.UUID, digest: str) -> uuid.UUID | None:
         """The member a commit's ``author_email_sha256`` names (hooks.md, G-3), or None; a value that is not 64 hex
@@ -143,6 +232,11 @@ class IdentityApi:
             return None
         member = await self._members.find_by_email_sha256(org_id, bytes.fromhex(digest))
         return member.id if member is not None and member.active else None
+
+    async def people_roles(self, org_id: uuid.UUID) -> dict[uuid.UUID, OrgRole]:
+        """Each active person's organization role, placeholders and former members left out: whom confirmed
+        imported lessons reach counts admins and leaves auditors out (D98)."""
+        return await self._organizations.people_roles(org_id)
 
     async def active_member_count(self, org_id: uuid.UUID) -> int:
         """The organization's active people (R33.8: a one-member organization approves its own results)."""
@@ -164,16 +258,18 @@ class IdentityApi:
         service_accounts: Collection[uuid.UUID] = (),
     ) -> References:
         """Everything one answer names, one repository call per kind that is asked for. The agents are read first,
-        so their persons and integrating systems come in the same member and service account reads (R46.5)."""
+        so their persons, integrating systems and devices come in the same member, service account and device reads
+        (R46.5, R46.9)."""
         found_agents = await self._agents.get_many(org_id, set(agents)) if agents else {}
         wanted_members = set(members) | {a.member_id for a in found_agents.values() if a.member_id is not None}
         wanted_accounts = set(service_accounts) | {
             a.service_account_id for a in found_agents.values() if a.service_account_id is not None
         }
+        wanted_devices = set(devices) | {a.device_id for a in found_agents.values() if a.device_id is not None}
         return References(
             members=await self._members.get_many(org_id, wanted_members) if wanted_members else {},
             agents=found_agents,
-            devices=await self._devices.get_many(org_id, set(devices)) if devices else {},
+            devices=await self._devices.get_many(org_id, wanted_devices) if wanted_devices else {},
             service_accounts=(
                 await self._service_accounts.get_many(org_id, wanted_accounts) if wanted_accounts else {}
             ),
@@ -305,6 +401,13 @@ class IdentityApi:
 
     async def device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
         return await self._devices.get(org_id, device_id)
+
+    async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
+        """Whether the device is active, its row held ``FOR SHARE`` until the unit ends: a revocation locks the row
+        before it ends the device's sessions, so a session start that asks first commits before the revocation reads
+        them, and one that asks later reads the device revoked."""
+        device = await self._devices.lock(org_id, device_id, shared=True)
+        return device is not None and device.active
 
     async def issue_session_token(
         self, principal: Principal, *, session_id: uuid.UUID, device_id: uuid.UUID, agent_id: uuid.UUID | None

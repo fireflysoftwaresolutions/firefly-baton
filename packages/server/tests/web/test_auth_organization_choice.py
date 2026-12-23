@@ -36,6 +36,7 @@ from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
 from packages.server.tests.unit.shared.clock import START
 from packages.server.tests.web.support import answer, web_client
+from packages.server.tests.web.test_auth_login_cookie import assert_only_the_login_cookie_cleared
 
 HARBOR = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e70")
 NORTHWIND = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e71")
@@ -255,7 +256,7 @@ def test_a_sign_in_that_names_its_organization_skips_the_chooser(chooser: Choose
 def test_a_sign_in_that_names_an_organization_without_the_person_is_refused(chooser: Chooser) -> None:
     response = _callback(chooser, "organization=northwind")
     assert response.headers["location"] == "/sign-in?problem=membership-inactive"
-    assert "set-cookie" not in response.headers
+    assert_only_the_login_cookie_cleared(response)
 
 
 def test_an_organization_parameter_that_is_not_a_slug_is_refused(chooser: Chooser) -> None:

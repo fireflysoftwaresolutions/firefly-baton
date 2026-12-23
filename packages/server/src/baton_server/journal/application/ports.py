@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from baton_server.journal.domain.entries import ChainHead, Entry
+from baton_server.journal.domain.state import Folded, Stated
 from baton_server.journal.domain.verification import Checkpoint, StoredEntryForVerification
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -50,6 +51,10 @@ class EntryQuery:
     item_id: uuid.UUID | None = None
     type_prefixes: tuple[str, ...] = ()
     path_key: str | None = None
+    """Entries naming a path whose key overlaps this one (journal.domain.paths)."""
+    exact_path_key: str | None = None
+    """A second key matched as ``path_key`` is: the path as written, when the read names no project and a
+    case-sensitive project's keys may hold it."""
     source_id: uuid.UUID | None = None
     since: dt.datetime | None = None
     until: dt.datetime | None = None
@@ -121,6 +126,17 @@ class CheckpointStore(Protocol):
         """``baton_journal_record_sink``: where the external copy was written (set once)."""
         ...
 
+    async def lock_chain(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead:
+        """Take the chain's checkpoint lock for the rest of the open unit (one checkpoint writer per chain at a
+        time) and answer the chain's head as committed now. The unit is ``READ COMMITTED``, so the reads after it
+        see every checkpoint the previous holder committed."""
+        ...
+
+    async def stale_chains(self, org_id: uuid.UUID, *, before: dt.datetime) -> Sequence[uuid.UUID]:
+        """The chains with an entry recorded before ``before`` that no checkpoint written to the sink covers (the
+        first entry past the newest checkpoint with a recorded sink write), in chain id order."""
+        ...
+
 
 class CheckpointSink(Protocol):
     """Storage outside the database operator's reach: a directory on another volume or an object-locked bucket."""
@@ -157,6 +173,14 @@ class RetentionGateway(Protocol):
         ...
 
     async def legal_hold(self, org_id: uuid.UUID) -> bool: ...
+
+    async def retention_months(self, org_id: uuid.UUID) -> int:
+        """How many months the organization keeps its journal (3 to 120)."""
+        ...
+
+    async def organizations(self) -> list[uuid.UUID]:
+        """Every organization of the deployment (``baton_organizations()``, in a resolver unit), oldest id first."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +224,10 @@ class Readers(Protocol):
         """The work item a human id (``T-…``) names, or None."""
         ...
 
+    async def case_sensitive(self, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        """Whether the project's effective ``path_case`` is ``sensitive`` (the policy its path keys follow)."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class AsOf:
@@ -231,6 +259,71 @@ class PositionPort(Protocol):
 
     async def extent(self, org_id: uuid.UUID) -> JournalExtent:
         """The organization's head and oldest kept positions, for ``getMeta``'s journal block (R51.5)."""
+        ...
+
+
+class StateFold(Protocol):
+    """The ``after`` fold of state verification (R50.8, ADR 0035 decision 8), in the open ``REPEATABLE READ READ
+    ONLY`` unit, page by page in subject id order. A walk narrowed to a project reads that project's subjects only;
+    narrowed to ``NO_PROJECT`` (journal.domain.state), the subjects of no project."""
+
+    async def try_lock(self, org_id: uuid.UUID) -> bool:
+        """The organization's verification lock for the rest of the open unit; False while another holds it."""
+        ...
+
+    async def hold_for_walk(self) -> None:
+        """In an open unit that waits, without a statement, for a walk in a unit of its own (the request's, which
+        stores the answer under its idempotency key): lift the unit's idle timeout to its transaction timeout, so the
+        database does not end its session while the walk runs."""
+        ...
+
+    async def folded(
+        self,
+        org_id: uuid.UUID,
+        subject_type: str,
+        moment: AsOf,
+        *,
+        project_id: uuid.UUID | None,
+        after: str | None,
+        limit: int,
+    ) -> tuple[Sequence[Folded], str | None]:
+        """The next ``limit`` subjects of the type after ``after`` that have an entry with ``after`` (with
+        ``project_id``, an entry of that project, or of none for ``NO_PROJECT``), each with the ``after`` of its latest
+        entry at or before the moment (position, then chain, then sequence; with ``project_id``, only subjects whose
+        latest such entry is of that project), and the subject to continue after: None when no subject follows."""
+        ...
+
+    async def claims_removed_before(self, org_id: uuid.UUID, moment: AsOf) -> dt.datetime | None:
+        """The latest cutoff of the journaled cleanups of ended claims at or before the moment, or None."""
+        ...
+
+    async def projects(self, org_id: uuid.UUID, subject_type: str) -> Sequence[uuid.UUID]:
+        """The projects that entries with ``after`` of the subject type name, in id order, whatever chain holds
+        them: what a walk narrowed to each project, and then to ``NO_PROJECT``, reads of the journal."""
+        ...
+
+
+class VerifiedState(Protocol):
+    """The state of the verified families as of a moment (``AsOfReader``), projected onto the verified fields."""
+
+    async def stated(
+        self,
+        org_id: uuid.UUID,
+        subject_type: str,
+        moment: AsOf,
+        *,
+        project_id: uuid.UUID | None,
+        after: str | None,
+        limit: int,
+    ) -> Sequence[Stated]:
+        """At most ``limit`` records of the type, in id order after ``after``, as they were at the moment (with
+        ``project_id``, of that project, or of none for ``NO_PROJECT``; a step, of a run of it)."""
+        ...
+
+    async def projects(self, org_id: uuid.UUID, subject_type: str) -> Sequence[uuid.UUID]:
+        """The projects the type's rows name now, in id order, a row put in by hand included: what a walk narrowed to
+        each project, and then to ``NO_PROJECT``, reads of the state at the head. Empty for a step, whose project is
+        its run's."""
         ...
 
 

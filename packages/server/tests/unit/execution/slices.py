@@ -16,6 +16,7 @@ from baton_server.coordination.application.ports import ClaimFilter
 from baton_server.coordination.domain.claims import ClaimState
 from baton_server.coordination.domain.policy import CoordinationPolicy
 from baton_server.execution.adapters.web.controller import ExecutionController
+from baton_server.execution.adapters.web.heartbeat import SessionCallHeartbeat
 from baton_server.execution.adapters.web.playbooks import PlaybookRunController
 from baton_server.execution.application import handlers
 from baton_server.execution.application.assignments import StepAssignments
@@ -62,13 +63,14 @@ from baton_server.integration.hooks.commands import (
     StartSessionHandler,
 )
 from baton_server.integration.hooks.controller import HookController
-from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, HookLedger
 from baton_server.integration.hooks.refusals import SignInRefusals
 from baton_server.integration.hooks.service import HolderLookup, HookService
 from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.api import StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
@@ -106,6 +108,7 @@ HANDLERS: tuple[type, ...] = tuple(
 EXECUTION_BEANS: tuple[type, ...] = (
     ExecutionController,
     PlaybookRunController,
+    SessionCallHeartbeat,
     SessionService,
     RunService,
     PlaybookRuns,
@@ -154,6 +157,8 @@ def device_caller(name: str, *scopes: Scope, role: OrgRole = OrgRole.MEMBER) -> 
 
 
 def console_caller(name: str, role: OrgRole) -> Principal:
+    """The member signed in to the console, shaped as identity builds it: the principal names its console session
+    and the execution session behind the sign-in."""
     return Principal(
         org_id=ORG,
         kind=PrincipalKind.MEMBER,
@@ -161,6 +166,7 @@ def console_caller(name: str, role: OrgRole) -> Principal:
         trust=TrustLevel.CONSOLE,
         surface=Surface.CONSOLE,
         member_id=member(name),
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console-baton-session:{name}"),
         console_session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console:{name}"),
         org_role=role,
     )
@@ -169,12 +175,19 @@ def console_caller(name: str, role: OrgRole) -> Principal:
 class ClientEvents(ClientEventLog):
     def __init__(self) -> None:
         self.seen_keys: set[tuple[uuid.UUID, int]] = set()
+        self.received: dict[tuple[uuid.UUID, int], dt.datetime] = {}
 
-    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
+    async def seen(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str, *, replayed: bool = False
+    ) -> bool:
         if (session_id, client_seq) in self.seen_keys:
             return False
         self.seen_keys.add((session_id, client_seq))
         return True
+
+    async def received_before(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int) -> dt.datetime | None:
+        earlier = [seq for (session, seq) in self.received if session == session_id and seq < client_seq]
+        return self.received[(session_id, max(earlier))] if earlier else None
 
 
 class HookRecords(HookLedger):
@@ -197,8 +210,27 @@ class HookRecords(HookLedger):
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        committed: Sequence[PathMention] = (),
     ) -> None:
         self.commits.append((sha, session.id if session else None, author_member_id))
+
+
+class HolderNotices(HolderInbox):
+    """The inbox notices of claims' holders, as told: ``(member, claim, summary)``."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[uuid.UUID, uuid.UUID, str]] = []
+
+    async def tell(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        claim_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        summary: str,
+    ) -> None:
+        self.told.append((member_id, claim_id, summary))
 
 
 class Authors(CommitAuthors):
@@ -209,7 +241,16 @@ class Authors(CommitAuthors):
 class Briefings(KnowledgeGateway):
     """The knowledge context's answers as the contract writes them: an empty briefing and no lessons."""
 
-    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Mapping[str, Any]:
         return {
             "session": encode("ses", session_id),
             "project": encode("prj", PROJECT),
@@ -237,9 +278,16 @@ class Approvals(LedgerGateway):
     def __init__(self) -> None:
         self.commits: dict[uuid.UUID, list[str]] = {}
         self.evidence: dict[uuid.UUID, StepEvidence] = {}
+        self.answered: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
+        """Each step's approvals as ``approve_step`` answered them, oldest first."""
 
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return self.evidence.get(step_id, StepEvidence())
+
+    async def step_approvals(
+        self, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        return {step_id: self.answered.get(step_id, []) for step_id in step_ids}
 
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
@@ -257,7 +305,7 @@ class Approvals(LedgerGateway):
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
     ) -> Mapping[str, Any]:
-        return {
+        body: dict[str, Any] = {
             "id": encode("apr", uuid.uuid5(step_id, "approval")),
             "target_kind": "step",
             "target": encode("stp", step_id),
@@ -281,6 +329,8 @@ class Approvals(LedgerGateway):
             "self_approved_single_member": False,
             "created_at": "2026-12-21T10:00:00.000000Z",
         }
+        self.answered.setdefault(step_id, []).append(body)
+        return body
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         return self.commits.get(session_id, [])[:limit]
@@ -294,6 +344,14 @@ class ClaimsAndLocks(CoordinationGateway):
         self._coordination = coordination
         self._locks = locks
 
+    async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        return await self._coordination.lock_scopes_of_sessions(org_id, session_ids)
+
+    async def confirm_scopes_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], locked: Collection[str]
+    ) -> None:
+        await self._coordination.confirm_scopes_of_sessions(org_id, session_ids, locked)
+
     async def end_session(
         self,
         org_id: uuid.UUID,
@@ -302,9 +360,17 @@ class ClaimsAndLocks(CoordinationGateway):
         reason: str,
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
     ) -> tuple[int, int]:
         return await self._coordination.end_session(
-            org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
+            org_id,
+            session_id,
+            reason=reason,
+            attribution=attribution,
+            first_batch=first_batch,
+            device_id=device_id,
+            token_id=token_id,
         )
 
     async def renew_locks_of_session(
@@ -335,6 +401,12 @@ class ClaimsAndLocks(CoordinationGateway):
     async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
         return sorted(claim.id for claim in await self._granted(principal, session_id))
 
+    async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
+        found = ClaimFilter(session_id=session_id, states=(ClaimState.GRANTED,))
+        return sorted(
+            claim.id for claim in (await self._coordination.claims_of(org_id, found, PageRequest.of(500, None))).items
+        )
+
 
 @dataclass
 class Slice:
@@ -346,6 +418,7 @@ class Slice:
     journal_store: MemoryJournal = field(default_factory=MemoryJournal)
     client_events: ClientEvents = field(default_factory=ClientEvents)
     records: HookRecords = field(default_factory=HookRecords)
+    holder_notices: HolderNotices = field(default_factory=HolderNotices)
     approvals: Approvals = field(default_factory=Approvals)
     inbox: Inbox = field(default_factory=Inbox)
     items: Items = field(default_factory=Items)
@@ -395,7 +468,7 @@ class Slice:
             SessionRepository: Sessions(self.state),
             LaneRepository: Lanes(self.state),
             ActivityRepository: Activities(self.state),
-            RunRepository: Runs(self.state),
+            RunRepository: Runs(self.state, self.journal_store),
             DecisionRepository: Decisions(self.state),
             MessageRepository: Messages(self.state),
             StatusRepository: Statuses(self.state),
@@ -411,6 +484,7 @@ class Slice:
             InboxGateway: self.inbox,
             KnowledgeGateway: Briefings(),
             HookLedger: self.records,
+            HolderInbox: self.holder_notices,
             CommitAuthors: Authors(),
             Journal: self.journal,
             DatabaseClock: self.clock,

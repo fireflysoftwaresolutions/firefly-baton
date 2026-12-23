@@ -8,7 +8,8 @@ differs and journals only when something changed. Every entry carries ``original
 source version is its own (``import_records``).
 
 What baton's model does not hold is refused, not dropped: a note section of a kind the contract does not list, an
-initiative section its fields do not hold.
+initiative section of a kind only a note has. Every imported text is stored as its original member wrote it, or by
+nobody when devkit names none or baton composed it (D372).
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ from baton_server.portfolio.domain.initiatives import (
     Workstream,
 )
 from baton_server.portfolio.domain.notes import (
+    INITIATIVE_SECTIONS,
     SECTION_LIMIT,
+    InitiativeSection,
     NoteSection,
     OtherSection,
     SectionKey,
@@ -49,8 +52,40 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 
 IMPORT_REASON: Final = "Imported from a devkit handoff repository."
 _FRONT: Final = ("status", "priority", "milestone", "due")
-# The sections an initiative's own fields hold; the others need initiative sections (D130).
-_INITIATIVE_SECTIONS: Final = ("current_state",)
+# The section an initiative's own field holds; decisions and gotchas, links and kind other are its sections (D130).
+_INITIATIVE_FIELD_SECTIONS: Final = ("current_state",)
+_NOTE_KINDS: Final = frozenset(name.value for name in SectionName)
+_INITIATIVE_KINDS: Final = frozenset(name.value for name in INITIATIVE_SECTIONS)
+
+
+def _is_other(kind: str) -> bool:
+    """A section of kind other, as ``other`` or as the ``other-<slug>`` key the importer derives from its title."""
+    return kind == "other" or kind.startswith("other-")
+
+
+def _section_keys(
+    sections: Sequence[tuple[int, str, str]],
+    existing: Mapping[str, NoteSection] | Mapping[str, InitiativeSection],
+    named: frozenset[str],
+    refused: str,
+) -> list[SectionKey]:
+    """The key of each imported section (its index in the request, its kind, its title): a named kind as it is, a
+    section of kind other by its title, the key a section already has under that title or a new one from it."""
+    by_title = {s.title: s.section for s in existing.values() if isinstance(s.section, OtherSection) and s.title}
+    taken = set(existing)
+    keys: list[SectionKey] = []
+    for index, kind, title in sections:
+        if _is_other(kind):
+            key: SectionKey = by_title.get(title.strip()) or other_key(title, taken)
+        elif kind in named:
+            key = SectionName(kind)
+        else:
+            raise ValidationFailed(refused, errors=[(f"/sections/{index}/kind", f"no section of kind {kind!r}")])
+        taken.add(key.value)
+        if isinstance(key, OtherSection):
+            by_title[title.strip()] = key
+        keys.append(key)
+    return keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,14 +110,15 @@ def _with(events: Sequence[DomainEvent], origin: Mapping[str, Any]) -> list[Doma
     return [dataclasses.replace(event, payload={**event.payload, **origin}) for event in events]
 
 
-def _reason_of(history: Sequence[ImportHistory]) -> str:
-    """The reason of an imported version: its newest changelog entry's why, else its change, else a fixed one."""
+def _reason_of(history: Sequence[ImportHistory]) -> tuple[str, uuid.UUID | None]:
+    """The reason of an imported version and its author: its newest changelog entry's why, else its change, as
+    that entry's member wrote it; else a fixed one baton composed, which nobody wrote (D372)."""
     if history:
         last = history[-1]
         for text in (last.why, last.change):
             if text is not None and len(text.strip()) >= SCOPE_REASON_MINIMUM:
-                return text.strip()
-    return IMPORT_REASON
+                return text.strip(), last.original_member
+    return IMPORT_REASON, None
 
 
 class PortfolioImports:
@@ -95,9 +131,9 @@ class PortfolioImports:
     async def _text(
         self, principal: Principal, field: str, text: str, limit: int, author: uuid.UUID | None
     ) -> TextField:
-        return await self._d.journal.store_text(
-            principal.org_id, field, text, author_member_id=author or principal.member_id, limit=limit
-        )
+        """A text stored as ``author`` wrote it: an imported text's original member, or nobody when devkit names
+        none or baton composed it; the importing member only for its own act."""
+        return await self._d.journal.store_text(principal.org_id, field, text, author_member_id=author, limit=limit)
 
     async def _record(
         self,
@@ -208,7 +244,7 @@ class PortfolioImports:
         member = principal.member_id
         if member is None or project.team_id in await self._d.directory.teams_of(principal.org_id, member):
             return
-        reason = await self._text(principal, "reason", IMPORT_REASON, REASON_LIMIT, None)
+        reason = await self._text(principal, "reason", IMPORT_REASON, REASON_LIMIT, member)
         grant, events = ProjectGrant.give(
             org_id=principal.org_id,
             project_id=project.id,
@@ -270,25 +306,12 @@ class PortfolioImports:
     @staticmethod
     def _keys(sections: Sequence[tuple[str, str, str]], existing: Mapping[str, NoteSection]) -> list[SectionKey]:
         """The key of each imported section: a named kind as it is, a section of kind other by its title."""
-        by_title = {s.title: s.section for s in existing.values() if isinstance(s.section, OtherSection)}
-        taken = set(existing)
-        keys: list[SectionKey] = []
-        for index, (kind, title, _) in enumerate(sections):
-            if kind == "other":
-                key = by_title.get(title.strip()) or other_key(title, taken)
-            else:
-                try:
-                    key = SectionName(kind)
-                except ValueError:
-                    raise ValidationFailed(
-                        "A note section is purpose, current_state, decisions_gotchas, links or other.",
-                        errors=[(f"/sections/{index}/kind", f"no note section of kind {kind!r}")],
-                    ) from None
-            taken.add(key.value)
-            if isinstance(key, OtherSection):
-                by_title[title.strip()] = key
-            keys.append(key)
-        return keys
+        return _section_keys(
+            [(index, kind, title) for index, (kind, title, _) in enumerate(sections)],
+            existing,
+            _NOTE_KINDS,
+            "A note section is purpose, current_state, decisions_gotchas, links or other.",
+        )
 
     @staticmethod
     def _front(front: Mapping[str, str | None]) -> ProjectChanges:
@@ -325,16 +348,26 @@ class PortfolioImports:
         original_member: uuid.UUID | None,
     ) -> uuid.UUID:
         """A devkit initiative by its slug with its member projects; of its sections, the current state is the
-        initiative's own field."""
+        initiative's own field, and decisions and gotchas, links and those of kind other are its sections, each
+        written or revised only when its text or title differs, as its original member wrote it (D130)."""
         require_scope(principal, Scope.IMPORT)
         current_state: str | None = None
-        for index, (kind, _, text) in enumerate(sections):
-            if kind not in _INITIATIVE_SECTIONS:
+        authored: list[tuple[int, str, str, str]] = []
+        for index, (kind, title, text) in enumerate(sections):
+            if kind in _INITIATIVE_FIELD_SECTIONS:
+                current_state = text
+            elif kind in _INITIATIVE_KINDS or _is_other(kind):
+                if len(text) > SECTION_LIMIT:
+                    raise ValidationFailed(
+                        "A section is at most 50,000 characters.", errors=[(f"/sections/{index}/text", "too long")]
+                    )
+                authored.append((index, kind, title, text))
+            else:
                 raise ValidationFailed(
-                    "An initiative holds its goal, scope and current state; it has no other sections yet.",
+                    "An initiative holds its goal, scope and current state, and sections of decisions and gotchas, "
+                    "links or kind other.",
                     errors=[(f"/sections/{index}/kind", f"no initiative section of kind {kind!r}")],
                 )
-            current_state = text
         wanted = list(dict.fromkeys(project_ids))
         known = await self._d.projects.many(principal.org_id, wanted)
         if any(project_id not in known for project_id in wanted):
@@ -343,7 +376,7 @@ class PortfolioImports:
         origin = provenance(original_time, original_member)
         existing = await self._d.initiatives.get_by_slug(principal.org_id, slug)
         if existing is None:
-            return await self._new_initiative(
+            initiative_id = await self._new_initiative(
                 principal,
                 slug,
                 name,
@@ -353,11 +386,52 @@ class PortfolioImports:
                 origin,
                 original_member,
             )
-        await self._change_initiative(
-            principal, existing, name, parsed, (goal, scope_in, scope_out, current_state), origin, original_member
+        else:
+            await self._change_initiative(
+                principal, existing, name, parsed, (goal, scope_in, scope_out, current_state), origin, original_member
+            )
+            await self._members(principal, existing, wanted, origin)
+            initiative_id = existing.id
+        await self._initiative_sections(principal, initiative_id, authored, origin, original_member)
+        return initiative_id
+
+    async def _initiative_sections(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        authored: Sequence[tuple[int, str, str, str]],
+        origin: Mapping[str, Any],
+        author: uuid.UUID | None,
+    ) -> None:
+        """Each imported section the initiative's fields do not hold, written when new and revised when its text or
+        title changed; a section devkit no longer has stays, as a note's does."""
+        if not authored:
+            return
+        existing = {s.section.value: s for s in await self._d.initiatives.sections(principal.org_id, initiative_id)}
+        keys = _section_keys(
+            [(index, kind, title) for index, kind, title, _ in authored],
+            existing,
+            _INITIATIVE_KINDS,
+            "An initiative section is decisions_gotchas, links or other.",
         )
-        await self._members(principal, existing, wanted, origin)
-        return existing.id
+        for key, (_, _, title, text) in zip(keys, authored, strict=True):
+            heading = title.strip() if isinstance(key, OtherSection) else None
+            current = existing.get(key.value)
+            if current is not None and current.text.text == text and (heading is None or heading == current.title):
+                continue
+            body = await self._text(principal, "text", text, SECTION_LIMIT, author)
+            stored, events = await self._service.store_initiative_section(
+                principal,
+                initiative_id,
+                key,
+                body,
+                based_on=current.version if current is not None else None,
+                reason=None,
+                title=heading,
+                current=current,
+            )
+            existing[key.value] = stored
+            await self._record(principal, ChainRef.initiative(initiative_id), events, origin, project_id=None)
 
     async def _optional(
         self, principal: Principal, field: str, text: str | None, author: uuid.UUID | None
@@ -485,7 +559,8 @@ class PortfolioImports:
         current = await self._d.delivery.current(principal.org_id, project_id=project_id, initiative_id=initiative_id)
         if current is not None and current.sha256 == document_sha256(document):
             return current.id, False
-        reason = await self._text(principal, "reason", _reason_of(history), REASON_LIMIT, original_member)
+        why, author = _reason_of(history)
+        reason = await self._text(principal, "reason", why, REASON_LIMIT, author)
         policy, events = DeliveryPolicy.revise(
             current,
             org_id=principal.org_id,

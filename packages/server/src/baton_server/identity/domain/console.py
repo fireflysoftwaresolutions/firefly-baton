@@ -19,11 +19,14 @@ import hmac
 import re
 import secrets
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from urllib.parse import urlsplit
 
 from pyfly.domain import AggregateRoot, ValueObject
 
+from baton_server.identity.domain.broker import BrokerRequest
 from baton_server.shared.kernel.errors import ValidationFailed
 
 LOGIN_LIFETIME = dt.timedelta(minutes=10)
@@ -33,6 +36,7 @@ IDLE_LIFETIME = dt.timedelta(hours=8)
 IDLE_WARNING = dt.timedelta(minutes=2)
 STEP_UP_WINDOW = dt.timedelta(minutes=15)
 AUTH_TIME_LEEWAY = dt.timedelta(seconds=60)
+ID_TOKEN_LEEWAY = dt.timedelta(seconds=30)
 DEFAULT_RETURN = "/"
 _RETURN_PATH = re.compile(r"^/(?![/\\])[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*$")
 _ORGANIZATION_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -96,9 +100,32 @@ def pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+class LoginPurpose(StrEnum):
+    """What the callback does with a sign-in (ADR 0049 decision 12): open a console session (``sign_in``, ``step_up``),
+    record a provider test and sign nobody in (``test``), record an identity on a link's member (``link``), or answer
+    the broker (``broker``)."""
+
+    SIGN_IN = "sign_in"
+    STEP_UP = "step_up"
+    TEST = "test"
+    LINK = "link"
+    BROKER = "broker"
+
+
+@dataclass(frozen=True, slots=True)
+class LoginStart(ValueObject):
+    """A sign-in just started: the provider's URL (or the next page) and the browser secret the login cookie holds
+    until the callback, which goes on only with that cookie (login CSRF)."""
+
+    location: str
+    browser: str = field(repr=False)
+
+
 @dataclass(frozen=True, slots=True)
 class LoginAttempt(ValueObject):
-    """One sign-in in flight, kept server side until its callback (single use, 10 minutes)."""
+    """One sign-in in flight, kept server side until its callback (single use, 10 minutes). Trust follows what the
+    attempt binds (the organization, its provider, the purpose and, for a test or a link, the member and the test or
+    link), never the issuer string the callback brings (D295, D308)."""
 
     state: str
     nonce: str = field(repr=False)
@@ -108,6 +135,35 @@ class LoginAttempt(ValueObject):
     max_age_seconds: int | None = None
     organization: str | None = None
     """The slug ``consoleLogin`` named, which skips the chooser (D160)."""
+    purpose: LoginPurpose = LoginPurpose.SIGN_IN
+    org_id: uuid.UUID | None = None
+    """The organization whose provider the attempt went to, or that a deployment provider sign-in is for."""
+    provider_id: uuid.UUID | None = None
+    """None: the deployment provider."""
+    member_id: uuid.UUID | None = None
+    """A test's admin or a link's member."""
+    target_id: uuid.UUID | None = None
+    """A test's id or a link's id."""
+    login_hint: str | None = field(default=None, repr=False)
+    """The email the person typed (personal data: logs keep only its domain)."""
+    broker_request: BrokerRequest | None = None
+    """A broker attempt's request from the MCP authorization server, kept while the person signs in at the console
+    (ADR 0049 decision 13). Its ``state`` is never sent to a provider: only a resumed ``authorizeBroker`` takes it."""
+    browser_hash: bytes | None = field(default=None, repr=False)
+    """The SHA-256 of the browser secret: the callback goes on only in the browser that started the attempt, which
+    holds the secret in the login cookie (login CSRF). None for a broker attempt, whose ``state`` is that browser's
+    cookie already."""
+    browser_secret: str | None = field(default=None, repr=False, compare=False)
+    """The browser secret itself, only on an attempt just started, for its login cookie; never stored."""
+
+    def __post_init__(self) -> None:
+        bound = self.member_id is not None and self.target_id is not None and self.org_id is not None
+        if (self.purpose in (LoginPurpose.TEST, LoginPurpose.LINK)) != bound:
+            raise ValueError("a test or a link attempt, and only one, names its organization, member and target")
+        if (self.purpose is LoginPurpose.BROKER) != (self.broker_request is not None):
+            raise ValueError("a broker attempt, and only one, keeps the authorization server's request")
+        if self.provider_id is not None and self.org_id is None:
+            raise ValueError("an organization provider's attempt names its organization")
 
     @classmethod
     def start(
@@ -117,7 +173,15 @@ class LoginAttempt(ValueObject):
         now: dt.datetime,
         max_age_seconds: int | None = None,
         organization: str | None = None,
+        purpose: LoginPurpose = LoginPurpose.SIGN_IN,
+        org_id: uuid.UUID | None = None,
+        provider_id: uuid.UUID | None = None,
+        member_id: uuid.UUID | None = None,
+        target_id: uuid.UUID | None = None,
+        login_hint: str | None = None,
+        broker_request: BrokerRequest | None = None,
     ) -> LoginAttempt:
+        browser = None if purpose is LoginPurpose.BROKER else secrets.token_urlsafe(32)
         return cls(
             state=secrets.token_urlsafe(32),
             nonce=secrets.token_urlsafe(32),
@@ -126,11 +190,45 @@ class LoginAttempt(ValueObject):
             created_at=now,
             max_age_seconds=max_age_seconds,
             organization=organization_slug(organization),
+            purpose=purpose,
+            org_id=org_id,
+            provider_id=provider_id,
+            member_id=member_id,
+            target_id=target_id,
+            login_hint=login_hint if login_hint is not None and len(login_hint) <= 254 else None,
+            broker_request=broker_request,
+            browser_hash=secret_hash(browser) if browser is not None else None,
+            browser_secret=browser,
         )
+
+    def started_in(self, browser: str | None) -> bool:
+        """Whether ``browser``, the login cookie the callback brought, is this attempt's browser secret (compared in
+        constant time). An attempt without a browser hash is started in no browser and matches none."""
+        if browser is None or self.browser_hash is None or not secret_shaped(browser):
+            return False
+        return hmac.compare_digest(secret_hash(browser), self.browser_hash)
+
+    def started(self, location: str) -> LoginStart:
+        """Where the browser goes next, with the secret its login cookie keeps."""
+        if self.browser_secret is None:
+            raise ValueError("only an attempt just started for a browser has its browser secret")
+        return LoginStart(location, self.browser_secret)
 
     @property
     def code_challenge(self) -> str:
         return pkce_challenge(self.code_verifier)
+
+    @property
+    def record_id(self) -> uuid.UUID:
+        """The attempt's id in ``sign_in.refused`` and the request log: derived from ``state`` one way, so it names the
+        attempt without revealing the state (a record id, not a secret, ADR 0051 decision 1)."""
+        digest = hashlib.sha256(b"baton-login-attempt\x00" + self.state.encode("ascii", "replace")).digest()
+        return uuid.UUID(bytes=digest[:16], version=4)
+
+    @property
+    def fresh(self) -> bool:
+        """A step-up or a test asks the provider for a new sign-in (``max_age=0``)."""
+        return self.max_age_seconds is not None
 
     def expired(self, now: dt.datetime) -> bool:
         return now - self.created_at > LOGIN_LIFETIME
@@ -151,6 +249,26 @@ class IdTokenClaims(ValueObject):
     email_verified: bool
     name: str | None
     groups: tuple[str, ...] = ()
+    issued_at: dt.datetime | None = None
+    """``iat``: required by the check; a token without it is refused."""
+    not_before: dt.datetime | None = None
+    amr: tuple[str, ...] = ()
+    """RFC 8176 authentication methods: read for the break-glass second factor only, and only from the deployment
+    provider, whose operator baton trusts (D308)."""
+    acr: str | None = None
+
+
+NO_SUBJECT = "The identity provider's ID token names no subject."
+
+
+def second_factor_of(claims: IdTokenClaims, *, amr_values: Sequence[str], acr_values: Sequence[str]) -> str | None:
+    """How a deployment provider's ID token shows a second factor, as ``member.break_glass_signed_in`` names it:
+    ``amr`` when it holds one of ``amr_values``, ``acr`` when it equals one of ``acr_values``; None without one."""
+    if any(method in amr_values for method in claims.amr):
+        return "amr"
+    if claims.acr is not None and claims.acr in acr_values:
+        return "acr"
+    return None
 
 
 def check_id_token(
@@ -162,8 +280,10 @@ def check_id_token(
     now: dt.datetime,
     max_age_seconds: int | None = None,
 ) -> None:
-    """``iss``, ``aud``, ``azp``, ``exp`` and ``nonce`` of an ID token (OIDC Core 3.1.3.7, C-BE-03); with
-    ``max_age`` (a step-up sign-in) also an ``auth_time`` no older than it (OIDC Core 3.1.2.1, C-BE-08)."""
+    """``iss``, ``aud``, ``azp``, ``exp``, ``iat``, ``nbf`` and ``nonce`` of an ID token against database time
+    (OIDC Core 3.1.3.7, C-BE-03, D309): ``iat`` required and ``nbf`` when present, neither more than 30 seconds
+    ahead; an ``auth_time`` more than 60 seconds ahead is refused (D308); with ``max_age`` (a step-up sign-in) also an
+    ``auth_time`` no older than it (OIDC Core 3.1.2.1, C-BE-08)."""
     problems: list[tuple[str, str]] = []
     if claims.issuer != issuer:
         problems.append(("/iss", "unexpected issuer"))
@@ -175,7 +295,13 @@ def check_id_token(
         problems.append(("/azp", "not this client"))
     if claims.expires_at <= now:
         problems.append(("/exp", "expired"))
-    if claims.nonce is None or not secrets.compare_digest(claims.nonce, nonce):
+    if claims.issued_at is None or claims.issued_at - ID_TOKEN_LEEWAY > now:
+        problems.append(("/iat", "missing or in the future"))
+    if claims.not_before is not None and claims.not_before - ID_TOKEN_LEEWAY > now:
+        problems.append(("/nbf", "not valid yet"))
+    if claims.auth_time is not None and claims.auth_time - AUTH_TIME_LEEWAY > now:
+        problems.append(("/auth_time", "in the future"))
+    if claims.nonce is None or not claims.nonce.isascii() or not secrets.compare_digest(claims.nonce, nonce):
         problems.append(("/nonce", "does not match the login"))
     if max_age_seconds is not None and (
         claims.auth_time is None or now - claims.auth_time > dt.timedelta(seconds=max_age_seconds) + AUTH_TIME_LEEWAY
@@ -225,6 +351,20 @@ class PendingSignIn(ValueObject):
         return pending, secret, pending_csrf(secret)
 
 
+class SessionPurpose(StrEnum):
+    """What a console session reaches (ADR 0049 decisions 3 and 9): everything (``full``); a break-glass admin's
+    sign-in through the deployment provider while the organization requires its own (``break_glass``, 1 hour, the
+    sign-in settings, the members and the organization's reads); or the identity link of a member signed in the old
+    way while the provider is required (``link_only``, 1 hour)."""
+
+    FULL = "full"
+    BREAK_GLASS = "break_glass"
+    LINK_ONLY = "link_only"
+
+
+SHORT_SESSION = dt.timedelta(hours=1)
+
+
 @dataclass(slots=True, eq=False)
 class ConsoleSession(AggregateRoot[uuid.UUID]):
     org_id: uuid.UUID
@@ -239,6 +379,12 @@ class ConsoleSession(AggregateRoot[uuid.UUID]):
     idle_expires_at: dt.datetime
     auth_time: dt.datetime
     ended_at: dt.datetime | None = None
+    provider_id: uuid.UUID | None = None
+    """The organization provider the sign-in came through; None: the deployment provider. A step-up goes back to
+    it (ADR 0049 decision 11)."""
+    purpose: SessionPurpose = SessionPurpose.FULL
+    identity_id: uuid.UUID | None = None
+    """The member identity of the sign-in."""
 
     @classmethod
     def open(
@@ -251,6 +397,9 @@ class ConsoleSession(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
         auth_time: dt.datetime,
         secrets_of: tuple[str, str] | None = None,
+        provider_id: uuid.UUID | None = None,
+        purpose: SessionPurpose = SessionPurpose.FULL,
+        identity_id: uuid.UUID | None = None,
     ) -> tuple[ConsoleSession, str, str]:
         """A new session (a fresh id after every login) with its cookie and CSRF secrets, shown once: new random
         ones, or the ``(cookie, csrf)`` a pending sign-in's choice derives (``chosen_session_secrets``)."""
@@ -264,9 +413,12 @@ class ConsoleSession(AggregateRoot[uuid.UUID]):
             baton_session_id=baton_session_id,
             created_at=now,
             last_seen_at=now,
-            expires_at=now + ABSOLUTE_LIFETIME,
-            idle_expires_at=now + IDLE_LIFETIME,
+            expires_at=now + (ABSOLUTE_LIFETIME if purpose is SessionPurpose.FULL else SHORT_SESSION),
+            idle_expires_at=now + (IDLE_LIFETIME if purpose is SessionPurpose.FULL else SHORT_SESSION),
             auth_time=min(auth_time, now),
+            provider_id=provider_id,
+            purpose=purpose,
+            identity_id=identity_id,
         )
         return session, cookie, csrf
 

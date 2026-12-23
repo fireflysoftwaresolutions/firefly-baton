@@ -107,6 +107,14 @@ def _reason(view: ClaimView) -> dict[str, Any] | None:
     return authored_text(reason.text, view.reason_author, limit=REASON_LIMIT)
 
 
+def _source(view: ClaimView) -> dict[str, Any] | None:
+    """``Claim.source``: as ``BoardCard.source``, the id, kind and name of the source the project binds."""
+    source = view.source
+    if source is None or source.name is None:
+        return None
+    return {"id": encode("src", source.id), "kind": source.kind, "name": source.name}
+
+
 def _requested_at(claim: Claim) -> dt.datetime:
     """When the claim was asked for (ADR 0046): the queue entry's time for one that waited, the grant's for one
     granted at once (the same decision), else the request's."""
@@ -121,6 +129,7 @@ def claim_body(view: ClaimView) -> dict[str, Any]:
         "id": encode("clm", claim.id),
         "resource": resource_body(claim, view.item_human_id),
         "resource_key": claim.resource_key(),
+        "source": _source(view),
         "mode": claim.mode.value,
         "state": claim.state.value,
         "lease_class": claim.lease_class.value,
@@ -158,7 +167,9 @@ def conflict_body(conflict: ConflictView) -> dict[str, Any]:
         "reason": _reason(view),
         "granted_at": format_time(claim.granted_at or claim.requested_at),
         "lease_end": seconds(claim.effective_end() or view.now, view.now),
+        "lease_class": claim.lease_class.value,  # parked: reserved for the holder member's next session (D65)
         "queue_length": view.queue_length,
+        "parked_project": dict(view.parked_project) if view.parked_project is not None else None,
     }
     if conflict.overlap is Overlap.POSSIBLE:
         body["overlap"] = "possible"

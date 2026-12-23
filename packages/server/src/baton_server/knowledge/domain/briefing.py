@@ -7,7 +7,7 @@ R29.4, show at most five entries each and count the rest. baton's own words neve
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -28,6 +28,30 @@ class BriefingSection:
     entries: Sequence[Entry]
     more: int
     """Entries beyond the ones given (the list's total minus what is shown)."""
+    fold: int | None = None
+    """Its place in the order whole sections fold to their title and count when the text is too long (0 first);
+    None: it never folds (pending handoffs, claims by others overlapping the session's place)."""
+
+    @property
+    def count(self) -> int:
+        return len(self.entries) + self.more
+
+
+@dataclass(frozen=True, slots=True)
+class AdoptedClaims:
+    """The claims parked for the session's member that its start adopted (R35.14), which the first line names: the
+    first ones' resource keys, how many the start adopted, and how many are still being adopted after it."""
+
+    keys: Sequence[str]
+    total: int
+    pending: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ComposedText:
+    text: str
+    shown: Mapping[str, int]
+    """How many entries the text shows of each section, by title: a lesson the text does not show is not recalled."""
 
 
 def _line(entry: Entry, framed_limit: int) -> str:
@@ -39,36 +63,87 @@ def _line(entry: Entry, framed_limit: int) -> str:
     return line
 
 
-def _render(sections: Sequence[BriefingSection], header: str, framed: int, shown: int) -> list[str]:
-    lines = [sanitize_inline(header, 80)]
-    for section in sections:
+def _claims(count: int) -> str:
+    return f"{count} claim" if count == 1 else f"{count} claims"
+
+
+def first_line(header: str, adopted: AdoptedClaims | None = None) -> str:
+    """The header and, when the session's start adopted claims parked for its member, those claims by key, the
+    count of the rest and how many are still being adopted (R35.14): a fixed line, never cut."""
+    line = sanitize_inline(header, 80)
+    if adopted is None or (adopted.total == 0 and adopted.pending == 0):
+        return line
+    line += f"; this session adopted {_claims(adopted.total)} parked for you"
+    if adopted.keys:
+        line += ": " + ", ".join(sanitize_inline(key) for key in adopted.keys)
+    if rest := adopted.total - len(adopted.keys):
+        line += f" and {rest} more"
+    if adopted.pending:
+        line += f"; {adopted.pending} more are being adopted"
+    return line
+
+
+def _render(
+    sections: Sequence[BriefingSection], header: str, framed: int, visible: Sequence[int], folded: Collection[int]
+) -> list[str]:
+    """The text's lines: the first line and each section's title are fixed lines; a folded section is its title
+    and count alone."""
+    lines = [header]
+    for index, section in enumerate(sections):
+        if index in folded:
+            lines.append(f"{section.title}: {section.count}, not shown")
+            continue
         lines.append(f"{section.title}:")
-        visible = section.entries[:shown]
-        hidden = section.more + len(section.entries) - len(visible)
-        lines.extend(_line(entry, framed) for entry in visible)
-        if hidden:
+        shown = section.entries[: visible[index]]
+        lines.extend(_line(entry, framed) for entry in shown)
+        if hidden := section.count - len(shown):
             lines.append(f"  and {hidden} more")
     return lines
 
 
-def compose_text(sections: Sequence[BriefingSection], *, header: str) -> str:
-    """The sections that have entries, in their order, within ``BRIEFING_LIMIT``.
+def compose(
+    sections: Sequence[BriefingSection], *, header: str, reserve: int = 0, adopted: AdoptedClaims | None = None
+) -> ComposedText:
+    """The sections that have entries, in their order, after the first line (the header and the claims the start
+    ``adopted``), within ``BRIEFING_LIMIT`` minus ``reserve``: the length of the fixed lines the caller adds (a hook
+    answer's session handle and the line on what baton checks), which are never cut (contracts/hooks.md, "The
+    briefing and how it is cut").
 
-    To fit, framed texts shrink first (down to 40 characters), then each list shows fewer entries (down to one),
-    then whole lines are dropped from the end. A line is never cut, so no frame loses its closing mark.
+    While the text is over: framed texts shrink by halves down to 40 characters; then every list shows one entry
+    fewer, down to one; then whole sections fold to their title and count in their ``fold`` order; then entries drop
+    from the end of the sections. A fixed line never drops, and a line is never cut, so no frame loses its closing
+    mark. The same sections give the same text.
     """
-    shown_sections = [section for section in sections if section.entries]
-    framed, shown = BRIEFING_LIMIT, SHOWN
-    while True:
-        lines = _render(shown_sections, header, framed, shown)
-        if len("\n".join(lines)) <= BRIEFING_LIMIT:
-            return "\n".join(lines)
+    present = [section for section in sections if section.entries]
+    header = first_line(header, adopted)
+    limit = BRIEFING_LIMIT - reserve
+    framed = BRIEFING_LIMIT
+    visible = [min(SHOWN, len(section.entries)) for section in present]
+    folding = sorted((i for i, s in enumerate(present) if s.fold is not None), key=lambda i: (present[i].fold, i))
+    folded: list[int] = []
+
+    def fits() -> bool:
+        return len("\n".join(_render(present, header, framed, visible, folded))) <= limit
+
+    while not fits():
         if framed > _FRAMED_MINIMUM:
             framed = max(_FRAMED_MINIMUM, framed // 2)
-        elif shown > 1:
-            shown -= 1
+        elif any(count > 1 for count in visible):
+            visible = [max(1, count - 1) for count in visible]
+        elif len(folded) < len(folding):
+            folded.append(folding[len(folded)])
         else:
-            break
-    while lines and len("\n".join([*lines, "…"])) > BRIEFING_LIMIT:
-        lines.pop()
-    return "\n".join([*lines, "…"])
+            last = [i for i, count in enumerate(visible) if count > 0 and i not in folded]
+            if not last:
+                break
+            visible[last[-1]] -= 1
+    text = "\n".join(_render(present, header, framed, visible, folded))
+    shown = {section.title: 0 if i in folded else visible[i] for i, section in enumerate(present)}
+    return ComposedText(text, shown)
+
+
+def compose_text(
+    sections: Sequence[BriefingSection], *, header: str, reserve: int = 0, adopted: AdoptedClaims | None = None
+) -> str:
+    """:func:`compose`'s text alone."""
+    return compose(sections, header=header, reserve=reserve, adopted=adopted).text

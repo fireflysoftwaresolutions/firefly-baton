@@ -18,6 +18,7 @@ from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import DomainError
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.work_units import RunItem
 from packages.server.tests.unit.execution.world import (
     ANA,
     BEN,
@@ -235,3 +236,26 @@ async def test_a_member_who_only_views_the_team_cannot_take_its_step_at_once() -
     )
     assert taken.taken
     assert world.state.runs[run_id].step(step_id).responsible == Holder.person(CARLA)
+
+
+async def test_a_taken_steps_unit_names_its_runs_item_its_goal_and_the_step_it_waits_for() -> None:
+    world = World()
+    _, run_id, _ = await run_of(
+        world, Step(uuid.uuid4(), 0, "Fact check"), Step(uuid.uuid4(), 0, "Write the report", depends_on=(1,))
+    )
+    study, hidden = uuid.uuid4(), uuid.uuid4()
+    world.items.served[study] = RunItem("RS-ihu5cyodam75", "EU pricing study", dt.date(2027, 1, 15), False)
+    run = world.state.runs[run_id]
+    run.item_id = study
+    taken = await world.step_takes.take(
+        device_principal(BEN), run_id, run.steps[1].id, for_person=False, note=None, based_on=None
+    )
+    item = await world.views.run_item(device_principal(BEN), taken.run)
+
+    unit = await world.views.step_unit(ORG, taken.run, taken.step, plan=None, take_requests_open=0, item=item)
+    run.item_id = hidden
+
+    assert (unit["item"], unit["due_date"]) == ({"id": "RS-ihu5cyodam75", "title": "EU pricing study"}, "2027-01-15")
+    assert unit["run_goal"]["text"] == "market brief"
+    assert unit["waits_for"] == {"number": 1, "name": "Fact check"}
+    assert await world.views.run_item(device_principal(BEN), run) is None

@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from baton_server.coordination.application.commands import ListClaims
+from baton_protocol.ids import encode
+from baton_server.coordination.application.commands import ListClaims, WaitingBehind
 from baton_server.execution.application.commands import GetSession
 from baton_server.handoffs.application.commands import ListHandoffs
 from baton_server.identity.application.messages import GetMe
@@ -27,7 +29,9 @@ from baton_server.integration.mcp.fallback import BoardView, fallback_text
 from baton_server.integration.mcp.tools.status import HOOKS_NOTE, StatusTools, session_line
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import Scope
-from packages.server.tests.mcp.support import caller
+from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.mcp.conftest import Running, add_member
+from packages.server.tests.mcp.support import caller, connected, path_claim
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SESSION = uuid.UUID("0193e1c0-0000-7000-8000-0000000000aa")
@@ -52,6 +56,8 @@ class Kit:
             return SimpleNamespace(member=SimpleNamespace(time_zone="Europe/Madrid"))
         if isinstance(query, ListClaims):
             return Page(items=[], next_cursor=None)
+        if isinstance(query, WaitingBehind):
+            return {}
         if isinstance(query, GetSession):
             return self.session_body
         if isinstance(query, ListHandoffs | ListInbox):
@@ -63,13 +69,28 @@ class Kit:
         return []
 
 
+class Titles:
+    """The work context's titles read: these tests' handoffs name no items."""
+
+    async def item_titles(self, principal: Any, refs: Any) -> dict[str, str]:
+        raise AssertionError("no handoff names an item here")
+
+
 class Heads:
     async def moment(self, principal: Any) -> tuple[dt.datetime, int]:
         return dt.datetime(2026, 1, 14, 9, 42, tzinfo=dt.UTC), 7
 
 
+class RunSteps:
+    """Execution's steps of sessions: the status names none (only the board does)."""
+
+    async def run_steps_of_sessions(self, principal: Any, session_ids: Any) -> dict[Any, Any]:
+        raise AssertionError("the status reads no run steps")
+
+
 def status_tools(kit: Kit) -> StatusTools:
-    return StatusTools(kit, Heads(), SimpleNamespace(public_url="https://baton.acme.example"))  # type: ignore[arg-type]
+    console = SimpleNamespace(public_url="https://baton.acme.example")
+    return StatusTools(kit, Heads(), console, Titles(), RunSteps())  # type: ignore[arg-type]
 
 
 def status_call() -> ToolCall:
@@ -150,3 +171,40 @@ def test_the_status_says_when_the_inbox_holds_more_than_it_counted(count: int, m
         inbox_more=more,
     )
     assert f"\n{shown} open in your inbox (baton_inbox)." in fallback_text(view)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_grant_from_the_queue_names_its_claim(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """The live board shows the quiet-grant line from this notice: it names the claim granted."""
+    ana = await issue(organization)
+    ana_session = encode("ses", await start_session(ana, organization))
+    ben = await issue(organization, member=await add_member(baton, organization, "Ben"))
+    ben_session = encode("ses", await start_session(ben, organization))
+    async with connected(application.url, ana, "2026-07-28") as client:
+        held = await client.call_tool("baton_claim", {**path_claim(organization, "deck/q4/**"), "session": ana_session})
+    async with connected(application.url, ben, "2026-07-28") as client:
+        queued = await client.call_tool(
+            "baton_claim", {**path_claim(organization, "deck/q4/intro.md", wait=True), "session": ben_session}
+        )
+    claim = (held.structured_content or {})["claim"]
+    async with connected(application.url, ana, "2026-07-28") as client:
+        await client.call_tool(
+            "baton_release", {"session": ana_session, "claim": claim["id"], "fencing_token": claim["fencing_token"]}
+        )
+    async with connected(application.url, ben, "2026-07-28") as client:
+        status = await client.call_tool("baton_status", {"session": ben_session})
+    waiting = (queued.structured_content or {})["claim"]["id"]
+    body = status.structured_content or {}
+    (granted,) = [notice for notice in body["notices"] if notice["kind"] == "granted_from_queue"]
+    (mine,) = [found for found in body["claims"] if found["id"] == waiting]
+    assert granted["ref"] == waiting
+    assert mine["state"] == "granted"
+    # The notice commits with the grant, but its created_at is the unit's start (now()) and granted_at the claim
+    # decision's clock_timestamp() (claims.md), so it may read a few milliseconds earlier: it is after the wait.
+    assert dt.datetime.fromisoformat(granted["created_at"]) > dt.datetime.fromisoformat(mine["requested_at"])

@@ -46,6 +46,9 @@ class Source:
     async def oldest_id(self, org_id: uuid.UUID) -> int | None:
         return min((r.id for r in self.rows), default=None)
 
+    def down_for(self) -> float | None:
+        return None
+
 
 class ClosingHub(StreamHub):
     def open(self, principal: Principal, stream_filter: StreamFilter) -> Subscriber:

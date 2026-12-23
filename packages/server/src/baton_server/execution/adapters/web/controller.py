@@ -28,9 +28,8 @@ from pyfly.web import (
     request_mapping,
 )
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
-from baton_protocol.canonical import parse_time
 from baton_server.execution.adapters.web.models import (
     ActivityStartBody,
     ActivityTransitionBody,
@@ -105,6 +104,7 @@ from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.web.as_of import AS_OF_PARAMETER, StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import (
@@ -117,6 +117,7 @@ from baton_server.shared.web.representation import (
     query_bool,
     query_id,
     query_time,
+    rfc3339_moment,
 )
 
 READ = "hasPermission('scope:read')"
@@ -185,12 +186,13 @@ def _page(limit: int | None, cursor: str | None) -> PageRequest:
 
 
 def _time(value: str | None, pointer: str) -> dt.datetime | None:
+    """A body's ``date-time`` in UTC, in any RFC 3339 form with its offset; 422 for anything that names no moment."""
     if value is None:
         return None
-    try:
-        return parse_time(value)
-    except ValueError:
-        raise ValidationFailed("Not an RFC 3339 time.", errors=[(pointer, "not a time")]) from None
+    moment = rfc3339_moment(value)
+    if moment is None:
+        raise ValidationFailed("Not an RFC 3339 time.", errors=[(pointer, "not a time")])
+    return moment
 
 
 def _member(value: str | None, name: str) -> uuid.UUID | None:
@@ -219,10 +221,11 @@ def _steps(bodies: list[StepCreateBody], pointer: str) -> tuple[Step, ...]:
 @rest_controller
 @request_mapping("/v1")
 class ExecutionController:
-    def __init__(self, gateway: CommandGateway, commands: CommandBus, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, commands: CommandBus, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._commands = commands
         self._queries = queries
+        self._reads = reads
 
     # -- sessions ----------------------------------------------------------------------------------------------------
 
@@ -255,9 +258,20 @@ class ExecutionController:
 
     @get_mapping("/sessions/{session_id}")
     @pre_authorize(READ)
-    async def get_session(self, session_id: PathVar[str], x_baton_access_reason: Header[str | None] = None) -> Response:
-        query = GetSession(current_principal(), path_id(session_id, "ses", "session"), x_baton_access_reason)
-        return json_answer(await self._queries.query(query))
+    async def get_session(
+        self,
+        session_id: PathVar[str],
+        as_of: QueryParam[str | None] = None,
+        x_baton_access_reason: Header[str | None] = None,
+    ) -> Response:
+        """The session with the journal position its read reflects, now or ``as_of`` a past moment (ADR 0036)."""
+        principal, found = current_principal(), path_id(session_id, "ses", "session")
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(GetSession(principal, found, x_baton_access_reason, moment)),
+        )
+        return JSONResponse(body, headers=at.headers())
 
     @post_mapping("/sessions/{session_id}/heartbeat")
     @pre_authorize(CLAIMS)
@@ -288,9 +302,18 @@ class ExecutionController:
 
     @get_mapping("/sessions/{session_id}/briefing")
     @pre_authorize(READ)
-    async def get_briefing(self, session_id: PathVar[str]) -> Response:
-        query = GetBriefing(current_principal(), path_id(session_id, "ses", "session"))
-        return json_answer(await self._queries.query(query))
+    async def get_briefing(self, session_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        """The briefing with the journal position its read reflects, as getSession answers it. It is a digest of the
+        work now (Now items, live sessions, this hour's lessons) whose sources keep no history, so a past moment
+        answers 422 rather than the present under a past position, as ``baton_briefing`` does at ``/mcp`` (D637)."""
+        if parse_as_of(as_of) is not None:
+            raise ValidationFailed(
+                "as_of is not answered for the briefing, a digest of the work now; leave it out to read the present.",
+                errors=[(f"/query/{AS_OF_PARAMETER}", "not supported")],
+            )
+        principal, found = current_principal(), path_id(session_id, "ses", "session")
+        body, at = await self._reads.read(principal, None, lambda _: self._queries.query(GetBriefing(principal, found)))
+        return JSONResponse(body, headers=at.headers())
 
     @post_mapping("/sessions/{session_id}/lanes")
     @pre_authorize(CLAIMS)
@@ -435,6 +458,7 @@ class ExecutionController:
         state: QueryParam[str | None] = None,
         owner: QueryParam[str | None] = None,
         step: QueryParam[str | None] = None,
+        item: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
     ) -> Response:
@@ -446,6 +470,7 @@ class ExecutionController:
             state=state,
             owner_member_id=_member(owner, "owner"),
             step_id=query_id(step, "stp", "step"),
+            item=item,
         )
         return json_answer(await self._queries.query(query))
 

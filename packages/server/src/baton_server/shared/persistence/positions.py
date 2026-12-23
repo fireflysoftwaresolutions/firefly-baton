@@ -78,6 +78,12 @@ TRACKED: frozenset[str] = frozenset(
         "devices",
         "delegations",
         "tokens",
+        "identity_providers",
+        "identity_group_mappings",
+        "verified_domains",
+        "member_identities",
+        "identity_links",
+        "break_glass_admins",
         # portfolio and the registry
         "sources",
         "projects",

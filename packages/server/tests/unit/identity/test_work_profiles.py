@@ -17,7 +17,13 @@ from baton_server.identity.domain.organization import Member, MemberKind, Member
 from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Forbidden,
+    NotFound,
+    PersonRequired,
+    PreconditionRequired,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from packages.server.tests.unit.identity.fakes import Agents, AwayPeriods
@@ -98,9 +104,9 @@ async def test_a_lead_sets_a_members_capacity_and_the_member_is_told_but_never_t
     world = Profiles()
     lead = world.person(ANA)
 
-    profile = await world.profiles.set_work(lead, BEA, based_on=None, capacity=3, capabilities=None)
+    profile = await world.profiles.set_work(lead, BEA, based_on=1, capacity=3, capabilities=None)
     with pytest.raises(Forbidden):
-        await world.profiles.set_work(lead, BEA, based_on=None, capacity=None, capabilities=["data"])
+        await world.profiles.set_work(lead, BEA, based_on=2, capacity=None, capabilities=["data"])
 
     assert profile.member.capacity == 3
     assert world.entries("member.capacity_changed") == [{"capacity": 3, "by_lead": True}]
@@ -112,12 +118,27 @@ async def test_nobody_else_sets_a_persons_capacity_and_no_agent_token_sets_its_o
     world = Profiles()
 
     with pytest.raises(Forbidden):
-        await world.profiles.set_work(world.person(CARL), BEA, based_on=None, capacity=9, capabilities=None)
+        await world.profiles.set_work(world.person(CARL), BEA, based_on=1, capacity=9, capabilities=None)
     with pytest.raises(PersonRequired) as agent:
+        await world.profiles.set_work(_agent(world.person(BEA)), BEA, based_on=1, capacity=9, capabilities=None)
+
+    assert agent.value.extensions["how"] == {"console_path": "/org/teams", "command": "baton me capacity"}
+    assert world.state.members[BEA].capacity == 5
+
+
+async def test_a_capacity_change_without_the_version_it_is_based_on_changes_nothing() -> None:
+    world = Profiles()
+
+    with pytest.raises(PreconditionRequired) as missing:
+        await world.profiles.set_work(world.person(BEA), BEA, based_on=None, capacity=9, capabilities=None)
+    # Before the person check: a device token's request without a version must not wait for a confirmation that
+    # could only end in 428.
+    with pytest.raises(PreconditionRequired):
         await world.profiles.set_work(_agent(world.person(BEA)), BEA, based_on=None, capacity=9, capabilities=None)
 
-    assert agent.value.extensions["how"] == {"console_path": "/me", "command": "baton me capacity"}
+    assert missing.value.status == 428
     assert world.state.members[BEA].capacity == 5
+    assert world.entries("member.capacity_changed") == []
 
 
 async def test_an_outsider_learns_nothing_of_a_members_state_from_a_refused_change() -> None:
@@ -125,7 +146,7 @@ async def test_an_outsider_learns_nothing_of_a_members_state_from_a_refused_chan
     world.state.members[BEA].status = MemberStatus.DEACTIVATED
 
     with pytest.raises(Forbidden):
-        await world.profiles.set_work(world.person(CARL), BEA, based_on=None, capacity=9, capabilities=None)
+        await world.profiles.set_work(world.person(CARL), BEA, based_on=1, capacity=9, capabilities=None)
 
 
 async def test_capacity_and_capabilities_are_checked_before_anything_changes() -> None:
@@ -133,11 +154,11 @@ async def test_capacity_and_capabilities_are_checked_before_anything_changes() -
     me = world.person(BEA)
 
     with pytest.raises(ValidationFailed):
-        await world.profiles.set_work(me, BEA, based_on=None, capacity=51, capabilities=None)
+        await world.profiles.set_work(me, BEA, based_on=1, capacity=51, capabilities=None)
     with pytest.raises(ValidationFailed):
-        await world.profiles.set_work(me, BEA, based_on=None, capacity=None, capabilities=["Writing"])
+        await world.profiles.set_work(me, BEA, based_on=1, capacity=None, capabilities=["Writing"])
     with pytest.raises(ValidationFailed):
-        await world.profiles.set_work(me, BEA, based_on=None, capacity=None, capabilities=["data", "data"])
+        await world.profiles.set_work(me, BEA, based_on=1, capacity=None, capabilities=["data", "data"])
 
     assert world.entries("member.capacity_changed") == world.entries("member.capabilities_changed") == []
 

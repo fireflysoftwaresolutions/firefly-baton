@@ -36,30 +36,30 @@ from baton_protocol.canonical import format_time
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.web.representation import rfc3339_moment
 
 AS_OF_PARAMETER: Final = "as_of"
 JOURNAL_POSITION_HEADER: Final = "Baton-Journal-Position"
 AS_OF_HEADER: Final = "Baton-As-Of"
 
 _POSITION = re.compile(r"^[1-9][0-9]{0,18}$")
-_TIME = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$")
 _POSITION_MAX: Final = 2**63 - 1
 
 
 def parse_as_of(value: str | None) -> int | dt.datetime | None:
-    """The contract's ``AsOf``: a journal position (1 to 2^63 - 1) or an RFC 3339 time with its offset; 422
-    ``validation`` on ``/query/as_of`` otherwise."""
+    """The contract's ``AsOf``: a journal position (1 to 2^63 - 1) or an RFC 3339 time with its offset, read by
+    ``rfc3339_moment`` as every client's time is (its moment in UTC); 422 ``validation`` on ``/query/as_of``
+    otherwise, a moment outside the years 1 to 9999 in UTC included."""
     if value is None:
         return None
-    if _POSITION.match(value):
+    if _POSITION.fullmatch(value):
         position = int(value)
         if position <= _POSITION_MAX:
             return position
-    elif _TIME.match(value):
-        try:
-            return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            pass
+    else:
+        moment = rfc3339_moment(value)
+        if moment is not None:
+            return moment
     raise ValidationFailed(
         "as_of is a journal position or an RFC 3339 time with its offset.",
         errors=[(f"/query/{AS_OF_PARAMETER}", "a position or a time")],

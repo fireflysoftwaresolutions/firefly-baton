@@ -16,6 +16,7 @@ applies exactly what the person saw, as one change set ``dst_…`` (R55.4).
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import uuid
 from collections.abc import Mapping, Sequence
@@ -41,11 +42,12 @@ from baton_server.shared.kernel.events import DomainEvent
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
+from baton_server.work.application.load import seen_by
 from baton_server.work.application.plan_work import PlanWorkService, Unit, order_units
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import Directory, ItemQuery, PlanRuns, WorkItemRepository, WorkLoad
 from baton_server.work.application.services import WorkService
-from baton_server.work.application.views import ItemView
+from baton_server.work.application.views import ItemView, StepFacts
 from baton_server.work.domain.items import ItemState
 from baton_server.work.domain.plans import Plan
 
@@ -54,6 +56,8 @@ BY_CAPABILITY: Final = "capability"
 BY_LOAD: Final = "load"
 CANDIDATES_SHOWN: Final = 20
 NOT_STARTED_ITEMS: Final = frozenset({ItemState.BACKLOG, ItemState.READY, ItemState.BLOCKED})
+OPEN_WORK: Final = frozenset({ItemState.READY, ItemState.IN_PROGRESS, ItemState.BLOCKED, ItemState.IN_REVIEW})
+"""An agent's own open items, as a load counts them (R59.6): not the backlog."""
 NOT_STARTED_STEPS: Final = frozenset({"pending", "blocked"})
 NO_WORK: Final = "This plan has no work to assign."
 
@@ -97,6 +101,15 @@ class Candidate:
 
 
 @dataclass(frozen=True, slots=True)
+class Away:
+    """Someone who may work in the project but is away today: until when, and the capabilities they and their agents
+    list, so a unit nobody can take names only who is away with what it needs."""
+
+    until: dt.date | None
+    capabilities: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
 class Proposal:
     unit: Unit
     offered: bool
@@ -117,6 +130,8 @@ class Preview:
     remaining: int
     can_apply: bool
     names: dict[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
+    step_facts: dict[uuid.UUID, StepFacts] = field(default_factory=dict[uuid.UUID, StepFacts])
+    """What each proposed step's ``WorkUnit`` names beside the step: its run's item, goal and what it waits for."""
 
     @property
     def message(self) -> str | None:
@@ -158,9 +173,10 @@ class DistributionService:
         owner = principal.member_id is not None and principal.member_id == plan.owner_member_id
         return owner or role.at_least(ProjectRole.MAINTAINER) or principal.is_admin()
 
-    async def _candidates(self, principal: Principal, plan: Plan) -> tuple[list[Candidate], dict[uuid.UUID, Any]]:
+    async def _candidates(self, principal: Principal, plan: Plan) -> tuple[list[Candidate], dict[uuid.UUID, Away]]:
         """People who may work in the plan's project and are not away today, and their agents; load over the
-        projects the previewing person may see (EC-110)."""
+        projects the previewing person may see (EC-110). The people away today come apart, with what they and
+        their agents list."""
         org_id = principal.org_id
         if plan.project_id is None:
             return [], {}
@@ -168,14 +184,20 @@ class DistributionService:
             await self._d.portfolio.members_with_role(org_id, plan.project_id, ProjectRole.CONTRIBUTOR), key=str
         )
         facts = await self._d.directory.work_facts(org_id, people)
-        visible = await self._d.portfolio.visible_projects(principal)
-        loads = await self._d.load.load(org_id, people, visible_projects=visible) if self._d.load else {}
-        away = {m: f.availability.until for m, f in facts.items() if f.availability.away}
+        seen = await seen_by(self._d.portfolio, principal)
+        loads = await self._d.load.load(org_id, people, seen=seen) if self._d.load else {}
+        away: dict[uuid.UUID, Away] = {}
         candidates: list[Candidate] = []
         for person in people:
-            if person not in facts or person in away:
+            if person not in facts:
                 continue
             fact = facts[person]
+            agent_ids = await self._d.directory.agents_of(org_id, person)
+            agents = await self._d.directory.agents(org_id, agent_ids)
+            if fact.availability.away:
+                listed = {*fact.capabilities, *(name for agent in agents.values() for name in agent.capabilities)}
+                away[person] = Away(fact.availability.until, frozenset(listed))
+                continue
             open_units = loads[person].open if person in loads else 0
             candidates.append(
                 Candidate(
@@ -187,13 +209,16 @@ class DistributionService:
                     open_units,
                 )
             )
-            agent_ids = await self._d.directory.agents_of(org_id, person)
-            agents = await self._d.directory.agents(org_id, agent_ids)
             for agent_id in sorted(agents, key=str):
                 agent = agents[agent_id]
                 own = await self._d.items.count_matching(
                     org_id,
-                    ItemQuery(visible_projects=frozenset(visible), assignee_agent_id=agent_id, open=True),
+                    ItemQuery(
+                        visible_projects=seen.projects,
+                        visible_initiatives=seen.initiatives,
+                        assignee_agent_id=agent_id,
+                        states=OPEN_WORK,
+                    ),
                 )
                 candidates.append(
                     Candidate(
@@ -239,6 +264,9 @@ class DistributionService:
             remaining=remaining,
             can_apply=await self._may_apply(principal, plan),
             names=names,
+            step_facts=await self._d.plan_work.step_facts(
+                principal, [p.unit.step for p in proposals if p.unit.step is not None]
+            ),
         )
 
     async def _names(
@@ -246,7 +274,7 @@ class DistributionService:
         principal: Principal,
         candidates: Sequence[Candidate],
         units: Sequence[Unit],
-        away: Mapping[uuid.UUID, Any],
+        away: Mapping[uuid.UUID, Away],
     ) -> dict[uuid.UUID, str]:
         people = {c.holder.member_id for c in candidates if c.holder.member_id is not None} | set(away)
         people |= {
@@ -262,7 +290,7 @@ class DistributionService:
         reassign: bool,
         candidates: list[Candidate],
         names: Mapping[uuid.UUID, str],
-        away: Mapping[uuid.UUID, Any],
+        away: Mapping[uuid.UUID, Away],
     ) -> Proposal:
         reason = self._not_offered(unit, reassign, names)
         capability = _capability(unit)
@@ -275,7 +303,8 @@ class DistributionService:
             return Proposal(unit, True, None, "Pick who takes it.", shown)
         chosen = next((c for c in ordered if c.free > 0), None)
         if chosen is None:
-            return Proposal(unit, True, None, self._nobody(capability, names, away), shown)
+            needed = capability if BY_CAPABILITY in by else None
+            return Proposal(unit, True, None, self._nobody(needed, names, away), shown)
         chosen.open += 1
         for other in candidates:
             if other.holder.member_id == chosen.holder.member_id:
@@ -313,19 +342,21 @@ class DistributionService:
         return None
 
     @staticmethod
-    def _nobody(capability: str | None, names: Mapping[uuid.UUID, str], away: Mapping[uuid.UUID, Any]) -> str:
+    def _nobody(capability: str | None, names: Mapping[uuid.UUID, str], away: Mapping[uuid.UUID, Away]) -> str:
+        """Why nobody is proposed, in fixed words: by capability, who is away with it (they or one of their agents
+        list it), the first by member id with the day they are back; else that nobody has free capacity."""
+        if capability is None:
+            return "No one available has free capacity."
         absent = [
-            f"{names[m]} is away until {until.strftime('%b')} {until.day}."
-            for m, until in away.items()
-            if m in names and until
+            f"{names[member]} is away until {gone.until.strftime('%b')} {gone.until.day}."
+            for member, gone in away.items()
+            if member in names and gone.until is not None and capability in gone.capabilities
         ]
-        if capability is not None:
-            lead = f"No available agent has {capability}"
-            return f"{lead}: {absent[0]}" if absent else f"{lead}."
-        return "No one available has free capacity."
+        lead = f"No one with {capability} has free capacity"
+        return f"{lead}: {absent[0]}" if absent else f"{lead}."
 
     @staticmethod
-    def _digest(units: Sequence[Unit], candidates: Sequence[Candidate], away: Mapping[uuid.UUID, Any]) -> str:
+    def _digest(units: Sequence[Unit], candidates: Sequence[Candidate], away: Mapping[uuid.UUID, Away]) -> str:
         """SHA-256 of the RFC 8785 form of every input the preview read."""
         body = {
             "units": [
@@ -394,10 +425,11 @@ class DistributionService:
         and each difference against the units as the preview read them at ``basis_position``."""
         channel = channel_of(principal, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat)
         plan = await self._d.plans.resolve_plan(principal.org_id, ref)
+        await self._d.plans.require_visible(principal, plan)  # a hidden plan is unknown, to an agent too (R1.5)
         if channel is Channel.AGENT:
             raise PersonRequired(
                 "Applying a distribution needs the person; preview it here and apply it from the console.",
-                console_path=f"/plans/{plan.human_id}/work",
+                console_path=f"/plans/{plan.human_id}",
                 command=f'baton plan distribute {plan.human_id} --apply --reason "…"',
             )
         await self._d.plans.role_on(principal, plan, needed=ProjectRole.CONTRIBUTOR, scope=Scope.WORK)

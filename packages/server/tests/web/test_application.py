@@ -1,6 +1,10 @@
 """The composed application: component scanning of ``baton_server`` finds the platform's beans, and the ASGI app is
 pyfly's (no database is needed to build it; the context starts with the server's lifespan)."""
 
+import gc
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import pytest
 from pyfly.core import PyFlyApplication
 
@@ -54,6 +58,38 @@ def test_the_served_app_is_pyflys_and_serves_no_generated_document(application: 
     paths = {getattr(route, "path", "") for route in app.routes}
     assert "/openapi.json" not in paths
     assert "/docs" not in paths
+
+
+async def test_the_served_app_freezes_the_collector_once_its_context_has_started_and_thaws_it_at_shutdown(
+    application: PyFlyApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[object] = []
+
+    async def startup() -> None:  # what the context builds as it starts: here, one object the collector tracks
+        built: list[object] = []
+        built.append(built)
+        started.append(built)
+
+    async def shutdown() -> None:
+        return None
+
+    @asynccontextmanager
+    async def no_mcp(*_: object) -> AsyncIterator[None]:  # MCP's transport needs the beans of a started context
+        yield
+
+    monkeypatch.setattr(application, "startup", startup)
+    monkeypatch.setattr(application, "shutdown", shutdown)
+    monkeypatch.setattr("baton_server.integration.mcp.server.serve_mcp", no_mcp)
+    app = create_application(application)
+    before = gc.get_freeze_count()
+
+    async with app.router.lifespan_context(app):
+        frozen = gc.get_freeze_count()
+        collected = [found for found in gc.get_objects() if found is started[0]]  # the frozen ones are not listed
+
+    assert frozen > before
+    assert collected == [], "what the context built at startup is frozen"
+    assert gc.get_freeze_count() == before, "shutdown thaws the collector"
 
 
 async def test_facts_between_contexts_go_through_pyflys_event_publisher() -> None:

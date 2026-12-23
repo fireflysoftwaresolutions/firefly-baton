@@ -1,5 +1,5 @@
 """A person and their agent, everywhere (R46.5, R46.6): every AgentRef names the agent's person or its integrating
-system, and every Attribution names the surface of the write."""
+system and the device or connector it runs on (R46.9), and every Attribution names the surface of the write."""
 
 import datetime as dt
 import uuid
@@ -7,7 +7,7 @@ import uuid
 from baton_protocol.ids import encode
 from baton_server.identity.application.references import References
 from baton_server.identity.domain.accounts import ServiceAccount
-from baton_server.identity.domain.devices import Agent
+from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.principal import OrgRole
@@ -17,6 +17,7 @@ ANA = uuid.UUID("01930000-0000-7000-8000-0000000000a1")
 ANA_AGENT = uuid.UUID("01930000-0000-7000-8000-0000000000a2")
 FORGE = uuid.UUID("01930000-0000-7000-8000-0000000000f1")
 FORGE_AGENT = uuid.UUID("01930000-0000-7000-8000-0000000000f2")
+ANAS_CONNECTOR = uuid.UUID("01930000-0000-7000-8000-0000000000c1")
 NOW = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
 
 ana = Member(
@@ -28,13 +29,25 @@ ana = Member(
     display_name="Ana Ruiz",
     created_at=NOW,
 )
-cowork = Agent(org_id=ORG, id=ANA_AGENT, host_kind="mcp:claude-ai", label="Cowork", created_at=NOW, member_id=ANA)
+cowork = Agent(
+    org_id=ORG,
+    id=ANA_AGENT,
+    host_kind="mcp:claude-ai",
+    label="Cowork",
+    created_at=NOW,
+    member_id=ANA,
+    device_id=ANAS_CONNECTOR,
+)
+connector = Device(ORG, ANAS_CONNECTOR, DeviceKind.CONNECTOR, "Claude", NOW, member_id=ANA, platform="connector")
 forge = ServiceAccount(org_id=ORG, id=FORGE, name="forge", active=True, created_by=ANA, created_at=NOW)
 forge_agent = Agent(
     org_id=ORG, id=FORGE_AGENT, host_kind="direct", label="forge", created_at=NOW, service_account_id=FORGE
 )
 references = References(
-    members={ANA: ana}, agents={ANA_AGENT: cowork, FORGE_AGENT: forge_agent}, service_accounts={FORGE: forge}
+    members={ANA: ana},
+    agents={ANA_AGENT: cowork, FORGE_AGENT: forge_agent},
+    devices={ANAS_CONNECTOR: connector},
+    service_accounts={FORGE: forge},
 )
 
 
@@ -45,14 +58,16 @@ def test_an_agent_names_its_person() -> None:
         "label": "Cowork",
         "member": {"id": encode("mbr", ANA), "display_name": "Ana Ruiz", "former": False},
         "service_account": None,
+        "device": {"id": encode("dev", ANAS_CONNECTOR), "name": "Claude", "kind": "connector", "platform": "connector"},
     }
 
 
-def test_an_integrating_systems_agent_names_the_system() -> None:
+def test_an_integrating_systems_agent_names_the_system_and_no_device() -> None:
     body = references.agent(FORGE_AGENT)
     assert body is not None
     assert body["member"] is None
     assert body["service_account"] == {"id": encode("sva", FORGE), "name": "forge"}
+    assert body["device"] is None
 
 
 def test_an_agent_whose_person_is_not_loaded_reads_as_a_former_member() -> None:

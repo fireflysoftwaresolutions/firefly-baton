@@ -24,7 +24,8 @@ from baton_server.ledger.domain.events import ResultRejected
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.confirmations import confirmed
+from baton_server.shared.kernel.errors import NotFound, PersonRequired
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from packages.server.tests.unit.inbox.fakes import (
@@ -80,9 +81,14 @@ def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal
         member_id=member,
         org_role=OrgRole.MEMBER,
         agent_id=agent,
+        # The person's own CLI (a device token) unless an agent acts: the token kind channel_of reads.
+        token_kind=SESSION_KIND if agent is not None else DEVICE_KIND,
+        token_id=uuid.UUID(int=0xD0) if agent is None else None,
     )
 
 
+SESSION_KIND = "session"  # the kind of token an agent's session holds, not a secret
+DEVICE_KIND = "device"  # the kind of token the person's CLI holds, not a secret
 OAUTH_KIND = "oauth"  # the kind of token the chat connector's grant holds, not a secret
 
 
@@ -226,9 +232,22 @@ async def test_a_request_to_an_agent_lands_in_its_members_inbox_and_its_agent_an
 
 async def test_an_approval_request_is_answered_only_by_its_person(harness: Harness) -> None:
     view = await harness.service.create_request(principal(ANA), kind="approval", to_member_id=BEN, text="Approve?")
-    with pytest.raises(Forbidden):
+    with pytest.raises(PersonRequired):
         await harness.service.answer_request(principal(BEN, agent=BENS_AGENT), view.request.id, text="ok")
     assert harness.inbox.of(BEN)[0].kind is InboxKind.APPROVAL
+
+
+async def test_the_device_token_answers_an_approval_only_with_a_used_person_confirmation(harness: Harness) -> None:
+    """The red team's device token answered an approval as the person, with no confirmation (ADR 0047)."""
+    view = await harness.service.create_request(principal(ANA), kind="approval", to_member_id=BEN, text="Approve?")
+    ben = dataclasses.replace(principal(BEN), confirmation_required=True)
+    with pytest.raises(PersonRequired):
+        await harness.service.answer_request(ben, view.request.id, text="approved")
+    with pytest.raises(PersonRequired):
+        await harness.service.decline_request(ben, view.request.id, reason="not now")
+    with confirmed(ben):
+        answered = await harness.service.answer_request(ben, view.request.id, text="approved")
+    assert answered.request.state is RequestState.ANSWERED
 
 
 async def test_a_request_about_an_invisible_project_is_refused() -> None:

@@ -11,7 +11,7 @@ from baton_server.execution.application.handoff_reactions import HandoffRuns, Pa
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.execution.domain.sessions import EndReason, Session
-from baton_server.execution.domain.work import RunMode, RunState
+from baton_server.execution.domain.work import RunMode, RunState, Step
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
@@ -56,6 +56,8 @@ def accepted(run_id: uuid.UUID, session_id: uuid.UUID | None, *, sender: uuid.UU
         item_ids=(),
         run_ids=(run_id,),
         attribution=Attribution.system(ORG),
+        principal=None,
+        by_baton=True,
     )
 
 
@@ -116,7 +118,8 @@ async def test_the_senders_session_end_leaves_a_run_handed_over_without_a_sessio
     run = world.state.runs[run_id]
     assert (run.owner_member_id, run.state) == (BEN, RunState.ORPHANED)
     assert [change["reason"] for change in state_changes(world)] == ["handoff"]
-    bens = (await world.sessions.start(device_principal(BEN), SessionStartRequest(host_kind="claude-code"))).session
+    request = SessionStartRequest(host_kind="claude-code", remote="github.com/acme/payments")  # the run's project
+    bens = (await world.sessions.start(device_principal(BEN), request)).session
     carried = await world.runs.carry_run(session_principal(bens.id, BEN), run_id, bens.id)
     assert (carried.session_id, carried.state) == (bens.id, RunState.RUNNING)
 
@@ -127,6 +130,19 @@ async def test_a_run_given_to_someone_else_meanwhile_stays_as_it_is() -> None:
     await reactions(world).on_handoff_accepted(accepted(run_id, uuid.uuid4(), sender=uuid.uuid4()))
     run = world.state.runs[run_id]
     assert (run.owner_member_id, run.session_id) == (ANA, session_id)
+    assert carried_entries(world) == []
+
+
+async def test_a_run_ended_before_its_handoff_was_accepted_stays_as_it_is() -> None:
+    """The handoff names a run its sender ended with a reason meanwhile: the accept leaves it ended and Ana's, and
+    the accept still goes through."""
+    world = World()
+    run_id, session_id = await a_run(world)
+    await world.runs.add_steps(session_principal(session_id), run_id, [Step(uuid.uuid4(), 0, "write the readout")])
+    await world.runs.end_run(session_principal(session_id), run_id, reason="The readout moved to Q1", base_version=None)
+    await reactions(world).on_handoff_accepted(accepted(run_id, uuid.uuid4()))
+    run = world.state.runs[run_id]
+    assert (run.state, run.owner_member_id, run.session_id) == (RunState.ENDED, ANA, session_id)
     assert carried_entries(world) == []
 
 

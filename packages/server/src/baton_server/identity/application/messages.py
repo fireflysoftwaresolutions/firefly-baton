@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pyfly.cqrs import Command, Query
 
 from baton_server.identity.application.accounts import DelegationView
+from baton_server.identity.application.confirmations import ConfirmationView
 from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken
 from baton_server.identity.application.outbound import ClientNetwork
 from baton_server.identity.application.people import MergePreview
@@ -28,12 +29,14 @@ from baton_server.identity.application.views import (
     PendingSignInView,
     SignedInView,
     SignInChoicesView,
+    TestedView,
 )
 from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
+from baton_server.identity.domain.console import LoginStart
 from baton_server.identity.domain.devices import Agent, Device
-from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.organization import Member, Organization, SurfaceContact
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import Token, TokenKind
 from baton_server.journal.application.api import AsOf, TextView
@@ -73,6 +76,8 @@ class UpdateOrganization(Command[Organization]):
     legal_hold: bool | None = None
     legal_hold_reason: str | None = None
     privacy_notice: Mapping[str, str] | None = None
+    surface_contact: tuple[SurfaceContact, str | None] | None = None
+    """Whom a ``surface-disabled`` refusal names, and its text, as the admin sent them (R38.25)."""
 
 
 # -- teams -----------------------------------------------------------------------------------------------------------
@@ -82,6 +87,14 @@ class UpdateOrganization(Command[Organization]):
 class ListTeams(Query[Page[Team]]):
     principal: Principal
     page: PageRequest
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class PreviewTeamMemberRemoval(Query[Mapping[str, object]]):
+    principal: Principal
+    team_id: uuid.UUID
+    member_id: uuid.UUID
     moment: AsOf | None = None
 
 
@@ -142,6 +155,14 @@ class ListMembers(Query[Page[MemberProfile]]):
     team_id: uuid.UUID | None = None
     name_prefix: str | None = None
     moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class FindMemberByEmail(Query[Page[MemberProfile]]):
+    """``findMemberByEmail`` (D254): the active member whose whole email is ``email``, as a page of at most one."""
+
+    principal: Principal
+    email: str
 
 
 @dataclass(frozen=True)
@@ -443,26 +464,39 @@ class ApproveDevice(Command[None]):
 
 
 @dataclass(frozen=True)
-class StartConsoleLogin(Command[str]):
-    """Answers the provider URL to redirect to."""
+class StartConsoleLogin(Command[LoginStart]):
+    """Answers the provider URL to redirect to and the browser secret the login cookie keeps until the callback."""
 
     request_id: str
     return_to: str | None = None
     step_up: bool = False
     organization: str | None = None
     """The slug of the organization to sign in to, which skips the chooser (D160)."""
+    login_hint: str | None = field(default=None, repr=False)
+    """The email the person typed: routes by its verified domain and is passed on (personal data)."""
+    deployment: bool = False
+    """``provider=deployment``: the deployment provider, whatever the routing would pick."""
+    session_cookie: str | None = field(default=None, repr=False)
+    """The browser's console cookie: a step-up goes to the provider its session came through."""
 
 
 @dataclass(frozen=True)
-class CompleteConsoleLogin(Command[SignedInView | PendingSignInView]):
+class CompleteConsoleLogin(Command[SignedInView | PendingSignInView | TestedView]):
     """A console session, or a pending sign-in when the person is an active member of several organizations and the
-    login named none (D160)."""
+    login named none (D160), or a provider test's result (D346)."""
 
     request_id: str
     code: str
     state: str
-    replaces_cookie: str | None = None
-    """The live console cookie of a step-up sign-in, whose session the new one replaces."""
+    replaces_cookie: str | None = field(default=None, repr=False)
+    """The browser's console cookie: the session a step-up sign-in replaces, and the session a link's or a provider
+    test's callback must belong to the attempt's member."""
+    browser: str | None = field(default=None, repr=False)
+    """The login cookie: the browser secret of the attempt, without which the callback goes on in no browser."""
+    error: str | None = None
+    """The provider's ``error`` parameter: it refuses the sign-in; a test records it as its failed sign-in step."""
+    iss: str | None = None
+    """RFC 9207's ``iss`` of the authorization response."""
 
 
 @dataclass(frozen=True)
@@ -482,3 +516,24 @@ class ChooseSignInOrganization(Command[ChosenView]):
 @dataclass(frozen=True)
 class EndConsoleSession(Command[None]):
     principal: Principal
+
+
+# -- person confirmations of the device CLI (ADR 0047) ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GetPersonConfirmation(Query[ConfirmationView]):
+    principal: Principal
+    confirmation_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ApprovePersonConfirmation(Command[ConfirmationView]):
+    principal: Principal
+    confirmation_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class DeclinePersonConfirmation(Command[ConfirmationView]):
+    principal: Principal
+    confirmation_id: uuid.UUID

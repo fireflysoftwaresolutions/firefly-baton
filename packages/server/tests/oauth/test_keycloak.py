@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import html
 import json
 import re
 import secrets
@@ -19,15 +18,16 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pyfly.context import ApplicationContext
 
+from baton_protocol.ids import encode
 from baton_server.identity.application.handlers import RevokeDeviceHandler
 from baton_server.identity.application.messages import RevokeDevice
 from baton_server.identity.application.registered_clients import RegisteredClientCleanup
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
-from e2e.harness.keycloak import Person, browser, decode_jwt_claims, follow_until, pkce_pair, submit_login_form
+from e2e.harness.keycloak import Person, browser, decode_jwt_claims, follow_until, pkce_pair, sign_in
 from packages.server.tests.integration.conftest import BatonDatabase, Organization
-from packages.server.tests.oauth.conftest import REALM, RealmUnderTest, connector_devices
+from packages.server.tests.oauth.conftest import REALM, RealmUnderTest, connector_devices, sign_in_address
 
 MODULE_LOOP = pytest.mark.asyncio(loop_scope="module")
 CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
@@ -58,23 +58,49 @@ def _connector_metadata(redirect: str, **changes: Any) -> dict[str, Any]:
     }
 
 
-def _sign_in_redirect(keycloak: RealmUnderTest, person: Person, query: dict[str, str], stop_at: str) -> httpx.Response:
-    with browser() as client:
-        page = client.get(f"{keycloak.issuer}/protocol/openid-connect/auth?{urlencode(query)}")
-        if page.status_code != 200 or "kc-form-login" not in page.text:
-            return page
-        return follow_until(client, submit_login_form(client, page, person), stop_at=stop_at)
+# Every sign-in passes through the server, which serves on this module's event loop: a test runs the browser in a
+# thread (``asyncio.to_thread``), so the loop keeps serving while it waits.
 
 
-def _claude_code_tokens(keycloak: RealmUnderTest, person: Person) -> dict[str, Any]:
+async def _sign_in_redirect(
+    keycloak: RealmUnderTest, person: Person, query: dict[str, str], stop_at: str
+) -> httpx.Response:
+    """The realm's answer to ``query`` after the federated sign-in: the redirect to ``stop_at``, or where it stopped."""
+    return await asyncio.to_thread(_browse, keycloak, person, query, stop_at)
+
+
+def _browse(keycloak: RealmUnderTest, person: Person, query: dict[str, str], stop_at: str) -> httpx.Response:
+    with browser(headers={"X-Forwarded-For": sign_in_address()}) as client:
+        return sign_in(
+            client, f"{keycloak.issuer}/protocol/openid-connect/auth?{urlencode(query)}", person, stop_at=stop_at
+        )
+
+
+async def _claude_code_tokens(keycloak: RealmUnderTest, person: Person) -> dict[str, Any]:
+    return await asyncio.to_thread(_claude_code_sign_in, keycloak, person)
+
+
+def _claude_code_sign_in(keycloak: RealmUnderTest, person: Person) -> dict[str, Any]:
     tokens = keycloak.server.authorization_code(
         REALM,
         client_id="baton-claude-code",
         redirect_uri=CLAUDE_CODE_REDIRECT,
         person=person,
         scope="openid baton.read baton.claims",
+        forwarded_for=sign_in_address(),
     )
     return {"access_token": tokens.access_token, "claims": tokens.claims()}
+
+
+def _admin_client_token(keycloak: RealmUnderTest) -> str:
+    """A real token of the same realm and issuer, for baton's own admin client, which never gets the MCP audience."""
+    granted = httpx.post(
+        f"{keycloak.issuer}/protocol/openid-connect/token",
+        data={"grant_type": "client_credentials"},
+        auth=("baton-resource", keycloak.resource_secret),
+        timeout=30,
+    ).raise_for_status()
+    return str(granted.json()["access_token"])
 
 
 # -- the realm -------------------------------------------------------------------------------------------------------
@@ -83,64 +109,83 @@ def _claude_code_tokens(keycloak: RealmUnderTest, person: Person) -> dict[str, A
 def test_the_realm_imports_with_its_placeholders_filled(keycloak: RealmUnderTest) -> None:
     discovery = httpx.get(f"{keycloak.issuer}/.well-known/openid-configuration", timeout=30).raise_for_status().json()
     with keycloak.admin() as admin:
-        (console,) = admin.get(f"/{REALM}/clients", params={"clientId": "baton-console"}).raise_for_status().json()
+        provider = admin.get(f"/{REALM}/identity-provider/instances/baton").raise_for_status().json()
         scopes = admin.get(f"/{REALM}/client-scopes").raise_for_status().json()
+        consoles = admin.get(f"/{REALM}/clients", params={"clientId": "baton-console"}).raise_for_status().json()
 
-    audience = next(scope for scope in scopes if scope["name"] == "baton-mcp")["protocolMappers"][0]["config"]
+    mappers = next(scope for scope in scopes if scope["name"] == "baton-mcp")["protocolMappers"]
+    audience = next(mapper for mapper in mappers if mapper["protocolMapper"] == "oidc-audience-mapper")["config"]
+    config = provider["config"]
     assert discovery["issuer"] == keycloak.issuer
     assert "S256" in discovery["code_challenge_methods_supported"]
-    assert console["redirectUris"] == [keycloak.public_url + "/auth/callback"]
     assert audience["included.custom.audience"] == keycloak.resource
-
-
-def test_the_console_signs_in_with_the_code_flow_and_pkce(keycloak: RealmUnderTest, ana_account: Person) -> None:
-    callback = keycloak.public_url + "/auth/callback"
-
-    tokens = keycloak.server.authorization_code(
-        REALM,
-        client_id="baton-console",
-        redirect_uri=callback,
-        person=ana_account,
-        scope="openid email",
-        client_secret=keycloak.console_secret,
+    # The browser and the ID token's issuer use the public URL; Keycloak's own calls take the first set name of
+    # ${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}.
+    assert (config["issuer"], config["authorizationUrl"]) == (
+        f"{keycloak.public_url}/auth/broker",
+        f"{keycloak.public_url}/auth/broker/authorize",
     )
-
-    assert tokens.id_token is not None
-    identity = decode_jwt_claims(tokens.id_token)
-    assert (identity["aud"], identity["sub"], identity["iss"]) == (
-        "baton-console",
-        ana_account.subject,
-        keycloak.issuer,
+    assert (config["tokenUrl"], config["jwksUrl"]) == (
+        f"{keycloak.back_channel}/auth/broker/token",
+        f"{keycloak.back_channel}/auth/broker/jwks",
     )
-    assert keycloak.resource not in tokens.claims().get("aud", [])
+    assert consoles == []
 
 
-def test_a_code_flow_without_pkce_or_with_the_wrong_verifier_gets_no_tokens(
+def test_the_realm_sends_every_sign_in_to_batons_broker_with_pkce_and_the_login_hint(keycloak: RealmUnderTest) -> None:
+    _, challenge = pkce_pair()
+    query = {
+        "response_type": "code",
+        "client_id": "baton-claude-code",
+        "redirect_uri": CLAUDE_CODE_REDIRECT,
+        "scope": "openid baton.read",
+        "state": "s1",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "login_hint": "ana@acme.test",
+    }
+    with browser(headers={"X-Forwarded-For": sign_in_address()}) as client:
+        first = client.get(f"{keycloak.issuer}/protocol/openid-connect/auth?{urlencode(query)}")
+        hop = follow_until(client, first, stop_at=f"{keycloak.public_url}/auth/broker/authorize")
+
+    assert "kc-form-login" not in first.text  # no username and password form of its own
+    target = urlsplit(urljoin(str(hop.url), hop.headers["location"]))
+    sent = parse_qs(target.query)
+    assert (sent["client_id"], sent["redirect_uri"]) == (["baton-broker"], [f"{keycloak.issuer}/broker/baton/endpoint"])
+    assert (sent["code_challenge_method"], sent["login_hint"]) == (["S256"], ["ana@acme.test"])
+
+
+@MODULE_LOOP
+async def test_a_code_flow_without_pkce_or_with_the_wrong_verifier_gets_no_tokens(
     keycloak: RealmUnderTest, ana_account: Person
 ) -> None:
-    callback = keycloak.public_url + "/auth/callback"
-    plain = {"response_type": "code", "client_id": "baton-console", "redirect_uri": callback, "scope": "openid"}
+    plain = {
+        "response_type": "code",
+        "client_id": "baton-claude-code",
+        "redirect_uri": CLAUDE_CODE_REDIRECT,
+        "scope": "openid baton.read",
+    }
 
-    without = _sign_in_redirect(keycloak, ana_account, {**plain, "state": "s1"}, callback)
+    without = await _sign_in_redirect(keycloak, ana_account, {**plain, "state": "s1"}, CLAUDE_CODE_REDIRECT)
     _, challenge = pkce_pair()
-    with_pkce = _sign_in_redirect(
+    with_pkce = await _sign_in_redirect(
         keycloak,
         ana_account,
         {**plain, "state": "s2", "code_challenge": challenge, "code_challenge_method": "S256"},
-        callback,
+        CLAUDE_CODE_REDIRECT,
     )
     code = parse_qs(urlsplit(with_pkce.headers["location"]).query)["code"][0]
-    exchange = httpx.post(
-        f"{keycloak.issuer}/protocol/openid-connect/token",
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": callback,
-            "code_verifier": secrets.token_urlsafe(64),
-        },
-        auth=("baton-console", keycloak.console_secret),
-        timeout=30,
-    )
+    async with httpx.AsyncClient(timeout=30) as client:
+        exchange = await client.post(
+            f"{keycloak.issuer}/protocol/openid-connect/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": CLAUDE_CODE_REDIRECT,
+                "client_id": "baton-claude-code",
+                "code_verifier": secrets.token_urlsafe(64),
+            },
+        )
 
     refused = parse_qs(urlsplit(without.headers.get("location", "")).query)
     assert "code" not in refused
@@ -239,14 +284,21 @@ def test_a_registered_client_gets_no_client_credentials_grant_and_no_protocol_ma
     assert mapper.status_code == 403, mapper.text
 
 
-def test_the_audience_mapper_puts_the_mcp_resource_in_a_connectors_token(
-    keycloak: RealmUnderTest, ana_account: Person
+@MODULE_LOOP
+async def test_the_audience_mapper_puts_the_mcp_resource_in_a_connectors_token(
+    keycloak: RealmUnderTest, ana_account: Person, organization: Organization
 ) -> None:
-    claims = _claude_code_tokens(keycloak, ana_account)["claims"]
+    claims = (await _claude_code_tokens(keycloak, ana_account))["claims"]
 
     audiences = claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]]
+    member = encode("mbr", organization.member_id)
+    # Keycloak's user is the one the broker's first sign-in created, named by the member id, and the token names
+    # the member, never the person's account at the provider or their email.
     assert keycloak.resource in audiences
-    assert (claims["azp"], claims["typ"], claims["sub"]) == ("baton-claude-code", "Bearer", ana_account.subject)
+    assert (claims["azp"], claims["typ"], claims["baton_member"]) == ("baton-claude-code", "Bearer", member)
+    assert claims["sub"] == keycloak.server.find_person(REALM, member)
+    assert claims["sub"] != ana_account.subject
+    assert "email" not in claims
     assert {"baton.read", "baton.claims"} <= set(claims["scope"].split())
     assert isinstance(claims["auth_time"], int)
 
@@ -262,7 +314,7 @@ async def test_a_realm_token_is_accepted_at_mcp_and_makes_the_members_connector_
     organization: Organization,
     deployment: BatonDatabase,
 ) -> None:
-    token = _claude_code_tokens(keycloak, ana_account)["access_token"]
+    token = (await _claude_code_tokens(keycloak, ana_account))["access_token"]
 
     async with httpx.AsyncClient(base_url=application, timeout=30) as client:
         answer = await client.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {token}"})
@@ -276,19 +328,11 @@ async def test_a_realm_token_is_accepted_at_mcp_and_makes_the_members_connector_
 async def test_a_token_without_the_mcp_audience_is_refused_with_the_challenge(
     keycloak: RealmUnderTest, ana_account: Person, application: str, organization: Organization
 ) -> None:
-    console = keycloak.server.authorization_code(
-        REALM,
-        client_id="baton-console",
-        redirect_uri=keycloak.public_url + "/auth/callback",
-        person=ana_account,
-        scope="openid",
-        client_secret=keycloak.console_secret,
-    )
+    other = _admin_client_token(keycloak)
+    assert keycloak.resource not in decode_jwt_claims(other).get("aud", [])
 
     async with httpx.AsyncClient(base_url=application, timeout=30) as client:
-        answer = await client.post(
-            "/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {console.access_token}"}
-        )
+        answer = await client.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {other}"})
 
     assert answer.status_code == 401
     assert answer.headers["www-authenticate"] == (
@@ -301,7 +345,7 @@ async def test_a_token_without_the_mcp_audience_is_refused_with_the_challenge(
 async def test_a_token_of_an_unknown_issuer_is_refused_with_the_challenge(
     keycloak: RealmUnderTest, ana_account: Person, application: str, organization: Organization
 ) -> None:
-    real = _claude_code_tokens(keycloak, ana_account)["claims"]
+    real = (await _claude_code_tokens(keycloak, ana_account))["claims"]
     stranger = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     forged = jwt.encode(
         {
@@ -311,7 +355,9 @@ async def test_a_token_of_an_unknown_issuer_is_refused_with_the_challenge(
         },
         stranger,
         algorithm="RS256",
-        headers={"kid": jwt.get_unverified_header(_claude_code_tokens(keycloak, ana_account)["access_token"])["kid"]},
+        headers={
+            "kid": jwt.get_unverified_header((await _claude_code_tokens(keycloak, ana_account))["access_token"])["kid"]
+        },
     )
 
     async with httpx.AsyncClient(base_url=application, timeout=30) as client:
@@ -340,11 +386,17 @@ def _registered_client(keycloak: RealmUnderTest, redirect: str = CHATGPT_REDIREC
     return str(answer.json()["client_id"])
 
 
-def _sign_in_with_consent(
+async def _sign_in_with_consent(
     keycloak: RealmUnderTest, person: Person, client_id: str, scope: str, redirect: str = CHATGPT_REDIRECT
 ) -> dict[str, Any]:
-    """A connector's sign-in as the person sees it: the login form, then the consent screen, then the code exchange
-    of a public client with PKCE."""
+    return await asyncio.to_thread(_consenting_sign_in, keycloak, person, client_id, scope, redirect)
+
+
+def _consenting_sign_in(
+    keycloak: RealmUnderTest, person: Person, client_id: str, scope: str, redirect: str
+) -> dict[str, Any]:
+    """A connector's sign-in as the person sees it: through the broker to the provider's login form, then the consent
+    screen, then the code exchange of a public client with PKCE."""
     verifier, challenge = pkce_pair()
     query = {
         "response_type": "code",
@@ -355,18 +407,11 @@ def _sign_in_with_consent(
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    with browser() as client:
-        page = client.get(f"{keycloak.issuer}/protocol/openid-connect/auth?{urlencode(query)}")
-        consent = follow_until(client, submit_login_form(client, page, person), stop_at=redirect)
-        assert consent.status_code == 200, "the consent screen"
-        form = re.search(r'<form[^>]*action="([^"]+)"', consent.text)
-        assert form is not None
-        fields = dict(re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', consent.text))
-        accepted = client.post(
-            urljoin(str(consent.url), html.unescape(form.group(1))),
-            data={"session_code": fields["session_code"], "accept": "Yes"},
+    with browser(headers={"X-Forwarded-For": sign_in_address()}) as client:
+        arrival = sign_in(
+            client, f"{keycloak.issuer}/protocol/openid-connect/auth?{urlencode(query)}", person, stop_at=redirect
         )
-        arrival = follow_until(client, accepted, stop_at=redirect)
+    assert "location" in arrival.headers, (arrival.status_code, str(arrival.url), _page_text(arrival))
     code = parse_qs(urlsplit(arrival.headers["location"]).query)["code"][0]
     exchange = httpx.post(
         f"{keycloak.issuer}/protocol/openid-connect/token",
@@ -381,6 +426,12 @@ def _sign_in_with_consent(
     )
     assert exchange.status_code == 200, exchange.text
     return exchange.json()
+
+
+def _page_text(page: httpx.Response) -> str:
+    """A page's visible text, short: where a sign-in stopped."""
+    text = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", page.text, flags=re.S)
+    return " ".join(text.split())[:400]
 
 
 def _refresh(keycloak: RealmUnderTest, client_id: str, refresh_token: str) -> httpx.Response:
@@ -425,7 +476,7 @@ async def test_revoking_a_connector_device_ends_its_offline_refresh_token_at_key
     context: ApplicationContext,
 ) -> None:
     client_id = _registered_client(keycloak, CLAUDE_REDIRECT)
-    tokens = _sign_in_with_consent(
+    tokens = await _sign_in_with_consent(
         keycloak, ana_account, client_id, "openid baton.read baton.claims offline_access", CLAUDE_REDIRECT
     )
     refreshed = _refresh(keycloak, client_id, tokens["refresh_token"])
@@ -461,6 +512,57 @@ async def test_revoking_a_connector_device_ends_its_offline_refresh_token_at_key
     assert {"kind": "connector_sessions_revoked", "target": client_id} in await _operations(deployment, organization)
 
 
+# ``codex mcp login`` listens on a loopback port of its own; baton-codex registers http://127.0.0.1/* (RFC 8252).
+CODEX_REDIRECT = "http://127.0.0.1:1455/auth/callback"
+
+
+@MODULE_LOOP
+async def test_revoking_a_codex_connector_ends_its_refresh_token_though_its_client_asks_no_consent(
+    keycloak: RealmUnderTest,
+    ana_account: Person,
+    application: str,
+    organization: Organization,
+    deployment: BatonDatabase,
+    context: ApplicationContext,
+) -> None:
+    """baton-codex is pre-registered with consent off, so Keycloak holds no consent of Ana's for it. Revoking its
+    connector device must still end the sessions Keycloak keeps for it, the offline one included: its refresh token
+    stops working at Keycloak, and its access token at /mcp."""
+    tokens = await _sign_in_with_consent(
+        keycloak, ana_account, "baton-codex", "openid baton.read offline_access", CODEX_REDIRECT
+    )
+    refreshed = _refresh(keycloak, "baton-codex", tokens["refresh_token"])
+    assert refreshed.status_code == 200, refreshed.text
+    access = refreshed.json()["access_token"]
+    async with httpx.AsyncClient(base_url=application, timeout=30) as client:
+        first = await client.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {access}"})
+    assert first.status_code == 200, first.text
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        device_id = await connection.fetchval(
+            "SELECT id FROM devices WHERE org_id = $1 AND mcp_client_id = 'baton-codex'", organization.id
+        )
+    assert isinstance(device_id, uuid.UUID)
+    owner = Principal(
+        org_id=organization.id,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ}),
+        trust=TrustLevel.CONSOLE,
+        surface=Surface.CONSOLE,
+        member_id=organization.member_id,
+    )
+
+    with bind_transaction_settings(TransactionSettings.for_principal(owner, "req-revoke-codex")):
+        await context.get_bean(RevokeDeviceHandler).do_handle(RevokeDevice(owner, device_id, "I stopped using Codex"))
+    after = _refresh(keycloak, "baton-codex", refreshed.json()["refresh_token"])
+    at_mcp = await _eventually_refused(application, access, within=5.0)
+
+    assert (after.status_code, after.json().get("error")) == (400, "invalid_grant"), after.text
+    assert at_mcp == 401
+    assert {"kind": "connector_sessions_revoked", "target": "baton-codex"} in await _operations(
+        deployment, organization
+    )
+
+
 @MODULE_LOOP
 async def test_the_cleanup_deletes_a_registered_client_unused_for_24_hours_and_keeps_one_in_use(
     keycloak: RealmUnderTest,
@@ -472,7 +574,7 @@ async def test_the_cleanup_deletes_a_registered_client_unused_for_24_hours_and_k
 ) -> None:
     unused = _registered_client(keycloak)
     in_use = _registered_client(keycloak)
-    _sign_in_with_consent(keycloak, ana_account, in_use, "openid baton.read offline_access")
+    await _sign_in_with_consent(keycloak, ana_account, in_use, "openid baton.read offline_access")
     cleanup = context.get_bean(RegisteredClientCleanup)
 
     first = await cleanup.run()
@@ -504,3 +606,52 @@ async def test_the_cleanup_deletes_a_registered_client_unused_for_24_hours_and_k
     assert first.total >= 6
     assert first.cap == 1000
     assert {"kind": "registered_client_deleted", "target": unused} in await _operations(deployment, organization)
+
+
+@MODULE_LOOP
+async def test_a_revocation_that_finds_no_realm_user_is_journaled_as_not_revoked(
+    keycloak: RealmUnderTest,
+    ana_account: Person,
+    application: str,
+    organization: Organization,
+    deployment: BatonDatabase,
+    context: ApplicationContext,
+) -> None:
+    """Keycloak lost the realm user the broker created for Ana (an admin deleted it): revoking her connector device
+    ends nothing at Keycloak, and the journal says so instead of recording a revocation."""
+    client_id = _registered_client(keycloak, CLAUDE_REDIRECT)
+    tokens = await _sign_in_with_consent(
+        keycloak, ana_account, client_id, "openid baton.read offline_access", CLAUDE_REDIRECT
+    )
+    async with httpx.AsyncClient(base_url=application, timeout=30) as client:
+        first = await client.post(
+            "/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {tokens['access_token']}"}
+        )
+    assert first.status_code == 200, first.text  # the first call makes the connector's device
+    member = encode("mbr", organization.member_id)
+    realm_user = keycloak.server.find_person(REALM, member)
+    assert realm_user is not None
+    with keycloak.admin() as admin:
+        admin.delete(f"/{REALM}/users/{realm_user}").raise_for_status()
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        device_id = await connection.fetchval(
+            "SELECT id FROM devices WHERE org_id = $1 AND mcp_client_id = $2", organization.id, client_id
+        )
+    assert isinstance(device_id, uuid.UUID)
+    owner = Principal(
+        org_id=organization.id,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ}),
+        trust=TrustLevel.CONSOLE,
+        surface=Surface.CONSOLE,
+        member_id=organization.member_id,
+    )
+
+    with bind_transaction_settings(TransactionSettings.for_principal(owner, "req-revoke-lost-user")):
+        await context.get_bean(RevokeDeviceHandler).do_handle(
+            RevokeDevice(owner, device_id, "I no longer use this connector")
+        )
+
+    operations = await _operations(deployment, organization)
+    assert {"kind": "connector_sessions_not_revoked", "target": client_id} in operations
+    assert {"kind": "connector_sessions_revoked", "target": client_id} not in operations

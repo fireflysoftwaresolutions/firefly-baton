@@ -3,8 +3,9 @@ per port and each the one writer of its table.
 
 A lesson's texts are referenced by id and read back as ``TextField`` values; its anchors are five text arrays.
 ``shared`` is the stored generated column of D47 (recorded by a person, or confirmed by one). Lists are newest
-first, ``(created_at, id)`` as ``listLessons`` declares; recall reads the active lessons through
-``lessons_active_ix``, whose status predicate the query repeats as literals.
+first, ``(created_at, id)`` as ``listLessons`` declares; recall, and the count of the lessons that wait for a person
+(the Inbox's lessons ask, D493), read the active lessons through ``lessons_active_ix``, whose status predicate the
+queries repeat as literals.
 """
 
 from __future__ import annotations
@@ -17,18 +18,33 @@ from typing import Any
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import upsert
-from sqlalchemy import Table, and_, func, insert, literal_column, or_, select
+from sqlalchemy import Table, Text, Uuid, and_, column, func, insert, literal_column, or_, select, table, text
 
 from baton_server.knowledge.adapters.persistence.models import LessonModel, LessonRecallMarkModel
-from baton_server.knowledge.application.ports import LessonQuery, LessonRepository, RecallMarks
+from baton_server.knowledge.application.ports import (
+    LessonQuery,
+    LessonRepository,
+    OrganizationPeople,
+    RecallMarks,
+    WaitingLessons,
+)
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus, ScopeKind, Severity
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
 from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
 
 ACTIVE = tuple(status.value for status in LessonStatus if status is not LessonStatus.RETIRED)
+# One transaction lock per project's lessons ask, in ascending key order: PostgreSQL evaluates a volatile function of
+# the select list after ORDER BY.
+_LOCK_ASKS = text(
+    "SELECT s.key, pg_advisory_xact_lock(s.key) "
+    "FROM (SELECT DISTINCT hashtextextended('baton:lessons-ask:' || CAST(:org_id AS text) || ':' || "
+    "project, 0) AS key FROM unnest(CAST(:projects AS text[])) AS project) AS s "
+    "ORDER BY s.key"
+)
 TEXTS = ("happened", "cause", "fix", "prevention", "detection")
 
 
@@ -255,6 +271,34 @@ class SqlLessons(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], LessonRep
             order=[LessonModel.created_at.desc()],
         )
 
+    async def waiting(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, WaitingLessons]:
+        """Per project, its unshared lessons that have not ended and the earliest one's ``created_at``, in one
+        statement through ``lessons_active_ix``."""
+        if not project_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(LessonModel.project_id, func.count(), func.min(LessonModel.created_at))
+            .where(
+                LessonModel.org_id == org_id,
+                LessonModel.scope_kind == literal_column(f"'{ScopeKind.PROJECT.value}'"),
+                LessonModel.project_id.in_(sorted(project_ids)),
+                LessonModel.status.in_(_words(*ACTIVE)),
+                LessonModel.shared.is_(False),
+            )
+            .group_by(LessonModel.project_id)
+        )
+        return {project: WaitingLessons(int(count), since) for project, count, since in rows if project is not None}
+
+    async def lock_waiting(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> None:
+        """``hashtextextended('baton:lessons-ask:' || org_id || ':' || project_id, 0)`` of each project, all in one
+        statement in ascending key order, held until the transaction ends."""
+        if project_ids:
+            await self._require_session().execute(
+                _LOCK_ASKS, {"org_id": str(org_id), "projects": [str(project) for project in sorted(project_ids)]}
+            )
+
 
 @repository
 class SqlRecallMarks(Repository[LessonRecallMarkModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], RecallMarks):
@@ -289,3 +333,35 @@ class SqlRecallMarks(Repository[LessonRecallMarkModel, tuple[uuid.UUID, uuid.UUI
                 key=("org_id", "session_id", "lesson_id"),
                 where=lambda old, new: old.last_at < new.last_at,
             )
+
+
+_members = table(
+    "members",
+    column("org_id", Uuid()),
+    column("id", Uuid()),
+    column("kind", Text()),
+    column("status", Text()),
+    column("org_role", Text()),
+    schema="baton",
+)
+"""Identity's members, read by name for the organization roles a lessons ask needs (layout.md)."""
+
+
+@repository
+class SqlPeopleRoles(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], OrganizationPeople):
+    """The organization roles of the people a lessons ask may name: one statement on the members' primary key for
+    exactly those people, never the whole organization."""
+
+    async def roles_of(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, OrgRole]:
+        wanted = sorted(set(member_ids), key=str)
+        if not wanted:
+            return {}
+        rows = await self._require_session().execute(
+            select(_members.c.id, _members.c.org_role).where(
+                _members.c.org_id == org_id,
+                _members.c.id.in_(wanted),
+                _members.c.kind == literal_column("'person'"),
+                _members.c.status == literal_column("'active'"),
+            )
+        )
+        return {member_id: OrgRole(role) for member_id, role in rows}

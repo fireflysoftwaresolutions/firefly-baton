@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pyfly.container import service
@@ -53,7 +53,14 @@ from baton_server.coordination.domain.claims import (
     Mode,
     ResourceKind,
 )
-from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired, ItemLockExpiring, ItemLockRenewed
+from baton_server.coordination.domain.events import (
+    CarriedClaimsReleased,
+    HolderNotice,
+    ItemLockChanged,
+    ItemLockExpired,
+    ItemLockExpiring,
+    ItemLockRenewed,
+)
 from baton_server.coordination.domain.policy import (
     BREAK_REASON,
     DEFAULT_WAIT,
@@ -75,14 +82,20 @@ from baton_server.coordination.domain.scope import (
     RequestDecision,
     auto_mode_for,
     blocked,
-    check_path,
+    check_paths,
     check_resource,
     decide_request,
     due,
     lease_class_of,
     scope_of,
 )
-from baton_server.coordination.domain.targets import Targets, adoptable, is_connector_host, resolve_targets
+from baton_server.coordination.domain.targets import (
+    Targets,
+    adoptable,
+    documents_source,
+    is_connector_host,
+    resolve_targets,
+)
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -92,9 +105,13 @@ from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
+from baton_server.shared.persistence.retryable import SerializationFailure
 
 SESSION_END_BATCH = 50
 ADOPTION_BATCH = 50
+SCOPE_REREADS = 3
+"""How many times a revocation reads its sessions' scopes again to lock the ones a claim added meanwhile, before it
+takes any session row; a scope added after the last read restarts the unit."""
 
 
 CLAIM_REASON_LIMIT = 500  # ClaimRequest.reason, contracts/openapi.yaml
@@ -228,6 +245,22 @@ class Adoption:
     remaining: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class LockRenewals:
+    """The work item locks a live session's heartbeat or call renews (P4), each with its cause, and the policy's lock
+    time and the threshold they were chosen with: a lock is renewed only while its lease ends before
+    ``renew_before``."""
+
+    locks: tuple[tuple[Claim, LockCause], ...]
+    lock_time: dt.timedelta
+    renew_before: dt.datetime
+
+    @classmethod
+    def nothing(cls) -> LockRenewals:
+        """No lock to renew: a threshold no lease ends before."""
+        return cls((), dt.timedelta(0), dt.datetime.min.replace(tzinfo=dt.UTC))
+
+
 @dataclass(slots=True)
 class _Work:
     """What one transaction did in its scopes: facts to journal per chain, notices to publish."""
@@ -239,14 +272,106 @@ class _Work:
     def add(self, project_id: uuid.UUID | None, event: EntryDraft) -> None:
         self.events.setdefault(project_id, []).append(event)
 
+    def end(self, claim: Claim, event: EntryDraft, *, successor_id: uuid.UUID | None = None) -> None:
+        """A claim's end or move: its entry, and for a work item lock the fact work journals as ``item.lock_changed``
+        in this transaction (D329), with the successor when the lock moved."""
+        self.add(claim.project_id, event)
+        cause = _LOCK_CAUSES.get(event.type)
+        if cause is not None and claim.kind is ResourceKind.ITEM and claim.item_id is not None:
+            self.notices.append(
+                ItemLockChanged(
+                    self.org_id,
+                    claim.item_id,
+                    claim.id,
+                    cause,
+                    claim.holder.member_id,
+                    successor_id,
+                    claim.project_id,
+                )
+            )
+
+
+_LOCK_CAUSES = {
+    "claim.expired": "expired",
+    "claim.broken": "broken",
+    "claim.released": "released",
+    "claim.transferred": "transferred",
+}
+"""The causes of ``ItemLockChanged`` by the entry that ended or moved the lock."""
+
+
+_NAMES_ITS_RESOURCE = frozenset({"broken", "granted_from_queue", "lease_warning", "max_hold_warning", "lapsed"})
+"""The holder notices whose text names the claim's resource: who broke which claim (P9), what a waiter now holds
+(AC-51), and which claim runs out or lapsed, which the inbox names (AC-194, AC-270)."""
+
 
 def holder_of(principal: Principal) -> Holder:
     return Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
 
 
+def _in_holder_session(principal: Principal, claim: Claim) -> Attribution:
+    """The caller's attribution, in the session the claim is for when the caller's token is bound to none: a device
+    token claiming for one of its member's sessions (checked when the holder was chosen), so the session's journal
+    holds the claim's entries."""
+    attribution = principal.attribution()
+    if principal.session_id is None and claim.holder.session_id is not None:
+        return replace(attribution, session_id=claim.holder.session_id)
+    return attribution
+
+
+def _reaches_its_members_sessions(principal: Principal, claim: Claim) -> bool:
+    """Whether a caller of a session-bound claim's member reaches it beyond its own session (release, renew, carry).
+    The console does: its principal always names its sign-in's own session, so the session does not tell (D615,
+    D654). A token bound to a session stays bound to it. A token bound to none does (the device CLI, an admin
+    token), except a delegated one, which reaches only the claims its own service account holds, never the person's
+    laptop session's."""
+    if principal.console_session_id is not None:
+        return True
+    if principal.session_id is not None:
+        return False
+    return principal.service_account_id is None or principal.service_account_id == claim.holder.service_account_id
+
+
 def _connector_session(principal: Principal) -> bool:
     """A session through the connector (claude.ai, Claude Desktop chat, Cowork, ChatGPT): no device record."""
     return principal.session_id is not None and principal.device_label is DeviceLabel.CONNECTOR
+
+
+_REVOCATION_REASONS = frozenset({"device_lost", "token_revoked"})
+
+
+def _revocation(reason: str, device_id: uuid.UUID | None, token_id: uuid.UUID | None) -> str | None:
+    """The ``ended_reason`` a revocation gives the claims a session held, or None for any other end: a device revoked
+    for either reason ends them ``device_lost``, a token ``token_revoked`` (ADR 0052 decision 1)."""
+    if device_id is not None:
+        return "device_lost"
+    if token_id is not None:
+        return "token_revoked"
+    return reason if reason in _REVOCATION_REASONS else None
+
+
+def _carried_released(
+    org_id: uuid.UUID,
+    handoff_id: uuid.UUID,
+    claims: Sequence[Claim],
+    reason: str,
+    *,
+    device_id: uuid.UUID | None,
+    lost: bool,
+    token_id: uuid.UUID | None = None,
+) -> CarriedClaimsReleased:
+    """What one pending handoff lost to a revocation, for the handoff and its receivers (D323, D340)."""
+    return CarriedClaimsReleased(
+        org_id,
+        handoff_id,
+        tuple(claim.id for claim in claims),
+        tuple(claim.resource_text() for claim in claims),
+        reason,
+        claims[0].project_id,
+        device_id=device_id if reason == "device_lost" else None,
+        lost=lost,
+        token_id=token_id if reason == "token_revoked" else None,
+    )
 
 
 def _returns_to_holder(claim: Claim, now: dt.datetime) -> bool:
@@ -291,6 +416,8 @@ class ClaimService:
             chain = ChainRef.project(project_id) if project_id is not None else ChainRef.organization(work.org_id)
             await self._journal.record(work.org_id, chain, events, attribution, project_id=project_id)
         for notice in work.notices:
+            if isinstance(notice, ItemLockChanged):  # who ended the lock, as its entry says (ADR 0051)
+                notice = replace(notice, attribution=attribution)
             await self._facts.publish(notice)
 
     async def policy_for(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> CoordinationPolicy:
@@ -302,10 +429,28 @@ class ClaimService:
         project = await self._projects.project(org_id, project_id)
         return project.policy if project is not None else CoordinationPolicy()
 
-    def _notice(self, work: _Work, claim: Claim, kind: str, *, ends_at: dt.datetime | None = None) -> None:
+    def _notice(
+        self,
+        work: _Work,
+        claim: Claim,
+        kind: str,
+        *,
+        ends_at: dt.datetime | None = None,
+        reason: str | None = None,
+        by: uuid.UUID | None = None,
+    ) -> None:
         work.notices.append(
             HolderNotice(
-                work.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, kind, claim.project_id, ends_at
+                work.org_id,
+                claim.holder.session_id,
+                claim.holder.member_id,
+                claim.id,
+                kind,
+                claim.project_id,
+                ends_at,
+                reason,
+                by,
+                claim.resource_text() if kind in _NAMES_ITS_RESOURCE else None,
             )
         )
 
@@ -345,7 +490,7 @@ class ClaimService:
                 continue
             found.append((claim, reason))
         for claim, reason in found:
-            work.add(claim.project_id, claim.expire(now=now, reason=reason))
+            work.end(claim, claim.expire(now=now, reason=reason))
             await scope.update(claim)
             self._notice(work, claim, "lapsed" if claim.lease_class is LeaseClass.PARKED else "expired")
             if claim.kind is ResourceKind.ITEM and claim.item_id is not None and claim.holder.member_id is not None:
@@ -417,11 +562,15 @@ class ClaimService:
         return (await self._scopes.open(org_id, [scope]))[scope]
 
     async def _locked_claim(self, principal: Principal, claim_id: uuid.UUID) -> tuple[ClaimScope, Claim, list[Claim]]:
+        """The claim read again inside its scope lock, with its own conflict candidates (as a request reads them):
+        what a release, withdrawal or break expires before it promotes, never every claim of the scope, which in a
+        busy repository is thousands of rows read and mapped inside the lock for each renew or release. Promotion
+        reads each waiter's own candidates again (P8)."""
         found = await self._reader.get(principal.org_id, claim_id)
         if found is None or not await self._visible(principal, found):
             raise NotFound("claim")
         scope = await self._open_one(principal.org_id, found.scope)
-        candidates = await scope.candidates()
+        candidates = await self._candidates(scope, found)
         current = next((claim for claim in candidates if claim.id == claim_id), None)
         if current is None:
             current = await self._reader.get(principal.org_id, claim_id)
@@ -502,6 +651,10 @@ class ClaimService:
             reason=TextField("reason", spec.reason, principal.member_id) if spec.reason else None,
             stored=False,
         )
+        if claim.project_id is None and holder.session_id is not None and spec.kind is not ResourceKind.PATH:
+            # Only a path claim names its project, through its source's binding; any other resource belongs to the
+            # project its session works in, so a project with no source holds its sessions' claims (R41.6).
+            claim.project_id = await self._leases.project_of(principal.org_id, holder.session_id)
         project: PathProject | None = None
         if spec.kind is ResourceKind.PATH:
             project = await self._build_path(principal, spec, claim)
@@ -573,12 +726,29 @@ class ClaimService:
             return Holder(
                 holder.session_id, holder.member_id, holder.service_account_id, spec.lane_id or holder.lane_id
             )
-        if principal.session_id is not None:
-            raise Forbidden("A token bound to a session claims for that session only.")
-        owner = await self._leases.member_of(principal.org_id, spec.session_id)
-        if owner is None or owner != principal.member_id:
-            raise NotFound("session")
+        await self._named_session(principal, spec.session_id)
         return Holder(spec.session_id, principal.member_id, principal.service_account_id, spec.lane_id)
+
+    async def in_session(self, principal: Principal, session_id: uuid.UUID | None) -> Principal:
+        """The caller acting in the session a check names, by the same rule as a claim's holder (D315): the token's
+        own session, or, from a token bound to none, a session of the caller's own member that has not ended."""
+        if session_id is None or session_id == principal.session_id:
+            return principal
+        await self._named_session(principal, session_id)
+        return replace(principal, session_id=session_id)
+
+    async def _named_session(self, principal: Principal, session_id: uuid.UUID) -> None:
+        """A session other than the token's: only from a token bound to none, and only a live one of its member;
+        another member's session and an ended one answer as unknown. A delegated token names only a session its own
+        service account opened (D677): the person's laptop session answers as unknown too, so a request or a check
+        that names it neither reaches that session's claims nor moves its lease."""
+        if principal.session_id is not None:
+            raise Forbidden("A token bound to a session claims and checks for that session only.")
+        holder = await self._leases.holder_of(principal.org_id, session_id)
+        if holder is None or holder.member_id is None or holder.member_id != principal.member_id:
+            raise NotFound("session")
+        if principal.service_account_id is not None and holder.service_account_id != principal.service_account_id:
+            raise NotFound("session")
 
     async def _build_path(self, principal: Principal, spec: ClaimSpec, claim: Claim) -> PathProject:
         if spec.source_id is None or not spec.patterns:
@@ -740,7 +910,7 @@ class ClaimService:
         scope = await self._open_one(principal.org_id, claim.scope)
         work = _Work(principal.org_id)
         result = await self._request_in_scope(scope, claim, spec, policy, work)
-        await self._flush(work, principal.attribution())
+        await self._flush(work, _in_holder_session(principal, claim))
         return result
 
     async def _request_in_scope(
@@ -948,20 +1118,16 @@ class ClaimService:
         caller = holder_of(principal)
         branch_key = parse_pattern(branch, case_sensitive=policy.case_sensitive, branch=True).key if branch else None
         exempt = policy.exempt()
-        answers = [
-            check_path(
-                path,
-                keys[path],
-                branch_key,
-                candidates,
-                caller=caller,
-                mode=mode or policy.auto_mode,
-                exempt=exempt,
-                now=now,
-                own=own,
-            )
-            for path in paths
-        ]
+        answers = check_paths(
+            [(path, keys[path]) for path in paths],
+            branch_key,
+            candidates,
+            caller=caller,
+            mode=mode or policy.auto_mode,
+            exempt=exempt,
+            now=now,
+            own=own,
+        )
         claimed: list[ClaimResult] = []
         viewer_refused = auto_claim and role is ProjectRole.VIEWER
         if auto_claim and not viewer_refused:
@@ -1010,8 +1176,9 @@ class ClaimService:
 
     # -- P3, P4, P5, P9 --------------------------------------------------------------------------------------------
     def _owns(self, principal: Principal, claim: Claim) -> bool:
-        """The holder, or its member: a session-bound claim's member from outside any session, and a parked claim's
-        receiver from the console, the CLI or any of the receiver's sessions."""
+        """The holder, or its member: a session-bound claim's member from the console or from outside any session
+        (``_reaches_its_members_sessions``), and a parked claim's receiver from the console, the CLI or any of the
+        receiver's sessions."""
         if claim.same_holder(holder_of(principal)):
             return True
         if claim.lease_class is LeaseClass.PARKED:
@@ -1020,8 +1187,16 @@ class ClaimService:
             claim.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR)
             and principal.member_id is not None
             and principal.member_id == claim.holder.member_id
-            and principal.session_id is None
+            and _reaches_its_members_sessions(principal, claim)
         )
+
+    async def reached(self, principal: Principal, claim_id: uuid.UUID) -> Claim:
+        """The claim, for a caller who reaches it as release, renew and carry do (``_owns``); to anyone else it is
+        unknown, 404 as an id that names no claim, whatever its state or project (D699)."""
+        claim = await self._reader.get(principal.org_id, claim_id)
+        if claim is None or not self._owns(principal, claim):
+            raise NotFound("claim")
+        return claim
 
     async def release(
         self, principal: Principal, claim_id: uuid.UUID, token: int | None, *, system: bool = False
@@ -1033,7 +1208,7 @@ class ClaimService:
         if not system and (token is None or claim.fencing_token != token or not claim.live(scope.decided_at)):
             raise self._token_rejected(principal, claim, token or 0, "release")
         work = _Work(principal.org_id)
-        work.add(claim.project_id, claim.release(now=scope.decided_at))
+        work.end(claim, claim.release(now=scope.decided_at))
         await scope.update(claim)
         await self._clear_and_promote(scope, candidates, work, ended=[claim])
         await self._flush(work, principal.attribution())
@@ -1121,9 +1296,11 @@ class ClaimService:
         return max(ends) if ends else None
 
     async def withdraw(self, principal: Principal, claim_id: uuid.UUID) -> Claim:
-        """P5: the waiting session or its member; later waiters it blocked may now be granted."""
+        """P5: the waiting session, or its member as release and renew decide it (``_owns``): another session's token
+        or a delegated token of the member reaches no waiting claim of the laptop session; later waiters it blocked
+        may now be granted."""
         scope, claim, candidates = await self._locked_claim(principal, claim_id)
-        if not self._owns(principal, claim) and claim.holder.member_id != principal.member_id:
+        if not self._owns(principal, claim):
             raise NotFound("claim")
         work = _Work(principal.org_id)
         work.add(claim.project_id, claim.withdraw(now=scope.decided_at))
@@ -1178,14 +1355,14 @@ class ClaimService:
             )
         by = principal.member_id or principal.service_account_id or principal.org_id
         work = _Work(principal.org_id)
-        work.add(
-            claim.project_id,
+        work.end(
+            claim,
             claim.break_(
                 now=now, by=by, holder_was_active=active, reason=TextField("reason", text, principal.member_id)
             ),
         )
         await scope.update(claim)
-        self._notice(work, claim, "broken")
+        self._notice(work, claim, "broken", reason=text, by=principal.member_id)
         await self._clear_and_promote(scope, candidates, work, ended=[claim])
         await self._flush(work, principal.attribution())
         return claim
@@ -1196,6 +1373,11 @@ class ClaimService:
 
     async def organizations(self) -> list[uuid.UUID]:
         return await self._reader.organizations()
+
+    async def oldest_due(self, org_id: uuid.UUID) -> float:
+        """Seconds the organization's oldest granted claim past its end has waited for the sweeper, by database time;
+        0.0 when none is due (the expiry lag, ADR 0037)."""
+        return await self._reader.oldest_due(org_id)
 
     async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:
         return await self._reader.due_scopes(org_id, limit)
@@ -1211,12 +1393,16 @@ class ClaimService:
 
     async def warn_ending(self, org_id: uuid.UUID, now: dt.datetime, tick: dt.timedelta) -> int:
         """The warning 10 minutes before a claim's maximum hold or connector lease ends (R4.6, R38.24), once: the
-        job runs once per ``tick`` on one replica and warns the claims whose end falls in this tick's window."""
+        job runs once per ``tick`` on one replica and warns the claims whose end falls in this tick's window. A parked
+        claim's end is its maximum hold, set at the acceptance (R35.15): its receiver hears ``max_hold_warning``."""
         start = now + MAX_HOLD_WARNING
         claims = await self._reader.ending_between(org_id, start, start + tick)
         work = _Work(org_id)
         for claim in claims:
             if not claim.live(now):
+                continue
+            if claim.lease_class is LeaseClass.PARKED:
+                self._notice(work, claim, "max_hold_warning", ends_at=claim.lease_end)
                 continue
             hold_ends = claim.hold_until is not None and start <= claim.hold_until < start + tick
             kind = "max_hold_warning" if hold_ends else "lease_warning"
@@ -1229,25 +1415,33 @@ class ClaimService:
     async def carry(
         self, principal: Principal, claim_ids: Sequence[uuid.UUID], handoff_id: uuid.UUID, expires_at: dt.datetime
     ) -> list[Claim]:
-        """The sender's live claims, not carried by another pending handoff, follow the handoff's expiry (R35.11)."""
+        """The sender's live claims, not carried by another pending handoff, follow the handoff's expiry (R35.11),
+        each journaling ``claim.carried`` with its ``after`` ahead of the proposal's own entry. Each named claim in
+        turn: one the sender does not reach (``_owns``) is unknown to it, 404 as an id that names no claim, whatever
+        its state; then 409 ``claim-no-longer-held`` for one that is not live or is parked, and ``carried-elsewhere``
+        for one another pending handoff carries (D699)."""
         found = [await self._reader.get(principal.org_id, claim_id) for claim_id in claim_ids]
         claims = [claim for claim in found if claim is not None]
         if len(claims) != len(claim_ids):
             raise NotFound("claim")
         scopes = await self._scopes.open(principal.org_id, sorted({claim.scope for claim in claims}))
+        work = _Work(principal.org_id)
         carried: list[Claim] = []
         for claim_id in claim_ids:
             claim = await self._current(scopes, principal.org_id, claim_id)
             scope = scopes[claim.scope]
-            if not self._owns(principal, claim) or not claim.live(scope.decided_at):
+            if not self._owns(principal, claim):
+                raise NotFound("claim")
+            if not claim.live(scope.decided_at):
                 raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "Only live claims of the sender are handed off.")
             if claim.lease_class is LeaseClass.PARKED:
                 raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "A parked claim is adopted, not handed off again.")
             if claim.carried_by_handoff_id is not None and claim.carried_by_handoff_id != handoff_id:
                 raise Conflict(ProblemType.CARRIED_ELSEWHERE, "The claim is carried by another pending handoff.")
-            claim.carry(handoff_id, expires_at)
+            work.add(claim.project_id, claim.carry(handoff_id, expires_at))
             await scope.update(claim)
             carried.append(claim)
+        await self._flush(work, principal.attribution())
         return carried
 
     async def _current(self, scopes: Mapping[str, ClaimScope], org_id: uuid.UUID, claim_id: uuid.UUID) -> Claim:
@@ -1288,7 +1482,13 @@ class ClaimService:
         if lock_handoff is not None:
             await lock_handoff(now)
         eligible = await self._leases.eligible(org_id, member_id, project_id, now, sender_session_id)
-        targets = resolve_targets(eligible, calling=calling_session_id, named=named_session_id, park=park)
+        targets = resolve_targets(
+            eligible,
+            calling=calling_session_id,
+            named=named_session_id,
+            park=park,
+            documents_source=documents_source([claim for claim in found if claim.carried_by_handoff_id == handoff_id]),
+        )
         hosts = {session.id: session.host_kind for session in eligible}
         work = _Work(org_id)
         moved: list[Claim] = []
@@ -1348,7 +1548,11 @@ class ClaimService:
             successor = claim.successor_for(
                 claim_id=uuid7(), holder=Holder(target, member_id), lease_class=lease_class, now=now
             )
-        work.add(claim.project_id, claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id, why=why))
+        work.end(
+            claim,
+            claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id, why=why),
+            successor_id=successor.id,
+        )
         await scope.update(claim)
         token = await scope.next_fencing_token()
         if successor.lease_class is LeaseClass.PARKED:
@@ -1413,7 +1617,7 @@ class ClaimService:
                     await scope.update(claim)
                     ended.append(claim)
                 elif claim.carried_by_handoff_id is None and claim.live(scope.decided_at):
-                    claim.carry(handoff_id, expires_at)
+                    claim.carry(handoff_id, expires_at)  # its transfer below journals its after in this transaction
                     await scope.update(claim)
                     carried.setdefault(claim.project_id, []).append(claim.id)
             if ended:
@@ -1511,11 +1715,11 @@ class ClaimService:
                 if _returns_to_holder(claim, now):
                     returned.append(await self._send_back(scope, claim, now, work, candidates))
                 elif expired:
-                    work.add(claim.project_id, claim.expire(now=now, reason="handoff_window"))
+                    work.end(claim, claim.expire(now=now, reason="handoff_window"))
                     await scope.update(claim)
                     ended.append(claim)
                 else:
-                    work.add(claim.project_id, claim.release(now=now, reason="returned"))
+                    work.end(claim, claim.release(now=now, reason="returned"))
                     await scope.update(claim)
                     ended.append(claim)
             await self._clear_and_promote(scope, candidates, work, ended=ended)
@@ -1529,11 +1733,12 @@ class ClaimService:
         holder, resource and mode is granted with a new token; its session's lease is extended as by a grant."""
         policy = await self._policy(work.org_id, claim.project_id)
         successor = claim.successor_for(claim_id=uuid7(), holder=claim.holder, lease_class=claim.lease_class, now=now)
-        work.add(
-            claim.project_id,
+        work.end(
+            claim,
             claim.transfer(
                 now=now, to_claim=successor.id, handoff=claim.carried_by_handoff_id, ended_reason="returned"
             ),
+            successor_id=successor.id,
         )
         await scope.update(claim)
         work.add(
@@ -1695,6 +1900,47 @@ class ClaimService:
         return extended
 
     # -- P13 -------------------------------------------------------------------------------------------------------
+    async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        """A revocation's first locks (D461, D513): the scopes of every claim the sessions hold, carried ones and
+        waiting ones included, read without a lock and locked in ascending order (in batches past the per-call
+        limit), before the revocation locks any session row; returns the scopes it locked.
+
+        A claim of one of the sessions can commit while those locks are taken, in a scope not read yet: the scopes are
+        read again once they are held, and the new ones locked too, still before any row (up to
+        ``SCOPE_REREADS`` times; a scope taken after a higher one can deadlock with another revocation, which
+        PostgreSQL detects and the unit retries). A claim can still commit after the last read, until the revocation
+        holds the session rows: :meth:`confirm_scopes_of_sessions` reads the scopes again under the row locks. Once it
+        passes, each session's end takes only scopes the revocation already holds."""
+        locked: set[str] = set()
+        names = await self._scopes_of_sessions(org_id, session_ids)
+        for _ in range(SCOPE_REREADS):
+            ordered = sorted(names - locked)
+            if not ordered:
+                break
+            for start in range(0, len(ordered), SESSION_END_BATCH):
+                await self._scopes.open(org_id, ordered[start : start + SESSION_END_BATCH])
+            locked.update(ordered)
+            names = await self._scopes_of_sessions(org_id, session_ids)
+        return frozenset(locked)
+
+    async def confirm_scopes_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], locked: Collection[str]
+    ) -> None:
+        """The sessions' scopes read again once the revocation holds the session rows ``FOR UPDATE``. A claim that
+        comes to name one of those sessions (requested, transferred or adopted) checks its foreign key to the row and
+        so waits for the revocation: the set read now is final. A scope missing from ``locked`` came from a claim that
+        committed after the first read. Locking it now would take a scope after a row, against the lock order (D513),
+        so the unit starts again (a serialization failure, retried like a deadlock) and its retry locks that scope
+        before the rows. Locks nothing."""
+        if not await self._scopes_of_sessions(org_id, session_ids) <= frozenset(locked):
+            raise SerializationFailure()
+
+    async def _scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        names: set[str] = set()
+        for session_id in sorted(set(session_ids)):
+            names.update(await self._reader.scopes_of_session(org_id, session_id, carried=True))
+        return frozenset(names)
+
     async def end_session(
         self,
         org_id: uuid.UUID,
@@ -1703,15 +1949,30 @@ class ClaimService:
         reason: str,
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
     ) -> tuple[int, int]:
         """Release the session's granted claims (session-bound and connector) and waiting requests and promote
-        waiters, scopes locked before the session row is touched; returns (claims released, waiting removed)."""
-        scopes_of_session = sorted(await self._reader.scopes_of_session(org_id, session_id))
+        waiters, scopes locked before the session row is touched; returns (claims released, waiting removed).
+
+        A revocation ends the session because its device (``device_id``, revoked for either reason) or its token
+        (``token_id``; neither for a revoked family of tokens, or a ``device_lost`` or ``token_revoked`` reason
+        alone) was revoked (claims.md P13, ADR 0052 decision 1). It releases the claims a pending handoff carries
+        too, each ``device_lost`` or ``token_revoked`` naming what was revoked and the handoff, never
+        ``session_end``. After the last batch, with every scope of the session still locked, each handoff that lost
+        claims is told once (``CarriedClaimsReleased``), so it locks its row after the scopes (P10's order), moves its
+        version and journals them. A device reported lost ends its sessions ``device_lost`` and one revoked ends them
+        ``token_revoked`` (execution's end reasons), so ``reason`` gives the receiver's notice its words."""
+        revoked = _revocation(reason, device_id, token_id)
+        scopes_of_session = sorted(
+            await self._reader.scopes_of_session(org_id, session_id, carried=revoked is not None)
+        )
         released = waiting = 0
         batches = [
             scopes_of_session[i : i + SESSION_END_BATCH] for i in range(0, len(scopes_of_session), SESSION_END_BATCH)
         ] or [[]]
-        ended_reason = reason if reason in ("token_revoked", "device_lost", "member_removed") else "session_end"
+        ended_reason = revoked or ("member_removed" if reason == "member_removed" else "session_end")
+        left: dict[uuid.UUID, list[Claim]] = {}
         for index, batch in enumerate(batches):
             opened = await self._scopes.open(org_id, batch) if batch else {}
             decided = next(iter(opened.values())).decided_at if opened else await self._clock.decision_time()
@@ -1729,8 +1990,20 @@ class ClaimService:
                         continue
                     if claim.lease_class not in (LeaseClass.SESSION, LeaseClass.CONNECTOR):
                         continue
-                    if claim.state is ClaimState.GRANTED and claim.carried_by_handoff_id is None:
-                        work.add(claim.project_id, claim.release(now=scope.decided_at, reason="session_end"))
+                    if claim.state is ClaimState.GRANTED and (revoked or claim.carried_by_handoff_id is None):
+                        handoff = claim.carried_by_handoff_id  # read inside the scope lock; the release clears it
+                        if handoff is not None:
+                            left.setdefault(handoff, []).append(claim)
+                        work.add(
+                            claim.project_id,
+                            claim.release(
+                                now=scope.decided_at,
+                                reason=revoked or "session_end",
+                                device=device_id if revoked == "device_lost" else None,
+                                token=token_id if revoked == "token_revoked" else None,
+                                handoff=handoff,
+                            ),
+                        )
                         await scope.update(claim)
                         ended.append(claim)
                         released += 1
@@ -1741,7 +2014,58 @@ class ClaimService:
                         waiting += 1
                 await self._clear_and_promote(scope, candidates, work, ended=ended)
             await self._flush(work, attribution)
+        if revoked is not None and left:
+            told = _Work(org_id)
+            lost = device_id is not None and reason == "device_lost"
+            for handoff, claims in sorted(left.items()):
+                told.notices.append(
+                    _carried_released(
+                        org_id, handoff, claims, revoked, device_id=device_id, token_id=token_id, lost=lost
+                    )
+                )
+            await self._flush(told, attribution)
         return released, waiting
+
+    async def release_carried_of_device(
+        self, org_id: uuid.UUID, device_id: uuid.UUID, *, lost: bool, attribution: Attribution
+    ) -> int:
+        """A revoked device's ended sessions keep no claim (R17.4, D323), not even one a pending handoff carries:
+        each ends ``device_lost`` for either reason of the revocation, its entry naming the device and the handoff,
+        and P8 runs in its scope. The handoff stays pending without it and its receivers hear which
+        (``CarriedClaimsReleased``, D340); ``lost`` only chooses their words. The session end that execution runs for
+        the device's live sessions releases everything they hold (P13), so whichever of the two runs first, each claim
+        ends once and every count journals the same."""
+        wanted = await self._reader.carried_of_device(org_id, device_id)
+        if not wanted:
+            return 0
+        reason = "device_lost"  # either reason of device.revoked (events.md)
+        scopes = await self._scopes.open(org_id, sorted(set(wanted.values())))
+        work = _Work(org_id)
+        released = 0
+        by_handoff: dict[uuid.UUID, list[Claim]] = {}
+        for name in sorted(scopes):
+            scope = scopes[name]
+            candidates = await scope.candidates()
+            ended: list[Claim] = []
+            for claim in candidates:
+                if claim.id not in wanted or claim.state is not ClaimState.GRANTED:
+                    continue  # read before the scope lock: ended or transferred since
+                if claim.carried_by_handoff_id is None:
+                    continue
+                handoff = claim.carried_by_handoff_id  # the release clears it
+                by_handoff.setdefault(handoff, []).append(claim)
+                work.add(
+                    claim.project_id,
+                    claim.release(now=scope.decided_at, reason=reason, device=device_id, handoff=handoff),
+                )
+                await scope.update(claim)
+                ended.append(claim)
+                released += 1
+            await self._clear_and_promote(scope, candidates, work, ended=ended)
+        for handoff_id, claims in sorted(by_handoff.items()):
+            work.notices.append(_carried_released(org_id, handoff_id, claims, reason, device_id=device_id, lost=lost))
+        await self._flush(work, attribution)
+        return released
 
     # -- P12 and P4 lock renewal -----------------------------------------------------------------------------------
     async def lock_item(
@@ -1779,7 +2103,7 @@ class ClaimService:
         ended: list[Claim] = []
         for claim in candidates:
             if claim.id == mine[0].id and claim.state is ClaimState.GRANTED:
-                work.add(claim.project_id, claim.release(now=scope.decided_at, reason=reason))
+                work.end(claim, claim.release(now=scope.decided_at, reason=reason))
                 await scope.update(claim)
                 ended.append(claim)
         await self._clear_and_promote(scope, candidates, work, ended=ended)
@@ -1794,11 +2118,7 @@ class ClaimService:
             if claim.item_id and claim.live(now)
         }
 
-    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        """After a heartbeat commits: renew the member's locks linked to the session's branch (P4, code only)."""
-        return await self.renew_locks_of_session(principal, project_id=project_id, branch=branch, worked={})
-
-    async def renew_locks_of_session(
+    async def locks_to_renew(
         self,
         principal: Principal,
         *,
@@ -1806,16 +2126,16 @@ class ClaimService:
         branch: str | None,
         worked: Mapping[uuid.UUID, LockCause],
         activity_items: Mapping[uuid.UUID, uuid.UUID] | None = None,
-    ) -> int:
-        """After a heartbeat or call of a live session commits (P4, R24.2): renew the session's member's work item
-        locks in the project for the items the session works on: ``worked`` (an activity it runs in the item, a step
-        of the item's run), the items of the activities its own claims are on (``activity_items`` maps the session's
-        activities to their items), and, when the work is code, the locks linked to its branch. One transaction per
-        lock inside its ``item:`` scope lock; a lock is renewed only once it would gain more than five minutes, and
-        never revived."""
+    ) -> LockRenewals:
+        """The first half of P4 after a live session's heartbeat or call commits (R24.2), read in a unit of its own:
+        the session's member's work item locks in the project for the items the session works on: ``worked`` (an
+        activity it runs in the item, a step of the item's run), the items of the activities its own claims are on
+        (``activity_items`` maps the session's activities to their items), and, when the work is code, the locks
+        linked to its branch; only those that would gain more than five minutes. Each is then renewed by
+        :meth:`renew_lock` in a unit of its own, never all in one transaction."""
         member = principal.member_id
         if member is None:
-            return 0
+            return LockRenewals.nothing()
         causes = dict(worked)
         if principal.session_id is not None:
             held = await self._reader.list(
@@ -1844,11 +2164,7 @@ class ClaimService:
                 )
                 if lock.id not in chosen
             ]
-        renewed = 0
-        for lock, cause in locks:
-            if await self._renew_lock(principal, lock, cause, policy.lock_time, renew_before):
-                renewed += 1
-        return renewed
+        return LockRenewals(tuple(locks), policy.lock_time, renew_before)
 
     async def renew_lock_by_action(self, principal: Principal, *, item_id: uuid.UUID, cause: LockCause) -> bool:
         """Any action of the holder on the item renews its lock in the action's transaction, with or without a
@@ -1865,7 +2181,7 @@ class ClaimService:
         renew_before = await self._clock.now() + policy.lock_time - RENEW_MARGIN
         if not _renewable(lock, member, lock.project_id, renew_before):
             return False
-        return await self._renew_lock(principal, lock, cause, policy.lock_time, renew_before)
+        return await self.renew_lock(principal, lock, cause, lock_time=policy.lock_time, renew_before=renew_before)
 
     async def renew_item_lock(self, principal: Principal, *, item_id: uuid.UUID) -> Claim:
         """``renewItemLock``: the holder, or their agent, renews the lock for the lock time from now, from the
@@ -1886,20 +2202,24 @@ class ClaimService:
             current.project_id,
             current.renew_lock(now=scope.decided_at, lock_time=policy.lock_time, cause=LockCause.ACTION),
         )
-        work.notices.append(ItemLockRenewed(principal.org_id, item_id, current.id, LockCause.ACTION.value))
+        work.notices.append(
+            ItemLockRenewed(principal.org_id, item_id, current.id, LockCause.ACTION.value, current.holder.member_id)
+        )
         await scope.update(current)
         await self._flush(work, principal.attribution())
         return current
 
-    async def _renew_lock(
+    async def renew_lock(
         self,
         principal: Principal,
         lock: Claim,
         cause: LockCause,
+        *,
         lock_time: dt.timedelta,
         renew_before: dt.datetime,
     ) -> bool:
-        """Renew one lock inside its scope lock, deciding again on the row the scope lock read."""
+        """Renew one lock inside its ``item:`` scope lock, in the caller's unit, deciding again on the row the scope
+        lock read: a lock that ended or no longer needs it since it was chosen is left as it is (P4)."""
         scope = await self._open_one(principal.org_id, lock.scope)
         current = next((claim for claim in await scope.candidates() if claim.id == lock.id), None)
         if current is None or not current.live(scope.decided_at):
@@ -1909,7 +2229,9 @@ class ClaimService:
         work = _Work(principal.org_id)
         work.add(current.project_id, current.renew_lock(now=scope.decided_at, lock_time=lock_time, cause=cause))
         if current.item_id is not None:
-            work.notices.append(ItemLockRenewed(principal.org_id, current.item_id, current.id, cause.value))
+            work.notices.append(
+                ItemLockRenewed(principal.org_id, current.item_id, current.id, cause.value, current.holder.member_id)
+            )
         await scope.update(current)
         await self._flush(work, principal.attribution())
         return True

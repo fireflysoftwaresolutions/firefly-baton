@@ -13,7 +13,14 @@ from pyfly.domain import AggregateRoot, Entity, ValueObject
 
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.assignment import Assignment, Holder
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    NotFound,
+    PersonRequired,
+    TransitionNotAllowed,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.events import EntryDraft, TextField
 
 MAX_STEPS = 500
@@ -185,19 +192,20 @@ class CheckpointCause(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class StepCheckpoint(ValueObject):
-    """The state of a running step at a moment, from which it resumes (R52.7, ADR 0037): its results and claims then,
-    and the resume note."""
+    """The state of a running step or activity at a moment, from which it resumes (R52.7, ADR 0037): its results and
+    claims then, and the note. A step's checkpoint names its run and step, an activity's only the activity."""
 
     org_id: uuid.UUID
     id: uuid.UUID
-    run_id: uuid.UUID
-    step_id: uuid.UUID
+    run_id: uuid.UUID | None
+    step_id: uuid.UUID | None
     cause: CheckpointCause
     recorded_at: dt.datetime
     note: TextField | None = None
     result_ids: tuple[uuid.UUID, ...] = ()
     claim_ids: tuple[uuid.UUID, ...] = ()
     session_id: uuid.UUID | None = None
+    activity_id: uuid.UUID | None = None
 
     @classmethod
     def record(
@@ -218,11 +226,7 @@ class StepCheckpoint(ValueObject):
         results and claims, the note in ``texts``."""
         if cause is not CheckpointCause.SESSION_ENDED and step.state is not StepState.RUNNING:
             raise TransitionNotAllowed("step", step.state.value, "checkpoint", ["start"])
-        if note is not None and not 1 <= len(note.text) <= CHECKPOINT_NOTE_LIMIT:
-            raise ValidationFailed("A resume note is 1 to 2,000 characters.", errors=[("/note", "length")])
-        if len(result_ids) > CHECKPOINT_RECORDS or len(claim_ids) > CHECKPOINT_RECORDS:
-            raise ValidationFailed("A checkpoint names at most 200 results and claims.", errors=[("", "too many")])
-        checkpoint = cls(
+        checkpoint = cls._checked(
             org_id=org_id,
             id=checkpoint_id,
             run_id=run.id,
@@ -234,14 +238,57 @@ class StepCheckpoint(ValueObject):
             claim_ids=tuple(dict.fromkeys(claim_ids)),
             session_id=session_id,
         )
-        entry = EntryDraft(
-            "step.checkpointed",
-            "step",
-            step.id,
-            {"cause": cause.value, "results": list(checkpoint.result_ids), "claims": list(checkpoint.claim_ids)},
-            (note,) if note is not None else (),
+        return checkpoint, checkpoint._entry("step", step.id)
+
+    @classmethod
+    def of_activity(
+        cls,
+        *,
+        org_id: uuid.UUID,
+        checkpoint_id: uuid.UUID,
+        activity: Activity,
+        cause: CheckpointCause,
+        now: dt.datetime,
+        note: TextField | None = None,
+        result_ids: Sequence[uuid.UUID] = (),
+        claim_ids: Sequence[uuid.UUID] = (),
+        session_id: uuid.UUID | None = None,
+    ) -> tuple[StepCheckpoint, EntryDraft]:
+        """A checkpoint of a running activity (R52.7): ``step.checkpointed`` with the activity as its subject."""
+        if activity.state is not ActivityState.RUNNING:
+            raise TransitionNotAllowed("activity", activity.state.value, "checkpoint", ["resume"])
+        checkpoint = cls._checked(
+            org_id=org_id,
+            id=checkpoint_id,
+            run_id=None,
+            step_id=None,
+            cause=cause,
+            recorded_at=now,
+            note=note,
+            result_ids=tuple(dict.fromkeys(result_ids)),
+            claim_ids=tuple(dict.fromkeys(claim_ids)),
+            session_id=session_id,
+            activity_id=activity.id,
         )
-        return checkpoint, entry
+        return checkpoint, checkpoint._entry("activity", activity.id)
+
+    @classmethod
+    def _checked(cls, **values: Any) -> StepCheckpoint:
+        checkpoint = cls(**values)
+        if checkpoint.note is not None and not 1 <= len(checkpoint.note.text) <= CHECKPOINT_NOTE_LIMIT:
+            raise ValidationFailed("A resume note is 1 to 2,000 characters.", errors=[("/note", "length")])
+        if len(checkpoint.result_ids) > CHECKPOINT_RECORDS or len(checkpoint.claim_ids) > CHECKPOINT_RECORDS:
+            raise ValidationFailed("A checkpoint names at most 200 results and claims.", errors=[("", "too many")])
+        return checkpoint
+
+    def _entry(self, subject_type: str, subject_id: uuid.UUID) -> EntryDraft:
+        return EntryDraft(
+            "step.checkpointed",
+            subject_type,
+            subject_id,
+            {"cause": self.cause.value, "results": list(self.result_ids), "claims": list(self.claim_ids)},
+            (self.note,) if self.note is not None else (),
+        )
 
 
 CHECKPOINT_NOTE_LIMIT: Final = 2000
@@ -338,10 +385,18 @@ _STEP_EVENTS: dict[str, tuple[tuple[StepState, ...], StepState]] = {
 
 
 class RunState(StrEnum):
+    """``done``: ended with nothing open; ``ended``: ended with a reason while a step was open, a decision waited or
+    an approval was missing (R28.4, D423). Both are final."""
+
     RUNNING = "running"
     BLOCKED = "blocked"
     DONE = "done"
+    ENDED = "ended"
     ORPHANED = "orphaned"
+
+    @property
+    def finished(self) -> bool:
+        return self in (RunState.DONE, RunState.ENDED)
 
 
 class RunMode(StrEnum):
@@ -365,8 +420,9 @@ class PinnedProcedure(ValueObject):
 @dataclass(slots=True, eq=False)
 class ProgressRun(AggregateRoot[uuid.UUID]):
     """A goal with its steps (R28): each step closes only with evidence and after its dependencies, and the run ends
-    done only when nothing is open, unless the end gives a reason. Every run and step entry carries ``after``, the
-    verified state of its subject (events.md, ADR 0035)."""
+    done only when nothing is open; an end with a reason while something is open leaves it ended (R28.4, D423). It
+    keeps who ended it and the reason given. Every run and step entry carries ``after``, the verified state of its
+    subject (events.md, ADR 0035)."""
 
     org_id: uuid.UUID
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
@@ -389,6 +445,11 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
     playbook_digest: str | None = None
     """The hex SHA-256 of the pinned playbook version (R49.2)."""
     inputs: tuple[RunInput, ...] = ()
+    ended_by_member_id: uuid.UUID | None = None
+    """The member whose write ended it: the caller of the end, or the member whose close or approval took it to end
+    (D453); None while it runs and for a run no member's write ended."""
+    end_reason: TextField | None = None
+    """The reason the end gave, with its author; always set on an ``ended`` run."""
 
     @classmethod
     def start(
@@ -495,6 +556,18 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
     def live(self) -> bool:
         return self.state in (RunState.RUNNING, RunState.BLOCKED)
 
+    @property
+    def finished(self) -> bool:
+        """Done or ended: nothing changes it any more, and nobody carries it or takes it over."""
+        return self.state.finished
+
+    @property
+    def revision(self) -> int:
+        """The run's version plus its steps' versions: every change of the run or of a step moves it and none lowers
+        it, so a write based on it is stale once anything of the run changed (ADR 0050 decision 4 leaves a step's
+        change out of the run's own version)."""
+        return self.version + sum(step.version for step in self.steps)
+
     def _require_live(self, event: str) -> None:
         if not self.live:
             raise TransitionNotAllowed(
@@ -596,14 +669,21 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
 
     def add_steps(self, steps: Sequence[Step]) -> list[EntryDraft]:
         self._require_live("add_steps")
-        events = self._append_steps(steps)
-        self.version += 1
-        return events
+        return self._append_steps(steps)
 
     def accountable_of(self, step: Step) -> uuid.UUID:
         """The one person a step answers to: its own, else the run's owner, as steps from before the roles read
         (R28.11)."""
         return step.accountable_member_id or self.owner_member_id
+
+    def waits_for(self, step: Step) -> tuple[int, str] | None:
+        """The number and name of the first step, by number, that a pending step depends on and that is not closed
+        yet (D516); None for a step in any other state and for a pending step none of its dependencies holds back."""
+        if step.state is not StepState.PENDING:
+            return None
+        by_number = {other.number: other for other in self.steps}
+        holding = sorted(n for n in step.depends_on if n in by_number and not by_number[n].state.closed)
+        return (holding[0], by_number[holding[0]].name) if holding else None
 
     def assign_step(
         self,
@@ -630,7 +710,6 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         step.consulted = assignment.consulted
         step.informed = assignment.informed
         step.version += 1
-        self.version += 1
         texts = (reason,) if reason is not None else ()
         events: list[EntryDraft] = []
         if assignment.responsible_changed:
@@ -676,7 +755,6 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if not changed:
             return []
         step.version += 1
-        self.version += 1
         return [self._step_event(step, "step.changed", {"changed": sorted(changed)})]
 
     def transition_step(
@@ -755,7 +833,6 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if target is StepState.DONE:
             step.needs_recheck = False
         step.version += 1
-        self.version += 1
         texts = tuple(item for item in (text, reason) if item is not None)
         payload: dict[str, Any] = {
             "from": before.value,
@@ -788,13 +865,13 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
 
     def follow(self, to: str) -> list[EntryDraft]:
         """The run follows a closed step's transition (ADR 0034 decision 5): each closed instance of the step ``to``
-        names is pending again, its evidence and outcome cleared, and flags the closed steps that used it for a
-        recheck (R28.5); a pending or running target is simply next. ``end`` changes no step."""
+        names, except a skipped one, is pending again, its evidence and outcome cleared, and flags the closed steps
+        that used it for a recheck (R28.5); a pending or running target is simply next. ``end`` changes no step."""
         if to == END:
             return []
         events: list[EntryDraft] = []
         for target in self.steps:
-            if target.definition_key != to or not target.state.closed:
+            if target.definition_key != to or not target.state.closed or target.state is StepState.SKIPPED:
                 continue
             before = target.state
             target.state = StepState.PENDING
@@ -813,16 +890,15 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                 "results": [],
             }
             events.append(self._step_event(target, "step.transitioned", {**payload, "flagged_for_recheck": flagged}))
-        if events:
-            self.version += 1
         return events
 
     def end_by_transition(
-        self, *, now: dt.datetime, waiting_decisions: int, not_reached: TextField
+        self, *, now: dt.datetime, waiting_decisions: int, not_reached: TextField, by: uuid.UUID | None = None
     ) -> list[EntryDraft]:
         """The run followed ``end`` (ADR 0034 decision 5): once no step runs or is blocked and nothing waits (a
-        decision, an approval), the steps it never reached are skipped with ``not_reached`` and it ends done;
-        otherwise it goes on and ends when its owner ends it."""
+        decision, an approval), the steps it never reached are skipped with ``not_reached`` and it ends done, ended
+        by ``by``, the member whose close or approval took it there; otherwise it goes on and ends when its owner or
+        a maintainer ends it."""
         busy = any(step.state in (StepState.RUNNING, StepState.BLOCKED) for step in self.steps)
         if busy or waiting_decisions or self.missing_approvals():
             return []
@@ -830,7 +906,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         for step in self.steps:
             if step.state is StepState.PENDING:
                 events += self.transition_step(step.id, "skip", now=now, reason=not_reached)
-        events += self.end(now=now, waiting_decisions=0, reason=None)
+        events += self.end(now=now, waiting_decisions=0, reason=None, by=by)
         return events
 
     def open_steps(self) -> list[int]:
@@ -855,17 +931,16 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             )
         step.evidence = Evidence(glyph, text, results)
         step.version += 1
-        self.version += 1
         return [self._step_event(step, "step.changed", {"changed": ["evidence"]}, (text,) if text else ())]
 
     def release_hold(self, step_id: uuid.UUID) -> list[EntryDraft]:
-        """A rejection the step has no outcome for leaves it running without the evidence it waited with."""
+        """A rejection the step has no outcome for leaves it running without the evidence it waited with; a finished
+        run is final, so its steps stay as they were."""
         step = self.step(step_id)
-        if not step.awaiting_approvals:
+        if self.finished or not step.awaiting_approvals:
             return []
         step.evidence = None
         step.version += 1
-        self.version += 1
         return [self._step_event(step, "step.changed", {"changed": ["evidence"]})]
 
     def unverify_on_session_end(
@@ -880,7 +955,6 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         step.closed_at = now
         step.state = StepState.UNVERIFIED
         step.version += 1
-        self.version += 1
         return [self._step_event(step, "step.unverified", {"session": session_id, "checkpoint": checkpoint_id})]
 
     def resume_step(
@@ -899,17 +973,22 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         step.evidence = None
         step.session_id = session_id
         step.version += 1
-        self.version += 1
         events = [self._step_event(step, "step.resumed", {"session": session_id, "checkpoint": checkpoint_id})]
         events.extend(self._refresh_state())
         return events
 
+    def _live_state(self) -> RunState:
+        """Blocked while one of its steps is, running otherwise."""
+        return RunState.BLOCKED if any(step.state is StepState.BLOCKED for step in self.steps) else RunState.RUNNING
+
     def _refresh_state(self) -> list[EntryDraft]:
-        blocked = any(step.state is StepState.BLOCKED for step in self.steps)
-        target = RunState.BLOCKED if blocked else RunState.RUNNING
+        """A step's change that blocks or unblocks the run moves the run's version too and journals it
+        (``run.state_changed``, ADR 0050 decision 4)."""
+        target = self._live_state()
         if self.live and target is not self.state:
             before = self.state
             self.state = target
+            self.version += 1
             return [self._event("run.state_changed", {"from": before.value, "to": target.value, "reason": None})]
         return []
 
@@ -918,16 +997,12 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         for step_id in step_ids:
             self.step(step_id).needs_approval = True
 
-    def approve_step(self, step_id: uuid.UUID) -> None:
-        step = self.step(step_id)
-        if not step.state.closed:
-            raise TransitionNotAllowed("step", step.state.value, "approve", ["close"])
-        step.approved = True
-        step.version += 1
-
-    def end(self, *, now: dt.datetime, waiting_decisions: int, reason: TextField | None) -> list[EntryDraft]:
-        """R28.4: done only with no pending or running step, no waiting decision and no missing approval, unless a
-        reason is given; the active minutes are recorded against the estimate."""
+    def end(
+        self, *, now: dt.datetime, waiting_decisions: int, reason: TextField | None, by: uuid.UUID | None
+    ) -> list[EntryDraft]:
+        """R28.4: done with no pending or running step, no waiting decision and no missing approval; with one of them
+        only when a reason is given, and then ended, never done (D423). The run keeps ``by``, who ended it, and the
+        reason; the active minutes are recorded against the estimate, and ``run.ended`` names the outcome."""
         self._require_live("end")
         open_steps = [
             step.number
@@ -953,15 +1028,17 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         for step in self.steps:
             if step.state is StepState.BLOCKED and step.started_at is not None:
                 step.active_minutes = step.elapsed(now)
-        self.state = RunState.DONE
+        self.state = RunState.ENDED if forced else RunState.DONE
         self.ended_at = now
+        self.ended_by_member_id = by
+        self.end_reason = reason if reason is not None and reason.text.strip() else None
         self.actual_active_minutes = active
         self.version += 1
         return [
             self._event(
                 "run.ended",
                 {
-                    "outcome": "done",
+                    "outcome": self.state.value,
                     "forced": forced,
                     "active_minutes_x10": round(active * 10),
                     "estimate_minutes": self.estimate_minutes,
@@ -983,7 +1060,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         """An accepted handoff gives the run to its receiver (R35.6): carried to the session that got the claims, or,
         when the accept gave none, out of the sender's session at once: orphaned until the receiver's next session
         carries it, so the sender's session neither works on it nor orphans it again when it ends."""
-        if self.state is RunState.DONE:
+        if self.finished:
             raise TransitionNotAllowed("run", self.state.value, "hand_over", [])
         self.owner_member_id = to_member
         if to_session is not None:
@@ -1000,15 +1077,14 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         ]
 
     def carry(self, *, to_session: uuid.UUID, via: str) -> list[EntryDraft]:
-        if self.state is RunState.DONE:
+        if self.finished:
             raise TransitionNotAllowed("run", self.state.value, "carry", [])
         before = self.state
         self.session_id = to_session
         self.version += 1
         if before is not RunState.ORPHANED:
             return [self._event("run.carried", {"to_session": to_session, "via": via})]
-        self.state = RunState.RUNNING
-        self._refresh_state()
+        self.state = self._live_state()
         return [
             self._event("run.carried", {"to_session": to_session, "via": via}),
             self._event("run.state_changed", {"from": "orphaned", "to": self.state.value, "reason": "carried"}),
@@ -1122,14 +1198,22 @@ class Decision(AggregateRoot[uuid.UUID]):
             )
         return decision, events
 
-    def decide(self, *, letter: str, by: uuid.UUID, now: dt.datetime) -> list[EntryDraft]:
-        """Guided decisions are answered only by their person (R37.7); a taken auto decision may be changed."""
+    def decide(self, *, letter: str, by: uuid.UUID, as_person: bool, now: dt.datetime) -> list[EntryDraft]:
+        """Guided decisions are answered only by their person, never through a token an agent holds (R37.7, AC-134;
+        ``as_person``: the caller's channel is not an agent's); a taken auto decision may be changed by its asker's
+        member, or their agent."""
         if letter not in [option for option, _ in self.options]:
             raise ValidationFailed("Choose one of the options.", errors=[("/choice", "unknown")])
         if self.state is DecisionState.WITHDRAWN:
             raise TransitionNotAllowed("decision", self.state.value, "decide", [])
         if self.mode is RunMode.GUIDED and by != self.addressee_member_id:
             raise Forbidden("Only the person this decision waits for answers it.")
+        if self.mode is RunMode.AUTO and by != self.question.author_member_id:
+            raise Forbidden("Only the member whose agent asked changes an automatic decision.")
+        if self.mode is RunMode.GUIDED and not as_person:
+            raise PersonRequired(
+                "A guided decision is answered only by its person, never by an agent (R37.7).", console_path="/inbox"
+            )
         if self.state is DecisionState.TAKEN:
             if self.chosen == letter:
                 return []
@@ -1241,7 +1325,7 @@ class RunMessage(AggregateRoot[uuid.UUID]):
 
 NOTICE_KINDS = (
     "granted_from_queue", "claim_lost", "broken", "lease_warning", "max_hold_warning", "handoff", "request", "decision",
-    "lesson", "conflict_after_outage", "policy_changed", "message",
+    "lesson", "conflict_after_outage", "policy_changed", "message", "conflict_observed",
 )  # fmt: skip
 
 

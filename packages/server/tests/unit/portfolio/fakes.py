@@ -21,7 +21,7 @@ from baton_server.portfolio.domain.corpus import AliasConflict, CorpusEntry, Doc
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
-from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.notes import InitiativeSection, NoteSection, SectionName
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Project
 from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind, prefixes_overlap
@@ -200,6 +200,8 @@ class MemoryInitiatives:
         self.streams: dict[tuple[uuid.UUID, uuid.UUID], Workstream] = {}
         self.contract_rows: dict[uuid.UUID, InitiativeContract] = {}
         self.risk_rows: dict[uuid.UUID, Risk] = {}
+        self.section_rows: dict[tuple[uuid.UUID, str], InitiativeSection] = {}
+        self.locked: list[uuid.UUID] = []
 
     async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
         return copy.deepcopy(self.rows.get(initiative_id))
@@ -252,6 +254,28 @@ class MemoryInitiatives:
 
     async def memberships(self, org_id: uuid.UUID) -> Sequence[tuple[uuid.UUID, uuid.UUID]]:
         return [(iid, pid) for (iid, pid), w in self.streams.items() if w.member]
+
+    async def lock(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> None:
+        self.locked.append(initiative_id)
+
+    async def sections(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeSection]:
+        """Decisions and gotchas, links, then those of kind other in the order they were first written."""
+        order = [SectionName.DECISIONS_GOTCHAS.value, SectionName.LINKS.value]
+        found = [copy.deepcopy(s) for (iid, _), s in self.section_rows.items() if iid == initiative_id]
+        named = sorted((s for s in found if s.section.value in order), key=lambda s: order.index(s.section.value))
+        return [*named, *(s for s in found if s.section.value not in order)]
+
+    async def add_section(self, section: InitiativeSection) -> None:
+        key = (section.initiative_id, section.section.value)
+        if key in self.section_rows:
+            raise StaleVersion(self.section_rows[key].version)
+        self.section_rows[key] = copy.deepcopy(section)
+
+    async def save_section(self, section: InitiativeSection, *, based_on: int) -> None:
+        key = (section.initiative_id, section.section.value)
+        if self.section_rows[key].version != based_on:
+            raise StaleVersion(self.section_rows[key].version)
+        self.section_rows[key] = copy.deepcopy(section)
 
     async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return [iid for (iid, pid), w in self.streams.items() if pid == project_id and w.member]

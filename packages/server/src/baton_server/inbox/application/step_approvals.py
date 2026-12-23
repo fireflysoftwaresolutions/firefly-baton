@@ -44,7 +44,7 @@ from baton_server.inbox.domain.requests import (
     RequestState,
 )
 from baton_server.ledger.application.api import EvidenceKind, Verdict
-from baton_server.shared.kernel.assignment import channel_of
+from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
@@ -189,6 +189,7 @@ class StepApprovalService:
                 ref_id=encode("req", request.id),
                 summary=f"Approve step {label}",
                 project_id=state.project_id,
+                ends_at=request.due_at,
             )
             opened.append(request.id)
         return StepApprovalOpening(tuple(opened), approvers)
@@ -226,7 +227,10 @@ class StepApprovalService:
         evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         confirmed_tool: bool = False,
         session_is_own_chat: bool = False,
+        session_id: uuid.UUID | None = None,
     ) -> RequestView:
+        """``session_id``: the caller's own session the answer comes from, when the token names none; the ledger
+        records it as the approver's session (404 when it is not the caller's)."""
         require_scope(principal, Scope.INBOX)
         request = await self._inbox.readable(principal, request_id)
         if confirmed_tool:
@@ -250,7 +254,12 @@ class StepApprovalService:
         now = await self._d.clock.now()
         attribution = principal.attribution()
         stored = request.version
-        events = request.answer_approval(note, approve=approve, by=attribution, as_person=confirmed_tool, now=now)
+        # The console session or the host-confirmed tool, the two ways in admitted above, as the caller's channel.
+        as_person = (
+            channel_of(principal, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat)
+            is not Channel.AGENT
+        )
+        events = request.answer_approval(note, approve=approve, by=attribution, as_person=as_person, now=now)
         step_id = step_of(request)
         state = await self._facts.get().step_approval(org_id, step_id)
         if state is None or not state.running:
@@ -269,10 +278,10 @@ class StepApprovalService:
             evidence=evidence,
             reason=text or None,
             covers_version=None,
-            session_id=None,
+            session_id=session_id,
             evidence_kind=evidence_kind,
             requires_checks=state.requires_checks,
-            as_person=confirmed_tool,
+            as_person=as_person,
         )
         await self._d.requests.save(request, based_on=stored)
         await self._inbox.record_request(request, events, attribution)

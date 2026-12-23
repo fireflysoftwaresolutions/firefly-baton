@@ -38,7 +38,6 @@ from baton_server.integration.mcp.text import BRIEFING_LIMIT, Lines, name, quote
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
 from baton_server.portfolio.application.commands import ListBindings
-from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.web.commands import Answer
 from baton_server.shared.web.representation import typeid
 
@@ -136,8 +135,11 @@ class SessionTools(ToolSet):
         if place:
             body["place"] = dict(place)
         elif project is not None and not repo:
-            # A session without a repository or a place works in a source of the named project.
-            body["place"] = {"source": await self._source_of(call, project)}
+            # A session without a repository or a place works in a source of the named project; a project with no
+            # source yet (R41.6) gets a session with no place.
+            source = await self._source_of(call, project)
+            if source is not None:
+                body["place"] = {"source": source}
         started = await self._kit.send(
             call, StartSession(call.principal, body), lambda value: Answer(value), omit=(SESSION_TOKEN_FIELD,)
         )
@@ -146,14 +148,12 @@ class SessionTools(ToolSet):
         opened = {key: started[key] for key in ("session", "briefing", "resumed", "lost_claims") if key in started}
         return ToolAnswer(opened, opened_text(opened, hook_text), position_meta())
 
-    async def _source_of(self, call: ToolCall, project: uuid.UUID) -> str:
-        """The project's first bound source, in the order portfolio lists them; a project without one cannot hold a
-        session's place."""
+    async def _source_of(self, call: ToolCall, project: uuid.UUID) -> str | None:
+        """The project's first bound source, in the order portfolio lists them; None for a project without one,
+        whose sessions have no place."""
         bindings = cast("list[Mapping[str, Any]]", await self._kit.ask(ListBindings(call.principal, project)))
         if not bindings:
-            raise ValidationFailed(
-                "The project has no source to work in yet; bind one first.", errors=[("/project", "no source")]
-            )
+            return None
         return str(cast("Mapping[str, Any]", bindings[0]["source"])["id"])
 
     async def end(self, call: ToolCall) -> ToolAnswer:

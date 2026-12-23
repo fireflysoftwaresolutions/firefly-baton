@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection, Mapping
 from typing import Any, cast
 
 import pytest
@@ -105,6 +106,14 @@ class GitProject:
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         return ProjectRole.CONTRIBUTOR
 
+    async def project_roles(
+        self, principal: Principal, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectRole]:
+        return dict.fromkeys(project_ids, ProjectRole.CONTRIBUTOR)
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return frozenset({self._org.project_id})
+
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return self._org.source_id
 
@@ -177,6 +186,7 @@ class Flow:
     sessions: SessionService
     executions: MemorySessions
     inbox: MemoryInbox
+    identity: Identity
 
     async def unit(self, member: uuid.UUID, work: Any) -> Any:
         return await in_unit(TransactionSettings(self.org.id, member, "handoff-flow"), work)
@@ -240,7 +250,7 @@ def flow_for(org: Any, ben: Ben) -> Flow:
         clock,
         ParkedClaimAdoption(coordination),
     )
-    return Flow(org, claims, handoffs, sessions, executions, inbox)
+    return Flow(org, claims, handoffs, sessions, executions, inbox, identity)
 
 
 async def journal_types(baton: Any, org: Any) -> list[str]:
@@ -334,3 +344,51 @@ async def test_a_handoff_parks_its_claim_for_an_offline_receiver_whose_next_sess
     assert positions == sorted(positions), types
     assert "handoff.claims_adopted" in types
     assert types.count("claim.transferred") == 2, "accepted, then adopted"
+
+
+async def test_a_handoff_from_the_console_is_stored_and_journaled_as_the_persons_with_no_sending_session(
+    context: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """The console's principal names the session behind its sign-in (D654); the person, not that session, sends the
+    handoff (D636), so the row says ``member`` and neither it nor the journal's verified state names a session."""
+    org = organization
+    ben = await second_member(baton, org)
+    flow = flow_for(org, ben)
+    direct = Agent(
+        org_id=org.id,
+        id=uuid.uuid4(),
+        host_kind="direct",
+        label="",
+        created_at=dt.datetime.now(dt.UTC),
+        member_id=org.member_id,
+    )
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO agents (org_id, id, member_id, host_kind) VALUES ($1, $2, $3, 'direct')",
+            org.id,
+            direct.id,
+            org.member_id,
+        )
+    flow.identity.known_agents[(org.member_id, "direct", "")] = direct
+    signed_in = await flow.unit(org.member_id, lambda: flow.sessions.start_console_session(org.id, org.member_id))
+    flow.executions.sessions[signed_in] = SessionFacts(signed_in, org.member_id, None)
+    console = dataclasses.replace(caller(org, org.member_id, None, signed_in), console_session_id=uuid.uuid4())
+    spec = HandoffSpec(
+        receiver=ReceiverSpec(ReceiverKind.MEMBER, member_id=ben.member_id),
+        context={"next_steps": "review the market sizing for Germany"},
+    )
+    proposed = await flow.unit(org.member_id, lambda: flow.handoffs.propose(console, spec))
+    async with baton.transaction("baton_app", org.id) as connection:
+        row = await connection.fetchrow(
+            "SELECT sender_kind, sender_session_id, sender_member_id FROM handoffs WHERE org_id = $1 AND id = $2",
+            org.id,
+            proposed.id,
+        )
+        after = await connection.fetchval(
+            "SELECT payload -> 'after' FROM journal_entries "
+            "WHERE org_id = $1 AND type = 'handoff.proposed' AND subject_id = $2",
+            org.id,
+            str(proposed.id),
+        )
+    assert (row["sender_kind"], row["sender_session_id"], row["sender_member_id"]) == ("member", None, org.member_id)
+    assert json.loads(after)["sender_session"] is None

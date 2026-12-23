@@ -46,6 +46,8 @@ class ResultQuery:
     step_id: uuid.UUID | None = None
     item_ids: frozenset[uuid.UUID] | None = None
     """Results of any of these items (a board page's cards, read at once)."""
+    step_ids: frozenset[uuid.UUID] | None = None
+    """Results of any of these run steps (the approval items of an inbox page, read at once)."""
 
 
 class ResultRepository(Protocol):
@@ -257,6 +259,47 @@ class NodeFacts:
     """For a result: no producing session (R34.5)."""
 
 
+class ImportedChecks(Protocol):
+    """Whether baton verified the devkit audit records an import journaled for each item or plan, from the
+    journal's ``imported.audit_record`` entries (D339, D364). Optional: while no adapter is bound, the trace answers
+    no checks."""
+
+    async def imported_checks(self, org_id: uuid.UUID, targets: Collection[str]) -> Mapping[str, tuple[bool, bool]]:
+        """For each target (an item's ``T-…`` or a plan's ``P-…`` human id) that one or more of the organization's
+        ``imported.audit_record`` entries name in ``payload.target``: (every one of them has ``hash_checked``,
+        every one has ``link_checked``). A target no entry names is absent; an empty ``targets`` reads nothing."""
+        ...
+
+
+class ActivityAgents(Protocol):
+    """The agent of each activity, its session's (execution's ``activity_sessions``): what an activity was
+    associated with when the entry that started it names no agent, as a device token that names its session in the
+    request rather than in its attribution journals it. Unknown activities are absent."""
+
+    async def activity_agents(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID]: ...
+
+
+class CarriedProjects(Protocol):
+    """The project of each claim (coordination's), run and session (execution's) a fact's edge points to or from,
+    read without a reader inside the appending transaction: a carried edge is filed under the project of the work it
+    points to (D463), a decision's under its run's, and a session's ``wasInformedBy`` to a handoff of no project
+    under the session's (D497). Unknown ids are absent; a known claim, run or session of no project maps to None."""
+
+    async def claim_projects(
+        self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]: ...
+
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]: ...
+
+    async def session_projects(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]: ...
+
+
 class ExecutionNodes(Protocol):
     """The execution, identity, coordination and handoffs contexts' nodes: sessions, activities, steps, runs, agents,
     devices, members, service accounts, decisions, handoffs and claims. Unknown or invisible nodes are absent."""
@@ -287,13 +330,16 @@ class WorkSite:
 
 @dataclass(frozen=True, slots=True)
 class Planned:
-    """An estimate to compare with actual time (R36.3): a step, a run or an item, and what its time is made of."""
+    """An estimate to compare with actual time (R36.3): a step, a run or an item, and what its time is made of.
+    ``calibrates``: whether it counts toward its kind of work's calibration, which a step of an ended run does not
+    (D534)."""
 
     ref: NodeRef
     estimate_minutes: int | None
     kind_of_work: str | None = None
     step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     item_id: uuid.UUID | None = None
+    calibrates: bool = True
 
 
 class Execution(Protocol):

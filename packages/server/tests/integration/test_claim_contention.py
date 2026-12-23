@@ -23,7 +23,7 @@ import json
 import random
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -71,6 +71,11 @@ class OneProject(Projects):
 
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         return ProjectRole.CONTRIBUTOR
+
+    async def project_roles(
+        self, principal: Principal, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectRole]:
+        return dict.fromkeys(project_ids, ProjectRole.CONTRIBUTOR)
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return None

@@ -98,6 +98,8 @@ class NodeView:
     facts: NodeFacts | None = None
     unattributed: bool = False
     restricted: bool = False
+    imported_checks: tuple[bool, bool] | None = None
+    """For an item or plan that imported audit records name: (all hashes checked, all links checked)."""
 
 
 @dataclass(frozen=True, slots=True)

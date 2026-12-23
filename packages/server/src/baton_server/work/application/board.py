@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -28,30 +28,45 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
+    NotFound,
     PersonRequired,
     StaleVersion,
     ValidationFailed,
 )
 from baton_server.shared.kernel.events import DomainEvent
+from baton_server.shared.kernel.pagination import Cursor, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
+from baton_server.work.application.load import run_items, seen_by, seen_of
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import (
+    AssignmentRole,
     BoardLimitRepository,
     BoardLocks,
     BoardRow,
     BoardScopeKind,
     Directory,
+    HeldBy,
+    HeldUnits,
+    Inbox,
     ItemQuery,
     ItemSort,
+    ListedStep,
+    PlanRepository,
+    TakeRequesters,
+    UnitKind,
+    UnitPlace,
+    UnitQuery,
+    UnitRow,
     WipLimit,
     WorkItemRepository,
     WorkLoad,
 )
-from baton_server.work.application.services import TakeOutcome, TransitionInput, WorkService
-from baton_server.work.application.views import ItemView
+from baton_server.work.application.services import TakeOutcome, TransitionInput, WorkService, item_unit, seen_plans
+from baton_server.work.application.views import AssignedStep, AssignmentPage, ItemView
 from baton_server.work.domain.board import (
     COLUMNS,
+    UNKNOWN_PLAN,
     Lane,
     LaneBy,
     Placed,
@@ -63,6 +78,7 @@ from baton_server.work.domain.board import (
     wip_warning,
 )
 from baton_server.work.domain.items import Actor, Bucket, ItemEvent, ItemState, ItemType, Priority, WorkItem
+from baton_server.work.domain.plans import Plan
 from baton_server.work.domain.values import parse_enum
 
 BOARD_ROWS: Final = 5_000
@@ -207,6 +223,8 @@ class BoardDeps:
     never both pass the check)."""
     limits: BoardLimitRepository | None = None
     load: WorkLoad | None = None
+    requesters: TakeRequesters | None = None
+    """Who asks to take the shown cards (``BoardCard.take_requested_by``), read once per page."""
 
 
 @service
@@ -269,7 +287,9 @@ class BoardService:
         now = moment.committed_at if moment is not None else await self._d.clock.now()
         plan_id = None
         if filters.plan is not None:
-            plan_id = (await self._d.plans.resolve_plan(org_id, filters.plan)).id
+            plan = await self._d.plans.resolve_plan(org_id, filters.plan)
+            await self._d.plans.role_on(principal, plan, needed=ProjectRole.VIEWER, scope=Scope.READ)
+            plan_id = plan.id
         responsible_member = responsible_agent = responsible_team = None
         unassigned: bool | None = None
         if filters.responsible == "me":
@@ -380,12 +400,14 @@ class BoardService:
             if s.value not in filters.hidden and (s is not ItemState.CANCELED or filters.show_canceled)
         ]
         placed = [_placed(row) for row in rows]
-        lanes = group(placed, by, columns)
+        plans = await self._seen_plans(principal, placed, by)
+        lanes = group(placed, by, columns, seen_plans=plans.keys())
         shown_ids = {
             card.id for lane in lanes for cell in lane.cells.values() for card in cell.cards[: filters.per_cell]
         }
-        views = await self._views(principal, shown_ids, moment)
-        lane_views = await self._lane_views(principal, lanes, by, views, filters.per_cell, limits)
+        visible = await self._d.portfolio.visible_projects(principal)
+        views = await self._views(principal, shown_ids, visible, moment)
+        lane_views = await self._lane_views(principal, lanes, by, views, filters.per_cell, limits, plans)
         counts = {state: sum(1 for card in placed if card.state is state) for state in columns}
         column_views = [
             ColumnView(
@@ -398,7 +420,6 @@ class BoardService:
         ]
         moves = {} if scope.read_only_reason is not None else await self._moves(principal, views)
         version = max((limit.version for limit in limits.values()), default=None)
-        visible = await self._d.portfolio.visible_projects(principal)
         at = moment.committed_at if moment is not None else await self._d.clock.now()
         return BoardView(scope, by, column_views, lane_views, at, moves, version, visible)
 
@@ -422,8 +443,12 @@ class BoardService:
         placed = [card for card in (_placed(row) for row in rows) if card.state is column]
         key = lane_of(lane)
         if by is LaneBy.PLAN and key.startswith("P-"):
-            key = str((await self._d.plans.resolve_plan(principal.org_id, key)).id)
-        [cell_lane] = [found for found in group(placed, by, [column]) if found.key == key] or [None]
+            plan = await self._d.plans.resolve_plan(principal.org_id, key)
+            await self._d.plans.role_on(principal, plan, needed=ProjectRole.VIEWER, scope=Scope.READ)
+            key = str(plan.id)
+        plans = await self._seen_plans(principal, placed, by)
+        lanes = group(placed, by, [column], seen_plans=plans.keys())
+        [cell_lane] = [found for found in lanes if found.key == key] or [None]
         cell = cell_lane.cells[column].cards if cell_lane is not None else []
         start = 0
         if cursor:
@@ -431,17 +456,29 @@ class BoardService:
             start = ids.index(cursor) + 1 if cursor in ids else len(cell)
         size = min(limit or PER_CELL, PER_CELL_LIMIT)
         page = cell[start : start + size]
-        views = await self._views(principal, {card.id for card in page}, moment)
+        visible = await self._d.portfolio.visible_projects(principal)
+        views = await self._views(principal, {card.id for card in page}, visible, moment)
         ordered = [views[card.id] for card in page if card.id in views]
         next_cursor = str(page[-1].id) if start + size < len(cell) and page else None
         moves = {} if scope.read_only_reason is not None else await self._moves(principal, views)
-        visible = await self._d.portfolio.visible_projects(principal)
         at = moment.committed_at if moment is not None else await self._d.clock.now()
         board = BoardView(scope, by, [], [], at, moves, visible_projects=visible)
         return board, ordered, next_cursor
 
+    async def _seen_plans(self, principal: Principal, placed: Sequence[Placed], by: LaneBy) -> dict[uuid.UUID, Plan]:
+        """The plans of a board by plan's cards that the reader may see, by id: only these get a lane of their own.
+        A plan the reader may not see, or one that no longer exists, shares the unknown lane, which names none of
+        them (R1.5, D666), since an initiative's plan holds the items linked to the initiative, of any project."""
+        if by is not LaneBy.PLAN:
+            return {}
+        org_id = principal.org_id
+        ids = sorted({card.plan_id for card in placed if card.plan_id is not None})
+        found = [plan for plan in [await self._d.plans.plan_by_id(org_id, p) for p in ids] if plan is not None]
+        seen = await seen_plans(self._d.portfolio, principal, found)
+        return {plan.id: plan for plan in found if plan.id in seen}
+
     async def _views(
-        self, principal: Principal, ids: set[uuid.UUID], moment: AsOf | None = None
+        self, principal: Principal, ids: set[uuid.UUID], visible: frozenset[uuid.UUID], moment: AsOf | None = None
     ) -> dict[uuid.UUID, ItemView]:
         if not ids:
             return {}
@@ -452,7 +489,38 @@ class BoardService:
         )
         roles = dict(await self._d.portfolio.roles(principal))
         views = await self._d.work.views(principal, list(found.values()), roles, moment=moment)
-        return {view.item.id: view for view in views}
+        return await self._requesters({view.item.id: view for view in views}, principal, visible, moment)
+
+    async def _requesters(
+        self,
+        views: dict[uuid.UUID, ItemView],
+        principal: Principal,
+        visible: frozenset[uuid.UUID],
+        moment: AsOf | None = None,
+    ) -> dict[uuid.UUID, ItemView]:
+        """Each open card with the person of its oldest open take request the reader may see (D403), and whether
+        the reader has one open on it (D429), in one read for the page: a request filed under a project outside
+        ``visible`` names nobody, the card's own visibility notwithstanding, unless the item has no project, where
+        the request follows the item's visibility."""
+        units = {item_unit(view.item): item_id for item_id, view in views.items() if view.item.state.open}
+        if self._d.requesters is None or not units:
+            return views
+        found = await self._d.requesters.open_take_requests(principal.org_id, units, moment=moment)
+        named = dict(views)
+        for unit, item_id in units.items():
+            takes = found.get(unit, ())
+            item = views[item_id].item
+            # A request is shown as far as the project it was filed under is visible; on an item with no project
+            # (an initiative's own work) it follows the item, which the reader sees on this card.
+            shown = next((take for take in takes if item.project_id is None or take.project_id in visible), None)
+            own = principal.member_id is not None and any(t.requester_member_id == principal.member_id for t in takes)
+            if shown is not None or own:
+                named[item_id] = dataclasses.replace(
+                    views[item_id],
+                    take_requested_by=shown.requester_member_id if shown is not None else None,
+                    take_requested=own,
+                )
+        return named
 
     async def _lane_views(
         self,
@@ -462,10 +530,11 @@ class BoardService:
         views: dict[uuid.UUID, ItemView],
         per_cell: int,
         limits: dict[ItemState, WipLimit],
+        plans: Mapping[uuid.UUID, Plan],
     ) -> list[LaneView]:
         org_id = principal.org_id
         keys = [lane.key for lane in lanes]
-        ids = [uuid.UUID(k) for k in keys if k not in ("all", "unassigned") and by is not LaneBy.PRIORITY]
+        ids = [uuid.UUID(k) for k in keys if k not in ("all", "unassigned", UNKNOWN_PLAN) and by is not LaneBy.PRIORITY]
         labels: dict[str, str] = {}
         if by is LaneBy.PERSON:
             labels = {str(m): s.display_name for m, s in (await self._d.directory.members(org_id, ids)).items()}
@@ -482,11 +551,9 @@ class BoardService:
             }
         plan_ids: dict[str, str] = {}
         if by is LaneBy.PLAN:
-            for plan_id in ids:
-                plan = await self._d.plans.plan_by_id(org_id, plan_id)
-                if plan is not None:
-                    labels[str(plan_id)] = f"{plan.human_id} {plan.title}"
-                    plan_ids[str(plan_id)] = plan.human_id
+            for plan in plans.values():
+                labels[str(plan.id)] = f"{plan.human_id} {plan.title}"
+                plan_ids[str(plan.id)] = plan.human_id
         elif by is LaneBy.MILESTONE:
             refs = await self._d.portfolio.milestone_refs(org_id, ids)
             labels = {str(m): str(ref["name"]) for m, ref in refs.items()}
@@ -514,14 +581,14 @@ class BoardService:
         if by not in (LaneBy.PERSON, LaneBy.AGENT) or not ids or self._d.load is None:
             return {}
         org_id = principal.org_id
-        visible = await self._d.portfolio.visible_projects(principal)
+        seen = await seen_by(self._d.portfolio, principal)
         if by is LaneBy.PERSON:
-            counts = await self._d.load.load(org_id, ids, visible_projects=visible)
+            counts = await self._d.load.load(org_id, ids, seen=seen)
             facts = await self._d.directory.work_facts(org_id, ids)
             return {str(m): (counts[m].open if m in counts else 0, facts[m].capacity) for m in ids if m in facts}
         agents = await self._d.directory.agents(org_id, ids)
         people = {a.member_id for a in agents.values() if a.member_id is not None}
-        counts = await self._d.load.load(org_id, people, visible_projects=visible)
+        counts = await self._d.load.load(org_id, people, seen=seen)
         facts = await self._d.directory.work_facts(org_id, people)
         found: dict[str, tuple[int, int]] = {}
         for agent in agents.values():
@@ -593,6 +660,8 @@ class BoardService:
         if move.after is not None or move.before is not None:
             await self._rerank(principal, ref, move)
         view = await self._d.work.item(principal, ref)
+        visible = await self._d.portfolio.visible_projects(principal)
+        view = (await self._requesters({view.item.id: view}, principal, visible))[view.item.id]
         if take is not None and take.warnings:
             warnings += [(w.code, w.text) for w in take.warnings]
         return MoveOutcome(view, take if take is not None and not take.taken else None, tuple(warnings))
@@ -628,7 +697,8 @@ class BoardService:
         low, high = neighbors(column, item.id, after=after.id if after else None, before=before.id if before else None)
         rank = rank_between(low, high)
         await self._d.items.set_rank(principal.org_id, item.id, rank)
-        payload = {"after": str(after.id) if after else None, "before": str(before.id) if before else None}
+        # The neighbors are follows and precedes: every item entry's after is the item's verified state (ADR 0035).
+        payload = {"follows": str(after.id) if after else None, "precedes": str(before.id) if before else None}
         await self._d.work.record_item(principal, item, [DomainEvent("item.reranked", "item", item.id, payload)])
 
     def _board_filters(self, move: BoardMove, item: WorkItem) -> BoardFilters:
@@ -677,6 +747,20 @@ class BoardService:
 
     # -- putBoardLimits ------------------------------------------------------------------------------------------
 
+    async def _board_page(self, principal: Principal, kind: BoardScopeKind, scope_id: uuid.UUID) -> str:
+        """The console page where a person sets this board's limits: a project's Work, a plan's page, a team's
+        page; My work for a project the caller may not see, so the link names no project it could not read."""
+        if kind is BoardScopeKind.PROJECT:
+            if scope_id in await self._d.portfolio.visible_projects(principal):
+                project = (await self._d.portfolio.projects(principal.org_id, [scope_id])).get(scope_id)
+                if project is not None:
+                    return f"/projects/{project.key}/work"
+            return "/my-work"
+        if kind is BoardScopeKind.PLAN:
+            plan = await self._d.plans.plan_by_id(principal.org_id, scope_id)
+            return f"/plans/{plan.human_id}" if plan is not None else "/my-work"
+        return f"/org/teams/{encode('team', scope_id)}"
+
     async def put_limits(
         self,
         principal: Principal,
@@ -686,21 +770,27 @@ class BoardService:
         limits: Sequence[WipLimit],
         based_on: int | None,
     ) -> tuple[BoardScopeKind, uuid.UUID, list[WipLimit], int]:
-        """A project's maintainers, a plan's owner or a team's leads set its WIP limits; never an agent (D140)."""
+        """A project's maintainers, a plan's owner or a team's leads set its WIP limits; never an agent (D140). A plan
+        the caller may not see answers as an unknown one before any of these rights is checked (R1.5)."""
+        org_id = principal.org_id
+        plan = None
+        if kind is BoardScopeKind.PLAN:
+            plan = await self._d.plans.plan_by_id(org_id, scope_id)
+            if plan is None:
+                raise NotFound("plan")
+            await self._d.plans.require_visible(principal, plan)
         if channel_of(principal) is Channel.AGENT:
             raise PersonRequired(
                 "Only a person sets a board's limits; your person makes this change.",
-                console_path="/board",
+                console_path=await self._board_page(principal, kind, scope_id),
                 command="baton board limits",
             )
         if self._d.limits is None:
             raise Conflict(ProblemType.UNAVAILABLE, "Board limits are not available yet.")
-        org_id = principal.org_id
         if kind is BoardScopeKind.PROJECT:
             await self._d.portfolio.require_project(principal, scope_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
-        elif kind is BoardScopeKind.PLAN:
-            plan = await self._d.plans.plan_by_id(org_id, scope_id)
-            if plan is None or (principal.member_id != plan.owner_member_id and not principal.is_admin()):
+        elif plan is not None:
+            if principal.member_id != plan.owner_member_id and not principal.is_admin():
                 raise Forbidden("The plan's owner sets its board's limits.")
             await self._d.plans.role_on(principal, plan, needed=ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
         else:
@@ -743,6 +833,259 @@ class BoardService:
         return kind, scope_id, list(await self._d.limits.limits(org_id, kind, scope_id)), new_version
 
 
+ITEM_UNIT: Final = "item:"
+STEP_UNIT: Final = "step:"
+HOLDER_PREFIXES: Final = ("mbr", "agt", "team")
+OPEN_STEP_STATES: Final = frozenset({"pending", "running", "blocked", "unverified"})
+
+
+@dataclass(frozen=True, slots=True)
+class AssignmentFilters:
+    """``listAssignments``' query: whose work (None for ``me``, else a person's, an agent's or a team's id by its
+    prefix), which role, and the project, plan and open filters."""
+
+    holder: tuple[str, uuid.UUID] | None = None
+    role: AssignmentRole = AssignmentRole.RESPONSIBLE
+    project_id: uuid.UUID | None = None
+    plan: str | None = None
+    open: bool = True
+
+
+def parse_holder(value: str | None, pointer: str) -> tuple[str, uuid.UUID] | None:
+    """``holder``: None for ``me`` (the default), else the prefix and id of a ``mbr_``, ``agt_`` or ``team_`` id;
+    422 on ``pointer`` for anything else."""
+    if value is None or value == "me":
+        return None
+    for prefix in HOLDER_PREFIXES:
+        if value.startswith(f"{prefix}_"):
+            try:
+                return prefix, decode(value, prefix)
+            except InvalidTypeIdError:
+                break
+    raise ValidationFailed("holder is me, or a mbr_, agt_ or team_ id.", errors=[(pointer, "me or a holder's id")])
+
+
+def parse_role(value: str | None, pointer: str) -> AssignmentRole:
+    """``role``: responsible (the default), accountable, consulted or informed; 422 on ``pointer`` otherwise."""
+    if value is None:
+        return AssignmentRole.RESPONSIBLE
+    try:
+        return AssignmentRole(value)
+    except ValueError:
+        raise ValidationFailed(
+            "role is responsible, accountable, consulted or informed.", errors=[(pointer, "a role")]
+        ) from None
+
+
+@component
+@dataclass(slots=True)
+class MyWorkDeps:
+    work: WorkService
+    plans: PlanService
+    plan_rows: PlanRepository
+    portfolio: PortfolioApi
+    directory: Directory
+    units: HeldUnits
+    inbox: Inbox | None = None
+
+
+@service
+class MyWorkService:
+    """My work (``listAssignments``, R26.10, R57.1, R57.14 to R57.16): the items and the steps someone holds a role on,
+    among the units the reader may see (``Seen``, worked out at each read), in one order: by due date, undated units
+    last, a step by its run's item's; at one date items before steps, the steps of one run by number, then the unit.
+    One cursor of those five keys pages across both. The first page of the default read (role responsible, open
+    work, now) counts the units every page lists and the work given to the holder's teams that nobody took."""
+
+    def __init__(self, deps: MyWorkDeps) -> None:
+        self._d = deps
+
+    async def holder(self, principal: Principal, filters: AssignmentFilters) -> HeldBy:
+        """Who ``holder`` names: ``me`` is the calling agent alone, or the calling person with their agents; a
+        ``mbr_`` id a person with their agents, an ``agt_`` id that agent, a ``team_`` id that team (404 when the
+        organization has no such holder)."""
+        org_id, role = principal.org_id, filters.role
+        if filters.holder is None:
+            if principal.agent_id is not None:
+                return HeldBy(role, agents=frozenset({principal.agent_id}))
+            if principal.member_id is None:
+                return HeldBy(role)
+            return await self._person(org_id, principal.member_id, role)
+        kind, holder_id = filters.holder
+        if kind == "mbr":
+            if holder_id not in await self._d.directory.members(org_id, [holder_id]):
+                raise NotFound("member")
+            return await self._person(org_id, holder_id, role)
+        if kind == "agt":
+            if holder_id not in await self._d.directory.agents(org_id, [holder_id]):
+                raise NotFound("agent")
+            return HeldBy(role, agents=frozenset({holder_id}))
+        if holder_id not in await self._d.directory.team_names(org_id, [holder_id]):
+            raise NotFound("team")
+        return HeldBy(role, teams=frozenset({holder_id}))
+
+    async def _person(self, org_id: uuid.UUID, member_id: uuid.UUID, role: AssignmentRole) -> HeldBy:
+        agents = await self._d.directory.agents_of(org_id, member_id)
+        return HeldBy(role, people=frozenset({member_id}), agents=frozenset(agents))
+
+    async def assignments(
+        self,
+        principal: Principal,
+        filters: AssignmentFilters,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        moment: AsOf | None = None,
+    ) -> AssignmentPage:
+        """A page of My work, now or as of ``moment``; who may see a unit is decided at the time of the read, for a
+        past read too (ADR 0036)."""
+        page = PageRequest.of(limit, cursor)
+        after = _after(page)
+        held = await self.holder(principal, filters)
+        plan_id = None
+        if filters.plan is not None:
+            plan = await self._d.plans.resolve_plan(principal.org_id, filters.plan)
+            await self._d.plans.role_on(principal, plan, needed=ProjectRole.VIEWER, scope=Scope.READ)
+            plan_id = plan.id
+        roles = await self._d.portfolio.roles(principal)
+        initiatives = await self._d.portfolio.initiatives(principal)
+        query = UnitQuery(
+            held,
+            seen_of(principal, roles, initiatives),
+            project_id=filters.project_id,
+            plan_id=plan_id,
+            open=filters.open,
+        )
+        org_id = principal.org_id
+        rows = list(await self._d.units.page(org_id, query, after=after, limit=page.limit + 1, moment=moment))
+        next_cursor = None
+        if len(rows) > page.limit:
+            rows = rows[: page.limit]
+            next_cursor = _cursor(rows[-1]).encode()
+        own = [row.id for row in rows if row.place.kind is UnitKind.ITEM]
+        served = {row.item_id for row in rows if row.item_id is not None}
+        items = await self._d.units.items(org_id, {*own, *served}, moment=moment)
+        steps = await self._d.units.steps(
+            org_id, [row.id for row in rows if row.place.kind is UnitKind.STEP], moment=moment
+        )
+        scope_roles = dict(roles)
+        scope_roles.update(
+            {iid: ProjectRole.CONTRIBUTOR if a.member else ProjectRole.VIEWER for iid, a in initiatives.items()}
+        )
+        views = {
+            view.item.id: view
+            for view in await self._d.work.views(
+                principal, [items[i] for i in own if i in items], scope_roles, moment=moment
+            )
+        }
+        at = moment.committed_at if moment is not None else None
+
+        async def overdue(org: uuid.UUID, found: Sequence[WorkItem]) -> set[uuid.UUID]:
+            return await self._d.work.overdue(org, found, at=at)
+
+        named = await run_items(org_id, [items[i] for i in served if i in items], query.seen, overdue)
+        assigned = await self._assigned(org_id, [steps[row.id] for row in rows if row.id in steps], moment)
+        units: list[ItemView | AssignedStep] = []
+        for row in rows:
+            if row.place.kind is UnitKind.ITEM:
+                if row.id in views:
+                    units.append(views[row.id])
+            elif row.id in assigned:
+                found = assigned[row.id]
+                units.append(dataclasses.replace(found, item=named.get(row.item_id) if row.item_id else None))
+        counts = None
+        if after is None and filters.role is AssignmentRole.RESPONSIBLE and filters.open and moment is None:
+            counts = await self._d.units.counts(org_id, query, teams=await self._working_teams(org_id, held))
+        type_names = await self._d.units.type_names(org_id, {view.item.type.value for view in views.values()})
+        return AssignmentPage(units, next_cursor, counts, type_names)
+
+    async def _working_teams(self, org_id: uuid.UUID, held: HeldBy) -> frozenset[uuid.UUID]:
+        """The teams a person holder works in, as a lead or a member, never as a viewer (ADR 0048): work given to them
+        is counted apart until taken (D472); an agent or a team holder has none."""
+        if len(held.people) != 1:
+            return frozenset()
+        (person,) = held.people
+        return frozenset(
+            team for team, role in (await self._d.directory.teams_of(org_id, person)).items() if str(role) != "viewer"
+        )
+
+    async def _assigned(
+        self, org_id: uuid.UUID, steps: Sequence[ListedStep], moment: AsOf | None
+    ) -> dict[uuid.UUID, AssignedStep]:
+        """Each step with its plan's P- id (as of ``moment`` too), its team holders' names and its open take
+        requests: the page's plans in one read and its open steps' take requests in another, whatever its size."""
+        plan_ids = {s.plan_id for s in steps if s.plan_id is not None}
+        plans: Mapping[uuid.UUID, str] = {}
+        if plan_ids:
+            plans = (
+                await self._d.plan_rows.human_ids(org_id, plan_ids)
+                if moment is None
+                else await self._d.work.history().plan_human_ids(org_id, plan_ids, moment=moment)
+            )
+        holders = [h for s in steps for h in (s.responsible, *s.consulted, *s.informed) if h is not None]
+        teams = await self._d.directory.team_names(org_id, {h.team_id for h in holders if h.team_id is not None})
+        units = {s.step_id: f"{STEP_UNIT}{encode('stp', s.step_id)}" for s in steps if s.state in OPEN_STEP_STATES}
+        takes: Mapping[str, int] = {}
+        if self._d.inbox is not None and units:
+            takes = await self._d.inbox.open_take_counts(org_id, units.values(), moment=moment)
+        return {
+            step.step_id: AssignedStep(
+                step,
+                plans.get(step.plan_id) if step.plan_id is not None else None,
+                teams,
+                takes.get(units[step.step_id], 0) if step.step_id in units else 0,
+            )
+            for step in steps
+        }
+
+
+_KINDS = {kind.value: kind for kind in UnitKind}
+
+
+def _after(page: PageRequest) -> UnitPlace | None:
+    """Where the cursor's unit sits in My work's order; 422 for a cursor of any other list or order, the two-key
+    cursors of the earlier order included."""
+    if page.after is None:
+        return None
+    found = _position(page.after.keys)
+    if found is None:
+        raise ValidationFailed("The cursor is not one this API returned.", errors=[("/cursor", "invalid cursor")])
+    return found
+
+
+def _position(keys: Sequence[object]) -> UnitPlace | None:
+    """A My work cursor's keys (the last unit's due date, kind, run, number and unit) as a place; None for others."""
+    if len(keys) != len(("due_date", "kind", "run", "number", "unit")):
+        return None
+    due, kind, run, number, unit = keys
+    if not isinstance(unit, str) or not isinstance(kind, str) or kind not in _KINDS:
+        return None
+    if not (due is None or isinstance(due, str)):
+        return None
+    try:
+        day = dt.date.fromisoformat(due) if due is not None else None
+        if _KINDS[kind] is UnitKind.ITEM and unit.startswith(ITEM_UNIT) and run is None and number is None:
+            return UnitPlace(day, UnitKind.ITEM, None, None, unit.removeprefix(ITEM_UNIT))
+        if _KINDS[kind] is UnitKind.STEP and unit.startswith(STEP_UNIT) and isinstance(run, str):
+            if not isinstance(number, int) or isinstance(number, bool):
+                return None
+            step_id = decode(unit.removeprefix(STEP_UNIT), "stp")
+            return UnitPlace(day, UnitKind.STEP, decode(run, "run"), number, str(step_id))
+    except (ValueError, InvalidTypeIdError):
+        return None
+    return None
+
+
+def _cursor(row: UnitRow) -> Cursor:
+    """The cursor after ``row``: its place's five keys as the contract names them (the run and unit as wire ids)."""
+    place = row.place
+    due = place.due_date.isoformat() if place.due_date is not None else None
+    if place.kind is UnitKind.ITEM:
+        return Cursor((due, place.kind.value, None, None, f"{ITEM_UNIT}{place.key}"), None)
+    run = encode("run", place.run_id) if place.run_id is not None else None
+    return Cursor((due, place.kind.value, run, place.number, f"{STEP_UNIT}{encode('stp', row.id)}"), None)
+
+
 def _replace(query: ItemQuery, **changes: Any) -> ItemQuery:
     return dataclasses.replace(query, **changes)
 
@@ -772,18 +1115,21 @@ def _lane_kind(key: str, by: LaneBy) -> str:
 def _lane_label(key: str, by: LaneBy, labels: dict[str, str]) -> str:
     if key == "all":
         return "All"
+    if key == UNKNOWN_PLAN and by is LaneBy.PLAN:
+        return "Unknown plan"
     if key == "unassigned":
         return {LaneBy.PLAN: "No plan", LaneBy.MILESTONE: "No milestone"}.get(by, "Unassigned")
     if by is LaneBy.PRIORITY:
         return key.capitalize()
-    return labels.get(key, "Former member" if by is LaneBy.PERSON else key)
+    fallback = {LaneBy.PERSON: "Former member", LaneBy.PLAN: "Unknown plan"}.get(by, key)
+    return labels.get(key, fallback)
 
 
 def _wire_key(key: str, by: LaneBy, plan_ids: dict[str, str]) -> str:
     if key in ("all", "unassigned") or by is LaneBy.PRIORITY:
         return key
     if by is LaneBy.PLAN:
-        return plan_ids.get(key, key)
+        return plan_ids.get(key, UNKNOWN_PLAN)
     prefix = {LaneBy.PERSON: "mbr", LaneBy.AGENT: "agt", LaneBy.TEAM: "team", LaneBy.MILESTONE: "mst"}[by]
     return encode(prefix, uuid.UUID(key))
 

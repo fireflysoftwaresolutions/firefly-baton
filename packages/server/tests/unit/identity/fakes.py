@@ -4,22 +4,26 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import secrets
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Protocol
 
 from baton_server.identity.application.ports import (
     Delegation,
+    MemberIdentity,
     MergeCounts,
     ResolvedToken,
     ServiceAccount,
     SignInMembership,
     TeamProject,
+    UnlinkReason,
 )
 from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
@@ -37,6 +41,10 @@ class MemoryIdentity:
         self.members: dict[uuid.UUID, Member] = {}
         self.devices: dict[uuid.UUID, Device] = {}
         self.tokens: dict[uuid.UUID, Token] = {}
+        self.ended_sessions: set[uuid.UUID] = set()
+        self.identities: dict[uuid.UUID, MemberIdentity] = {}
+        self.break_glass: set[uuid.UUID] = set()
+        self.provider_tests_by: dict[uuid.UUID, int] = {}
         self.service_accounts: dict[uuid.UUID, ServiceAccount] = {}
         self.console: dict[uuid.UUID, ConsoleSession] = {}
         self.authorizations: dict[uuid.UUID, DeviceAuthorization] = {}
@@ -46,6 +54,10 @@ class MemoryIdentity:
         self.invitations: dict[uuid.UUID, Invitation] = {}
         self.agents: dict[uuid.UUID, Agent] = {}
         self.watermarks: dict[tuple[uuid.UUID, str], dt.datetime] = {}
+        self.runner_subjects: dict[tuple[uuid.UUID, str], uuid.UUID] = {}
+        """(environment, subject) to the member a cloud runner's workload token names."""
+        self.link_reasons: dict[uuid.UUID, set[uuid.UUID]] = {}
+        """The reason texts of the links that move each member."""
         self.capabilities: dict[uuid.UUID, tuple[str, ...]] = {}
         self.away: dict[uuid.UUID, AwayPeriod] = {}
         self.erased_histories: list[uuid.UUID] = []
@@ -128,6 +140,17 @@ class Members:
     async def find_by_email(self, org_id: uuid.UUID, email: str) -> Member | None:
         return next((m for m in self.state.members.values() if m.org_id == org_id and m.email == email), None)
 
+    async def holding_email(self, org_id: uuid.UUID, email: str) -> list[Member]:
+        held = (MemberStatus.ACTIVE, MemberStatus.DEACTIVATED)
+        return sorted(
+            (
+                m
+                for m in self.state.members.values()
+                if m.org_id == org_id and m.status in held and email_key(m.email) == email_key(email)
+            ),
+            key=lambda m: m.id,
+        )
+
     async def add(self, member: Member) -> None:
         self.state.members[member.id] = member
 
@@ -142,6 +165,11 @@ class Members:
     async def count_active_admins(self, org_id: uuid.UUID) -> int:
         return sum(
             1 for m in self.state.members.values() if m.org_id == org_id and m.org_role.value == "admin" and m.active
+        )
+
+    async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return sorted(
+            m.id for m in self.state.members.values() if m.org_id == org_id and m.org_role.value == "admin" and m.active
         )
 
     async def get_many(
@@ -192,15 +220,87 @@ class Members:
             raise RuntimeError("member is not erased: pseudonymize the state rows first")
         if any(period.member_id == member_id for period in self.state.away.values()):
             raise RuntimeError("member still has away periods: delete them first")
+        if any(one.member_id == member_id and one.subject is not None for one in self.state.identities.values()):
+            raise RuntimeError("member still has identities that name them: erase them first")
         self.state.erased_histories.append(member_id)
         return 1
+
+
+class ErasableIdentities:
+    """``member_identities`` as the erasure reaches them."""
+
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def erase_for_member(
+        self, org_id: uuid.UUID, member_id: uuid.UUID
+    ) -> Sequence[tuple[uuid.UUID, uuid.UUID | None]]:
+        erased: list[tuple[uuid.UUID, uuid.UUID | None]] = []
+        for key, one in sorted(self.state.identities.items(), key=lambda item: item[0]):
+            if one.member_id != member_id:
+                continue
+            self.state.identities[key] = dataclasses.replace(
+                one,
+                issuer=None,
+                subject=None,
+                pairwise_sub=None,
+                subject_hash=secrets.token_bytes(32),
+                unlinked_reason=UnlinkReason.ERASED,
+            )
+            erased.append((key, one.provider_id))
+        return erased
+
+
+class ErasablePolicies:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def forget_break_glass_admin(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        named = member_id in self.state.break_glass
+        self.state.break_glass.discard(member_id)
+        return named
+
+
+class ErasableProviderTests:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def delete_started_by(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        return self.state.provider_tests_by.pop(member_id, 0)
+
+
+class ErasableLinks:
+    """``identity_links`` as the erasure reaches them: the reasons of the links that move a member."""
+
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def erase_reasons_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        return len(self.state.link_reasons.pop(member_id, set()))
+
+
+class RunnerSubjects:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        theirs = [key for key, owner in self.state.runner_subjects.items() if owner == member_id]
+        for key in theirs:
+            del self.state.runner_subjects[key]
+        return len(theirs)
 
 
 class Devices:
     def __init__(self, state: MemoryIdentity) -> None:
         self.state = state
+        self.locked: list[tuple[uuid.UUID, bool]] = []
+        """Each device row lock, in order: the device and whether it was shared."""
 
     async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
+        return self.state.devices.get(device_id)
+
+    async def lock(self, org_id: uuid.UUID, device_id: uuid.UUID, *, shared: bool = False) -> Device | None:
+        self.locked.append((device_id, shared))
         return self.state.devices.get(device_id)
 
     async def get_many(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]:
@@ -255,6 +355,19 @@ class Devices:
         self.state.devices[device_id].last_seen_at = at
 
 
+def _revoked(token: Token, at: dt.datetime, reason: RevocationReason) -> bool:
+    """Revoke a live token, or end the grace of a rotated one still in it, as ``SqlTokens._revoke`` does; False for a
+    token already revoked otherwise."""
+    in_grace = (
+        token.revoked_reason is RevocationReason.ROTATED and token.grace_until is not None and token.grace_until > at
+    )
+    if token.revoked_at is not None and not in_grace:
+        return False
+    token.revoked_at = token.revoked_at or at
+    token.revoked_reason, token.grace_until = reason, None
+    return True
+
+
 class Tokens:
     def __init__(self, state: MemoryIdentity) -> None:
         self.state = state
@@ -274,17 +387,17 @@ class Tokens:
     async def save(self, token: Token) -> None:
         self.state.tokens[token.id] = dataclasses.replace(token)
 
+    async def lock_work_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, shared: bool) -> bool:
+        return session_id not in self.state.ended_sessions
+
     async def revoke_family(
         self, org_id: uuid.UUID, family_id: uuid.UUID, at: dt.datetime, reason: RevocationReason
     ) -> Sequence[Token]:
-        revoked = []
-        for token in self.state.tokens.values():
-            if token.family == family_id and (
-                token.revoked_at is None or token.revoked_reason is RevocationReason.ROTATED
-            ):
-                token.revoked_at, token.revoked_reason, token.grace_until = at, reason, None
-                revoked.append(token)
-        return revoked
+        """The family's live tokens and its rotated tokens still in their grace, as ``SqlTokens.revoke_family``
+        revokes them: a rotated token past its grace keeps its rotation, so presented again it is a reuse again."""
+        return [
+            token for token in self.state.tokens.values() if token.family == family_id and _revoked(token, at, reason)
+        ]
 
     async def revoke_where(
         self,
@@ -300,8 +413,6 @@ class Tokens:
     ) -> Sequence[Token]:
         revoked = []
         for token in self.state.tokens.values():
-            if token.revoked_at is not None:
-                continue
             if (
                 (device_id and token.device_id == device_id)
                 or (session_id and token.session_id == session_id)
@@ -311,8 +422,7 @@ class Tokens:
                     and service_account_id in (token.subject_service_account_id, token.actor_service_account_id)
                 )
                 or (delegation_id and token.delegation_id == delegation_id)
-            ):
-                token.revoked_at, token.revoked_reason = at, reason
+            ) and _revoked(token, at, reason):
                 revoked.append(token)
         return revoked
 
@@ -487,6 +597,9 @@ class Delegations:
     async def get(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
         return self.state.delegations.get(delegation_id)
 
+    async def lock_shared(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
+        return self.state.delegations.get(delegation_id)
+
     async def add(self, delegation: Delegation) -> None:
         self.state.delegations[delegation.id] = delegation
 
@@ -582,6 +695,18 @@ class Invitations:
         return next(
             (i for i in self.state.invitations.values() if i.accepted_at is None and email and i.email == email), None
         )
+
+    async def unaccepted_for(self, org_id: uuid.UUID, email: str) -> Invitation | None:
+        found = sorted(
+            (
+                i
+                for i in self.state.invitations.values()
+                if i.accepted_at is None and i.email is not None and email_key(i.email) == email_key(email)
+            ),
+            key=lambda i: i.expires_at,
+            reverse=True,  # the latest end first: an open one, when there is one
+        )
+        return found[0] if found else None
 
     async def add(self, invitation: Invitation) -> None:
         self.state.invitations[invitation.id] = invitation
@@ -715,20 +840,27 @@ class Agents:
         member_id: uuid.UUID | None,
         service_account_id: uuid.UUID | None,
         host_kind: str,
-        label: str,
+        device_id: uuid.UUID | None,
     ) -> Agent | None:
         return next(
             (
                 a
                 for a in self.state.agents.values()
-                if (a.member_id, a.service_account_id, a.host_kind, a.label)
-                == (member_id, service_account_id, host_kind, label)
+                if (a.member_id, a.service_account_id, a.host_kind, a.device_id)
+                == (member_id, service_account_id, host_kind, device_id)
             ),
             None,
         )
 
-    async def add(self, agent: Agent) -> None:
+    async def add(self, agent: Agent) -> Agent:
+        key = (agent.member_id, agent.service_account_id, agent.host_kind, agent.device_id)
+        for stored in self.state.agents.values():
+            if agent.device_id is not None and (
+                (stored.member_id, stored.service_account_id, stored.host_kind, stored.device_id) == key
+            ):
+                return stored
         self.state.agents[agent.id] = agent
+        return agent
 
     async def save(self, agent: Agent, based_on: int) -> None:
         self.state.agents[agent.id] = agent
@@ -748,6 +880,12 @@ class Watermarks:
 
     async def not_before(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str) -> dt.datetime | None:
         return self.state.watermarks.get((member_id, mcp_client_id))
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        theirs = [key for key in self.state.watermarks if key[0] == member_id]
+        for key in theirs:
+            del self.state.watermarks[key]
+        return len(theirs)
 
 
 class References:

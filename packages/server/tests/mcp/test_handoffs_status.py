@@ -178,7 +178,7 @@ async def test_the_board_answers_changed_only_when_the_journal_moved(
         await client.call_tool("baton_claim", {**path_claim(organization, "slides/q3/**"), "session": session})
         moved = await client.call_tool("baton_board", {"project": project, "since": cursor})
     board = first.structured_content or {}
-    assert board["project"] == {"id": project, "key": f"{organization.slug}/repo"}
+    assert board["project"] == {"id": project, "key": f"{organization.slug}/repo", "name": "Repo"}
     assert board["refresh_seconds"] == 10
     assert (same.structured_content or {})["changed"] is False
     assert text_of(same).endswith("unchanged.") or ", unchanged." in text_of(same)

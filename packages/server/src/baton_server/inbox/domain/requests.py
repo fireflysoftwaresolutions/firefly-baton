@@ -31,7 +31,13 @@ from baton_server.inbox.domain.events import (
 )
 from baton_server.inbox.domain.values import require_reason
 from baton_server.shared.kernel.attribution import Attribution
-from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    PersonRequired,
+    TransitionNotAllowed,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.events import DomainEvent, TextField
 
 TEXT_LIMIT: Final = 10_000
@@ -131,6 +137,12 @@ class Request(AggregateRoot[uuid.UUID]):
     @property
     def from_agent_id(self) -> uuid.UUID | None:
         return self.sender.agent_id
+
+    @property
+    def waiting_since(self) -> dt.datetime | None:
+        """Since when its sender waits on the addressee (D196): an open handoff request, asked of the addressee's
+        claims, waits from its creation; nobody waits on any other request."""
+        return self.created_at if self.kind is RequestKind.HANDOFF and self.state is RequestState.OPEN else None
 
     @property
     def is_step_approval(self) -> bool:
@@ -249,8 +261,11 @@ class Request(AggregateRoot[uuid.UUID]):
                 ProblemType.TRANSITION_NOT_ALLOWED,
                 "This take request is now with another decider; only the current decider answers it.",
             )
-        if by.agent_id is not None and not as_person:
-            raise Forbidden("A take request is answered by its decider, not an agent.")
+        if not as_person:
+            raise PersonRequired(
+                "A take request is answered by its decider, not an agent; your person answers it.",
+                console_path="/inbox",
+            )
 
     def accept_take(
         self, note: TextField | None, *, by: Attribution, as_person: bool, now: dt.datetime
@@ -303,7 +318,9 @@ class Request(AggregateRoot[uuid.UUID]):
         if self.state is not RequestState.OPEN:
             raise TransitionNotAllowed("request", self.state.value, event, [])
 
-    def _require_addressee(self, by: Attribution, in_team: bool) -> None:
+    def _require_addressee(self, by: Attribution, in_team: bool, *, as_person: bool) -> None:
+        """Only the addressee answers; an approval only as its person (``as_person``: the caller's channel is not
+        an agent's, which the caller reads from the principal, since a device token names no agent)."""
         if self.to.member_id is not None:
             allowed = by.member_id == self.to.member_id
         elif self.to.team_id is not None:
@@ -312,8 +329,10 @@ class Request(AggregateRoot[uuid.UUID]):
             allowed = by.agent_id == self.to.agent_id
         if not allowed:
             raise Forbidden("Only the addressee answers or declines a request.")
-        if self.kind is RequestKind.APPROVAL and by.agent_id is not None:
-            raise Forbidden("An approval is answered only by its person, never by an agent (R37.7).")
+        if self.kind is RequestKind.APPROVAL and not as_person:
+            raise PersonRequired(
+                "An approval is answered only by its person, never by an agent (R37.7).", console_path="/inbox"
+            )
 
     def answer(
         self,
@@ -321,10 +340,11 @@ class Request(AggregateRoot[uuid.UUID]):
         *,
         by: Attribution,
         in_team: bool,
+        as_person: bool,
         now: dt.datetime,
     ) -> list[DomainEvent]:
         self._require_open("answer")
-        self._require_addressee(by, in_team)
+        self._require_addressee(by, in_team, as_person=as_person)
         if not 1 <= len(text.text) <= TEXT_LIMIT:
             raise ValidationFailed("An answer is 1 to 10,000 characters.", errors=[("/text", "length")])
         return self._close(RequestState.ANSWERED, text, by, now)
@@ -335,10 +355,11 @@ class Request(AggregateRoot[uuid.UUID]):
         *,
         by: Attribution,
         in_team: bool,
+        as_person: bool,
         now: dt.datetime,
     ) -> list[DomainEvent]:
         self._require_open("decline")
-        self._require_addressee(by, in_team)
+        self._require_addressee(by, in_team, as_person=as_person)
         why = require_reason(reason, minimum=1)
         return self._close(RequestState.DECLINED, why, by, now)
 
@@ -350,8 +371,10 @@ class Request(AggregateRoot[uuid.UUID]):
         self._require_open("answer")
         if self.to.member_id is None or by.member_id != self.to.member_id:
             raise Forbidden("Only the approver this request names answers it.")
-        if by.agent_id is not None and not as_person:
-            raise Forbidden("An approval is answered only by its person, never by an agent (R37.7).")
+        if not as_person:
+            raise PersonRequired(
+                "An approval is answered only by its person, never by an agent (R37.7).", console_path="/inbox"
+            )
         if text is not None and len(text.text) > STEP_TEXT_LIMIT:
             raise ValidationFailed("A step approval's text is at most 2,000 characters.", errors=[("/text", "length")])
         if not approve:

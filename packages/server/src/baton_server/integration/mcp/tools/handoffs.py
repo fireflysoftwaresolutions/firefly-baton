@@ -31,7 +31,7 @@ from baton_server.handoffs.application.commands import (
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, member_name, name, quoted
+from baton_server.integration.mcp.text import Lines, expires, member_name, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.support import model, present
 from baton_server.shared.kernel.errors import ValidationFailed
@@ -72,10 +72,11 @@ def handoff_text(verb: str, handoff: Mapping[str, Any], budget: int) -> str:
     lines = Lines(budget).add(
         f"{verb} handoff {name(handoff.get('id'))} from {member_name(sender.get('member') or sender)} to "
         f"{receiver_name(handoff.get('receiver'))}: {name(handoff.get('state'))}, {len(claims)} claims, "
-        f"{len(items)} work items, expires {name(handoff.get('expires_at'), 40)}."
+        f"{len(items)} work items, {expires(handoff.get('expires_at'))}."
     )
     if handoff.get("claims_parked_until"):
-        lines.add(f"Its claims are reserved for your next session until {name(handoff['claims_parked_until'], 40)}.")
+        until = name(handoff["claims_parked_until"], 40)
+        lines.add(f"Its claims are parked for your next session in the project, until {until}.")  # D413
     if handoff.get("decline_reason"):
         lines.add(f"Declined: {quoted(handoff['decline_reason'], 400)}")
     context = cast("Mapping[str, Any]", handoff.get("context") or {})

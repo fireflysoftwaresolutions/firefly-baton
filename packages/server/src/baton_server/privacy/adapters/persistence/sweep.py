@@ -1,0 +1,135 @@
+"""What an erasure removes outside identity and the journal, on PostgreSQL (data-model.md, "Retention, partitions
+and erasure"), in the erasure's unit:
+
+- the search documents the member wrote (``search_documents.author_member_id``: their text would stay searchable);
+- the idempotency rows of the member's tokens and console sessions (stored answers can hold their name);
+- in every import whose identity map names the member, the ``user@machine`` identities mapped to them become the
+  pseudonym, as keys of the map and wherever the report names them;
+- the texts other people wrote on records about the member (D707, D715, D719), which the erasure of her own texts by
+  author does not reach: the reasons on her data requests (an admin's ask on her behalf, an approval, a refusal) and
+  their copies on her notices of them; the reasons of her project grants, in every version and in the entries that
+  set or removed them; every text of the journal entries about her that her export holds (whose subject is her member
+  record, such as an unlinked identity or a read of her history, or whose payload names her, such as a team removal);
+  and the reason of any other notice of hers that no other member's notice carries. Each loses its body and salt
+  (``erased_at`` set, the commitment kept, so the entries and their chain still verify), found on ``texts_pkey`` by
+  the records' ids. Reasons on shared work, and a team fan-out's one reason, stay with their authors, as the
+  processing notice says.
+
+Search documents, idempotency rows and imports keep no history, so nothing else holds their old values; a grant's
+earlier versions are read from ``project_grants_history``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping
+from typing import Any, Final
+
+from pyfly.container import repository
+from pyfly.data.relational.sqlalchemy import Repository
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import JSONB
+
+from baton_protocol.ids import encode
+from baton_server.privacy.adapters.persistence.models import DataRequestModel
+from baton_server.privacy.application.bindings import REF_TYPE
+from baton_server.privacy.application.ports import ErasureSweep, Swept
+
+SEARCH: Final = "DELETE FROM baton.search_documents WHERE org_id = :org_id AND author_member_id = :member_id"
+IDEMPOTENCY: Final = (
+    "DELETE FROM baton.idempotency_keys k WHERE k.org_id = :org_id AND (k.principal_id = :member_id "
+    "OR k.principal_id IN (SELECT t.id FROM baton.tokens t WHERE t.org_id = :org_id "
+    "AND t.subject_member_id = :member_id) "
+    "OR k.principal_id IN (SELECT c.id FROM baton.console_sessions c WHERE c.org_id = :org_id "
+    "AND c.member_id = :member_id))"
+)
+OTHERS_TEXTS: Final = (
+    "UPDATE baton.texts t SET body = NULL, salt = NULL, erased_at = now() "
+    "WHERE t.org_id = :org_id AND t.erased_at IS NULL AND t.id = ANY (ARRAY("
+    # her data requests, on data_requests_member_ix: a refusal's reason, and every text their entries carry, each
+    # request's entries found on journal_entries_subject_ix
+    "SELECT r.refusal_text_id FROM baton.data_requests r WHERE r.org_id = :org_id AND r.member_id = :member_id "
+    "AND r.refusal_text_id IS NOT NULL "
+    "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.journal_entries e "
+    "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) WHERE e.org_id = :org_id "
+    "AND e.subject_type = 'data_request' AND e.subject_id = ANY (ARRAY(SELECT r.id::text FROM baton.data_requests r "
+    "WHERE r.org_id = :org_id AND r.member_id = :member_id)) "
+    # the copies on her notices of them, in her range of inbox_items_member_ix, and the reason of any other notice of
+    # hers that no other member's notice carries (D719): a team fan-out stores one text for all, which stays
+    "UNION ALL SELECT b.reason_text_id FROM baton.inbox_items b WHERE b.org_id = :org_id "
+    "AND b.member_id = :member_id AND b.reason_text_id IS NOT NULL AND (b.ref_type = :ref_type OR NOT EXISTS ("
+    "SELECT 1 FROM baton.inbox_items o WHERE o.org_id = b.org_id AND o.reason_text_id = b.reason_text_id "
+    "AND o.member_id <> b.member_id)) "
+    # her project grants, now and in every earlier version, and the entries that set or removed them (a revocation's
+    # reason is only there)
+    "UNION ALL SELECT g.reason_text_id FROM baton.project_grants g WHERE g.org_id = :org_id "
+    "AND g.member_id = :member_id AND g.reason_text_id IS NOT NULL "
+    "UNION ALL SELECT h.reason_text_id FROM baton.project_grants_history h WHERE h.org_id = :org_id "
+    "AND h.member_id = :member_id AND h.reason_text_id IS NOT NULL "
+    "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.journal_entries e "
+    "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) WHERE e.org_id = :org_id "
+    "AND e.type IN ('project.grant_set', 'project.grant_removed') AND (e.payload ->> 'member') = :member_text "
+    # every text of the entries about her that the export hands her (D715, D719): whose subject is her member record
+    # (an unlinked identity, a read of her history), on journal_entries_subject_ix, and whose payload names her (a
+    # team removal, a role change), through baton_member_payload_entries on its index
+    "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.journal_entries e "
+    "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) WHERE e.org_id = :org_id "
+    "AND e.subject_type = 'member' AND e.subject_id = :member_text "
+    "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.baton_member_payload_entries(:member_id) p "
+    "CROSS JOIN LATERAL jsonb_array_elements(p.text_refs) AS x (ref)))"
+)
+NAMING: Final = (
+    "SELECT m.id, m.identity_map, m.report FROM baton.imports m WHERE m.org_id = :org_id AND EXISTS "
+    "(SELECT 1 FROM jsonb_each(m.identity_map) AS e (identity, target) WHERE e.target ->> 'member' = :member) "
+    "ORDER BY m.id FOR UPDATE"
+)
+REWRITE: Final = text(
+    "UPDATE baton.imports SET identity_map = :identity_map, report = :report WHERE org_id = :org_id AND id = :id"
+).bindparams(bindparam("identity_map", type_=JSONB), bindparam("report", type_=JSONB))
+
+
+def replaced(value: Any, identities: Collection[str], pseudonym: str) -> Any:
+    """``value`` with every string, and every key, that is one of ``identities`` replaced by ``pseudonym``."""
+    if isinstance(value, str):
+        return pseudonym if value in identities else value
+    if isinstance(value, Mapping):
+        return {
+            replaced(key, identities, pseudonym): replaced(item, identities, pseudonym) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [replaced(item, identities, pseudonym) for item in value]
+    return value
+
+
+def mapped_to(identity_map: Mapping[str, Any], member: str) -> set[str]:
+    return {
+        identity
+        for identity, target in identity_map.items()
+        if isinstance(target, Mapping) and target.get("member") == member
+    }
+
+
+@repository
+class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]], ErasureSweep):
+    async def sweep(self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str) -> Swept:
+        session = self._require_session()
+        params = {"org_id": org_id, "member_id": member_id}
+        documents = (await session.execute(text(SEARCH), params)).rowcount  # type: ignore[attr-defined]
+        keys = (await session.execute(text(IDEMPOTENCY), params)).rowcount  # type: ignore[attr-defined]
+        texts = (
+            await session.execute(text(OTHERS_TEXTS), {**params, "member_text": str(member_id), "ref_type": REF_TYPE})
+        ).rowcount  # type: ignore[attr-defined]
+        member = encode("mbr", member_id)
+        rows = (await session.execute(text(NAMING), {"org_id": org_id, "member": member})).mappings().all()
+        for row in rows:
+            identities = mapped_to(row["identity_map"] or {}, member)
+            await session.execute(
+                REWRITE,
+                {
+                    "org_id": org_id,
+                    "id": row["id"],
+                    "identity_map": replaced(row["identity_map"], identities, pseudonym),
+                    "report": replaced(row["report"], identities, pseudonym),
+                },
+            )
+        return Swept(int(documents), int(keys), len(rows), int(texts))

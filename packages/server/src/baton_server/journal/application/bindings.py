@@ -3,7 +3,8 @@
 - ``HistoryGate`` is ``HistorySubjects``: identity names the member of an agent or a device and records a permitted
   history read (``IdentityApi.permit_history_read``, D51); execution names a session's member and whether the caller
   may list it anyway.
-- ``ReaderScope`` is ``Readers``: the projects a caller may see (portfolio) and the work item a human id names.
+- ``ReaderScope`` is ``Readers``: the projects a caller may see and a project's path case (portfolio), and the
+  work item a human id names.
 
 Identity's history gate appends through the journal, so both reach the other contexts through ``Provider``: the
 container resolves them on first use, after every bean exists.
@@ -65,3 +66,7 @@ class ReaderScope(Readers):
     async def item_id(self, org_id: uuid.UUID, human_id: str) -> uuid.UUID | None:
         found = (await self._items.get().items_by_human_id(org_id, [human_id])).get(human_id)
         return found.id if found is not None else None
+
+    async def case_sensitive(self, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        policy = await self._portfolio.get().effective_policy(org_id, project_id)
+        return policy.values.get("path_case", "insensitive") == "sensitive"

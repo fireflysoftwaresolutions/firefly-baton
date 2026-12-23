@@ -19,6 +19,7 @@ from baton_server.execution.domain.procedures import (
     exit_needs,
     first_criterion,
     needs_of,
+    past_skipped,
 )
 from baton_server.execution.domain.work import (
     CheckpointCause,
@@ -381,3 +382,104 @@ def test_a_playbook_run_names_its_version_item_and_unassigned_steps_when_it_star
     assert started_entry.payload["item"] == item
     assert started_entry.payload["unassigned_steps"] == ["collect"]
     assert QUESTION.text in started_entry.texts
+
+
+# -- a transition past a skipped step (ADR 0034 decision 5) -----------------------------------------------------------
+
+SKIPPED_WHY = TextField("reason", "One-page note: no fact check, no print layout")
+
+
+def skipped(found: Procedure, run: ProgressRun, *keys: str) -> None:
+    """The steps skipped at the start, as ``_skip_at_start`` skips them."""
+    for definition_key in keys:
+        run.transition_step(key(run, definition_key), "skip", now=START, reason=SKIPPED_WHY)
+
+
+def close_and_follow(found: Procedure, run: ProgressRun, definition_key: str, outcome: str | None = None) -> None:
+    """Close the step and follow its outcome's transition, past the steps the run skipped, as ``_follow`` does."""
+    close(found, run, definition_key, outcome)
+    definition = found.step(definition_key)
+    assert definition is not None
+    target = definition.target(run.step(key(run, definition_key)).outcome or definition.forward)
+    if target is not None:
+        run.follow(past_skipped(found, run, target))
+
+
+def test_a_transition_passes_a_step_the_run_skipped_and_lands_on_the_next_it_takes() -> None:
+    found, run = started("data-analysis", skip=("preparation",))
+    skipped(found, run, "preparation")
+    for definition_key in ("business-understanding", "data-understanding", "validate"):
+        close_and_follow(found, run, definition_key)
+
+    assert run.step(key(run, "preparation")).state is StepState.SKIPPED
+    assert past_skipped(found, run, "preparation") == "analysis"
+    analysis = found.step("analysis")
+    assert analysis is not None
+    assert entry_needs(run, analysis, StepFacts()) == []
+
+
+def test_after_a_revision_the_transition_past_a_skipped_fact_check_reopens_the_copyedit() -> None:
+    found, run = started("document-generation", skip=("fact-check",))
+    skipped(found, run, "fact-check")
+    for definition_key, outcome in (
+        ("outline", None),
+        ("draft", None),
+        ("developmental-review", "approved"),
+        ("copyedit", None),
+        ("proof", None),
+        ("approve", "changes_requested"),
+        ("revise", None),
+        ("developmental-review", "approved"),
+    ):
+        close_and_follow(found, run, definition_key, outcome)
+
+    states = (run.step(key(run, "fact-check")).state, run.step(key(run, "copyedit")).state)
+    assert states == (StepState.SKIPPED, StepState.PENDING)
+    approve = found.step("approve")
+    assert approve is not None
+    assert [need.body() for need in entry_needs(run, approve, StepFacts())] == [
+        {"type": "step_closed", "detail": "step 6. Copyedit closed"}
+    ]
+
+
+def brief_step(definition_key: str, to: str, *, optional: bool = True) -> dict[str, Any]:
+    """A step of a small playbook of the test's own, done moving on to ``to``."""
+    return {
+        "key": definition_key,
+        "name": definition_key.title(),
+        "performer": {"role": "contributor"},
+        "optional": optional,
+        "checks": [],
+        "outcomes": ["done"],
+        "transitions": [{"on": "done", "to": to}],
+    }
+
+
+def test_past_skipped_stops_at_end_and_at_a_loop_of_skipped_steps() -> None:
+    document = {
+        "ref": "org:playbook/brief@1",
+        "start": "write",
+        "steps": [
+            brief_step("write", "check", optional=False),
+            brief_step("check", "end"),
+            brief_step("a", "b"),
+            brief_step("b", "a"),
+        ],
+    }
+    found = Procedure.of(document["ref"], "cd" * 32, document)
+    run, _ = ProgressRun.start(
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=SESSION,
+        owner_member_id=ANA,
+        goal=TextField("goal", "Brief the board on the fee change"),
+        now=START,
+        steps=found.plan(skip=("check", "a", "b")),
+        playbook=PinnedProcedure(found.ref, found.digest),
+    )
+    skipped(found, run, "check", "a", "b")
+
+    assert past_skipped(found, run, "check") == "end"
+    assert past_skipped(found, run, "a") in ("a", "b")  # a loop of skipped steps ends where it started over
+    assert run.follow("check") == []  # a skipped step is never reopened by a transition
+    assert run.step(key(run, "check")).state is StepState.SKIPPED

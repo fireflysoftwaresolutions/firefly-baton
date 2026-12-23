@@ -1,0 +1,238 @@
+"""What the job does with one due data request, in the caller's unit (``jobs.py`` opens one per request).
+
+- **An export** is assembled from every ``PersonalDataSource`` into one JSON document (the contract's
+  ``MemberDataExport``: the member, the processing information of article 15(1) in force now, and one list per
+  category of the processing notice), stored as the request's artifact and completed; its download window opens for
+  24 hours and the member's inbox says so. It takes three units, which the job opens: ``process`` takes the export,
+  counts the try and holds it with a lease past the snapshot's limit (D661), and answers ``ExportDue``; ``document``
+  reads every category in one read-only snapshot; ``finish_export`` takes the request again and stores the document
+  only if the export is still due, so a document another replica read as well is stored once, and the lease goes
+  with the completion. When the read or the store fails, ``failed_try`` releases the lease in a unit of its own, so
+  the next pass tries again. After the fifth try, failed or never finished because its replica died during the read
+  (the lease ended), the export ends ``failed``, journaled ``data_request.failed``, and the member's inbox says so
+  (D647).
+- **An approved erasure** runs in the design's order (data-model.md, "Retention, partitions and erasure"): identity
+  pseudonymizes the member and their devices, unlinks their sign-in identities, erases their texts and rewrites
+  their history (journaled ``member.identity_unlinked`` and ``member.erased``); the journal's text erasure runs again,
+  which finds nothing left unless identity missed one; then the search documents they wrote, the idempotency rows
+  of their tokens and console sessions and their identities in import maps go, and the texts others wrote on their
+  data requests, their notices of them and their project grants are erased (D707); then any stored export of theirs.
+  The completion is journaled with the member's id only. During a legal hold the erasure waits for a later pass.
+- **An export whose window ended** without a download loses its reference and its artifact, journaled
+  ``data_request.expired``.
+
+Every fact is attributed to ``system``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from pyfly.container import service
+from pyfly.logging import get_logger
+
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import encode
+from baton_server.journal.application.api import Journal
+from baton_server.privacy.application.ports import (
+    DataRequestRepository,
+    ErasureSweep,
+    MemberProfiles,
+    Notices,
+    People,
+    PersonalDataSource,
+)
+from baton_server.privacy.domain.processing import CATEGORIES, ProcessingFacts, processing_section
+from baton_server.privacy.domain.requests import DataRequest, RequestKind
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
+
+EXPORT_FORMAT = "baton-member-export"
+READY = "Your copy of your data is ready: download it from Your data within 24 hours."
+NOT_PREPARED = "Your copy of your data could not be prepared: ask for a new one from Your data."
+
+_log = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportDue:
+    """An export ``process`` took: the job reads the member's data in a snapshot of its own, then finishes it.
+    ``lease_end`` is when the take's hold ends, which ``failed_try`` checks is still the request's."""
+
+    member_id: uuid.UUID
+    lease_end: dt.datetime
+
+
+class Outcome(StrEnum):
+    EXPORTED = "exported"
+    ERASED = "erased"
+    EXPIRED = "expired"
+    FAILED = "failed"
+    RETRIED = "retried"
+    HELD = "held"
+    NOTHING = "nothing"
+
+
+def _json_value(value: object) -> Any:
+    if isinstance(value, dt.datetime):
+        return format_time(value)
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    raise TypeError(f"an export holds no {type(value).__name__}")
+
+
+def encode_document(document: dict[str, Any]) -> bytes:
+    """The artifact's bytes: UTF-8 JSON, keys in the order written."""
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":"), default=_json_value).encode("utf-8")
+
+
+@service
+class DataRequestWork:
+    def __init__(
+        self,
+        requests: DataRequestRepository,
+        people: People,
+        profiles: MemberProfiles,
+        sources: list[PersonalDataSource],
+        sweep: ErasureSweep,
+        notices: Notices,
+        journal: Journal,
+        clock: DatabaseClock,
+    ) -> None:
+        self._requests = requests
+        self._people = people
+        self._profiles = profiles
+        self._sources = {source.category: source for source in sources}
+        missing = sorted(set(CATEGORIES) - set(self._sources))
+        if missing:
+            raise ValueError(f"no personal data source for {', '.join(missing)}")
+        self._sweep = sweep
+        self._notices = notices
+        self._journal = journal
+        self._clock = clock
+
+    async def process(self, org_id: uuid.UUID, request_id: uuid.UUID) -> Outcome | ExportDue:
+        """Take the request if no other unit or lease holds it, and do what is due. An export due has its try counted
+        and is held with a lease in this unit, then is the job's to read (``document``) and finish (``finish_export``)
+        in units of their own; one whose tries are all counted ends ``failed`` here."""
+        request = await self._requests.lock(org_id, request_id, skip_locked=True)
+        if request is None:
+            return Outcome.NOTHING
+        now = await self._clock.now()
+        if request.kind is RequestKind.EXPORT and request.due_for_work:
+            if request.held(now):
+                return Outcome.NOTHING
+            taken = request.take_export(now)
+            await self._requests.save(request)
+            if isinstance(taken, EntryDraft):
+                await self._not_prepared(request, taken)
+                return Outcome.FAILED
+            return ExportDue(request.member_id, taken)
+        if request.kind is RequestKind.ERASURE and request.due_for_work:
+            return await self._erase(request, now)
+        expired = request.expire(now)
+        if expired is None:
+            return Outcome.NOTHING
+        await self._requests.take_artifact(org_id, request.id)
+        await self._requests.save(request)
+        await self._record(org_id, [expired])
+        return Outcome.EXPIRED
+
+    async def assemble(self, org_id: uuid.UUID, member_id: uuid.UUID, now: dt.datetime) -> dict[str, Any]:
+        """The ``MemberDataExport`` document of the member as it is now."""
+        member = await self._profiles.profile(org_id, member_id)
+        if member is None:
+            raise LookupError(f"member {member_id} is not visible in this unit")
+        organization = await self._people.organization(org_id)
+        facts = ProcessingFacts(
+            organization.privacy_notice,
+            organization.retention_months,
+            await self._profiles.host_kinds(org_id, member_id),
+        )
+        data = {category: await self._sources[category].records(org_id, member_id) for category in CATEGORIES}
+        return {
+            "format": EXPORT_FORMAT,
+            "v": 1,
+            "generated_at": format_time(now),
+            "member": member,
+            "processing": processing_section(facts),
+            "data": data,
+        }
+
+    async def document(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bytes:
+        """The export's artifact: the member's ``MemberDataExport`` as the unit's snapshot holds it, encoded."""
+        return encode_document(await self.assemble(org_id, member_id, await self._clock.now()))
+
+    async def finish_export(self, org_id: uuid.UUID, request_id: uuid.UUID, document: bytes) -> Outcome:
+        """Store the document and complete the export, if no other unit holds the request and it is still due."""
+        request = await self._requests.lock(org_id, request_id, skip_locked=True)
+        if request is None or request.kind is not RequestKind.EXPORT or not request.due_for_work:
+            return Outcome.NOTHING
+        now = await self._clock.now()
+        request.start()
+        await self._requests.put_artifact(request.org_id, request.id, document)
+        entry = request.complete(now)
+        await self._requests.save(request)
+        await self._record(request.org_id, [entry])
+        await self._notices.notify(request.org_id, request.member_id, request.id, READY)
+        return Outcome.EXPORTED
+
+    async def failed_try(self, org_id: uuid.UUID, request_id: uuid.UUID, lease_end: dt.datetime) -> Outcome:
+        """Release the export after its try failed, if no other unit holds the request, it is still due and the lease
+        is still the one that try's take set (a replica past its lease leaves the next take's alone): the next pass
+        tries again, and after the fifth try it ends ``failed``, journaled, with a notice in the member's inbox."""
+        request = await self._requests.lock(org_id, request_id, skip_locked=True)
+        if request is None or request.kind is not RequestKind.EXPORT or not request.due_for_work:
+            return Outcome.NOTHING
+        if request.lease_end != lease_end:
+            return Outcome.NOTHING
+        failed = request.fail_try()
+        await self._requests.save(request)
+        if failed is None:
+            return Outcome.RETRIED
+        await self._not_prepared(request, failed)
+        return Outcome.FAILED
+
+    async def _not_prepared(self, request: DataRequest, failed: EntryDraft) -> None:
+        await self._record(request.org_id, [failed])
+        await self._notices.notify(request.org_id, request.member_id, request.id, NOT_PREPARED)
+
+    async def _erase(self, request: DataRequest, now: dt.datetime) -> Outcome:
+        org_id, member_id = request.org_id, request.member_id
+        if (await self._people.organization(org_id)).legal_hold:
+            return Outcome.HELD
+        request.start()
+        known = await self._people.members(org_id, [member_id])
+        if member_id not in known:
+            raise LookupError(f"member {member_id} is not visible in this unit")
+        erased = await self._people.erase_member(org_id, member_id)
+        left_over = await self._journal.erase_member_texts(org_id, member_id)
+        swept = await self._sweep.sweep(org_id, member_id, f"former member {erased.pseudonym_no}")
+        artifacts = await self._requests.drop_artifacts_of(org_id, member_id)
+        entry = request.complete(now)
+        await self._requests.save(request)
+        await self._record(org_id, [entry])
+        _log.info(
+            "member erased",
+            org_id=str(org_id),
+            data_request=encode("dsr", request.id),
+            texts=erased.texts_erased + left_over,
+            others_texts=swept.texts,
+            search_documents=swept.search_documents,
+            idempotency_keys=swept.idempotency_keys,
+            imports=swept.imports,
+            artifacts=artifacts,
+        )
+        return Outcome.ERASED
+
+    async def _record(self, org_id: uuid.UUID, entries: Sequence[EntryDraft]) -> None:
+        await self._journal.record(org_id, ChainRef.organization(org_id), entries, Attribution.system(org_id))

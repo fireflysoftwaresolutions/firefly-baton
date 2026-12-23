@@ -359,6 +359,30 @@ class Handoff(AggregateRoot[uuid.UUID]):
         self._require("expire")
         return self._end(HandoffState.EXPIRED, now, None, returned, released)
 
+    def release_claims(
+        self,
+        claim_ids: Collection[uuid.UUID],
+        *,
+        reason: str,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
+    ) -> EntryDraft | None:
+        """A revocation released claims this pending handoff carried (D323, ADR 0052 decision 1): they leave it and
+        its version moves, while its state, items, runs and context stay. ``reason`` is the claims' ``device_lost``
+        with ``device_id`` or ``token_revoked`` with ``token_id``. None when it is no longer pending or carries none of
+        them: an accept, a decline, a withdrawal or an expiry that committed first moved them (claims.md P13)."""
+        gone = set(claim_ids) & set(self.claim_ids)
+        if not self.state.pending or not gone:
+            return None
+        self.claim_ids = tuple(claim for claim in self.claim_ids if claim not in gone)
+        self.version += 1
+        payload: dict[str, Any] = {"claims": _sorted(gone), "reason": reason}
+        if device_id is not None:
+            payload["device"] = device_id
+        if token_id is not None:
+            payload["token"] = token_id
+        return self._entry("handoff.claims_released", payload)
+
     def dismiss(self, *, now: dt.datetime) -> None:
         """The receiver takes an accepted handoff out of their briefing (R35.8): their own view, so neither a new
         version nor a journal entry."""

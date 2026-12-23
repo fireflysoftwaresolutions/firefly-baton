@@ -18,12 +18,13 @@ from baton_protocol.ids import encode
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.pagination import Cursor
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
 from baton_server.shared.web.as_of import StateReads
 from baton_server.work.adapters.web.controller import WorkController
 from baton_server.work.application import handlers
-from baton_server.work.application.board import BoardDeps, BoardService
+from baton_server.work.application.board import BoardDeps, BoardService, MyWorkDeps, MyWorkService
 from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.distribution import DistributionDeps, DistributionService
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
@@ -33,10 +34,11 @@ from baton_server.work.application.services import WorkService
 from packages.server.tests.unit.work.fakes import (
     FakeItemProgress,
     MemoryPositions,
+    MemoryUnits,
     RecordingPlanApprovals,
     RecordingTakes,
 )
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, Harness, principal
+from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, TEAM, Harness, principal
 from packages.server.tests.unit.work.test_work_services import CARL_IN_PROJECT as DANA
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
@@ -101,6 +103,7 @@ async def web() -> AsyncIterator[Web]:
             limits=harness.board_limits,
             load=harness.load,
             locks=harness.board_limits,
+            requesters=harness.inbox,
         )
     )
     distribution = DistributionService(
@@ -117,8 +120,20 @@ async def web() -> AsyncIterator[Web]:
         )
     )
     progress = FakeItemProgress()
+    my_work = MyWorkService(
+        MyWorkDeps(
+            work=harness.service,
+            plans=plans,
+            plan_rows=harness.plans,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            units=MemoryUnits(harness.items, {"task": "Task", "research": "Research"}),
+            inbox=harness.inbox,
+        )
+    )
     overrides = {
         WorkService: harness.service,
+        MyWorkService: my_work,
         PlanService: plans,
         PlanWorkService: plan_work,
         DistributionService: distribution,
@@ -158,6 +173,55 @@ def test_an_item_answers_201_and_reads_back_with_its_etag(web: Web) -> None:
     assert [item["id"] for item in listed["items"]] == [created["id"]]
     closed = answer(web.client.get("/v1/items?open=false", headers=bearer("ana")), "listItems", 200)
     assert closed["items"] == []
+
+
+def test_my_work_answers_the_items_i_hold_a_role_on_by_due_date_as_the_contract_says(web: Web) -> None:
+    ben = {"assignee_member": encode("mbr", BEN)}
+    later = answer(create(web, title="Write the survey report", due_date="2027-01-10", **ben), "createItem", 201)
+    sooner = answer(create(web, title="Desk research on card fees", due_date="2027-01-05", **ben), "createItem", 201)
+    answer(create(web, title="Chart the results", accountable=encode("mbr", BEN)), "createItem", 201)
+    mine = answer(web.client.get("/v1/assignments", headers=bearer("ben")), "listAssignments", 200)
+    first = answer(web.client.get("/v1/assignments?limit=1", headers=bearer("ben")), "listAssignments", 200)
+    rest = answer(
+        web.client.get(f"/v1/assignments?limit=1&cursor={first['next_cursor']}", headers=bearer("ben")),
+        "listAssignments",
+        200,
+    )
+    refused = web.client.get("/v1/assignments?open=maybe", headers=bearer("ben"))
+    assert [unit["id"] for unit in mine["items"]] == [sooner["id"], later["id"]]
+    assert [unit["id"] for unit in first["items"] + rest["items"]] == [sooner["id"], later["id"]]
+    assert rest["next_cursor"] is None
+    assert answer(refused, "listAssignments", 422)["errors"][0]["pointer"] == "/query/open"
+
+
+def test_my_work_counts_its_units_and_its_teams_work_on_the_first_page_of_the_default_read_only(web: Web) -> None:
+    ben = {"assignee_member": encode("mbr", BEN)}
+    answer(create(web, title="Write the survey report", due_date="2027-01-10", **ben), "createItem", 201)
+    answer(create(web, title="Desk research on card fees", **ben), "createItem", 201)
+    answer(create(web, title="Choose the interview panel", assignee_team=encode("team", TEAM)), "createItem", 201)
+    first = answer(web.client.get("/v1/assignments?limit=1", headers=bearer("ben")), "listAssignments", 200)
+    rest = answer(
+        web.client.get(f"/v1/assignments?limit=1&cursor={first['next_cursor']}", headers=bearer("ben")),
+        "listAssignments",
+        200,
+    )
+    accountable = answer(web.client.get("/v1/assignments?role=accountable", headers=bearer("ben")), "listAssignments")
+    everything = answer(web.client.get("/v1/assignments?open=false", headers=bearer("ben")), "listAssignments")
+    assert first["counts"] == {"items": 2, "steps": 0, "team_items": 1, "team_steps": 0}
+    assert (rest["counts"], accountable["counts"], everything["counts"]) == (None, None, None)
+    assert first["items"][0]["item_type"] == {"key": "task", "name": "Task"}
+    assert [unit["title"] for unit in first["items"] + rest["items"]] == [
+        "Write the survey report",
+        "Desk research on card fees",
+    ]
+
+
+def test_my_work_refuses_a_cursor_of_the_earlier_two_key_order(web: Web) -> None:
+    created = answer(create(web, title="Desk research on card fees", assignee_member=encode("mbr", BEN)), "createItem")
+    earlier = Cursor((None, f"item:{created['id']}"), None).encode()
+    refused = web.client.get(f"/v1/assignments?cursor={earlier}", headers=bearer("ben"))
+    problem = answer(refused, "listAssignments", 422)
+    assert (problem["slug"], problem["errors"][0]["pointer"]) == ("validation", "/cursor")
 
 
 def test_an_update_needs_its_base_version_and_clears_a_nullable_field(web: Web) -> None:
@@ -330,6 +394,48 @@ def test_an_item_of_a_registry_type_takes_its_prefix_template_and_validated_fiel
     assert answer(unknown, "createItem", 422)["errors"] == [
         {"pointer": "/type", "message": "not an item type of the organization"}
     ]
+
+
+def test_a_research_item_writes_and_changes_the_sections_its_template_names(web: Web) -> None:
+    description = {"question": "Who sells to clinics in Iberia?", "sources_to_use": "Trade registers, 2026 survey"}
+    created = answer(create(web, type="research", title="Clinic suppliers", description=description), "createItem", 201)
+    assert {name: section["text"] for name, section in created["description"].items()} == description
+    changed = web.client.patch(
+        f"/v1/items/{created['id']}",
+        headers=bearer("ben", **{"If-Match": '"1"'}),
+        json={"description": {"sources_to_use": "Trade registers only"}, "reason": "the 2026 survey is not out yet"},
+    )
+    body = answer(changed, "updateItem", 200)
+    assert (body["description"]["sources_to_use"]["text"], body["description"]["question"]["text"]) == (
+        "Trade registers only",
+        "Who sells to clinics in Iberia?",
+    )
+
+
+def test_a_section_the_items_template_version_does_not_define_answers_422_naming_it(web: Web) -> None:
+    refused = create(web, type="research", title="Clinic suppliers", description={"outline": "Intro, findings"})
+    problem = answer(refused, "createItem", 422)
+    assert (problem["slug"], problem["errors"]) == (
+        "validation",
+        [{"pointer": "/description/outline", "message": "section"}],
+    )
+    item = answer(create(web, type="research", title="Clinic suppliers"), "createItem", 201)
+    patched = web.client.patch(
+        f"/v1/items/{item['id']}",
+        headers=bearer("ben", **{"If-Match": '"1"'}),
+        json={"description": {"symptom": "Totals differ"}},  # a bug's section, not research's
+    )
+    assert answer(patched, "updateItem", 422)["errors"] == [{"pointer": "/description/symptom", "message": "section"}]
+
+
+def test_a_description_takes_at_most_12_sections_named_by_the_key_pattern(web: Web) -> None:
+    thirteen = {f"part_{n}": "text" for n in range(13)}
+    too_many = create(web, type="research", title="Clinic suppliers", description=thirteen)
+    assert [error["pointer"] for error in answer(too_many, "createItem", 422)["errors"]] == ["/description"]
+    badly_named = create(web, type="research", title="Clinic suppliers", description={"Sources-To-Use": "text"})
+    # The key itself breaks the pattern, so the body is refused before any template is read.
+    pointers = [error["pointer"] for error in answer(badly_named, "createItem", 422)["errors"]]
+    assert pointers == ["/description/Sources-To-Use/[key]"]
 
 
 def test_an_items_fields_change_against_its_template_and_null_clears_one(web: Web) -> None:
@@ -564,7 +670,7 @@ def test_a_position_only_move_changes_the_shared_rank_and_no_version(web: Web) -
     board = answer(web.client.get(f"/v1/board?project={project}", headers=bearer("ana")), "getBoard", 200)
     ready = next(cell for cell in board["lanes"][0]["cells"] if cell["state"] == "ready")
     assert [card["id"] for card in ready["cards"]] == [second["id"], first["id"]]
-    assert [e.payload for e in web.harness.entries("item.reranked")][-1]["before"] is not None
+    assert [e.payload for e in web.harness.entries("item.reranked")][-1]["precedes"] is not None
 
 
 def test_a_distribution_previews_then_applies_exactly_the_previewed_units(web: Web) -> None:

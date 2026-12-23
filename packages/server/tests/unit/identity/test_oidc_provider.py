@@ -22,7 +22,7 @@ from baton_server.identity.adapters.oidc.provider import (
     id_token_validator,
     registration_from,
 )
-from baton_server.identity.domain.console import LoginAttempt
+from baton_server.identity.domain.console import LoginAttempt, check_id_token
 from baton_server.shared.kernel.errors import Unauthorized
 from packages.server.tests.unit.shared.clock import START
 
@@ -112,6 +112,28 @@ def test_a_signed_id_token_maps_to_its_claims() -> None:
     assert claims.groups == ("baton-members",)
     assert claims.auth_time is not None
     assert claims.auth_time.tzinfo is dt.UTC
+
+
+def test_a_keycloak_id_token_passes_every_check_of_the_deployment_provider() -> None:
+    """The callback's whole path for the token Keycloak issues the console: signature, claim mapping, then the checks
+    against database time, which need ``iat`` and read ``nbf`` (D309)."""
+    now = int(time.time())
+    token = _id_token(
+        typ="ID", sid="5b7d0c1e", acr="1", at_hash="x2Yz", session_state="5b7d0c1e", preferred_username="ana",
+        given_name="Ana", family_name="Ruiz", name="Ana Ruiz", iat=now - 2, auth_time=now - 3, nbf=None,
+    )  # fmt: skip
+    claims = id_token_claims(id_token_validator(_registration(), fetcher=_jwks).validate(token))
+    database_now = dt.datetime.fromtimestamp(now, dt.UTC)
+    check_id_token(claims, issuer=ISSUER, client_id=CLIENT, nonce="n", now=database_now)
+    assert claims.issued_at == dt.datetime.fromtimestamp(now - 2, dt.UTC)
+    assert claims.not_before is None
+
+
+def test_the_claims_carry_iat_and_nbf_for_the_database_time_checks() -> None:
+    now = int(time.time())
+    claims = id_token_claims(id_token_validator(_registration(), fetcher=_jwks).validate(_id_token(nbf=now - 5)))
+    assert claims.not_before == dt.datetime.fromtimestamp(now - 5, dt.UTC)
+    assert claims.issued_at is not None
 
 
 @pytest.mark.parametrize(

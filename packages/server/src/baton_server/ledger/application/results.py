@@ -82,6 +82,7 @@ from baton_server.ledger.domain.results import (
 from baton_server.ledger.domain.values import REASON_LIMIT, parse_enum
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import RegistryApi
+from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
@@ -116,6 +117,13 @@ def chain_of(org_id: uuid.UUID, project_id: uuid.UUID | None) -> ChainRef:
 def entry_of(entries: Sequence[Entry], entry_type: str, subject_id: uuid.UUID) -> uuid.UUID:
     """The id of the entry a fact's trace edges ride on (events.md: "implicit edges ride on the fact's entry")."""
     return next(e.id for e in entries if e.type == entry_type and e.subject_id == str(subject_id))
+
+
+def acts_as_person(principal: Principal, approver: Attribution) -> bool:
+    """Whether an approval is the person's own: the call acts as the person (``channel_of``: the console, an admin
+    token, or the device token with a used person confirmation) and names no agent's session. A device token
+    without a confirmation and every token an agent holds are agents, though a device token names no agent."""
+    return approver.agent_id is None and channel_of(principal) is not Channel.AGENT
 
 
 @service
@@ -317,6 +325,7 @@ class ResultService:
             links=links,
             now=await self._clock.now(),
             claim=command.claim,
+            committed=command.paths,
         )
         inputs = await self._inputs(principal, result)
         recorded = await self.record(
@@ -570,7 +579,10 @@ class ResultService:
         await self._access.require_contributor(principal, result.project_id, "result")
         approver = await self.acting(principal, command.session_id)
         flagged = self_approved(
-            approver, Producer(result.member_id, result.session_id), await self._rules(principal, result)
+            approver,
+            Producer(result.member_id, result.session_id),
+            await self._rules(principal, result),
+            as_person=acts_as_person(principal, approver),
         )
         result.require_version(command.covers_version)
         reason = await self._text(principal, "reason", command.reason, REASON_LIMIT)
@@ -695,6 +707,34 @@ class ResultService:
         found = await self._marks.marks(org_id, results, visible)
         return merged(*found.values())
 
+    async def steps_marks(
+        self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
+    ) -> dict[uuid.UUID, list[Mark]]:
+        """``Step.marks`` of many run steps, each as ``step_marks`` answers it, read at once: one read of the steps'
+        live results and one of their marks per run project the steps are in (an inbox page names a few)."""
+        found: dict[uuid.UUID, list[Mark]] = {step: [] for step in steps}
+        by_project: dict[uuid.UUID | None, set[uuid.UUID]] = {}
+        for step, project in steps.items():
+            by_project.setdefault(project, set()).add(step)
+        for project, wanted in by_project.items():
+            visible = frozenset({project}) if project is not None else frozenset[uuid.UUID]()
+            query = ResultQuery(visible_projects=visible, projectless=project is None, step_ids=frozenset(wanted))
+            results: list[Result] = []
+            cursor: str | None = None
+            for _ in range(ITEM_RESULT_PAGES):
+                page = await self._results.list(org_id, query, PageRequest.of(STEP_RESULTS_LIMIT, cursor))
+                results.extend(r for r in page.items if r.state is not ResultState.SUPERSEDED and r.step_id in wanted)
+                cursor = page.next_cursor
+                if cursor is None:
+                    break
+            marks = await self._marks.marks(org_id, results, visible)
+            by_step: dict[uuid.UUID, list[list[Mark]]] = {}
+            for result in results:
+                by_step.setdefault(cast("uuid.UUID", result.step_id), []).append(marks.get(result.id, []))
+            for step, lists in by_step.items():
+                found[step] = merged(*lists)
+        return found
+
     async def item_marks(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible: frozenset[uuid.UUID]
     ) -> dict[uuid.UUID, list[Mark]]:
@@ -788,8 +828,12 @@ class ResultService:
         own chat or Cowork session through the host-confirmed tool counts as theirs (ADR 0043 decision 5)."""
         require_scope(principal, Scope.LEDGER)
         approver = await self.acting(principal, session_id)
-        rules_approver = dataclasses.replace(approver, agent_id=None) if as_person else approver
-        flagged = self_approved(rules_approver, producer, await self._policy_rules(principal, project_id, kind_of_work))
+        flagged = self_approved(
+            approver,
+            producer,
+            await self._policy_rules(principal, project_id, kind_of_work),
+            as_person=as_person or acts_as_person(principal, approver),
+        )
         results, checks = await self.step_producers(principal.org_id, step_id, project_id)
         self._require_not_producer(approver, results, checks)
         if evidence:

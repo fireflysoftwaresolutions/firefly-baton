@@ -46,6 +46,12 @@ class ToolCall:
     client: str | None = None
     """The MCP client's name as it introduced itself (``clientInfo.name``), for the agent ``mcp:<host>``."""
 
+    def act_in(self, principal: Principal) -> None:
+        """The call acting in the session its tool resolved (``ToolKit.session``): from here on ``principal`` names
+        that session and its agent, so every command the tool sends with it journals both. The one change a call
+        takes after the dispatcher built it; the tool functions read ``call.principal`` after resolving the session."""
+        object.__setattr__(self, "principal", principal)
+
     def get(self, key: str, default: Any = None) -> Any:
         return self.arguments.get(key, default)
 

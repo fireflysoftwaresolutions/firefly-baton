@@ -9,9 +9,10 @@ import pytest
 from baton_server.coordination.application.claims import ClaimSpec, PartSpec
 from baton_server.coordination.application.ports import DocumentHome
 from baton_server.coordination.domain.claims import Mode, ResourceKind
-from baton_server.coordination.domain.scope import Outcome
+from baton_server.coordination.domain.scope import Outcome, PathAnswer
 from packages.server.tests.unit.coordination.builders import PROJECT, SOURCE
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World
+from packages.server.tests.unit.coordination.test_queue_lengths import api_of
 
 LIBRARY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000011b0")
 BASE = "https://acme.sharepoint.com/sites/pricing/Shared%20Documents"
@@ -112,3 +113,24 @@ async def test_a_folder_that_syncs_nothing_keeps_its_own_path_scope() -> None:
     world.store.source_kind = "folder"
     held = await world.service.request(ANA, files("Reports/EU fee report.docx"))
     assert (held.claim.scope, held.claim.synced_library) == (f"path:{SOURCE}", None)
+
+
+async def test_the_api_check_finds_a_part_claim_on_the_document_a_synced_file_maps_to() -> None:
+    world = World()
+    synced(world)
+    held = await world.service.request(BEN, section("3 Fees by country"))
+
+    result = await api_of(world).check(
+        ANA,
+        source_id=SOURCE,
+        branch=None,
+        paths=["Reports/EU fee report.docx"],
+        mode=Mode.EXCLUSIVE,
+        resources=[document(REPORT)],
+    )
+
+    answers = {(answer.path, answer.answer) for answer in result.paths}
+    assert ("Reports/EU fee report.docx", PathAnswer.OK) in answers  # the path check alone misses it
+    assert [claim.id for answer in result.paths if answer.resource is not None for claim in answer.claims] == [
+        held.claim.id
+    ]

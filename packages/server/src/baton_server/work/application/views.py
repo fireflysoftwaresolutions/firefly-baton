@@ -13,8 +13,10 @@ from typing import Any
 
 from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import ProjectRole
-from baton_server.work.application.ports import DependencyRow, ItemLock
+from baton_server.shared.kernel.work_units import RunItem
+from baton_server.work.application.ports import DependencyRow, ItemLock, ListedStep, UnitCounts
 from baton_server.work.domain.comments import Comment
 from baton_server.work.domain.items import WorkItem
 from baton_server.work.domain.plans import Plan, Revision
@@ -48,6 +50,10 @@ class ItemView:
     """The item's milestone as a ``MilestoneRef`` body."""
     overdue: bool = False
     take_requests_open: int = 0
+    take_requested_by: uuid.UUID | None = None
+    """The person of the oldest open take request the reader may see, on a board card (D403)."""
+    take_requested: bool = False
+    """The reader has an open take request for the item, themselves or through their agent (D429)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,3 +138,36 @@ class ReconcileReport:
 class MergeResult:
     items_closed: list[str]
     results: list[uuid.UUID]
+
+
+@dataclass(frozen=True, slots=True)
+class StepFacts:
+    """What a step's ``WorkUnit`` names beside the step itself (D580): its run's item as the reader may see it, its
+    run's goal, and the first open step it waits for while pending (D516)."""
+
+    item: RunItem | None = None
+    goal: TextField | None = None
+    waits_for: tuple[int, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AssignedStep:
+    """A step of My work with what its ``WorkUnit`` shows: its plan's P- id, its holders' team names, its open take
+    requests and its run's item."""
+
+    step: ListedStep
+    plan: str | None
+    team_names: Mapping[uuid.UUID, str]
+    take_requests_open: int
+    item: RunItem | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AssignmentPage:
+    """A page of My work: its units in My work's order (items and steps together), the next page's cursor, the
+    context line's counts (the first page of the default read only), and the display names of its items' types."""
+
+    units: Sequence[ItemView | AssignedStep]
+    next_cursor: str | None
+    counts: UnitCounts | None = None
+    type_names: Mapping[str, str] = field(default_factory=dict[str, str])

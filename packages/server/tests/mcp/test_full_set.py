@@ -47,6 +47,22 @@ def test_the_full_sets_metadata_names_its_own_resource_and_the_same_issuer_and_s
     assert {**full, "resource": RESOURCE} == core
 
 
+@pytest.mark.parametrize("full", [False, True])
+def test_the_metadata_names_no_documentation_page_while_none_is_configured(full: bool) -> None:
+    """RFC 9728 makes ``resource_documentation`` optional: a page the server does not serve is never named."""
+    properties = BatonProperties(profile="test", public_url="https://baton.example")
+    for oauth in (McpOAuthProperties(enabled=True), McpOAuthProperties(enabled=True, documentation_url="  ")):
+        assert "resource_documentation" not in protected_resource_metadata(properties, oauth, full=full)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_the_metadata_names_the_documentation_page_as_configured(full: bool) -> None:
+    properties = BatonProperties(profile="test", public_url="https://baton.example")
+    oauth = McpOAuthProperties(enabled=True, documentation_url="https://help.example/baton/connectors")
+    document = protected_resource_metadata(properties, oauth, full=full)
+    assert document["resource_documentation"] == "https://help.example/baton/connectors"
+
+
 def test_the_full_sets_path_gives_a_chat_host_every_tool() -> None:
     assert profile_of("claude-ai", caller(Scope.READ), full=True) is ToolProfile.ALL
     assert profile_of("claude-ai", caller(Scope.READ), full=False) is ToolProfile.CHAT

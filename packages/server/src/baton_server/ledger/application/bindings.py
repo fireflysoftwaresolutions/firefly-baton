@@ -10,6 +10,11 @@ Each class names its port as a base so the pyfly container injects it wherever t
 - ``ExecutionNodeFacts`` is the ledger's ``ExecutionNodes``: sessions, activities, steps, runs and decisions from
   execution, agents, devices, members and service accounts from identity. Handoffs and claims are described by
   their own contexts once they publish a description; until then the walk shows them by reference only.
+- ``ExecutionActivityAgents`` is the ledger's ``ActivityAgents``: the agent of each activity's session, from
+  ``ExecutionApi.activity_sessions``, for the trace edge of an activity whose entry names no agent.
+- ``CarriedWorkProjects`` is the ledger's ``CarriedProjects``: each claim's project from
+  ``CoordinationApi.claim_project_ids``, each run's from ``ExecutionApi.run_projects`` and each session's from
+  ``ExecutionApi.session_projects``, one read of each, for the trace edges of a handoff and a decision (D463, D497).
 - ``IdentityDirectory`` is the ledger's ``Directory``.
 """
 
@@ -24,9 +29,12 @@ from typing import Any
 from pyfly.container import Provider, service
 
 from baton_protocol.ids import InvalidTypeIdError, decode
+from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi, SessionRefFacts
 from baton_server.identity.application.api import IdentityApi
 from baton_server.ledger.application.ports import (
+    ActivityAgents,
+    CarriedProjects,
     Directory,
     Execution,
     ExecutionNodes,
@@ -172,9 +180,46 @@ class ExecutionGateway(Execution):
                 planned.kind_of_work,
                 planned.step_ids,
                 planned.item_id,
+                planned.calibrates,
             )
             for planned in work
         ]
+
+
+@service
+class ExecutionActivityAgents(ActivityAgents):
+    def __init__(self, execution: Provider[ExecutionApi]) -> None:
+        self._execution = execution
+
+    async def activity_agents(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID]:
+        if not activity_ids:
+            return {}
+        found = await self._execution.get().activity_sessions(org_id, activity_ids)
+        return {activity_id: session.agent_id for activity_id, session in found.items()}
+
+
+@service
+class CarriedWorkProjects(CarriedProjects):
+    def __init__(self, coordination: Provider[CoordinationApi], execution: Provider[ExecutionApi]) -> None:
+        self._coordination = coordination
+        self._execution = execution
+
+    async def claim_projects(
+        self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        return await self._coordination.get().claim_project_ids(org_id, claim_ids) if claim_ids else {}
+
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        return await self._execution.get().run_projects(org_id, run_ids) if run_ids else {}
+
+    async def session_projects(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        return await self._execution.get().session_projects(org_id, session_ids) if session_ids else {}
 
 
 def _ids(refs: Collection[NodeRef], node_type: NodeType, prefix: str) -> dict[uuid.UUID, NodeRef]:

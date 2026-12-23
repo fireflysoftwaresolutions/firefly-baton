@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from pyfly.core import Config
 from starlette.requests import Request
 
@@ -87,6 +88,22 @@ def test_unauthenticated_paths_are_limited_per_address_behind_a_trusted_proxy_on
     assert direct == [("device-code:198.51.100.4", DEVICE_CODES)]
     proxied = limiter("198.51.100.4").keys(request("GET", "/v1/meta", forwarded="203.0.113.9"))
     assert proxied == [("discovery:203.0.113.9", DISCOVERY)]
+
+
+@pytest.mark.parametrize(
+    ("proxies", "forwarded", "caller"),
+    [
+        ("198.51.100.4", "6.6.6.6, 203.0.113.9", "203.0.113.9"),  # the client's own entry on the left is not believed
+        ("198.51.100.4,10.0.0.2", "6.6.6.6, 203.0.113.9, 10.0.0.2", "203.0.113.9"),  # past every trusted hop
+        ("198.51.100.4", "203.0.113.9, not-an-address", "198.51.100.4"),  # a malformed hop: the proxy itself
+        ("198.51.100.4", "", "198.51.100.4"),
+    ],
+)
+def test_the_caller_is_the_first_untrusted_address_from_the_right_of_x_forwarded_for(
+    proxies: str, forwarded: str, caller: str
+) -> None:
+    keys = limiter(proxies).keys(request("GET", "/v1/meta", forwarded=forwarded))
+    assert keys == [(f"discovery:{caller}", DISCOVERY)]
 
 
 async def test_a_bucket_refuses_past_its_tokens_and_names_the_wait() -> None:

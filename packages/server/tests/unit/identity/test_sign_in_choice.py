@@ -10,7 +10,7 @@ import pytest
 
 from baton_server.identity.application.handlers import CompleteConsoleLoginHandler
 from baton_server.identity.application.messages import CompleteConsoleLogin
-from baton_server.identity.application.views import PendingSignInView, SignedInView
+from baton_server.identity.application.views import PendingSignInView, SignedInView, TestedView
 from baton_server.identity.domain.console import (
     ConsoleSession,
     IdTokenClaims,
@@ -40,6 +40,7 @@ def _claims(**changes: object) -> IdTokenClaims:
         "audience": ("baton-console",),
         "authorized_party": "baton-console",
         "expires_at": START + dt.timedelta(minutes=5),
+        "issued_at": START,
         "nonce": "n",
         "auth_time": START - dt.timedelta(seconds=30),
         "email": "ana@example.org",
@@ -154,12 +155,15 @@ def _member_of_two(world: World) -> None:
         world.state.members[member.id] = member
 
 
-async def _callback(world: World, *, step_up: bool, replaces: str | None = None) -> SignedInView | PendingSignInView:
-    url = await world.service.start("/board", step_up=step_up)
-    state = url.split("state=")[1].split("&")[0]
+async def _callback(
+    world: World, *, step_up: bool, replaces: str | None = None
+) -> SignedInView | PendingSignInView | TestedView:
+    started = await world.service.start("/board", step_up=step_up)
+    state = started.location.split("state=")[1].split("&")[0]
     world.provider.claims = world.claims(world.attempts.rows[state].nonce)
     handler = CompleteConsoleLoginHandler(world.service, Organizations(world.state), ConsoleSessions(world.state))
-    return await handler.do_handle(CompleteConsoleLogin("req-1", "code-1", state, replaces_cookie=replaces))
+    command = CompleteConsoleLogin("req-1", "code-1", state, replaces_cookie=replaces, browser=started.browser)
+    return await handler.do_handle(command)
 
 
 async def test_a_step_up_of_a_person_of_several_organizations_renews_its_own_organizations_session() -> None:

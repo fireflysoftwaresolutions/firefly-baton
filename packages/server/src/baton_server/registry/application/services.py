@@ -370,6 +370,34 @@ class RegistryService:
             )
         return family.at(latest.ref.version + 1 if latest is not None else 1)
 
+    @staticmethod
+    def _refuse_published(ref: SchemaRef, document: Mapping[str, Any]) -> None:
+        """A document that names a version already published (its ``version``, or its ``ref`` in the family) asks to
+        change it, and a published version never changes (R48.3): 409 ``stale-version`` naming the newest version,
+        as a stale ``based_on`` does (D411). Any other identity that disagrees is left to ``_checked`` (422)."""
+        if ref.version == 1:
+            return
+        named: int | None = None
+        version = document.get("version")
+        if isinstance(version, int) and not isinstance(version, bool):
+            named = version
+        elif isinstance(document.get("ref"), str):
+            try:
+                found = SchemaRef.parse(str(document["ref"]))
+            except ValidationFailed:
+                found = None
+            if found is not None and found.family == ref.family:
+                named = found.version
+        if named is None or not 1 <= named < ref.version:
+            return
+        newest = ref.family.at(ref.version - 1)
+        raise Conflict(
+            ProblemType.STALE_VERSION,
+            f"{ref.family.at(named)} is already published and never changes; the newest version of {ref.family} is "
+            f"{newest}: publish the document without a version to add the next one.",
+            extensions={"current": {"ref": str(newest)}},
+        )
+
     async def _text(self, principal: Principal, field: str, text: str) -> TextField:
         return await self._d.journal.store_text(
             principal.org_id, field, text, author_member_id=principal.member_id, limit=REASON_LIMIT
@@ -438,6 +466,7 @@ class RegistryService:
     ) -> SchemaDocument:
         member_id = self._require_member(principal)
         ref = await self._next(principal.org_id, family, based_on)
+        self._refuse_published(ref, document)
         filled = await self._checked(principal.org_id, ref, document)
         published, events = SchemaDocument.publish(
             org_id=principal.org_id,

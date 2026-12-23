@@ -14,6 +14,7 @@ from baton_server.journal.adapters.persistence.journal import (
     TextRepository,
 )
 from baton_server.journal.adapters.persistence.positions import SqlPositions
+from baton_server.journal.adapters.persistence.state import SqlStateFold, SqlVerifiedState
 
 __all__ = [
     "ChainRepository",
@@ -21,5 +22,7 @@ __all__ = [
     "JournalRepository",
     "RetentionRepository",
     "SqlPositions",
+    "SqlStateFold",
+    "SqlVerifiedState",
     "TextRepository",
 ]

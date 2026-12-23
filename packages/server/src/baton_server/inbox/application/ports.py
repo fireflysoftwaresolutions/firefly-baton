@@ -52,10 +52,44 @@ class RequestHistory(Protocol):
         """The requests about one subject that were open at the moment, oldest first."""
         ...
 
+    async def open_take_counts(
+        self, org_id: uuid.UUID, subject_refs: Collection[str], *, moment: AsOf
+    ) -> Mapping[str, int]:
+        """How many take requests about each subject were open at the moment, in one statement."""
+        ...
+
 
 class DuplicateTakeRequest(Exception):  # noqa: N818 - named for the refusal, as the kernel's errors are
     """Another open take request of the same requester and unit was stored first (``requests_take_open_uq``): the
     repository's ``add`` raises it in place of the unique violation, so a race answers as the limit does."""
+
+
+@dataclass(frozen=True, slots=True)
+class RequestSubject:
+    """What a request is about (``step:<stp_ id>`` for a run step's approval) and its project."""
+
+    subject_ref: str | None
+    project_id: uuid.UUID | None
+
+
+class RequestSubjects(Protocol):
+    """The subjects of many requests in one read: an inbox page's approval items name their requests by id only."""
+
+    async def subjects(
+        self, org_id: uuid.UUID, request_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, RequestSubject]:
+        """The requests of these ids that exist, in one query; the others are absent."""
+        ...
+
+
+class StepMarks(Protocol):
+    """``Step.marks`` of run steps, as the ledger computes them when read (R37.9, R44.4, R44.5)."""
+
+    async def steps_marks(
+        self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
+    ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
+        """The marks of each step (with its run's project), in one read for all of them; [] for a step without."""
+        ...
 
 
 class RequestRepository(Protocol):
@@ -71,6 +105,10 @@ class RequestRepository(Protocol):
 
     async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
         """The open requests about one subject (a run step's approval requests, ``step:<stp_ id>``), oldest first."""
+        ...
+
+    async def open_take_counts(self, org_id: uuid.UUID, subject_refs: Collection[str]) -> Mapping[str, int]:
+        """How many open take requests each subject has, in one statement; a subject with none is left out."""
         ...
 
     async def open_takes_of(
@@ -114,12 +152,20 @@ class InboxRepository(Protocol):
     async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> InboxItem | None: ...
     async def add(self, item: InboxItem) -> None: ...
     async def save(self, item: InboxItem) -> None:
-        """Stores ``taken_by_member_id`` and ``done_at`` (personal state; no version)."""
+        """Stores ``taken_by_member_id``, ``done_at``, ``waiting_since`` and ``ends_at`` (personal state; no
+        version), and the ``summary`` and ``created_at`` a standing ask restates (D493)."""
         ...
 
     async def list(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
-        """Newest first by ``created_at``, then id ascending (the contract's ``x-baton-sort`` of ``listInbox``);
-        ``done=False`` keeps the open items only."""
+        """In the contract's ``x-baton-sort`` of ``listInbox`` (D196): ``waiting_since`` then ``ends_at``, both
+        ascending with nulls last, then ``created_at`` newest first, then the id; ``done=True`` (the Done tab) newest
+        first, then the id. ``done=False`` keeps the open items only."""
+        ...
+
+    async def open_lock_warnings(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, claim_id: uuid.UUID
+    ) -> Sequence[InboxItem]:
+        """The member's open ``lock_expiring`` items about one lock, whatever lease end each warns of."""
         ...
 
     async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:

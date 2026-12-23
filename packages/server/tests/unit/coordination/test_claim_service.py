@@ -1,18 +1,27 @@
 """Claim use cases against in-memory ports: P1, P3, P4, P5, P9, P10, P11, P12, P13 and the sweeper."""
 
+import dataclasses
 import datetime as dt
 import uuid
 
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.coordination.application.claims import ClaimService, ClaimSpec, HeldToken
+from baton_server.coordination.application.claims import ClaimService, ClaimSpec, HeldToken, PartSpec
 from baton_server.coordination.domain.claims import ClaimState, Holder, Mode, ResourceKind
-from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired
+from baton_server.coordination.domain.events import (
+    CarriedClaimsReleased,
+    HolderNotice,
+    ItemLockChanged,
+    ItemLockExpired,
+)
 from baton_server.coordination.domain.scope import Outcome, PathAnswer
+from baton_server.identity.application.authentication import SURFACE_OF_KIND, TRUST_OF_KIND, console_principal
+from baton_server.identity.domain.console import ConsoleSession
+from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import Conflict, Forbidden, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
@@ -41,6 +50,40 @@ BEN = principal("ben")
 CAI = principal("cai")
 
 
+def console(member: str) -> Principal:
+    """The member signed in to the console, built as identity builds it: the principal always names the console's
+    own sign-in session, never a laptop's."""
+    session, _, _ = ConsoleSession.open(
+        org_id=ORG,
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console:{member}"),
+        member_id=uuid.uuid5(uuid.NAMESPACE_URL, f"member:{member}"),
+        baton_session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"session:{member}-console"),
+        now=START,
+        auth_time=START,
+    )
+    return console_principal(session, OrgRole.MEMBER)
+
+
+def delegated(member: str, session_id: uuid.UUID | None = None) -> Principal:
+    """The service account Reporting's delegated token acting for the member, as identity builds it: the member's
+    id with the account's, no device, and no session unless it acts in one it opened (``session_id``)."""
+    member_id = uuid.uuid5(uuid.NAMESPACE_URL, f"member:{member}")
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK}),
+        trust=TRUST_OF_KIND[TokenKind.DELEGATED],
+        surface=SURFACE_OF_KIND[TokenKind.DELEGATED],
+        member_id=member_id,
+        service_account_id=uuid.uuid5(uuid.NAMESPACE_URL, "service-account:reporting"),
+        session_id=session_id,
+        token_id=uuid.uuid5(uuid.NAMESPACE_URL, f"token:{member}-delegated"),
+        token_kind=TokenKind.DELEGATED.value,
+        org_role=OrgRole.MEMBER,
+        on_behalf_of=member_id,
+    )
+
+
 class World:
     def __init__(self) -> None:
         self.clock = FixedClock()
@@ -55,7 +98,7 @@ class World:
         )
         self.facts = FactBus()
         self.seen: list[object] = []
-        for fact in (HolderNotice, ItemLockExpired):
+        for fact in (HolderNotice, ItemLockExpired, ItemLockChanged, CarriedClaimsReleased):
             self.facts.subscribe(fact, self._seen)
         self.service = ClaimService(
             self.store, self.store, self.store, self.store, self.journal, self.facts, self.clock
@@ -111,7 +154,10 @@ async def test_a_release_promotes_the_waiter_with_a_new_larger_token_and_a_notic
     assert promoted.fencing_token is not None
     assert held.claim.fencing_token is not None
     assert promoted.fencing_token > held.claim.fencing_token
-    assert any(isinstance(fact, HolderNotice) and fact.kind == "granted_from_queue" for fact in world.seen)
+    notices = [fact for fact in world.seen if isinstance(fact, HolderNotice) and fact.kind == "granted_from_queue"]
+    assert [(fact.claim_id, fact.session_id, fact.resource) for fact in notices] == [
+        (waiting.claim.id, ANA.session_id, "src/a.py")  # the waiter hears what it now holds (AC-51)
+    ]
     assert world.types()[-2:] == ["claim.released", "claim.granted"]
 
 
@@ -132,6 +178,108 @@ async def test_another_member_cannot_release_a_claim() -> None:
     held = await world.claim(BEN, "src/**")
     with pytest.raises(Exception, match="No such claim"):
         await world.service.release(ANA, held.claim.id, held.claim.fencing_token)
+
+
+async def test_the_console_releases_a_claim_its_members_laptop_session_holds() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    await world.service.release(console("ben"), held.claim.id, held.claim.fencing_token)
+    assert world.store.rows[held.claim.id].state is ClaimState.RELEASED
+    assert world.types()[-1] == "claim.released"
+
+
+async def test_the_console_renews_a_claim_its_members_laptop_session_holds_on_the_laptops_lease() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    world.clock.advance(minutes=5)
+    _, until = await world.service.renew(console("ben"), held.claim.id, held.claim.fencing_token or 0)
+    assert until == START + dt.timedelta(minutes=15)
+    assert world.store.lease_ends[BEN.session_id] == until  # type: ignore[index]
+    assert console("ben").session_id not in world.store.lease_ends, "the console's own session gains no lease"
+    assert world.types()[-1] == "claim.renewed"
+
+
+@pytest.mark.parametrize("operation", ["release", "renew"])
+@pytest.mark.parametrize(
+    "caller",
+    [delegated("ben"), console("ana"), principal("ben-cowork", "ben")],
+    ids=["the-members-delegated-token", "another-members-console", "the-members-other-session"],
+)
+async def test_a_laptop_claim_is_neither_released_nor_renewed_by(caller: Principal, operation: str) -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    act = world.service.release if operation == "release" else world.service.renew
+    with pytest.raises(NotFound, match="No such claim"):
+        await act(caller, held.claim.id, held.claim.fencing_token or 0)
+    assert world.store.rows[held.claim.id].state is ClaimState.GRANTED
+    assert world.types()[-1] == "claim.granted"
+
+
+async def test_a_delegated_token_releases_without_a_session_a_claim_it_made_in_the_session_it_opened() -> None:
+    """Over REST a release names no session: the token reaches the claims its own service account holds."""
+    world = World()
+    reporting = delegated("ben", uuid.uuid5(uuid.NAMESPACE_URL, "session:reporting"))
+    held = await world.claim(reporting, "reports/**")
+    await world.service.release(delegated("ben"), held.claim.id, held.claim.fencing_token)
+    assert world.store.rows[held.claim.id].state is ClaimState.RELEASED
+
+
+def named_laptop(pattern: str) -> ClaimSpec:
+    return ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=(pattern,), session_id=BEN.session_id)
+
+
+async def test_a_delegated_token_naming_its_members_laptop_session_claims_nothing_there() -> None:
+    """D677: a delegated token names only a session its own service account opened; the person's laptop session
+    answers as an unknown one, and nothing is claimed in it."""
+    world = World()
+    world.store.add_session(BEN, "claude-code")
+    with pytest.raises(NotFound, match="No such session"):
+        await world.service.request(delegated("ben"), named_laptop("docs/**"))
+    assert [claim.patterns for claim in world.store.rows.values()] == []
+
+
+async def test_a_delegated_token_naming_the_laptop_session_for_a_path_it_holds_moves_no_lease() -> None:
+    world = World()
+    world.store.add_session(BEN, "claude-code")
+    await world.claim(BEN, "src/**")
+    assert BEN.session_id is not None
+    before = world.store.lease_ends[BEN.session_id]
+    world.clock.advance(minutes=9)
+    with pytest.raises(NotFound, match="No such session"):
+        await world.service.request(delegated("ben"), named_laptop("src/a.py"))
+    assert world.store.lease_ends[BEN.session_id] == before
+
+
+async def test_a_delegated_token_names_the_session_its_own_account_opened() -> None:
+    world = World()
+    reporting = delegated("ben", uuid.uuid5(uuid.NAMESPACE_URL, "session:reporting"))
+    world.store.add_session(reporting, "direct")
+    spec = ClaimSpec(
+        kind=ResourceKind.PATH, source_id=SOURCE, patterns=("reports/**",), session_id=reporting.session_id
+    )
+    held = await world.service.request(delegated("ben"), spec)
+    assert (held.outcome, held.claim.holder.session_id) == (Outcome.GRANT, reporting.session_id)
+
+
+async def test_a_service_accounts_own_token_names_no_session_even_one_of_its_account() -> None:
+    """A session with no member is named by no token (D315, D677): the delegated rule narrows only delegated tokens and
+    never widens what a service account's own token reaches."""
+    world = World()
+    account = uuid.uuid5(uuid.NAMESPACE_URL, "service-account:ci")
+    session = uuid.uuid5(uuid.NAMESPACE_URL, "session:ci")
+    world.store.service_sessions[session] = account
+    ci = Principal(
+        org_id=ORG,
+        kind=PrincipalKind.SERVICE_ACCOUNT,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+        trust=TrustLevel.SERVICE,
+        surface=Surface.API_TOKENS,
+        service_account_id=account,
+        org_role=OrgRole.MEMBER,
+    )
+    spec = ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("build/**",), session_id=session)
+    with pytest.raises(NotFound, match="No such session"):
+        await world.service.request(ci, spec)
 
 
 async def test_an_expired_claim_is_cleared_lazily_by_the_next_grant() -> None:
@@ -166,6 +314,31 @@ async def test_withdrawing_a_waiter_lets_a_later_waiter_through() -> None:
     assert world.store.rows[held.claim.id].state is ClaimState.GRANTED
 
 
+@pytest.mark.parametrize(
+    "caller",
+    [principal("ben-cowork", "ben"), delegated("ben")],
+    ids=["the-members-other-session", "the-members-delegated-token"],
+)
+async def test_a_laptop_sessions_waiting_claim_is_not_withdrawn_by(caller: Principal) -> None:
+    """A waiting claim is its session's, as a granted one is: another session's token or a delegated token of its
+    member gets 404 and the claim keeps its place in the queue."""
+    world = World()
+    await world.claim(ANA, "src/a.py")
+    waiting = await world.claim(BEN, "src/**", wait=True)
+    with pytest.raises(NotFound, match="No such claim"):
+        await world.service.withdraw(caller, waiting.claim.id)
+    assert world.store.rows[waiting.claim.id].state is ClaimState.WAITING
+    assert "claim.withdrawn" not in world.types()
+
+
+async def test_the_console_withdraws_a_waiting_claim_of_its_members_laptop_session() -> None:
+    world = World()
+    await world.claim(ANA, "src/a.py")
+    waiting = await world.claim(BEN, "src/**", wait=True)
+    await world.service.withdraw(console("ben"), waiting.claim.id)
+    assert (world.store.rows[waiting.claim.id].state, world.types()[-1]) == (ClaimState.RELEASED, "claim.withdrawn")
+
+
 async def test_breaking_needs_a_maintainer_and_a_refusal_is_journaled_apart() -> None:
     world = World()
     held = await world.claim(BEN, "src/**")
@@ -180,10 +353,16 @@ async def test_breaking_needs_a_maintainer_and_a_refusal_is_journaled_apart() ->
         await world.service.break_claim(ANA, held.claim.id, reason="blocking the release branch", confirm_active=False)
     assert confirm.value.slug == "confirmation-required"
     broken = await world.service.break_claim(
-        ANA, held.claim.id, reason="blocking the release branch", confirm_active=True
+        ANA, held.claim.id, reason="  blocking the release branch ", confirm_active=True
     )
     assert broken.state is ClaimState.BROKEN
-    assert any(isinstance(fact, HolderNotice) and fact.kind == "broken" for fact in world.seen)
+    told = [
+        (fact.member_id, fact.reason, fact.by_member_id, fact.resource)
+        for fact in world.seen
+        if isinstance(fact, HolderNotice)
+    ]
+    # The holder hears who broke which claim and the breaker's reason (P9).
+    assert told == [(BEN.member_id, "blocking the release branch", ANA.member_id, "src/**")]
 
 
 async def test_a_break_reason_is_ten_to_five_hundred_characters() -> None:
@@ -394,6 +573,28 @@ async def test_a_claim_needs_a_session() -> None:
     assert refused.value.slug == "session-required"
 
 
+async def test_a_device_token_claiming_for_its_members_session_journals_the_grant_in_that_session() -> None:
+    world = World()
+    hook = principal("ana")  # the token Ana's agent's hooks hold, bound to her session
+    world.store.add_session(hook, "claude-code")
+    cli = dataclasses.replace(principal("ana", session=False), trust=TrustLevel.DEVICE_CLI)  # her device token
+    spec = ClaimSpec(
+        kind=ResourceKind.PATH,
+        mode=Mode.EXCLUSIVE,
+        source_id=SOURCE,
+        patterns=("src/api/users.py",),
+        session_id=hook.session_id,
+    )
+
+    result = await world.service.request(cli, spec)
+
+    assert (result.outcome, result.claim.holder.session_id) == (Outcome.GRANT, hook.session_id)
+    entries = [entry for chain in world.journal_store.entries_by_chain.values() for entry in chain]
+    (granted,) = [entry for entry in entries if entry.type == "claim.granted"]
+    who = granted.attribution
+    assert (who.session_id, who.member_id, who.trust) == (hook.session_id, hook.member_id, TrustLevel.DEVICE_CLI)
+
+
 async def test_item_locks_are_member_bound_and_their_expiry_is_a_fact() -> None:
     world = World()
     item = uuid.uuid4()
@@ -408,17 +609,6 @@ async def test_item_locks_are_member_bound_and_their_expiry_is_a_fact() -> None:
     world.clock.advance(hours=8)
     await world.service.sweep_scope(ORG, f"item:{item}", Attribution.system(ORG))
     assert any(isinstance(fact, ItemLockExpired) and fact.item_id == item for fact in world.seen)
-
-
-async def test_locks_on_the_sessions_branch_are_renewed() -> None:
-    world = World()
-    item = uuid.uuid4()
-    await world.service.lock_item(ANA, item_id=item, project_id=PROJECT, branch="feat/x")
-    world.clock.advance(hours=1)
-    assert await world.service.renew_locks_on_branch(ANA, project_id=PROJECT, branch="feat/x") == 1
-    assert await world.service.renew_locks_on_branch(ANA, project_id=PROJECT, branch="main") == 0
-    lock = next(iter(world.store.rows.values()))
-    assert lock.lease_end == START + dt.timedelta(hours=9)
 
 
 async def test_a_waiter_promoted_inside_a_request_blocks_that_request() -> None:
@@ -446,6 +636,38 @@ async def test_a_waiter_is_promoted_only_against_its_own_candidates_not_the_requ
     await world.claim(ANA, "src/d1/f2")
     assert world.store.rows[waiter.claim.id].state is ClaimState.WAITING
     assert world.store.rows[held.claim.id].state is ClaimState.GRANTED
+
+
+STUDY = "https://acme.sharepoint.com/sites/research/Market%20study.docx"
+
+
+def study(*heading: str) -> ClaimSpec:
+    """The study document, or one of its sections, claimed with wait."""
+    if not heading:
+        return ClaimSpec(kind=ResourceKind.DOC, doc_uri=STUDY, project_id=PROJECT, wait=True)
+    part = PartSpec(scheme="heading", path=heading)
+    return ClaimSpec(kind=ResourceKind.DOC_PART, doc_uri=STUDY, project_id=PROJECT, part=part, wait=True)
+
+
+async def test_a_claim_on_the_whole_document_waits_behind_another_agents_section_and_its_own_waiting_claim() -> None:
+    """AC-206 (R43.2, R46.3): Ana's agent holds Market sizing/Europe; Ben's agent claims Europe/Spain, then Asia, then
+    the whole document, each with wait. The first waits behind Ana's section, the second is granted, the third waits
+    behind both; when Ana releases, Ben's claims are granted in that order."""
+    world = World()
+    europe = await world.service.request(ANA, study("Market sizing", "Europe"))
+    spain = await world.service.request(BEN, study("Market sizing", "Europe", "Spain"))
+    asia = await world.service.request(BEN, study("Market sizing", "Asia"))
+    whole = await world.service.request(BEN, study())
+    assert (spain.outcome, spain.position, [c.id for c in spain.conflicts]) == (Outcome.QUEUE, 1, [europe.claim.id])
+    assert asia.outcome is Outcome.GRANT
+    assert (whole.outcome, whole.position) == (Outcome.QUEUE, 2)
+    queued = [e for chain in world.journal_store.entries_by_chain.values() for e in chain if e.type == "claim.queued"]
+    assert [entry.payload["blocked_by"] for entry in queued][-1] == [str(europe.claim.id), str(spain.claim.id)]
+    await world.service.release(ANA, europe.claim.id, europe.claim.fencing_token)
+    granted = [world.store.rows[spain.claim.id], world.store.rows[whole.claim.id]]
+    assert [claim.state for claim in granted] == [ClaimState.GRANTED, ClaimState.GRANTED]
+    tokens = [claim.fencing_token or 0 for claim in granted]
+    assert 0 < tokens[0] < tokens[1], "Spain first, then the whole document"
 
 
 async def test_a_release_grants_a_waiter_only_when_nothing_else_still_blocks_it() -> None:

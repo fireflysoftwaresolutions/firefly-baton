@@ -28,6 +28,7 @@ from baton_server.portfolio.adapters.persistence.models import (
     InitiativeModel,
     InitiativeProjectModel,
     InitiativeRiskModel,
+    InitiativeSectionModel,
     NoteSectionModel,
     PolicyModel,
     ProjectGrantModel,
@@ -67,7 +68,7 @@ from baton_server.portfolio.domain.initiatives import (
     Workstream,
     WorkstreamState,
 )
-from baton_server.portfolio.domain.notes import NoteSection, SectionKey, SectionName, section_key
+from baton_server.portfolio.domain.notes import InitiativeSection, NoteSection, SectionKey, SectionName, section_key
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Priority, Project, ProjectStatus, Visibility
 from baton_server.portfolio.domain.sources import Binding, BindingOverlap, PathCase, Provider, Source, SourceKind
@@ -664,7 +665,7 @@ UPDATED_BY = "updated_by_"
 CREATED_BY = "created_by_"
 
 
-def _writer_columns(section: NoteSection) -> dict[str, Any]:
+def _writer_columns(section: NoteSection | InitiativeSection) -> dict[str, Any]:
     """The writer's attribution, with the member the section names when it has no attribution (the text's author)."""
     columns = attribution_columns(section.updated_by, prefix=UPDATED_BY)
     if columns["updated_by_member_id"] is None:
@@ -1085,6 +1086,93 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             InitiativeRiskModel,
             {"org_id": risk.org_id, "id": risk.id},
             {**_changes(_risk_values(risk), "org_id", "id", "created_at"), "version": risk.version},
+            based_on=based_on,
+        )
+
+    async def lock(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> None:
+        """The initiative row ``FOR UPDATE`` until the unit ends: a count of its sections of kind other taken under
+        it (at most 30) cannot pass the limit with a concurrent first write."""
+        await self._require_session().execute(
+            select(InitiativeModel.id)
+            .where(InitiativeModel.org_id == org_id, InitiativeModel.id == initiative_id)
+            .with_for_update()
+        )
+
+    async def sections(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeSection]:
+        """Decisions and gotchas, links, then the sections of kind other by their first write (``created_at``, then
+        the key)."""
+        session = self._require_session()
+        rows = list(
+            await session.scalars(
+                select(InitiativeSectionModel)
+                .where(InitiativeSectionModel.org_id == org_id, InitiativeSectionModel.initiative_id == initiative_id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        texts = await text_fields(session, org_id, [row.text_id for row in rows])
+        order = {row.section: (row.created_at, row.section) for row in rows}
+        found = [
+            InitiativeSection(
+                org_id=row.org_id,
+                initiative_id=row.initiative_id,
+                section=section_key(row.section),
+                text=texts[row.text_id],
+                version=row.version,
+                updated_at=row.updated_at,
+                updated_by=attribution_of(org_id, row, prefix=UPDATED_BY),
+                title=row.title,
+            )
+            for row in rows
+        ]
+
+        def rank(section: InitiativeSection) -> tuple[int, Any]:
+            named = section.section
+            if isinstance(named, SectionName):
+                return SECTION_ORDER.index(named), ()
+            return len(SECTION_ORDER), order[named.value]
+
+        return sorted(found, key=rank)
+
+    async def add_section(self, section: InitiativeSection) -> None:
+        """``StaleVersion`` with the stored version when the section was written meanwhile."""
+        session = self._require_session()
+        wrote = await insert_if_absent(
+            session,
+            _table(InitiativeSectionModel),
+            {
+                "org_id": section.org_id,
+                "initiative_id": section.initiative_id,
+                "section": section.section.value,
+                "text_id": required_text_id(section.text, "initiative_sections.text_id"),
+                "version": section.version,
+                "updated_at": section.updated_at,
+                "title": section.title,
+                **_writer_columns(section),
+            },
+            key=("org_id", "initiative_id", "section"),
+        )
+        if not wrote:
+            stored = await session.scalar(
+                select(InitiativeSectionModel.version).where(
+                    InitiativeSectionModel.org_id == section.org_id,
+                    InitiativeSectionModel.initiative_id == section.initiative_id,
+                    InitiativeSectionModel.section == section.section.value,
+                )
+            )
+            raise StaleVersion(int(stored or 0))
+
+    async def save_section(self, section: InitiativeSection, *, based_on: int) -> None:
+        await write_versioned(
+            self._require_session(),
+            InitiativeSectionModel,
+            {"org_id": section.org_id, "initiative_id": section.initiative_id, "section": section.section.value},
+            {
+                "text_id": required_text_id(section.text, "initiative_sections.text_id"),
+                "version": section.version,
+                "updated_at": section.updated_at,
+                "title": section.title,
+                **_writer_columns(section),
+            },
             based_on=based_on,
         )
 

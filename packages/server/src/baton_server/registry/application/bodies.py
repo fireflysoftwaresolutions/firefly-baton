@@ -68,6 +68,7 @@ def item_type_body(view: ItemTypeView) -> Body:
             {"count": approval.count, "role": approval.role} for approval in template.required_approvals
         ],
         "result_kinds": list(template.result_kinds),
+        "done_when": list(template.done_when),
         "procedure": str(template.procedure),
         "version": item_type.version,
     }

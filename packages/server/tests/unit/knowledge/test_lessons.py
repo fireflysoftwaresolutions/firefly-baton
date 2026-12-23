@@ -5,7 +5,8 @@ import uuid
 
 import pytest
 
-from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT, BriefingSection, compose_text
+from baton_server.knowledge.application.briefing import _FOLDING as SERVICE_FOLDING
+from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT, BriefingSection, compose, compose_text
 from baton_server.knowledge.domain.lessons import ImportedLesson, Lesson, LessonAnchors, LessonChanges, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery, match_lesson, rank
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -342,3 +343,84 @@ def test_when_even_short_frames_do_not_fit_whole_entries_go_and_every_frame_stay
     text = compose_text(sections, header="h")
     assert len(text) <= BRIEFING_LIMIT
     assert text.count("«") == text.count("»")
+
+
+# The order sections fold in when the text is too long (contracts/hooks.md, "The briefing and how it is cut"); the
+# member's other claims fold last.
+FOLDING = {
+    "Other live sessions here": 0,
+    "Your Now items": 1,
+    "Decisions of the last 7 days": 2,
+    "Project note": 3,
+    "Lessons": 4,
+    "Items locked by others": 5,
+    "Handoffs you accepted": 6,
+    "Your other claims here": 7,
+}
+NEVER_FOLD = ("Pending handoffs for you", "Your unverified steps", "Claims of others on your branch scope")
+
+
+def full_briefing() -> list[BriefingSection]:
+    """Every section of the briefing in its display order, each full, folding where the briefing service folds it."""
+    name = "N" * 70
+    titles = ["Pending handoffs for you", "Your unverified steps", "Project note", "Your Now items"]
+    titles += ["Your other claims here", "Items locked by others", "Other live sessions here"]
+    titles += ["Claims of others on your branch scope", "Lessons", "Decisions of the last 7 days"]
+    titles += ["Handoffs you accepted"]
+    return [
+        BriefingSection(
+            title,
+            [("{} {}", (name, f"{n}"), ("y" * 300, "Ana", None)) for n in range(5)],
+            2,
+            SERVICE_FOLDING.get(title),
+        )
+        for title in titles
+    ]
+
+
+def test_the_briefing_leaves_room_for_the_fixed_lines_the_hook_answer_adds() -> None:
+    sections = [BriefingSection("Lessons", [("L-{}", (f"{n}",), ("y" * 300, "Ana", None)) for n in range(5)], 0, 4)]
+    assert BRIEFING_LIMIT - 300 < len(compose(sections, header="h").text) <= BRIEFING_LIMIT  # it fits 2,000 only
+
+    composed = compose(sections, header="h", reserve=300)
+
+    assert len(composed.text) <= BRIEFING_LIMIT - 300
+
+
+@pytest.mark.parametrize(
+    ("reserve", "last_folded"),
+    [
+        (30, "Your Now items"),
+        (150, "Decisions of the last 7 days"),
+        (320, "Project note"),
+        (490, "Lessons"),
+        (660, "Items locked by others"),
+        (830, "Handoffs you accepted"),
+        (1000, "Your other claims here"),
+    ],
+)
+def test_sections_fold_to_their_count_in_order_and_handoffs_steps_and_claims_never_fold(
+    reserve: int, last_folded: str
+) -> None:
+    composed = compose(full_briefing(), header="h", reserve=reserve)
+
+    assert len(composed.text) <= BRIEFING_LIMIT - reserve
+    lines = composed.text.splitlines()
+    folded = {title for title in FOLDING if f"{title}: 7, not shown" in lines}
+    assert folded == {title for title, place in FOLDING.items() if place <= FOLDING[last_folded]}, "in their order"
+    for title in NEVER_FOLD:
+        assert f"{title}:" in lines
+        assert composed.shown[title] >= 1
+
+
+def test_when_even_folded_sections_do_not_fit_entries_drop_from_the_end_and_no_title_ever_does() -> None:
+    composed = compose(full_briefing(), header="h", reserve=1200)
+
+    assert len(composed.text) <= BRIEFING_LIMIT - 1200
+    lines = composed.text.splitlines()
+    assert lines[0] == "h"
+    for section in full_briefing():
+        assert f"{section.title}:" in lines or f"{section.title}: 7, not shown" in lines, section.title
+    shown = [composed.shown[title] for title in NEVER_FOLD]
+    assert shown == sorted(shown, reverse=True), "the later sections lose their entries first"
+    assert shown[-1] == 0, "the budget is small enough that entries drop"

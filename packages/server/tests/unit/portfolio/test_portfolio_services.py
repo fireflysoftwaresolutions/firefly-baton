@@ -320,6 +320,22 @@ async def test_the_holders_of_a_project_role_are_its_teams_people_and_its_grants
     assert await api.members_with_role(ORG, uuid.UUID(int=1), ProjectRole.VIEWER) == frozenset()
 
 
+async def test_the_audience_of_projects_is_who_may_see_one_of_them_without_auditors(harness: Harness) -> None:
+    team_project = await harness.register(visibility="team")
+    open_project = await harness.register(key="acme/ledger", visibility="organization")
+    await harness.service.put_grant(principal(ANA), team_project, CARL, role="viewer", reason=REASON)
+    ida, lea = uuid.UUID(int=0x1DA), uuid.UUID(int=0x1EA)
+    harness.directory.person(ida, "Ida")
+    harness.directory.join(ida, PAYMENTS_TEAM, "member")
+    people = {ANA: OrgRole.MEMBER, BEN: OrgRole.MEMBER, CARL: OrgRole.MEMBER, ROOT: OrgRole.ADMIN}
+    people |= {ida: OrgRole.AUDITOR, lea: OrgRole.MEMBER}
+    api = PortfolioApi(harness.service)
+    assert await api.audience(ORG, [team_project], people) == {ANA, BEN, CARL, ROOT}
+    assert await api.audience(ORG, [team_project, open_project], people) == {ANA, BEN, CARL, ROOT, lea}
+    assert await api.audience(ORG, [], people, organization=True) == {ANA, BEN, CARL, ROOT, lea}
+    assert await api.audience(ORG, [], people) == {ROOT}
+
+
 async def test_a_team_viewer_and_a_viewer_grant_view_a_team_project_and_never_work_in_it(harness: Harness) -> None:
     project_id = await harness.register(visibility="team")
     dana = uuid.UUID(int=0xD)

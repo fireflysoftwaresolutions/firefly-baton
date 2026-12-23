@@ -58,12 +58,19 @@ from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
 from baton_server.shared.kernel.references import References
+from baton_server.shared.kernel.text import NAME_LIMIT, sanitize_inline
 
 HANDOFF = "handoff"
 NOTICE = "notice"
 VIEWER = "viewer"
 """The team role that only reads: it receives none of the team's handoffs (ADR 0048)."""
 SWEEP_BATCH = 500
+NOTICE_LIMIT = 300
+"""The characters of a summary the inbox keeps (``InboxItem`` summaries are 1 to 300 characters)."""
+NAMED_RESOURCES = 5
+"""A revocation notice names the first 5 resources, then counts the rest (ADR 0052 decision 2)."""
+SHORTEST_NAME = 16
+"""A resource name is never cut below 16 characters: past that, the notice names fewer and counts more."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +121,16 @@ def _member(principal: Principal) -> uuid.UUID:
     if principal.member_id is None:
         raise Forbidden("Handoffs are sent and received by members, or on a member's behalf.")
     return principal.member_id
+
+
+def _sending_session_id(principal: Principal, session: SessionFacts | None) -> uuid.UUID | None:
+    """The session a handoff names as its sender (R35.1): the sending session, else the token's. The person in the
+    console sends it herself (D636, D654): her principal names the session behind her sign-in, which works in no
+    project and sends nothing, so a handoff from it is the member's and names no session."""
+    chosen = session.id if session is not None else principal.session_id
+    if principal.console_session_id is not None and chosen == principal.session_id:
+        return None
+    return chosen
 
 
 def _reads_others_history(principal: Principal) -> bool:
@@ -309,7 +326,13 @@ class HandoffService:
         return returned, released
 
     async def _tell(
-        self, handoff: Handoff, members: Collection[uuid.UUID], summary: str, *, exclude: uuid.UUID | None = None
+        self,
+        handoff: Handoff,
+        members: Collection[uuid.UUID],
+        summary: str,
+        *,
+        exclude: uuid.UUID | None = None,
+        group_key: str | None = None,
     ) -> None:
         if members:
             await self._inbox.notify(
@@ -321,6 +344,7 @@ class HandoffService:
                 summary=summary,
                 project_id=handoff.project_id,
                 exclude=exclude,
+                group_key=group_key,
             )
 
     # -- propose -------------------------------------------------------------------------------------------------
@@ -333,7 +357,7 @@ class HandoffService:
         org_id = principal.org_id
         session = await self._sending_session(principal, spec.session_id)
         project_id = spec.project_id or (session.project_id if session is not None else None)
-        project_id = await self._project_of_claims(org_id, spec.claims, project_id)
+        project_id = await self._project_of_claims(principal, spec.claims, project_id)
         if project_id is not None and not await self._visible_project(principal, project_id):
             raise NotFound("project")
         receiver = await self._receiver(principal, spec.receiver, session.id if session is not None else None)
@@ -351,7 +375,8 @@ class HandoffService:
         context = await self._store_context(principal, spec.context)
         now = await self._clock.now()
         sender = principal.attribution()
-        if session is not None and sender.session_id != session.id:
+        sending_session_id = _sending_session_id(principal, session)
+        if sender.session_id != sending_session_id:
             sender = Attribution(
                 org_id=org_id,
                 trust=sender.trust,
@@ -359,7 +384,7 @@ class HandoffService:
                 agent_id=sender.agent_id,
                 device_id=sender.device_id,
                 device_label=sender.device_label,
-                session_id=session.id,
+                session_id=sending_session_id,
                 service_account_id=sender.service_account_id,
                 on_behalf_of=sender.on_behalf_of,
             )
@@ -393,6 +418,7 @@ class HandoffService:
             project_id=project_id,
             group_key=f"handoff:{handoff.id}" if receiver.kind is ReceiverKind.TEAM else None,
             exclude=member if receiver.kind is ReceiverKind.TEAM else None,
+            ends_at=handoff.expires_at,
         )
         if spec.accept_now:
             return await self.accept(principal, handoff.id, receiver.session_id)
@@ -411,14 +437,16 @@ class HandoffService:
         return found
 
     async def _project_of_claims(
-        self, org_id: uuid.UUID, held: Sequence[HeldToken], project_id: uuid.UUID | None
+        self, principal: Principal, held: Sequence[HeldToken], project_id: uuid.UUID | None
     ) -> uuid.UUID | None:
         """A handoff that carries claims belongs to their project (the accept's park key and targets need it): the
-        project named, or the one every carried claim is in. Each claim is presented with the token its holder
-        holds (R4.8); the carry then checks, inside the scope lock, that the sender still holds it live."""
+        project named, or the one every carried claim is in. Every named claim is checked for reach first: one the
+        sender does not reach answers 404 as an id that names no claim, before its token or its project can tell
+        that it exists (D699). Each claim is presented with the token its holder holds (R4.8); the carry then
+        checks, inside the scope lock, that the sender still holds it live."""
         if not held:
             return project_id
-        claims = [await self._coordination.claim(org_id, token.claim_id) for token in held]
+        claims = [await self._coordination.reached_claim(principal, token.claim_id) for token in held]
         for token, claim in zip(held, claims, strict=True):
             if claim.fencing_token != token.fencing_token:
                 raise Conflict(
@@ -608,6 +636,8 @@ class HandoffService:
                 item_ids=handoff.item_ids,
                 run_ids=handoff.run_ids,
                 attribution=attribution,
+                principal=None,  # baton's handover of a removed member's work: no call accepts it
+                by_baton=True,
             )
         )
         steps = await self._sessions.hand_over_steps(
@@ -684,6 +714,14 @@ class HandoffService:
         require_scope(principal, Scope.HANDOFFS)
         handoff, member = await self._receiving(principal, handoff_id, "accepts")
         await self._require(handoff, "accept")
+        if (
+            named_session_id is not None
+            and principal.service_account_id is not None
+            and await self._sessions.own(principal, named_session_id) is None
+        ):
+            # a delegated token names only a session it acts in, never its member's laptop session (D617); the
+            # console's member still names any session of hers, eligible or not (D615)
+            raise NotFound("session")
         decided: list[tuple[Handoff, dt.datetime]] = []
 
         async def lock_handoff(at: dt.datetime) -> None:
@@ -732,6 +770,7 @@ class HandoffService:
                 item_ids=locked.item_ids,
                 run_ids=locked.run_ids,
                 attribution=principal.attribution(),
+                principal=principal,
             )
         )
         team = locked.receiver.kind is ReceiverKind.TEAM
@@ -906,6 +945,62 @@ class HandoffService:
             await self._handoffs.reminders_due(org_id, now, SWEEP_BATCH),
         )
 
+    async def release_claims(
+        self,
+        org_id: uuid.UUID,
+        handoff_id: uuid.UUID,
+        released: Sequence[tuple[uuid.UUID, str]],
+        *,
+        reason: str,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
+        lost: bool = False,
+    ) -> bool:
+        """A revocation released claims this pending handoff carried, ``(claim id, resource)`` each (D323, claims.md
+        P13): its row is locked after the scopes the revocation holds (P10's order), the claims leave it, its version
+        moves and ``handoff.claims_released`` is journaled with its ``after``. Each receiver, every member of a
+        receiving team under one group key, then gets one notice (D340). A handoff no longer pending, or one an accept
+        already took them from, changes nothing and tells nobody."""
+        locked = await self._handoffs.lock(org_id, handoff_id)
+        if locked is None:
+            return False
+        based_on = locked.version
+        entry = locked.release_claims(
+            [claim for claim, _ in released], reason=reason, device_id=device_id, token_id=token_id
+        )
+        if entry is None:
+            return False
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._record(locked, entry, Attribution.system(org_id))
+        gone = set(entry.payload["claims"])
+        resources = [resource for claim, resource in released if claim in gone]
+        summary = await self._released_summary(
+            locked, resources, token=reason == "token_revoked", device_id=device_id, lost=lost
+        )
+        team = locked.receiver.kind is ReceiverKind.TEAM
+        await self._tell(
+            locked,
+            await self._receivers(locked),
+            summary,
+            exclude=locked.sender.member_id if team else None,
+            group_key=f"handoff-claims-released:{locked.id}",
+        )
+        return True
+
+    async def _released_summary(
+        self, handoff: Handoff, resources: Sequence[str], *, token: bool, device_id: uuid.UUID | None, lost: bool
+    ) -> str:
+        """baton's fixed words for the receiver (ADR 0052 decision 2): how many claims left whose handoff and why,
+        naming the sending session's device or token and its owner, never the receiver, then the first five resources
+        and the count of the rest, every name cleaned inline (OQ-128) and the whole within what the inbox keeps."""
+        owner_id = handoff.sender.member_id
+        book = await self._references.book(handoff.org_id, members=[owner_id] if owner_id else [])
+        owner = str((book.member(owner_id) or {}).get("display_name") or "the sender")
+        named_device = device_id if not token else handoff.sender.device_id
+        found = (await self._people.devices(handoff.org_id, [named_device])).get(named_device) if named_device else None
+        name = getattr(found, "name", None)
+        return released_notice(resources, owner, str(name) if name else None, token=token, lost=lost)
+
     async def expire(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> bool:
         """R35.3 and R35.7: an unanswered handoff past its window expires; its claims go back to a live sender or
         end expired. Another replica that got there first, or an answer that came in, leaves nothing to do."""
@@ -937,6 +1032,45 @@ class HandoffService:
         await self._handoffs.save(locked, based_on=based_on)
         await self._tell(locked, await self._receivers(locked), "Reminder: a handoff waits for you.")
         return True
+
+
+def released_notice(resources: Sequence[str], owner: str, device: str | None, *, token: bool, lost: bool) -> str:
+    """The receiver's notice of claims a revocation took from a handoff, at most ``NOTICE_LIMIT`` characters and
+    always ending with the count of the resources it does not name. The first five resources share the room the
+    fixed words leave, each cut alike; when that is under ``SHORTEST_NAME`` characters each, the owner's and device's
+    names are cut to half and then a quarter of a name's length first, and fewer resources are named only past that.
+    """
+    count = f"{len(resources)} claim{'s' if len(resources) != 1 else ''}"
+    start = ""
+    for shown in range(min(NAMED_RESOURCES, len(resources)), 0, -1):
+        rest = f" and {len(resources) - shown} more" if len(resources) > shown else ""
+        for person_limit in (NAME_LIMIT, NAME_LIMIT // 2, NAME_LIMIT // 4):
+            start = f"{count} left {_why(owner, device, person_limit, token=token, lost=lost)}: "
+            names = _fitted(resources[:shown], NOTICE_LIMIT - len(start) - len(rest))
+            if names is not None:
+                return f"{start}{names}{rest}"
+    return f"{start.removesuffix(': ')}."[:NOTICE_LIMIT]  # no name fits: the count leads it already
+
+
+def _why(owner: str, device: str | None, limit: int, *, token: bool, lost: bool) -> str:
+    """Whose handoff the claims left and why, naming the owner and their device (or session) cleaned inline."""
+    person = sanitize_inline(owner, limit)
+    machine = sanitize_inline(device, limit) if device else None
+    if token:
+        session = f"{person}'s session on {machine}" if machine else f"{person}'s session"
+        return f"{person}'s handoff because the token of {session} was revoked"
+    named = f"{person}'s device {machine}" if machine else f"{person}'s device"
+    return f"{person}'s handoff because {named} {'was reported lost' if lost else 'was revoked'}"
+
+
+def _fitted(resources: Sequence[str], room: int) -> str | None:
+    """The resources cleaned inline and joined, each cut to the longest common length that fits ``room``; None when
+    even ``SHORTEST_NAME`` characters each do not."""
+    for limit in range(NAME_LIMIT, SHORTEST_NAME - 1, -1):
+        joined = ", ".join(sanitize_inline(resource, limit) for resource in resources)
+        if len(joined) <= room:
+            return joined
+    return None
 
 
 def _clock(moment: dt.datetime | None) -> str:

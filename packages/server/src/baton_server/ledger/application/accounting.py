@@ -265,10 +265,11 @@ class AccountingService:
     def _calibration(
         self, principal: Principal, planned: Sequence[Planned], spans: Collection[Span]
     ) -> list[EstimateRow]:
-        """Per kind of work, the median ratio of its last 20 finished steps and runs (R28.9)."""
+        """Per kind of work, the median ratio of its last 20 finished steps and runs of done runs (R28.9, D534)."""
         rows: list[EstimateRow] = []
-        for kind in sorted({row.kind_of_work for row in planned if row.kind_of_work is not None}):
-            recent = [row for row in planned if row.kind_of_work == kind][-CALIBRATION_RUNS:]
+        calibrating = [row for row in planned if row.calibrates]
+        for kind in sorted({row.kind_of_work for row in calibrating if row.kind_of_work is not None}):
+            recent = [row for row in calibrating if row.kind_of_work == kind][-CALIBRATION_RUNS:]
             samples = [(self._covered(row, spans), row.estimate_minutes) for row in recent]
             shown, ratio = calibration(samples, principal.member_id)
             estimate = sum(row.estimate_minutes or 0 for row in recent) or None

@@ -120,6 +120,7 @@ def test_an_admin_publishes_then_withdraws_a_version_in_favor_of_its_fix(web: We
     )
     body = answer(withdrawn, "withdrawSchemaVersion", 200)
     assert (body["withdrawn_by"], body["withdraw_reason"]["text"]) == (second["ref"], REASON)
+    assert body["withdraw_reason"]["author"]["id"] == encode("mbr", ADA)  # who withdrew it (D436)
     versions = answer(
         web.client.get("/v1/schemas/result-kind/memo/versions", headers=bearer("may")), "listSchemaVersions", 200
     )
@@ -165,6 +166,8 @@ def test_item_types_are_listed_created_and_changed_by_an_admin(web: Web) -> None
         "baton:item-type/research@1",
         "baton:playbook/single-step@1",
     )
+    # The template's default done-when criteria, which a new research item starts with.
+    assert research["done_when"] == ["Every finding has at least one citation, and every citation passed a fact check."]
     template = {
         "title": "Market brief",
         "description": "A short market brief.",

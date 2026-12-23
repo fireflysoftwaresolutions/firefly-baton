@@ -303,18 +303,34 @@ async def create_organization(database: BatonDatabase) -> Organization:
             f"ana@{org.slug}.test",
         )
         await connection.execute(
-            "INSERT INTO agents (org_id, id, member_id, host_kind) VALUES ($1, $2, $3, 'claude-code')",
-            org.id,
-            org.agent_id,
-            org.member_id,
-        )
-        await connection.execute(
             "INSERT INTO devices (org_id, id, member_id, kind, name, platform) "
             "VALUES ($1, $2, $3, 'local', 'ana-mbp', 'macos')",
             org.id,
             org.device_id,
             org.member_id,
         )
+        # Claude Code on ana-mbp (R46.9): her sessions there are this agent's. A database a revision test left
+        # before 0056 has no agents.device_id, and its agent names no device.
+        named = await connection.fetchval(
+            "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'baton.agents'::regclass "
+            "AND attname = 'device_id' AND NOT attisdropped)"
+        )
+        if named:
+            await connection.execute(
+                "INSERT INTO agents (org_id, id, member_id, host_kind, device_id) "
+                "VALUES ($1, $2, $3, 'claude-code', $4)",
+                org.id,
+                org.agent_id,
+                org.member_id,
+                org.device_id,
+            )
+        else:
+            await connection.execute(
+                "INSERT INTO agents (org_id, id, member_id, host_kind) VALUES ($1, $2, $3, 'claude-code')",
+                org.id,
+                org.agent_id,
+                org.member_id,
+            )
         await connection.execute(
             "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'git', $3, $3)",
             org.id,

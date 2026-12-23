@@ -47,7 +47,7 @@ from baton_server.integration.mcp.profiles import ToolProfile, profile_of, profi
 from baton_server.integration.mcp.prompts import PromptSet
 from baton_server.integration.mcp.resources import ResourceReader
 from baton_server.integration.mcp.settings import McpProperties
-from baton_server.integration.mcp.tools.kit import ReadHeads
+from baton_server.integration.mcp.tools.kit import ReadHeads, SessionBinding
 from baton_server.shared.web.principal import BatonPermissionEvaluator, BatonSecurityContext, optional_principal
 from baton_server.shared.web.security import RateLimitBuckets
 
@@ -163,8 +163,11 @@ class McpConfiguration:
         permissions: BatonPermissionEvaluator,
         buckets: RateLimitBuckets,
         heads: list[ReadHeads],
+        sessions: list[SessionBinding],
     ) -> ToolDispatcher:
-        return ToolDispatcher(catalog, toolsets, permissions, buckets, heads)
+        """``heads`` and ``sessions`` are lists so an application that scans only the transport serves without
+        execution's beans; the served application always has one of each."""
+        return ToolDispatcher(catalog, toolsets, permissions, buckets, heads, sessions[0] if sessions else None)
 
     @bean
     def mcp_server(

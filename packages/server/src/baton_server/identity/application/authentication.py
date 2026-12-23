@@ -17,11 +17,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from pyfly.container import component, service
+from pyfly.data.exception_translation import translate_exception
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.ports import (
     ConsoleSessionStore,
+    DelegationRepository,
     DeviceRepository,
     MemberRepository,
     OrganizationRepository,
@@ -29,7 +31,8 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
-from baton_server.identity.domain.console import ConsoleSession, secret_hash
+from baton_server.identity.application.sign_in_window import SignInWindow
+from baton_server.identity.domain.console import ConsoleSession, SessionPurpose, secret_hash
 from baton_server.identity.domain.events import DeviceCompromised
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind, TokenState, hash_token, parse_token
 from baton_server.journal.application.api import Journal
@@ -41,6 +44,7 @@ from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.principal import (
     CONSOLE_SCOPES,
     CallerAuthenticator,
+    ConsoleReach,
     OrgRole,
     Principal,
     PrincipalKind,
@@ -50,6 +54,7 @@ from baton_server.shared.kernel.principal import (
     with_refused_caller,
 )
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+from baton_server.shared.persistence.retryable import retry_transient
 
 CACHE_SECONDS = 2.0
 # Connector principals kept per replica at most; the oldest go first (each lives two seconds anyway).
@@ -162,9 +167,16 @@ class PrincipalCache:
 async def _in_unit[T](
     settings: TransactionSettings, work: Callable[[], Coroutine[Any, Any, T]], *, read_only: bool = False
 ) -> T:
-    """One pyfly unit for ``settings``: a resolver unit (no organization yet) or the caller's organization."""
+    """One pyfly unit for ``settings``: a resolver unit (no organization yet) or the caller's organization. A driver
+    error is translated, so a transient one is the retryable failure ``retry_transient`` starts the unit again for."""
     with bind_transaction_settings(settings):
-        return await TransactionTemplate(isolation=Isolation.READ_COMMITTED, read_only=read_only).execute(work)
+        try:
+            return await TransactionTemplate(isolation=Isolation.READ_COMMITTED, read_only=read_only).execute(work)
+        except Exception as error:
+            translated = translate_exception(error)
+            if translated is error:
+                raise
+            raise translated from error
 
 
 @service
@@ -180,18 +192,23 @@ class Authenticator(CallerAuthenticator):
         organizations: OrganizationRepository,
         devices: DeviceRepository,
         service_accounts: ServiceAccountRepository,
+        delegations: DelegationRepository,
         console_sessions: ConsoleSessionStore,
         notifier: TokenRevocationNotifier,
         journal: Journal,
         facts: FactPublisher,
         clock: DatabaseClock,
         cache: PrincipalCache,
+        window: SignInWindow | None = None,
     ) -> None:
+        """``window`` is the application's (always registered); a slice without it applies no suspension window."""
+        self._window = window
         self._tokens = tokens
         self._members = members
         self._organizations = organizations
         self._devices = devices
         self._service_accounts = service_accounts
+        self._delegations = delegations
         self._console_sessions = console_sessions
         self._notifier = notifier
         self._journal = journal
@@ -217,6 +234,7 @@ class Authenticator(CallerAuthenticator):
         reused: list[Token] = []
 
         async def finish() -> Principal:
+            reused.clear()  # a retried attempt decides again
             token = await self._tokens.get(resolved.org_id, resolved.token_id)
             if token is None or token.token_hash != token_hash:
                 raise Unauthorized("Unknown token.")
@@ -236,7 +254,13 @@ class Authenticator(CallerAuthenticator):
             self.cache.put(token_hash, token, principal, now)
             return principal
 
-        principal = await _in_unit(settings, finish)
+        # This unit is the request's first and runs outside every handler's: a copied token's family revocation
+        # writes in it, so a transient failure there starts the unit again instead of answering 503.
+        @retry_transient
+        async def attempt() -> Principal:
+            return await _in_unit(settings, finish)
+
+        principal = await attempt()
         if reused:
             refused = Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
             raise with_refused_caller(refused, refused_caller(reused[0]))
@@ -247,13 +271,16 @@ class Authenticator(CallerAuthenticator):
         if organization is None:
             raise Unauthorized("Unknown token.")
         surface = SURFACE_OF_KIND[token.kind]
-        organization.require_surface(surface)
         org_role: OrgRole | None = None
         if token.subject_member_id is not None:
             member = await self._members.get(token.org_id, token.subject_member_id)
             if member is None or not member.active:
                 raise Unauthorized("The membership is not active.", slug=ProblemType.MEMBERSHIP_INACTIVE)
             org_role = member.org_role
+            if self._window is not None:
+                # Every token a member's work runs on, delegated ones included, follows the member's window
+                # (ADR 0049 decision 10); a service account's own token has no member and is outside it.
+                await self._window.refuse_if_suspended(token.org_id, member.id)
         account_id = token.actor_service_account_id or token.subject_service_account_id
         if account_id is not None:
             account = await self._service_accounts.get(token.org_id, account_id)
@@ -263,6 +290,18 @@ class Authenticator(CallerAuthenticator):
             device = await self._devices.get(token.org_id, token.device_id)
             if device is None or not device.active:
                 raise Unauthorized("The device was revoked.", slug=ProblemType.DEVICE_REVOKED)
+        if token.delegation_id is not None:
+            # A second line behind the revocation of its tokens: a delegated token never outlives its delegation.
+            delegation = await self._delegations.get(token.org_id, token.delegation_id)
+            if (
+                delegation is None
+                or delegation.revoked_at is not None
+                or delegation.expires_at <= await self._clock.now()
+            ):
+                raise Unauthorized("The delegation ended.", slug=ProblemType.TOKEN_REVOKED)
+        # After every 401 (D545): a token that is ended, of a former member or of a suspended one learns no more
+        # than that, and only a usable credential hears that its surface is off and whom to ask.
+        organization.require_surface(surface)
         delegated = token.kind is TokenKind.DELEGATED
         return Principal(
             org_id=token.org_id,
@@ -350,7 +389,15 @@ def console_principal(session: ConsoleSession, org_role: OrgRole) -> Principal:
         console_session_id=session.id,
         org_role=org_role,
         step_up_until=session.step_up_until(),
+        console_reach=_REACH[session.purpose],
     )
+
+
+_REACH = {
+    SessionPurpose.FULL: ConsoleReach.FULL,
+    SessionPurpose.BREAK_GLASS: ConsoleReach.BREAK_GLASS,
+    SessionPurpose.LINK_ONLY: ConsoleReach.LINK_ONLY,
+}
 
 
 def _refused_principal(token: Token) -> Principal:
@@ -377,16 +424,20 @@ async def revoke_family(
     journal: Journal,
     facts: FactPublisher,
 ) -> int:
-    """Revoke every live token of the family as compromised, journal each, end the device's sessions."""
+    """Revoke every live token of the family as compromised, journal each, end the device's sessions. Only a
+    revocation that revoked something tells the device's member and ends its sessions: the copied token, presented
+    again, revokes nothing more, so a thief replaying it cannot fill the member's inbox (it is refused before any
+    rate limit)."""
     revoked = await tokens.revoke_family(token.org_id, token.family, now, RevocationReason.COMPROMISED)
     ids = [item.id for item in revoked]
-    if ids:
-        await notifier.token_revoked(token.org_id, ids)
-        attribution = Attribution(
-            org_id=token.org_id, trust=TrustLevel.SYSTEM, member_id=token.subject_member_id, device_id=token.device_id
-        )
-        events = [EntryDraft("token.revoked", "token", token_id, {"reason": "compromised"}) for token_id in ids]
-        await journal.record(token.org_id, ChainRef.organization(token.org_id), events, attribution)
+    if not ids:
+        return 0
+    await notifier.token_revoked(token.org_id, ids)
+    attribution = Attribution(
+        org_id=token.org_id, trust=TrustLevel.SYSTEM, member_id=token.subject_member_id, device_id=token.device_id
+    )
+    events = [EntryDraft("token.revoked", "token", token_id, {"reason": "compromised"}) for token_id in ids]
+    await journal.record(token.org_id, ChainRef.organization(token.org_id), events, attribution)
     if token.device_id is not None:
         await facts.publish(
             DeviceCompromised(org_id=token.org_id, device_id=token.device_id, member_id=token.subject_member_id)

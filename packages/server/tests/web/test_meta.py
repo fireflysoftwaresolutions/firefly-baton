@@ -9,11 +9,13 @@ from importlib import metadata
 import pytest
 from pyfly.testing import PyFlyTestClient
 
-from baton_server.identity.application.api import IdentityApi, Organization
+from baton_protocol.ids import encode
+from baton_server.identity.application.api import IdentityApi, Organization, SignInProvider
 from baton_server.journal.application.api import Journal, JournalExtent
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.transactions import current_transaction_settings
+from baton_server.shared.web import meta
 from baton_server.shared.web.meta import MetaController, ServiceInformation
 from packages.server.tests.unit.shared.clock import START, FixedClock
 from packages.server.tests.web.support import answer, web_client
@@ -35,6 +37,22 @@ class Directory:
     def __init__(self, *organizations: Organization) -> None:
         self.organizations = {organization.id: organization for organization in organizations}
         self.bound_to: list[uuid.UUID | None] = []
+        self.providers: dict[uuid.UUID, SignInProvider] = {}
+        """The organizations whose provider is on."""
+        self.provider_reads: list[uuid.UUID] = []
+
+    async def organization_id_by_slug(self, slug: str) -> uuid.UUID | None:
+        settings = current_transaction_settings()
+        assert settings is not None, "a slug is looked up in a unit"
+        assert settings.org_id is None, "a slug is looked up in a resolver unit"
+        return next((org.id for org in self.organizations.values() if org.slug == slug), None)
+
+    async def sign_in_provider(self, org_id: uuid.UUID) -> SignInProvider | None:
+        settings = current_transaction_settings()
+        if settings is None or settings.org_id != org_id:
+            raise NotFound("organization")  # row-level security: only a unit bound to it sees its provider
+        self.provider_reads.append(org_id)
+        return self.providers.get(org_id)
 
     async def organization_ids(self) -> list[uuid.UUID]:
         return sorted(self.organizations)
@@ -97,6 +115,7 @@ def test_meta_answers_without_credentials_with_the_service_its_endpoints_and_lim
             "identity_provider_name": None,
             "mcp_resource": f"{ORIGIN}/mcp",
             "protected_resource_metadata": f"{ORIGIN}/.well-known/oauth-protected-resource/mcp",
+            "organization_providers": False,
         },
         "limits": {"patterns_per_claim": 100, "paths_per_check": 10_000, "waiters_per_resource": 50, "page_max": 500},
         "journal": {
@@ -146,3 +165,51 @@ def test_a_deployment_of_several_organizations_names_none_of_them(
     body = answer(client.get("/v1/meta"), "getMeta", 200)
     assert body["organization"] is None
     assert "journal" not in body
+
+
+ENTRA = SignInProvider(uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e01"), "entra_id", "City Lab Microsoft")
+
+
+async def test_organization_providers_says_whether_any_provider_is_on(directory: Directory) -> None:
+    directory.providers[CITY_LAB] = ENTRA
+    overrides = {IdentityApi: directory, DatabaseClock: FixedClock(), Journal: Positions()}
+    async with web_client(MetaController, ServiceInformation, callers={}, overrides=overrides) as client:
+        body = answer(client.get("/v1/meta"), "getMeta", 200)
+    assert body["auth"]["organization_providers"] is True
+    assert "organization_provider" not in body["auth"]
+    assert directory.provider_reads == [CITY_LAB]
+
+
+def test_the_named_organization_s_provider_is_named_while_on(client: PyFlyTestClient, directory: Directory) -> None:
+    directory.providers[CITY_LAB] = ENTRA
+    body = answer(client.get("/v1/meta?organization=city-lab"), "getMeta", 200)
+    assert body["auth"]["organization_provider"] == {
+        "id": encode("idp", ENTRA.id),
+        "kind": "entra_id",
+        "name": "City Lab Microsoft",
+    }
+
+
+def test_an_organization_whose_provider_is_off_and_an_unknown_one_both_answer_null(client: PyFlyTestClient) -> None:
+    assert answer(client.get("/v1/meta?organization=city-lab"), "getMeta", 200)["auth"]["organization_provider"] is None
+    unknown = answer(client.get("/v1/meta?organization=no-such-lab"), "getMeta", 200)
+    assert unknown["auth"]["organization_provider"] is None
+
+
+def test_a_malformed_organization_is_refused(client: PyFlyTestClient) -> None:
+    answer(client.get("/v1/meta?organization=City_Lab"), "getMeta", 400)
+
+
+async def test_whether_a_provider_is_on_is_kept_thirty_seconds(
+    directory: Directory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    moments = [1000.0, 1029.0, 1031.0]
+    monkeypatch.setattr(meta, "monotonic", lambda: moments.pop(0) if len(moments) > 1 else moments[0])
+    overrides = {IdentityApi: directory, DatabaseClock: FixedClock(), Journal: Positions()}
+    async with web_client(MetaController, ServiceInformation, callers={}, overrides=overrides) as client:
+        first = answer(client.get("/v1/meta"), "getMeta", 200)["auth"]["organization_providers"]
+        directory.providers[CITY_LAB] = ENTRA
+        kept = answer(client.get("/v1/meta"), "getMeta", 200)["auth"]["organization_providers"]
+        later = answer(client.get("/v1/meta"), "getMeta", 200)["auth"]["organization_providers"]
+    assert (first, kept, later) == (False, False, True)
+    assert directory.provider_reads == [CITY_LAB, CITY_LAB]

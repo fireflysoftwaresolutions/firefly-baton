@@ -24,7 +24,9 @@ from baton_server.execution.application.ports import (
     IdentityGateway,
     ItemDirectory,
     LaneRepository,
+    LedgerGateway,
     ProjectResolver,
+    RunItems,
     RunRepository,
     SessionRepository,
     SourceRef,
@@ -44,11 +46,13 @@ from baton_server.execution.domain.work import (
     StepState,
 )
 from baton_server.identity.application.api import Agent, Device, MemberSummary
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import Holder
-from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import frame
+from baton_server.shared.kernel.work_units import RunItem, UnitRoles, step_work_unit
 
 TEXT_LIMIT = 2000
 WEB_CONSOLE = {"id": None, "name": "web console", "kind": "web_console", "platform": None}
@@ -119,7 +123,8 @@ class Names:
         }
 
     def agent(self, agent_id: uuid.UUID | None, host_kind: str = "unknown") -> dict[str, Any] | None:
-        """``AgentRef`` with the agent's person first, or its integrating system (R46.5, R46.6)."""
+        """``AgentRef`` with the agent's person first, or its integrating system (R46.5, R46.6), and the device or
+        connector it runs on (R46.9)."""
         if agent_id is None:
             return None
         found = self.agents.get(agent_id)
@@ -134,6 +139,7 @@ class Names:
                 if account is not None
                 else None
             ),
+            "device": self.device(found.device_id) if found is not None and found.device_id is not None else None,
         }
 
     def device(self, device_id: uuid.UUID | None) -> dict[str, Any]:
@@ -164,14 +170,16 @@ class Names:
 
 @dataclass(frozen=True, slots=True)
 class StepDetail:
-    """What a playbook step's body shows beside the row (R49.3, R49.4, OQ-81, R52.7): the outcomes it may close
-    with, what it still needs, the marks of its results, its last checkpoint and the results it recorded."""
+    """What a playbook step's body shows beside the row (R49.2, R49.3, R49.4, OQ-81, R52.7): the outcomes it may
+    close with and where each leads (``Step.transitions`` bodies), what it still needs, the marks of its results, its
+    last checkpoint and the results it recorded."""
 
     outcomes: tuple[str, ...] = (DONE_OUTCOME,)
     needs: tuple[Mapping[str, str], ...] = ()
     marks: tuple[Mapping[str, Any], ...] = ()
     last_checkpoint: StepCheckpoint | None = None
     results: tuple[uuid.UUID, ...] | None = None
+    transitions: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +216,13 @@ class Representations:
         statuses: StatusRepository,
         runs: RunRepository,
         items: ItemDirectory,
+        ledger: LedgerGateway | None = None,
+        run_items: RunItems | None = None,
     ) -> None:
+        """``ledger`` answers each step's approvals (``Step.approvals``); without it they are empty. ``run_items``
+        names a step's run's item in its ``WorkUnit``; without it the item is null."""
+        self._ledger = ledger
+        self._run_items = run_items
         self._items = items
         self._identity = identity
         self._projects = projects
@@ -237,6 +251,7 @@ class Representations:
         wanted_devices, wanted_projects = known(devices), known(projects)
         found_agents = await self._identity.agents(org_id, wanted_agents) if wanted_agents else {}
         wanted_members |= {agent.member_id for agent in found_agents.values() if agent.member_id is not None}
+        wanted_devices |= {agent.device_id for agent in found_agents.values() if agent.device_id is not None}
         accounts = {a.service_account_id for a in found_agents.values() if a.service_account_id is not None}
         return Names(
             await self._identity.members(org_id, wanted_members) if wanted_members else {},
@@ -250,20 +265,28 @@ class Representations:
 
     # -- sessions ----------------------------------------------------------------------------------------------------
 
-    async def sessions(self, org_id: uuid.UUID, sessions: Sequence[Session], now: dt.datetime) -> list[dict[str, Any]]:
-        """Session bodies with their lanes, activity, status, run and claims, in 8 reads for the whole batch."""
+    async def sessions(
+        self, org_id: uuid.UUID, sessions: Sequence[Session], now: dt.datetime, *, moment: AsOf | None = None
+    ) -> list[dict[str, Any]]:
+        """Session bodies with their lanes, activity, status, run and claims, in 8 reads for the whole batch; as of
+        ``moment``, each as it stood then (ADR 0036), names as they are now."""
         if not sessions:
             return []
         ids = [session.id for session in sessions]
-        current = await self._activities.current_of_sessions(org_id, ids)
-        extras = SessionExtras(
-            await self._lanes.live_of_sessions(org_id, ids),
-            current,
-            await self._statuses.latest(org_id, ids),
-            await self._runs.live_of_sessions(org_id, ids),
-            await self._sessions.claims_held(org_id, ids),
-            await self._items.human_ids(org_id, {activity.item_id for activity in current.values()}),
-        )
+        if moment is None:
+            current = await self._activities.current_of_sessions(org_id, ids)
+            lanes = await self._lanes.live_of_sessions(org_id, ids)
+            statuses = await self._statuses.latest(org_id, ids)
+            runs = await self._runs.live_of_sessions(org_id, ids)
+            claims = await self._sessions.claims_held(org_id, ids)
+        else:
+            current = await self._activities.current_of_sessions(org_id, ids, moment=moment)
+            lanes = await self._lanes.live_of_sessions(org_id, ids, moment=moment)
+            statuses = await self._statuses.latest(org_id, ids, moment=moment)
+            runs = await self._runs.live_of_sessions(org_id, ids, moment=moment)
+            claims = await self._sessions.claims_held(org_id, ids, moment=moment)
+        items = await self._items.human_ids(org_id, {activity.item_id for activity in current.values()})
+        extras = SessionExtras(lanes, current, statuses, runs, claims, items)
         names = await self.names(
             org_id,
             members=[m for s in sessions for m in (s.member_id, s.on_behalf_member_id)]
@@ -275,8 +298,10 @@ class Representations:
         )
         return [session_body(session, names, extras, now) for session in sessions]
 
-    async def session(self, org_id: uuid.UUID, session: Session, now: dt.datetime) -> dict[str, Any]:
-        return (await self.sessions(org_id, [session], now))[0]
+    async def session(
+        self, org_id: uuid.UUID, session: Session, now: dt.datetime, *, moment: AsOf | None = None
+    ) -> dict[str, Any]:
+        return (await self.sessions(org_id, [session], now, moment=moment))[0]
 
     async def session_refs(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
@@ -362,17 +387,50 @@ class Representations:
             for detail in run_detail.steps.values()
             if detail.last_checkpoint is not None and detail.last_checkpoint.note is not None
         ]
+        starts = await self._runs.started_by(org_id, [run.id for run in runs]) if runs else {}
+        starters = [attribution for attribution, _ in starts.values()]
+        sessions = await self._sessions.many(org_id, {a.session_id for a in starters if a.session_id is not None})
+        lanes = await self._lanes.many(org_id, {a.lane_id for a in starters if a.lane_id is not None})
         names = await self.names(
             org_id,
             members=[run.owner_member_id for run in runs]
             + [run.goal.author_member_id for run in runs]
+            + [run.ended_by_member_id for run in runs]
+            + [run.end_reason.author_member_id for run in runs if run.end_reason is not None]
             + members
             + notes
-            + [value.text.author_member_id for run in runs for value in run.inputs if value.text is not None],
-            agents=agents,
+            + [value.text.author_member_id for run in runs for value in run.inputs if value.text is not None]
+            + [m for a in starters for m in (a.member_id, a.on_behalf_of)],
+            agents=agents + [session.agent_id for session in sessions.values()],
+            devices=[session.device_id for session in sessions.values()],
             teams=teams,
         )
-        return [run_body(run, names, now, waiting.get(run.id, 0), ratio.get(run.id), found.get(run.id)) for run in runs]
+        approvals = await self._approvals(org_id, every)
+        started_by = {
+            run_id: started_body(names, attribution, at, sessions, lanes)
+            for run_id, (attribution, at) in starts.items()
+        }
+        return [
+            run_body(
+                run,
+                names,
+                now,
+                waiting.get(run.id, 0),
+                ratio.get(run.id),
+                found.get(run.id),
+                approvals,
+                started_by=started_by.get(run.id),
+            )
+            for run in runs
+        ]
+
+    async def _approvals(
+        self, org_id: uuid.UUID, steps: Sequence[Step]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        """Every step's approvals in one read of the ledger."""
+        if self._ledger is None or not steps:
+            return {}
+        return await self._ledger.step_approvals(org_id, [step.id for step in steps])
 
     async def steps(
         self,
@@ -390,47 +448,70 @@ class Representations:
             if detail.last_checkpoint is not None and detail.last_checkpoint.note is not None
         ]
         names = await self.names(org_id, members=[run.owner_member_id, *members, *notes], agents=agents, teams=teams)
+        approvals = await self._approvals(org_id, steps)
         return [
-            step_body(step, names, now, accountable=run.accountable_of(step), detail=found.get(step.id))
+            step_body(
+                step,
+                names,
+                now,
+                accountable=run.accountable_of(step),
+                detail=found.get(step.id),
+                approvals=approvals.get(step.id, ()),
+            )
             for step in steps
         ]
 
+    async def run_item(self, principal: Principal, run: ProgressRun) -> RunItem | None:
+        """The item the run serves as a step's ``WorkUnit`` names it, when the reader may see it (R57.15, D580)."""
+        if run.item_id is None or self._run_items is None:
+            return None
+        return (await self._run_items.run_items(principal, [run.item_id])).get(run.item_id)
+
     async def step_unit(
-        self, org_id: uuid.UUID, run: ProgressRun, step: Step, *, plan: str | None, take_requests_open: int
+        self,
+        org_id: uuid.UUID,
+        run: ProgressRun,
+        step: Step,
+        *,
+        plan: str | None,
+        take_requests_open: int,
+        item: RunItem | None = None,
     ) -> dict[str, Any]:
         """A run step as the contract's ``WorkUnit`` (R26.10), as a plan's work shows it: its name and state, its
-        roles with the person first on an agent, its kind of work as its capability."""
+        roles with the person first on an agent, its kind of work as its capability, its run's ``item`` as the reader
+        may see it (``run_item``), the run's goal and the step it waits for (D580)."""
         members, agents, teams = _named_by([step])
         accountable = run.accountable_of(step)
-        names = await self.names(org_id, members=[accountable, *members], agents=agents, teams=teams)
+        names = await self.names(
+            org_id, members=[accountable, run.goal.author_member_id, *members], agents=agents, teams=teams
+        )
         responsible = step.responsible
 
         def ordered(holders: frozenset[Holder]) -> list[dict[str, Any]]:
             return [names.holder(holder) for holder in sorted(holders, key=lambda h: (h.kind.value, str(h.id)))]
 
-        step_id = encode("stp", step.id)
-        return {
-            "unit": f"step:{step_id}",
-            "kind": "step",
-            "id": step_id,
-            "number": step.number,
-            "title": step.name,
-            "run": encode("run", run.id),
-            "project": _id("prj", run.project_id),
-            "plan": plan,
-            "state": step.state.value,
-            "responsible": names.holder(responsible) if responsible is not None else None,
-            "accountable": names.member(accountable),
-            "consulted": ordered(step.consulted),
-            "informed": ordered(step.informed),
-            "due_date": None,
-            "overdue": False,
-            "milestone": None,
-            "capability": step.kind_of_work,
-            "estimate_minutes": step.estimate_minutes,
-            "take_requests_open": take_requests_open,
-            "version": step.version,
-        }
+        return step_work_unit(
+            step_id=step.id,
+            number=step.number,
+            name=step.name,
+            run_id=run.id,
+            project_id=run.project_id,
+            plan=plan,
+            state=step.state.value,
+            roles=UnitRoles(
+                responsible=names.holder(responsible) if responsible is not None else None,
+                accountable=names.member(accountable),
+                consulted=ordered(step.consulted),
+                informed=ordered(step.informed),
+            ),
+            capability=step.kind_of_work,
+            estimate_minutes=step.estimate_minutes,
+            take_requests_open=take_requests_open,
+            version=step.version,
+            item=item,
+            run_goal=names.text(run.goal, TEXT_LIMIT),
+            waits_for=run.waits_for(step),
+        )
 
     async def checkpoints(self, org_id: uuid.UUID, checkpoints: Sequence[StepCheckpoint]) -> list[dict[str, Any]]:
         names = await self.names(org_id, members=[c.note.author_member_id for c in checkpoints if c.note is not None])
@@ -604,6 +685,24 @@ def attribution_body(
     }
 
 
+def started_body(
+    names: Names,
+    attribution: Attribution,
+    at: dt.datetime,
+    sessions: Mapping[uuid.UUID, Session],
+    lanes: Mapping[uuid.UUID, Lane],
+) -> dict[str, Any]:
+    """``Run.started_by``: the run.started entry's ``Attribution``, its session and lane as they read now."""
+    session = sessions.get(attribution.session_id) if attribution.session_id is not None else None
+    lane = lanes.get(attribution.lane_id) if attribution.lane_id is not None else None
+    body = attribution_body(
+        names, member_id=attribution.member_id, session=session, lane=lane, trust=attribution.trust, at=at
+    )
+    if session is None:
+        body["agent"] = names.agent(attribution.agent_id)
+    return body
+
+
 def log_line_body(line: SessionLogLine, names: Names, session: Session | None) -> dict[str, Any]:
     attribution = attribution_body(
         names,
@@ -633,11 +732,13 @@ def log_line_body(line: SessionLogLine, names: Names, session: Session | None) -
 
 
 def _named_by(steps: Sequence[Step]) -> tuple[list[uuid.UUID | None], list[uuid.UUID | None], list[uuid.UUID | None]]:
-    """The members, agents and teams a batch of step bodies names: holders of every role and evidence authors."""
+    """The members, agents and teams a batch of step bodies names: holders of every role, evidence authors and who
+    skipped a step."""
     holders = [holder for step in steps for holder in (*step.consulted, *step.informed)]
     members = [step.assignee_member_id for step in steps] + [step.accountable_member_id for step in steps]
     members += [holder.member_id for holder in holders]
     members += [step.evidence.text.author_member_id for step in steps if step.evidence and step.evidence.text]
+    members += [step.skip_reason.author_member_id for step in steps if step.skip_reason is not None]
     agents = [step.assignee_agent_id for step in steps] + [holder.agent_id for holder in holders]
     teams = [step.assignee_team_id for step in steps] + [holder.team_id for holder in holders]
     return members, agents, teams
@@ -647,8 +748,8 @@ def checkpoint_body(checkpoint: StepCheckpoint, names: Names) -> dict[str, Any]:
     """The contract's ``StepCheckpoint``: the resume note framed as every text agents read."""
     return {
         "id": encode("scp", checkpoint.id),
-        "step": encode("stp", checkpoint.step_id),
-        "activity": None,
+        "step": _id("stp", checkpoint.step_id),
+        "activity": _id("act", checkpoint.activity_id),
         "cause": checkpoint.cause.value,
         "note": names.text(checkpoint.note) if checkpoint.note is not None else None,
         "results": [encode("res", result) for result in checkpoint.result_ids],
@@ -673,10 +774,13 @@ def step_body(
     *,
     accountable: uuid.UUID | None,
     detail: StepDetail | None = None,
+    approvals: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The contract's ``Step`` with its RACI roles (R28.10, R28.11): the responsible as ``assignee`` with its kind,
     one accountable person, the consulted and the informed in a stable order; a playbook step with its definition,
-    outcomes, needs, marks and last checkpoint (``detail``)."""
+    outcomes, needs, marks and last checkpoint (``detail``); its approvals as the ledger answers them, oldest first
+    (``approvals``, D94); while it is skipped, why, as authored text (baton's own words with no author for a step
+    the run never reached, D431)."""
     responsible = step.responsible
     evidence = step.evidence
     recorded = (
@@ -717,20 +821,39 @@ def step_body(
         }
         if evidence is not None
         else None,
+        "skip_reason": names.text(step.skip_reason)
+        if step.state is StepState.SKIPPED and step.skip_reason is not None
+        else None,
         "needs_recheck": step.needs_recheck,
+        "started_at": _time(step.started_at),
+        "ended_at": _time(step.closed_at) if step.state.closed else None,
         "active_minutes": step.elapsed(now) if step.started_at is not None or step.active_minutes is not None else None,
         "version": step.version,
         "definition_key": step.definition_key,
         "instance": step.instance,
         "performer": step.performer.body() if step.performer is not None else None,
         "outcomes": list(detail.outcomes) if detail is not None else [DONE_OUTCOME],
+        "transitions": [dict(transition) for transition in detail.transitions] if detail is not None else [],
         "outcome": step.outcome,
         "optional": step.optional,
         "needs": _needs(step, detail),
         "marks": [dict(mark) for mark in detail.marks] if detail is not None else [],
         "last_checkpoint": checkpoint_body(checkpoint, names) if checkpoint is not None else None,
-        "approvals": [],
+        "approvals": [dict(approval) for approval in approvals],
         "results": [encode("res", result) for result in recorded],
+    }
+
+
+def run_step_ref(run: ProgressRun, step: Step, names: Names, *, more: int) -> dict[str, Any]:
+    """The contract's ``RunStepRef``: the running step a session row names (R16.24, D547), its run's goal as authored
+    text and how many steps the run has (``of``), with ``more`` other running steps the session runs."""
+    return {
+        "run": {"id": encode("run", run.id), "goal": names.text(run.goal)},
+        "id": encode("stp", step.id),
+        "number": step.number,
+        "name": step.name,
+        "of": len(run.steps),
+        "more": more,
     }
 
 
@@ -759,7 +882,13 @@ def run_body(
     waiting: int,
     ratio: float | None,
     detail: RunDetail | None = None,
+    approvals: Mapping[uuid.UUID, Sequence[Mapping[str, Any]]] | None = None,
+    *,
+    started_by: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """``approvals``: each step's ``Approval`` bodies, oldest first (``Step.approvals``). An ended run names who
+    ended it and the reason given (R28.4, D432); ``started_by``, the ``Attribution`` of its start, which stays when an
+    accepted handoff moves its owner (null when its start entry was erased)."""
     done, counted, skipped, running = run.progress()
     low, high = run.eta(now=now, ratio=ratio) if run.live else (None, None)
     steps = detail.steps if detail is not None else {}
@@ -774,7 +903,14 @@ def run_body(
         "estimate_minutes": run.estimate_minutes,
         "state": run.state.value,
         "steps": [
-            step_body(step, names, now, accountable=run.accountable_of(step), detail=steps.get(step.id))
+            step_body(
+                step,
+                names,
+                now,
+                accountable=run.accountable_of(step),
+                detail=steps.get(step.id),
+                approvals=(approvals or {}).get(step.id, ()),
+            )
             for step in run.steps
         ],
         "decisions_waiting": waiting,
@@ -792,7 +928,10 @@ def run_body(
             "eta_high_minutes": high,
         },
         "started_at": format_time(run.started_at),
+        "started_by": dict(started_by) if started_by is not None else None,
         "ended_at": _time(run.ended_at),
+        "ended_by": names.member(run.ended_by_member_id),
+        "end_reason": names.text(run.end_reason) if run.end_reason is not None else None,
         "version": run.version,
         "playbook": run.playbook_ref,
         "playbook_digest": run.playbook_digest,
@@ -808,7 +947,11 @@ def decision_body(decision: Decision, names: Names) -> dict[str, Any]:
         "run": _id("run", decision.run_id),
         "project": _id("prj", decision.project_id),
         "question": names.text(decision.question, 300),
-        "options": [{"letter": letter, "text": text} for letter, text in decision.options],
+        "options": [
+            # an option is its question author's text, framed as theirs as every authored text is (R6.3)
+            {"letter": letter, **names.text(TextField("option", text, decision.question.author_member_id), 500)}
+            for letter, text in decision.options
+        ],
         "recommended": decision.recommended,
         "mode": decision.mode.value,
         "addressee": names.member(decision.addressee_member_id),

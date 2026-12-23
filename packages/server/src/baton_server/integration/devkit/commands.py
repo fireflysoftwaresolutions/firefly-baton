@@ -1,6 +1,7 @@
 """The ``imports`` operations as commands and queries on pyfly's buses, and their handlers: each command one READ
 COMMITTED unit (an import batch is one transaction of at most 500 records, data-model.md), each query a read-only
-one. The answers are the contract's ``Import``, ``ImportPage`` and ``ImportReport``."""
+one. The answers are the contract's ``Import``, ``ImportPage`` and ``ImportReport``; ``abandonImport`` answers the
+``Import`` it ended."""
 
 from __future__ import annotations
 
@@ -56,6 +57,12 @@ class CompleteImport(Command[Body]):
 
 
 @dataclass(frozen=True)
+class AbandonImport(Command[Body]):
+    principal: Principal
+    import_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class GetImport(Query[Body]):
     principal: Principal
     import_id: uuid.UUID
@@ -85,6 +92,7 @@ class CreateImportHandler(CommandHandler[CreateImport, Body]):
             dry_run=bool(body["dry_run"]),
             identity_map=body.get("identity_map") or {},
             chain_breaks=body.get("chain_breaks") or [],
+            refuse_unverified=bool(body.get("refuse_unverified", False)),
         )
         return import_body(row)
 
@@ -111,6 +119,18 @@ class CompleteImportHandler(CommandHandler[CompleteImport, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: CompleteImport) -> Body:
         return import_body(await self._imports.complete(command.principal, command.import_id))
+
+
+@command_handler
+@service
+class AbandonImportHandler(CommandHandler[AbandonImport, Body]):
+    def __init__(self, imports: ImportService) -> None:
+        super().__init__()
+        self._imports = imports
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: AbandonImport) -> Body:
+        return import_body(await self._imports.abandon(command.principal, command.import_id))
 
 
 @query_handler

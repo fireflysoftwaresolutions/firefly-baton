@@ -22,7 +22,6 @@ from pyfly.context.events import app_event_listener
 from baton_server.coordination.application.api import AdoptingSession, Adoption, CoordinationApi
 from baton_server.execution.application.ports import RunRepository
 from baton_server.execution.domain.sessions import Session
-from baton_server.execution.domain.work import RunState
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
@@ -39,9 +38,9 @@ class HandoffRuns:
     async def on_handoff_accepted(self, fact: HandoffAccepted) -> None:
         for run_id in fact.run_ids:
             run = await self._runs.get(fact.org_id, run_id)
-            if run is None or run.state is RunState.DONE or run.owner_member_id != fact.from_member_id:
-                continue  # finished, or no longer the sender's: it stays as it is
-            based_on = run.version
+            if run is None or run.finished or run.owner_member_id != fact.from_member_id:
+                continue  # done or ended, or no longer the sender's: it stays as it is
+            based_on = run.revision
             events = run.hand_over(to_member=fact.to_member_id, to_session=fact.session_id)
             await self._runs.save(run, based_on)
             chain = ChainRef.project(run.project_id) if run.project_id else ChainRef.organization(fact.org_id)

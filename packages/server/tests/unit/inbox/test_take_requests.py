@@ -1,6 +1,7 @@
 """Take requests (D139, R56.2 to R56.8): the decider baton chooses, the request in the decider's inbox, accept and
 decline by the current decider only, the unit's other requests withdrawn on accept, and passing a request on."""
 
+import dataclasses
 import datetime as dt
 import uuid
 
@@ -18,7 +19,13 @@ from baton_server.inbox.application.api import (
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import RequestState
 from baton_server.journal.application.api import AsOf
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, RateLimited, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    NotFound,
+    PersonRequired,
+    RateLimited,
+    ValidationFailed,
+)
 from packages.server.tests.unit.inbox.test_inbox_services import (
     ANA,
     BEN,
@@ -117,8 +124,10 @@ async def test_only_the_current_decider_answers_and_an_agent_needs_the_confirmed
     with pytest.raises(Conflict) as stale:
         await harness.takes.accept(principal(CARL), request, note=None)
     assert stale.value.code == ProblemType.TRANSITION_NOT_ALLOWED.value
-    with pytest.raises(Forbidden):
+    with pytest.raises(PersonRequired):
         await harness.takes.accept(principal(ANA, agent=BENS_AGENT), request, note=None)
+    with pytest.raises(PersonRequired):  # the device token without a used person confirmation (ADR 0047)
+        await harness.takes.accept(dataclasses.replace(principal(ANA), confirmation_required=True), request, note=None)
     with pytest.raises(Conflict) as elsewhere:
         await harness.takes.accept(principal(ANA, agent=BENS_AGENT), request, note=None, confirmed_tool=True)
     assert elsewhere.value.code == ProblemType.SESSION_NOT_ELIGIBLE.value

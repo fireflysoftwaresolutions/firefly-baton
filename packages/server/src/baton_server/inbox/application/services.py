@@ -33,6 +33,7 @@ from baton_server.inbox.domain.requests import TEXT_LIMIT, Addressee, Request, R
 from baton_server.inbox.domain.values import parse_enum
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
@@ -177,14 +178,27 @@ class InboxService:
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
+        waiting_since: dt.datetime | None = None,
+        ends_at: dt.datetime | None = None,
     ) -> list[InboxItem]:
-        """One inbox item per member (R37.5); team fan-outs share ``group_key`` (R37.1)."""
+        """One inbox item per member (R37.5); team fan-outs share ``group_key`` (R37.1). ``reason`` is the text a
+        person gave for a reassignment or a break, with its author: stored once as a text every item of the call
+        references, never placed in ``summary`` (D258). ``waiting_since`` and ``ends_at`` order the items (D196):
+        since when someone waits on the members for it, and when what it is about is due or ends."""
         chosen = InboxKind(kind)
         now = await self._d.clock.now()
+        recipients = [member for member in dict.fromkeys(member_ids) if member != exclude]
+        stored = (
+            await self._d.journal.store_text(
+                org_id, "reason", reason, author_member_id=reason_author_member_id, limit=REASON_LIMIT
+            )
+            if reason and recipients
+            else None
+        )
         added: list[InboxItem] = []
-        for member_id in dict.fromkeys(member_ids):
-            if member_id == exclude:
-                continue
+        for member_id in recipients:
             item = InboxItem.new(
                 org_id=org_id,
                 member_id=member_id,
@@ -195,6 +209,9 @@ class InboxService:
                 project_id=project_id,
                 now=now,
                 group_key=group_key,
+                reason=stored,
+                waiting_since=waiting_since,
+                ends_at=ends_at,
             )
             await self._d.inbox.add(item)
             added.append(item)
@@ -209,23 +226,30 @@ class InboxService:
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
+        written: str | None = None,
     ) -> list[MentionTarget]:
         """Resolve ``@handle`` and ``@team-name`` now (R37.4), store the mentions of the source as of this text, and
-        notify each mentioned member who may see the project once per source."""
+        notify each mentioned member who may see the project once per source.
+
+        ``text`` is the source's whole text, every section of a note or of an item's description, so a save of one
+        section keeps the mentions of the others. ``written`` is the part just saved: only the people it names are
+        told; ``None`` when the whole text was written."""
         org_id = principal.org_id
         handles = mention_handles(text)
         members = await self._d.directory.resolve_handles(org_id, handles, None) if handles else {}
         rest = [handle for handle in handles if handle not in members]
         teams = await self._d.directory.resolve_team_names(org_id, rest) if rest else {}
-        targets: list[MentionTarget] = []
+        named: dict[str, MentionTarget] = {}
         for handle in handles:
             if handle in members:
-                targets.append(MentionTarget(member_id=members[handle]))
+                named[handle] = MentionTarget(member_id=members[handle])
             elif handle in teams:
-                targets.append(MentionTarget(team_id=teams[handle]))
+                named[handle] = MentionTarget(team_id=teams[handle])
+        targets = list(named.values())
         await self._d.mentions.replace(org_id, source_type, source_id, targets)
+        told = targets if written is None else [named[h] for h in mention_handles(written) if h in named]
         people: list[uuid.UUID] = []
-        for target in targets:
+        for target in told:
             if target.member_id is not None:
                 people.append(target.member_id)
             elif target.team_id is not None:
@@ -352,6 +376,17 @@ class InboxService:
             closed += 1
         return closed
 
+    async def lock_renewed(self, org_id: uuid.UUID, holder_member_id: uuid.UUID, claim_id: uuid.UUID) -> int:
+        """A renewed lock ends later than its holder's open warnings say: each closes, so the inbox never shows an end
+        that no longer holds; the next warning comes an hour before the new end. Answers how many closed."""
+        now = await self._d.clock.now()
+        closed = 0
+        for item in await self._d.inbox.open_lock_warnings(org_id, holder_member_id, claim_id):
+            item.mark_done(now)
+            await self._d.inbox.save(item)
+            closed += 1
+        return closed
+
     async def open_count(self, principal: Principal) -> int:
         if principal.member_id is None:
             return 0
@@ -418,6 +453,8 @@ class InboxService:
             project_id=project_id,
             group_key=f"request:{request.id}" if to.team_id is not None else None,
             exclude=principal.member_id,
+            waiting_since=request.waiting_since,
+            ends_at=request.due_at,
         )
         return await self.request_view(request)
 
@@ -519,7 +556,11 @@ class InboxService:
         stored = request.version
         now = await self._d.clock.now()
         events = request.answer(
-            answer, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
+            answer,
+            by=principal.attribution(),
+            in_team=await self._in_team(principal, request),
+            as_person=channel_of(principal) is not Channel.AGENT,
+            now=now,
         )
         await self._d.requests.save(request, based_on=stored)
         await self.record_request(request, events, principal.attribution())
@@ -536,7 +577,11 @@ class InboxService:
         stored = request.version
         now = await self._d.clock.now()
         events = request.decline(
-            why, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
+            why,
+            by=principal.attribution(),
+            in_team=await self._in_team(principal, request),
+            as_person=channel_of(principal) is not Channel.AGENT,
+            now=now,
         )
         await self._d.requests.save(request, based_on=stored)
         await self.record_request(request, events, principal.attribution())

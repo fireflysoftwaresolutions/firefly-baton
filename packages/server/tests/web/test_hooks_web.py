@@ -9,7 +9,7 @@ CLI's transport sending each call to the server in this process.
 import json
 import subprocess
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,23 +25,55 @@ from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
-from baton_server.execution.application.ports import SourceRef
+from baton_server.execution.application.ports import KnowledgeGateway, SourceRef
 from baton_server.execution.domain.sessions import SessionState
+from baton_server.identity.domain.tokens import TokenKind
+from baton_server.integration.hooks.answers import SHELL_NOTE
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Unauthorized
-from baton_server.shared.kernel.principal import CallerAuthenticator, Principal, RefusedCaller, with_refused_caller
+from baton_server.shared.kernel.principal import (
+    CallerAuthenticator,
+    OrgRole,
+    Principal,
+    PrincipalKind,
+    RefusedCaller,
+    Scope,
+    Surface,
+    with_refused_caller,
+)
 from packages.server.tests.unit.coordination.builders import SOURCE
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
     HOOK_BEANS,
     INSTALL,
     PROJECT,
+    Briefings,
     Slice,
+    console_caller,
     device_caller,
+    member,
 )
 from packages.server.tests.web.support import TokenCallers, answer, bearer, web_client
 
 FIXTURES = Path(__file__).resolve().parents[3] / "cli" / "tests" / "fixtures" / "hosts" / "claude-code-2.1.353"
-CALLERS = {"ana": device_caller("ana"), "ben": device_caller("ben")}
+DELEGATED = Principal(
+    org_id=device_caller("ana").org_id,
+    kind=PrincipalKind.MEMBER,
+    scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+    trust=TrustLevel.SERVICE,
+    surface=Surface.API_TOKENS,
+    member_id=member("ana"),
+    service_account_id=uuid.uuid5(uuid.NAMESPACE_URL, "service-account:reporting"),
+    on_behalf_of=member("ana"),
+    token_kind=TokenKind.DELEGATED.value,
+)
+"""A service account's delegated token acting for Ana: no device and no session of its own."""
+CALLERS = {
+    "ana": device_caller("ana"),
+    "ben": device_caller("ben"),
+    "reporting": DELEGATED,
+    "ana-console": console_caller("ana", OrgRole.MEMBER),
+}
 
 
 def fixture_event(name: str, **changes: Any) -> dict[str, Any]:
@@ -83,6 +115,41 @@ def test_a_hook_start_answers_session_started_with_its_token_and_the_briefing(
     assert body["answer"]["text"].startswith("baton briefing for acme/payments")
     assert body["answer"]["policy"]["enforcement"] == "enforce"
     assert world.types() == ["session.started"]
+
+
+class FullBriefing(Briefings):
+    """A briefing whose text takes every character the hook answer leaves it."""
+
+    text = ""
+
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Mapping[str, Any]:
+        header = "baton briefing for acme/payments"
+        lines = [header, *("- " + "x" * 98 for _ in range(30))]
+        while len("\n".join(lines)) > 2_000 - reserve:
+            lines.pop()
+        self.text = "\n".join(lines)
+        return {**await super().briefing_body(principal, session_id, reserve=reserve), "text": self.text}
+
+
+async def test_a_full_briefing_keeps_the_session_handle_and_the_check_line_whole(world: Slice) -> None:
+    full = FullBriefing()
+    overrides = {**world.overrides(), KnowledgeGateway: full}
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=overrides) as client:
+        body = answer(start(client), "startSession", 201)
+
+    text = body["answer"]["text"]
+    assert len(text) <= 2_000
+    assert text.splitlines()[-2:] == [f"baton session: {body['session']['id']}", SHELL_NOTE]  # never cut (D330)
+    assert text.splitlines()[:-2] == full.text.splitlines(), "the composer made room: no briefing line is cut"
 
 
 def test_a_replayed_start_answers_the_same_session_with_a_new_token(client: PyFlyTestClient, world: Slice) -> None:
@@ -180,6 +247,25 @@ def test_another_devices_session_is_unknown_to_its_events(client: PyFlyTestClien
     ana = answer(start(client), "startSession", 201)["session"]["id"]
     refused = client.post(f"/v1/sessions/{ana}/events", json=fixture_event("PreToolUse.Edit"), headers=bearer("ben"))
     assert answer(refused, "postSessionEvent", 404)["slug"] == "not-found"
+
+
+@pytest.mark.parametrize("caller", ["reporting", "ana-console"], ids=["delegated", "console"])
+def test_a_caller_with_no_device_cannot_post_into_its_members_laptop_session(
+    caller: str, client: PyFlyTestClient, world: Slice
+) -> None:
+    """``postSessionEvent`` takes a baton token or the console session with the claims scope: neither a delegated token
+    nor the console holds Ana's laptop session, so an event naming it answers like an unknown id and claims and
+    journals nothing in that session's name."""
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    before = world.types()
+    refused = client.post(
+        f"/v1/sessions/{ana}/events",
+        json=fixture_event("PreToolUse.Edit"),
+        headers=bearer(caller, **{"Idempotency-Key": f"edit:{caller}"}),
+    )
+    assert answer(refused, "postSessionEvent", 404)["slug"] == "not-found"
+    assert world.types() == before
+    assert len(world.claims_store.rows) == 0, "the edit claimed nothing in the laptop session's name"
 
 
 async def test_a_pre_commit_check_names_the_claim_that_holds_a_staged_path(

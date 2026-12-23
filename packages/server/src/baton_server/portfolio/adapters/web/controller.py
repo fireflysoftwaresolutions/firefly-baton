@@ -96,6 +96,7 @@ from baton_server.portfolio.application.commands import (
     TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
+    UpdateInitiativeSection,
     UpdateMilestone,
     UpdateNoteSection,
     UpdateProject,
@@ -530,6 +531,7 @@ class PortfolioController:
             body.text,
             body.reason,
             based_on(if_match, body.base_version),
+            body.title,
         )
         return await self._gateway.send(request, command, _versioned)
 
@@ -716,6 +718,27 @@ class PortfolioController:
             owner_member_id=body_id(body.owner, "mbr", "/owner"),
             next_step=body.next_step,
             reason=body.reason,
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @put_mapping("/initiatives/{initiative_id}/sections/{section}")
+    @pre_authorize(WORK)
+    async def update_initiative_section(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        section: PathVar[str],
+        body: Valid[Body[NoteSectionUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = UpdateInitiativeSection(
+            current_principal(),
+            path_id(initiative_id, "ini", "initiative"),
+            section,
+            body.text,
+            body.reason,
+            based_on(if_match, body.base_version),
+            body.title,
         )
         return await self._gateway.send(request, command, _versioned)
 

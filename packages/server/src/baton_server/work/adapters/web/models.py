@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 
 ID = r"[0-9a-hjkmnp-tv-z]{26}$"
 ProjectId = Annotated[str, StringConstraints(pattern=rf"^prj_{ID}")]
@@ -28,28 +28,20 @@ Reason = Annotated[str, StringConstraints(max_length=2_000)]
 ScopeReason = Annotated[str, StringConstraints(min_length=10, max_length=2_000)]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=50)]
 Section = Annotated[str, StringConstraints(max_length=20_000)]
+SectionName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+MAX_SECTIONS = 12
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Event = Literal[
     "refine", "defer", "start", "release", "block", "unblock", "submit", "request_changes", "done", "cancel", "reopen"
 ]
 
 
-class ItemDescription(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    context: Section | None = None
-    why: Section | None = None
-    scope: Section | None = None
-    out_of_scope: Section | None = None
-    symptom: Section | None = None
-    steps: Section | None = None
-    expected_actual: Section | None = None
-    environment: Section | None = None
-    question: Section | None = None
-    timebox: Section | None = None
+class ItemDescription(RootModel[Annotated[dict[SectionName, Section | None], Field(max_length=MAX_SECTIONS)]]):
+    """Sections by name: any name of the key pattern, at most 12; the item's template version decides which names
+    it has, and the service answers 422 naming one it does not define."""
 
     def sections(self) -> dict[str, str]:
-        return dict(self.model_dump(exclude_none=True))
+        return {name: text for name, text in self.root.items() if text is not None}
 
 
 class CriterionWrite(BaseModel):

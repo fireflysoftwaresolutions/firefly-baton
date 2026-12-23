@@ -13,11 +13,12 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
+from baton_server.coordination.domain.events import ItemLockChanged
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import Assignment, Holder, WorkLimits
@@ -87,11 +88,188 @@ class ItemQuery:
     """A board's window: open items, and done items closed since this moment; canceled ones never."""
 
 
+class AssignmentRole(StrEnum):
+    """The role My work lists (``listAssignments`` ``role``)."""
+
+    RESPONSIBLE = "responsible"
+    ACCOUNTABLE = "accountable"
+    CONSULTED = "consulted"
+    INFORMED = "informed"
+
+
+@dataclass(frozen=True, slots=True)
+class HeldBy:
+    """Who holds a role in a My work read: the people, agents and teams that count as the holder (a person with
+    their agents, an agent alone, or a team) and the role. Only a person is ever accountable (R54.2)."""
+
+    role: AssignmentRole
+    people: frozenset[uuid.UUID] = frozenset()
+    agents: frozenset[uuid.UUID] = frozenset()
+    teams: frozenset[uuid.UUID] = frozenset()
+
+    @property
+    def ids(self) -> frozenset[uuid.UUID]:
+        return self.people | self.agents | self.teams
+
+    @property
+    def holds_nothing(self) -> bool:
+        """No unit can match: nobody named, or an accountable that is not a person."""
+        return not (self.people if self.role is AssignmentRole.ACCOUNTABLE else self.ids)
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """What a reader may see of the work, the one rule My work's list, its counts and every load read (R25.7, R59.6,
+    D525): items of ``projects``, and items with no project of ``initiatives``; steps of runs of ``projects``, and
+    of runs in no project, which ``every_run`` sees (an admin or an auditor) and ``member_id`` sees as its owner or
+    as the person responsible, themselves or through an agent, for one of its open steps at the time of the read.
+    ``member_id`` is None for a token limited to some projects, which sees no run outside them."""
+
+    projects: frozenset[uuid.UUID]
+    initiatives: frozenset[uuid.UUID] = frozenset()
+    member_id: uuid.UUID | None = None
+    every_run: bool = False
+
+    @property
+    def nothing(self) -> bool:
+        return not (self.projects or self.initiatives or self.member_id is not None or self.every_run)
+
+
+@dataclass(frozen=True, slots=True)
+class UnitQuery:
+    """My work's units: the items and steps on which ``held`` holds its role, among those ``seen`` lets the reader
+    see, narrowed to a project or a plan (a step by its run's). ``open``: items ready, in progress, blocked or in
+    review (not the backlog), and steps pending, running, blocked or unverified (R57.14, R59.6)."""
+
+    held: HeldBy
+    seen: Seen
+    project_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
+    open: bool = True
+
+
+class UnitKind(StrEnum):
+    """A unit's kind, in My work's order: items before steps at one due date."""
+
+    ITEM = "item"
+    STEP = "step"
+
+
+@dataclass(frozen=True, slots=True)
+class UnitPlace:
+    """A unit's place in My work's order (``x-baton-sort``: ``due_date`` ascending with undated units last, ``kind``,
+    ``run``, ``number``, ``unit``): its due date (a step's is its run's item's, when the reader may see the item), its
+    kind, a step's run and number, and the unit's own key (an item's human id compared byte by byte, a step's id)."""
+
+    due_date: dt.date | None
+    kind: UnitKind
+    run_id: uuid.UUID | None
+    number: int | None
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnitRow:
+    """One unit of a page of My work, in its place: the item's or the step's id, and for a step the id of its run's
+    item when the reader may see it (None otherwise, and then nothing of the item reaches the unit)."""
+
+    place: UnitPlace
+    id: uuid.UUID
+    item_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnitCounts:
+    """My work's context line (``WorkUnitCounts``, R57.16): the units every page of the read lists, items and steps
+    apart, and the open work given to the holder's teams that nobody took (D472)."""
+
+    items: int
+    steps: int
+    team_items: int = 0
+    team_steps: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ListedStep:
+    """A step of My work as a page shows it, with its run's goal and the first step not yet closed that
+    it waits for while pending (number and name, D516)."""
+
+    run_id: uuid.UUID
+    item_id: uuid.UUID | None
+    step_id: uuid.UUID
+    number: int
+    name: str
+    state: str
+    kind_of_work: str | None
+    estimate_minutes: int | None
+    version: int
+    responsible: Holder | None
+    accountable: uuid.UUID | None
+    consulted: frozenset[Holder]
+    informed: frozenset[Holder]
+    project_id: uuid.UUID | None
+    plan_id: uuid.UUID | None
+    goal: TextField | None
+    waits_for: tuple[int, str] | None
+
+
+class HeldUnits(Protocol):
+    """My work (``listAssignments``): one order over items and steps, the page's records in batches, and its counts."""
+
+    async def page(
+        self, org_id: uuid.UUID, query: UnitQuery, *, after: UnitPlace | None, limit: int, moment: AsOf | None = None
+    ) -> Sequence[UnitRow]:
+        """At most ``limit`` units ``query`` names after ``after``, in My work's order; as of ``moment``, the units
+        and roles as they stood then, seen by the reader's rights at the time of the read (ADR 0036)."""
+        ...
+
+    async def counts(self, org_id: uuid.UUID, query: UnitQuery, *, teams: Collection[uuid.UUID]) -> UnitCounts:
+        """The units ``query`` names on every page, and the open items and steps given to ``teams`` that the reader
+        may see, now."""
+        ...
+
+    async def items(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, WorkItem]:
+        """The items of a page by id, as of ``moment`` too."""
+        ...
+
+    async def steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, ListedStep]:
+        """The steps of a page by id with their runs' goals and what they wait for, as of ``moment`` too."""
+        ...
+
+    async def type_names(self, org_id: uuid.UUID, keys: Collection[str]) -> Mapping[str, str]:
+        """The display name the organization gives each item type key (``ItemType.name``); unknown keys are
+        absent."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class TitleRow:
     id: uuid.UUID
     human_id: str
     title: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedTitle:
+    """An item's title with the project or initiative that decides who may read it."""
+
+    human_id: str
+    title: str
+    project_id: uuid.UUID | None
+    initiative_id: uuid.UUID | None
+
+
+class ItemTitles(Protocol):
+    """Titles of items by their human ids, for the answers that name items of other records (the live board's
+    pending handoffs); the reader's visibility is applied by the caller."""
+
+    async def titles_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ScopedTitle]:
+        """The items of these human ids that exist, in one query (``work_items`` unique on ``human_id``)."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +464,10 @@ class PlanRepository(Protocol):
         """The imported plan or doc whose ``path_hint`` is ``path`` (an unversioned devkit file has no human id)."""
         ...
 
+    async def human_ids(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """The P- ids of these plans that exist, in one statement."""
+        ...
+
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         """The plans of these human ids that exist, with their current body, in one query."""
         ...
@@ -364,14 +546,35 @@ class WorkLoad(Protocol):
     """Load counted when read, never stored (D152), and the item lock's renewal cause (claims.md P4)."""
 
     async def load(
-        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, visible_projects: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, seen: Seen
     ) -> Mapping[uuid.UUID, LoadCount]:
-        """Each person's open items and open steps (their own and their agents'); people with nothing open are
-        absent."""
+        """Each person's open items and open steps (their own and their agents') that ``seen`` lets the reader see,
+        by the rule My work counts with; people with nothing open are absent."""
         ...
 
     async def record_lock_renewal(self, org_id: uuid.UUID, item_id: uuid.UUID, cause: str) -> None:
         """``work_items.lock_renewed_by``: written in the renewal's unit, no version change."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class OpenTake:
+    """One open take request of a unit as a board card names it (``BoardCard.take_requested_by``, D403): the person
+    who asked (the member an agent asked for, too) and the project the request was filed under."""
+
+    requester_member_id: uuid.UUID
+    project_id: uuid.UUID | None
+
+
+class TakeRequesters(Protocol):
+    """Who asks to take the cards of a page: the inbox's open take requests of their units, read by the table's name
+    as the board reads other contexts' rows, in one statement for the page."""
+
+    async def open_take_requests(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, Sequence[OpenTake]]:
+        """Each unit's open take requests (``item:<human id>``), oldest first, now or as of ``moment``; a unit with
+        none is absent."""
         ...
 
 
@@ -467,6 +670,30 @@ class ItemLock(Protocol):
     def seconds_remaining(self) -> int: ...
 
 
+@dataclass(slots=True)
+class LockChanges:
+    """The work item locks one unit of work ended or moved (ADR 0051 decision 5): coordination's facts by item, in
+    the order they came, and, for each item the unit journaled, the lock claim its latest entry's ``after`` holds."""
+
+    ended: dict[uuid.UUID, list[ItemLockChanged]] = dataclasses.field(
+        default_factory=dict[uuid.UUID, list[ItemLockChanged]]
+    )
+    journaled: dict[uuid.UUID, uuid.UUID | None] = dataclasses.field(default_factory=dict[uuid.UUID, uuid.UUID | None])
+
+
+class UnitLockChanges(Protocol):
+    """The open unit of work's ``LockChanges``, kept for the unit's length."""
+
+    def current(self) -> LockChanges | None:
+        """The open unit's lock changes; None when it has none yet, or when no unit is open."""
+        ...
+
+    def begin(self, flush: Callable[[LockChanges], Awaitable[None]]) -> LockChanges:
+        """The open unit's lock changes, begun when it had none: ``flush`` then runs among the unit's last
+        statements, before its journal position, with the changes it is given no longer current."""
+        ...
+
+
 class ItemLocks(Protocol):
     """The coordination context's work item locks (R24): member-bound exclusive claims on ``item:`` scopes."""
 
@@ -545,6 +772,12 @@ class WorkHistory(Protocol):
     ) -> Sequence[BoardRow]: ...
     async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf) -> Plan | None: ...
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None: ...
+    async def plan_human_ids(
+        self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, str]:
+        """The P- ids of these plans that existed at the moment, in one statement."""
+        ...
+
     async def board_limits(
         self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, *, moment: AsOf
     ) -> Sequence[WipLimit]: ...
@@ -665,6 +898,13 @@ class Inbox(Protocol):
         """The unit's open take requests, oldest first: now, or as of ``moment``."""
         ...
 
+    async def open_take_counts(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, int]:
+        """How many open take requests each of these units has, now or as of ``moment``, in one statement; a unit
+        with none is left out."""
+        ...
+
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> Sequence[uuid.UUID]: ...
@@ -691,8 +931,10 @@ class Inbox(Protocol):
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
+        written: str | None = None,
     ) -> Sequence[MentionTarget]:
-        """Resolve ``@handle`` and ``@team-name`` in ``text``, record the mentions, notify the people named."""
+        """Resolve ``@handle`` and ``@team-name`` in ``text``, the source's whole text, record its mentions, and notify
+        the people named in ``written``, the part just saved (the whole text when ``None``)."""
         ...
 
     async def notify(
@@ -707,8 +949,11 @@ class Inbox(Protocol):
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
     ) -> object:
-        """One inbox item per member; work does not read what was delivered."""
+        """One inbox item per member; work does not read what was delivered. ``reason``: a person's text for the
+        change, with its author, kept beside the summary, never inside it (D258)."""
         ...
 
 
@@ -792,8 +1037,21 @@ class PlanRuns(Protocol):
         ...
 
     async def move_runs_to_plan(
-        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
-    ) -> Sequence[uuid.UUID]: ...
+        self,
+        principal: Principal,
+        run_ids: Sequence[uuid.UUID],
+        plan_id: uuid.UUID | None,
+        *,
+        reason: TextField,
+        within: Collection[uuid.UUID] | None,
+        leaving: uuid.UUID | None,
+    ) -> Sequence[uuid.UUID]:
+        """The runs into the plan ``plan_id``, or out of their plan (None), in the order given: 404 for a run the
+        caller may not see, 403 to a viewer of its project, and 422 at ``/runs/{n}`` for a run of a project outside
+        ``within`` (the plan's project, or its initiative's member projects) or, with ``leaving``, a run that is not
+        in that plan; None checks neither."""
+        ...
+
     async def assign_step_for_distribution(
         self,
         principal: Principal,

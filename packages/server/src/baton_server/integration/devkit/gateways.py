@@ -5,10 +5,10 @@ items and plans, knowledge for lessons, execution for session log lines. Each is
 
 What devkit writes and baton keeps differ in a few places, settled here: a note's ``## `` sections become the
 note's section kinds (``other`` with its title for the ones baton has no kind for; the generated Tasks and the
-Session log are baton's own), an initiative's Goal and Scope (``- In:`` and ``- Out:`` lines) its goal and scope,
-a project's command lines named commands (``devkit_1``, ``devkit_2``, in devkit's order), dates ``YYYY-MM-DD``
-dates, and a session line of an initiative, which baton's session log cannot hold without a project, a refusal the
-report shows.
+Session log are baton's own), an initiative's Goal and Scope (``- In:`` and ``- Out:`` lines) its goal and scope and
+its other sections the initiative's sections, kinds as a note's, a project's command lines named commands
+(``devkit_1``, ``devkit_2``, in devkit's order), dates ``YYYY-MM-DD`` dates, and a session line of an initiative,
+which baton's session log cannot hold without a project, a refusal the report shows.
 """
 
 from __future__ import annotations
@@ -24,12 +24,13 @@ from pyfly.container import Provider, component
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi, IdentityMapping
 from baton_server.integration.devkit.appliers import RefusedError, parse_time
-from baton_server.integration.devkit.ports import Applied, Identity, ImportTargets, Scope, Target
+from baton_server.integration.devkit.ports import Applied, Audience, Identity, ImportTargets, Person, Scope, Target
 from baton_server.knowledge.application.api import ImportHistory as KnowledgeHistory
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.portfolio.application.api import ImportHistory as PortfolioHistory
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.work.application.api import ImportHistory as WorkHistory
 from baton_server.work.application.api import WorkApi
 
@@ -39,11 +40,17 @@ NOTE_SECTIONS = {
     "Decisions and gotchas": "decisions_gotchas",
     "Links": "links",
 }
-# An initiative's sections: the portfolio keeps its current state; the others are reported until its sections
-# of other kinds land (ADR 0015, amendment).
-INITIATIVE_SECTIONS = {"Current state": "current_state"}
+# An initiative's sections besides its goal and scope: the current state is the initiative's own field, decisions
+# and gotchas and links its named sections, and every other heading a section of kind other (ADR 0015, amendment).
+INITIATIVE_SECTIONS = {
+    "Current state": "current_state",
+    "Decisions and gotchas": "decisions_gotchas",
+    "Links": "links",
+}
 GENERATED_SECTIONS = frozenset({"Tasks", "Session log"})
 MAX_SECTIONS = 30
+# How many of the sections left out a report line names; the line counts the rest.
+NAMED_LEFT_OUT = 5
 # The portfolio's limits on a project's commands (``validate_commands``).
 MAX_COMMANDS = 30
 MAX_COMMAND_LENGTH = 1000
@@ -63,10 +70,13 @@ def _slug(title: str) -> str:
     return slug if slug and slug[0].isalnum() else "section"
 
 
-def sections_of(sections: Mapping[str, str], kinds: Mapping[str, str]) -> list[tuple[str, str, str]]:
+def sections_of(
+    sections: Mapping[str, str], kinds: Mapping[str, str], what: str
+) -> tuple[list[tuple[str, str, str]], tuple[str, ...]]:
     """(section key, title, text) of every authored section: its kind when baton has one, else
     other-<slug of the title>, with -2, -3 on a clash (ADR 0015, amendment). Empty sections and the
-    ones baton computes (Tasks, Session log) are left out."""
+    ones baton computes (Tasks, Session log) are left out; so are the sections past the ``MAX_SECTIONS`` a
+    note or an initiative holds, with a note for the report that names them (``what``: "note", "initiative")."""
     out: list[tuple[str, str, str]] = []
     taken: set[str] = set()
     for title, text in sections.items():
@@ -79,7 +89,12 @@ def sections_of(sections: Mapping[str, str], kinds: Mapping[str, str]) -> list[t
             key = f"{base}-{n}"
         taken.add(key)
         out.append((key, title[:120], text))
-    return out[:MAX_SECTIONS]
+    kept, left_out = out[:MAX_SECTIONS], [title for _, title, _ in out[MAX_SECTIONS:]]
+    if not left_out:
+        return kept, ()
+    named = ", ".join(sanitize_inline(title, 60) for title in left_out[:NAMED_LEFT_OUT])
+    more = f" and {len(left_out) - NAMED_LEFT_OUT} more" if len(left_out) > NAMED_LEFT_OUT else ""
+    return kept, (f"the {what}'s sections after the first {MAX_SECTIONS} are not kept: {named}{more}",)
 
 
 def _history[H](
@@ -140,8 +155,30 @@ class ContextImports(ImportTargets):
         resolved = await self._identity.get().resolve_import_identities(principal, identities, mapping)
         return {key: Identity(found.member_id, found.device_id, found.placeholder) for key, found in resolved.items()}
 
+    async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
+        found = (await self._identity.get().members(org_id, [member_id])).get(member_id)
+        return Person(found.display_name, found.former) if found is not None else None
+
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return await self._portfolio.get().project_ids_by_key(principal, keys)
+
+    async def lesson_audience(self, principal: Principal, scopes: Sequence[Scope]) -> Audience:
+        portfolio = self._portfolio.get()
+        organization = any(scope.project_id is None and scope.initiative_id is None for scope in scopes)
+        project_ids = {scope.project_id for scope in scopes if scope.project_id is not None}
+        initiative_ids = {scope.initiative_id for scope in scopes if scope.initiative_id is not None}
+        if initiative_ids:
+            initiatives = await portfolio.initiatives(principal)
+            for initiative_id in initiative_ids:
+                found = initiatives.get(initiative_id)
+                project_ids |= found.project_ids if found is not None else frozenset()
+        people = await self._identity.get().people_roles(principal.org_id)
+        seeing = set(await portfolio.audience(principal.org_id, project_ids, people, organization=organization))
+        if principal.member_id is not None:
+            seeing.add(principal.member_id)  # the importer, who may see what it imports (D98)
+        projects = await portfolio.projects(principal.org_id, project_ids)
+        names = tuple(p.name for p in sorted(projects.values(), key=lambda p: (p.name, str(p.id))))
+        return Audience(len(seeing), names, organization)
 
     async def resolve_initiatives(self, principal: Principal, slugs: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return await self._portfolio.get().initiative_ids_by_slug(principal, slugs)
@@ -165,21 +202,22 @@ class ContextImports(ImportTargets):
     async def note(self, target: Target, project_id: uuid.UUID, payload: Mapping[str, Any]) -> Applied:
         front = dict(payload.get("front") or {})
         due = _date(front.get("due"))
+        sections, notes = sections_of(payload.get("sections") or {}, NOTE_SECTIONS, "note")
         note_id = await self._portfolio.get().import_note(
             target.principal,
             project_id,
             front={**front, "due": due.isoformat() if due is not None else None},
-            sections=sections_of(payload.get("sections") or {}, NOTE_SECTIONS),
+            sections=sections,
             original_time=target.original_time,
             original_member=target.original_member,
         )
-        return Applied("created", note_id)
+        return Applied("created", note_id, notes=notes)
 
     async def initiative(self, target: Target, payload: Mapping[str, Any], project_ids: Sequence[uuid.UUID]) -> Applied:
         sections = dict(payload.get("sections") or {})
         goal = sections.pop("Goal", "").strip() or None
         scope_in = sections.pop("Scope", "").strip() or None
-        kept = sections_of(sections, INITIATIVE_SECTIONS)
+        kept, notes = sections_of(sections, INITIATIVE_SECTIONS, "initiative")
         initiative_id = await self._portfolio.get().import_initiative(
             target.principal,
             slug=str(payload["slug"]),
@@ -189,16 +227,11 @@ class ContextImports(ImportTargets):
             goal=goal,
             scope_in=scope_in,
             scope_out=None,
-            sections=[section for section in kept if section[0] in INITIATIVE_SECTIONS.values()],
+            sections=kept,
             original_time=target.original_time,
             original_member=target.original_member,
         )
-        left = tuple(
-            f"the initiative section “{title}” is not kept yet"
-            for key, title, _ in kept
-            if key not in INITIATIVE_SECTIONS.values()
-        )
-        return Applied("created", initiative_id, notes=left)
+        return Applied("created", initiative_id, notes=notes)
 
     async def item(
         self, target: Target, scope: Scope, payload: Mapping[str, Any], assignee: uuid.UUID | None
@@ -225,8 +258,11 @@ class ContextImports(ImportTargets):
         )
         return Applied("created", item_id)
 
-    async def plan(self, target: Target, scope: Scope, payload: Mapping[str, Any]) -> Applied:
-        plan_id = await self._work.get().import_plan(
+    async def plan(
+        self, target: Target, scope: Scope, payload: Mapping[str, Any], approver: uuid.UUID | None
+    ) -> Applied:
+        """A plan the importer may not supersede stays as it was, and the report names it."""
+        imported = await self._work.get().import_plan(
             target.principal,
             human_id=payload.get("human_id"),
             path=str(payload["path"]),
@@ -240,9 +276,14 @@ class ContextImports(ImportTargets):
             supersedes=payload.get("supersedes"),
             created_at=parse_time(payload.get("created")),
             original_member=target.original_member,
+            approved_by=approver,
             history=_history(WorkHistory, target),
         )
-        return Applied("created", plan_id)
+        kept = imported.not_superseded
+        notes = (
+            (f"{kept} is not superseded: only a maintainer of its project or initiative supersedes it",) if kept else ()
+        )
+        return Applied("created", imported.plan_id, notes=notes)
 
     async def lesson(
         self, target: Target, scope: Scope, payload: Mapping[str, Any], author: uuid.UUID | None

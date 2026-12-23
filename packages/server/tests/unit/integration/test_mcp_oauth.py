@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, MutableMapping
 from typing import Any, cast
 
 import httpx
@@ -27,6 +27,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties, OidcProperties
 from baton_server.identity.adapters.oidc.keycloak import KeycloakProperties
@@ -42,6 +43,7 @@ from baton_server.integration.mcp.settings import McpProperties
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Unauthorized
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.web import problems
 from baton_server.shared.web.principal import BatonSecurityContext
 
 PUBLIC_URL = "https://baton.example"
@@ -56,8 +58,25 @@ ORG = uuid.UUID("00000000-0000-7000-8000-000000000001")
 MEMBER = uuid.UUID("00000000-0000-7000-8000-000000000002")
 
 
-def _properties() -> BatonProperties:
-    return BatonProperties(profile="test", public_url=PUBLIC_URL)
+def _broker_key() -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return base64url_encode(der).decode("ascii")
+
+
+BROKER = {
+    "client_secret": "b" * 40,
+    "redirect_uri": "https://id.example/realms/baton/broker/baton/endpoint",
+    "signing_keys": f"k1={_broker_key()}",
+    "active_signing_key": "k1",
+}
+"""The broker of ADR 0049 decision 13, which connectors need before the server starts."""
+
+
+def _properties(*, broker: bool = True) -> BatonProperties:
+    return BatonProperties.model_validate(
+        {"profile": "test", "public_url": PUBLIC_URL, **({"broker": BROKER} if broker else {})}
+    )
 
 
 class KeySet:
@@ -98,6 +117,7 @@ def claims(**changes: Any) -> dict[str, Any]:
         "typ": "Bearer",
         "azp": "baton-claude-code",
         "sub": "f1d2c3b4-0000-4000-8000-000000000001",
+        "baton_member": encode("mbr", MEMBER),
         "auth_time": now - 60,
         "iat": now,
         "exp": now + 600,
@@ -131,14 +151,10 @@ def verifier(keys: KeySet, connectors: Any = None) -> ConnectorJwtAuthentication
 # -- discovery and challenges ----------------------------------------------------------------------------------------
 
 
-def test_the_metadata_names_the_mcp_resource_the_console_issuer_and_every_scope() -> None:
-    properties = BatonProperties(
-        profile="test",
-        public_url=PUBLIC_URL,
-        oidc=OidcProperties(issuer=ISSUER, client_id="baton-console", client_secret="s" * 32),  # type: ignore[arg-type]
-    )
+def test_the_metadata_names_the_mcp_resource_the_realm_and_every_scope() -> None:
+    properties = _properties()
 
-    document = protected_resource_metadata(properties, McpOAuthProperties(enabled=True))
+    document = protected_resource_metadata(properties, McpOAuthProperties(enabled=True, issuer=ISSUER))
 
     assert document == {
         "resource": "https://baton.example/mcp",
@@ -154,12 +170,37 @@ def test_the_metadata_names_the_mcp_resource_the_console_issuer_and_every_scope(
         ],
         "bearer_methods_supported": ["header"],
         "resource_name": "firefly baton",
-        "resource_documentation": "https://baton.example/docs/connectors",
     }
+    documented = McpOAuthProperties(
+        enabled=True, issuer=ISSUER, documentation_url="https://help.example/baton/connectors"
+    )
+    assert protected_resource_metadata(properties, documented)["resource_documentation"] == (
+        "https://help.example/baton/connectors"
+    )
 
 
-def test_a_configured_mcp_issuer_wins_over_the_console_issuer_and_none_is_named_while_switched_off() -> None:
+@pytest.mark.parametrize(
+    "url",
+    ["http://help.example/baton/connectors", "javascript:alert(1)", "help.example/baton/connectors"],
+)
+def test_a_documentation_url_that_is_not_https_stops_the_server(url: str) -> None:
+    with pytest.raises(ValueError, match=r"baton\.mcp\.oauth (needs HTTPS|is not an absolute URL)"):
+        McpOAuthProperties(enabled=True, documentation_url=url)
+
+
+def test_the_console_s_issuer_is_never_the_connectors_and_none_is_named_while_switched_off() -> None:
+    """The realm federates to baton's broker, so the console signs in at another provider (ADR 0049 decision 13):
+    connectors trust only the realm the settings name."""
     other = "https://other.example/realms/x"
+    console = BatonProperties(
+        profile="test",
+        public_url=PUBLIC_URL,
+        oidc=OidcProperties(issuer=ISSUER, client_id="baton-console", client_secret="s" * 32),  # type: ignore[arg-type]
+    )
+
+    assert protected_resource_metadata(console, McpOAuthProperties(enabled=True))["authorization_servers"] == []
+    with pytest.raises(ValueError, match=r"baton\.mcp\.oauth\.issuer"):
+        McpOAuthProperties(enabled=True).require_complete(console, directory_configured=True)
 
     enabled = protected_resource_metadata(_properties(), McpOAuthProperties(enabled=True, issuer=other))
     disabled = protected_resource_metadata(_properties(), McpOAuthProperties(issuer=other))
@@ -218,7 +259,7 @@ async def test_a_realm_access_token_for_the_mcp_resource_is_a_connector_sign_in(
 
     assert sign_in == ConnectorSignIn(
         issuer=ISSUER,
-        subject=payload["sub"],
+        member_id=MEMBER,
         client_id="baton-claude-code",
         auth_time=dt.datetime.fromtimestamp(payload["auth_time"], dt.UTC),
         scopes=frozenset({Scope.READ, Scope.CLAIMS}),
@@ -235,7 +276,11 @@ async def test_a_realm_access_token_for_the_mcp_resource_is_a_connector_sign_in(
         pytest.param({"azp": "baton-console"}, id="the-console-client"),
         pytest.param({"azp": None}, id="no-client"),
         pytest.param({"auth_time": None}, id="no-sign-in-time"),
-        pytest.param({"sub": None}, id="no-subject"),
+        pytest.param({"baton_member": None}, id="no-member"),
+        pytest.param({"baton_member": "f1d2c3b4-0000-4000-8000-000000000001"}, id="a-member-that-is-no-member-id"),
+        pytest.param({"baton_member": encode("org", MEMBER)}, id="another-kind-of-id"),
+        pytest.param({"baton_member": None, "sub": encode("mbr", MEMBER)}, id="the-member-only-in-sub"),
+        pytest.param({"azp": "baton-broker"}, id="the-broker-client"),
         pytest.param({"exp": None}, id="no-expiry"),
         pytest.param({"nbf": NOT_YET_VALID}, id="not-yet-valid"),
     ],
@@ -391,9 +436,8 @@ class Connectors:
         return principal(sign_in.scopes, kind="oauth")
 
 
-def mcp_client(
-    callers: Callers, jwts: ConnectorJwtAuthentication | None = None, limit: int = 65536
-) -> httpx.AsyncClient:
+def mcp_app(callers: Callers, jwts: ConnectorJwtAuthentication | None = None, limit: int = 65536) -> Starlette:
+    """``/mcp`` behind the authentication filter, with an endpoint that echoes the caller's token kind and body."""
     seen: dict[str, Any] = {}
 
     async def endpoint(request: Request) -> JSONResponse:
@@ -413,6 +457,13 @@ def mcp_client(
     )
     app = Starlette(routes=[Route("/mcp", endpoint, methods=["POST", "DELETE"])])
     app.add_middleware(WebFilterChainMiddleware, filters=[flt])
+    return app
+
+
+def mcp_client(
+    callers: Callers, jwts: ConnectorJwtAuthentication | None = None, limit: int = 65536
+) -> httpx.AsyncClient:
+    app = mcp_app(callers, jwts, limit)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=PUBLIC_URL)
 
 
@@ -519,6 +570,65 @@ async def test_a_body_past_the_limit_without_a_length_is_refused_before_the_tran
         answer = await client.post("/mcp", content=chunks(), headers={"Authorization": "Bearer btn_claimer"})
 
     assert answer.status_code == 413
+
+
+class RecordedLog:
+    """Stands for the problem mapper's logger: each call's level and event."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+
+    def __getattr__(self, level: str) -> Any:
+        def record(event: str, **fields: Any) -> None:
+            self.events.append((level, event))
+
+        return record
+
+
+async def test_a_client_that_leaves_while_the_filter_reads_the_body_answers_499_not_a_server_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The filter reads a 2025-11-25 call's body to find its tool. A client that closes the connection there (as a
+    forced stop of the server makes every such request do) is the client's: logged at info, answered 499, so the HTTP
+    server metrics around the chain count no 500 for it, and the transport never runs."""
+    logged = RecordedLog()
+    monkeypatch.setattr(problems, "log", logged)
+    app = mcp_app(Callers({"btn_claimer": principal(frozenset({Scope.READ, Scope.CLAIMS}))}))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/mcp",
+        "raw_path": b"/mcp",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"baton.example"),
+            (b"authorization", b"Bearer btn_claimer"),
+            (b"content-type", b"application/json"),
+            (b"content-length", b"400"),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("baton.example", 443),
+    }
+    pending: list[dict[str, Any]] = [
+        {"type": "http.request", "body": b'{"jsonrpc": "2.0", "method": "tools/ca', "more_body": True}
+    ]
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return pending.pop(0) if pending else {"type": "http.disconnect"}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+
+    assert sent[0]["status"] == 499
+    assert json.loads(sent[1]["body"])["status"] == 499
+    assert logged.events == [("info", "client_disconnected")]
 
 
 async def test_a_realm_token_is_resolved_to_the_member_and_its_scopes_apply() -> None:

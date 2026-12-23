@@ -18,7 +18,9 @@ from typing import Any, cast
 
 from pyfly.container import component
 
+from baton_protocol.ids import decode
 from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.api import claim_body
 from baton_server.coordination.application.commands import GetClaim
 from baton_server.execution.application.commands import CreateDecision, Decide, GetDecision
 from baton_server.execution.domain.work import RunMode
@@ -33,11 +35,11 @@ from baton_server.inbox.application.step_approvals import evidence_of
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, member_name, name, quoted
+from baton_server.integration.mcp.text import Lines, member_name, name, quoted, source_label
 from baton_server.integration.mcp.tools.chat import own_chat_session
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.ledger.application.api import EvidenceKind
-from baton_server.shared.kernel.errors import Conflict, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
 from baton_server.shared.web.representation import typeid
 
 DECISION = "decision"
@@ -45,6 +47,11 @@ HANDOFF = "handoff"
 APPROVAL = "approval"
 STEP_SUBJECT = "step:"
 MIN_REJECTION = 10
+REASON_QUOTE = 300
+"""The longest reason of an inbox item the text frames (the structured answer has it whole)."""
+CLAIM_PREFIX = "clm_"
+CLAIM_LOOKUPS = 10
+"""The most claims one inbox page reads to name their sources: a page of claim notices stays a few short reads."""
 CHECKS = EvidenceKind.CHECK
 STEP_APPROVAL_TOOL = (
     "A run step's approval is answered with baton_step_approve, which your host confirms with you; nothing changed."
@@ -83,18 +90,25 @@ def decision_text(decision: Mapping[str, Any]) -> str:
     lines.add(f"Question: {quoted(decision.get('question'))}")
     for option in cast("list[Mapping[str, Any]]", decision.get("options") or []):
         mark = " (recommended)" if option.get("letter") == decision.get("recommended") else ""
-        lines.add(f"- {name(option.get('letter'), 1)}{mark}: {quoted(option.get('text'), 200)}")
+        lines.add(f"- {name(option.get('letter'), 1)}{mark}: {quoted(option, 200)}")
     return lines.text()
 
 
-def inbox_text(page: Mapping[str, Any], budget: int) -> str:
+def inbox_text(page: Mapping[str, Any], budget: int, claims: Mapping[str, Mapping[str, Any]] | None = None) -> str:
+    """The inbox page. ``summary`` is baton's own words, in its slot; the reason a person gave (``reason``,
+    ``AuthoredText``, D258) follows it framed with its author, never inside baton's sentence. An item about a claim
+    (a break, a lapse, contention) names the source the claim is in, from ``claims`` (the claim ids of the page's
+    items to their ``Claim``)."""
     items = cast("list[Mapping[str, Any]]", page.get("items") or [])
     lines = Lines(budget).add(f"{len(items)} inbox items." if items else "Your inbox is empty.")
     for item in items:
         actions = ", ".join(name(action) for action in cast("list[Any]", item.get("actions") or []))
+        where = source_label((claims or {}).get(str(item.get("ref"))))
         lines.add(
             f"- {name(item.get('kind'))} {name(item.get('ref'))}: {name(item.get('summary'))}"
             + (f" (actions: {actions})" if actions else "")
+            + (f" ({where.lstrip()})" if where else "")
+            + (f"; reason {quoted(item['reason'], REASON_QUOTE)}" if isinstance(item.get("reason"), Mapping) else "")
         )
     if page.get("next_cursor"):
         lines.add(f"More: call baton_inbox again with cursor {name(page['next_cursor'], 200)}.")
@@ -156,7 +170,7 @@ class InboxTools(ToolSet):
         return ToolAnswer(request, request_text(request), position_meta())
 
     async def answer(self, call: ToolCall) -> ToolAnswer:
-        await self._kit.session(call)
+        session = await self._kit.session(call)
         request_id, decision_id = call.id("request", "req"), call.id("decision", "dec")
         if (request_id is None) == (decision_id is None):
             raise ValidationFailed("Answer one request or one decision.", errors=[("/request", "request or decision")])
@@ -189,6 +203,7 @@ class InboxTools(ToolSet):
                 approve=approve if isinstance(approve, bool) else None,
                 evidence=evidence,
                 evidence_kind=kind,
+                session_id=session,
             )
         request = await self._kit.send(call, command)
         return ToolAnswer(request, request_text(request), position_meta())
@@ -214,6 +229,7 @@ class InboxTools(ToolSet):
             evidence_kind=kind,
             confirmed_tool=True,
             session_is_own_chat=own_chat,
+            session_id=session,
         )
         request = await self._kit.send(call, command)
         return ToolAnswer(request, request_text(request), position_meta())
@@ -229,7 +245,26 @@ class InboxTools(ToolSet):
                 kind=call.text("kind"),
             )
         )
-        return ToolAnswer(page, inbox_text(page, call.spec.text_budget), position_meta())
+        claims = await self._claims_of(call, page)
+        return ToolAnswer(page, inbox_text(page, call.spec.text_budget, claims), position_meta())
+
+    async def _claims_of(self, call: ToolCall, page: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+        """The claims the page's items are about (a break, a lapse, contention), as ``Claim``, so their lines name
+        the source each is in: the first ``CLAIM_LOOKUPS`` distinct ones, read as the caller may see them; one the
+        caller may no longer see keeps its line without a source."""
+        refs = [
+            ref
+            for ref in dict.fromkeys(str(item.get("ref") or "") for item in cast("list[Any]", page.get("items") or []))
+            if ref.startswith(CLAIM_PREFIX)
+        ][:CLAIM_LOOKUPS]
+        found: dict[str, Mapping[str, Any]] = {}
+        for ref in refs:
+            try:
+                view = await self._kit.ask(GetClaim(call.principal, decode(ref, "clm")))
+            except (NotFound, ValueError):
+                continue
+            found[ref] = claim_body(view)
+        return found
 
     async def request_handoff(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)

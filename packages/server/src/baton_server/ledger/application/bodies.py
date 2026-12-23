@@ -305,6 +305,9 @@ class LedgerBodies:
             "attribution": attribution,
             "unattributed": node.unattributed,
             "restricted": node.restricted,
+            "imported_checks": {"hash_checked": node.imported_checks[0], "link_checked": node.imported_checks[1]}
+            if node.imported_checks is not None
+            else None,
         }
 
     @staticmethod

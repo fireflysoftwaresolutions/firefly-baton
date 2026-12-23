@@ -1,11 +1,14 @@
-"""The knowledge context's ports bound to the contexts that answer them: identity answers ``Directory`` as it is,
-execution the caller's session (``Sessions``), and the briefing's lists (``BriefingSources``) and the team views'
-sessions, claims, results and handoffs (``TeamViewSources``) come from the contexts that own them; the others are
-looked up when first used, because they recall lessons and read notes."""
+"""The knowledge context's ports bound to the contexts that answer them: identity answers ``Directory`` and
+``Directory`` as it is (the lessons ask reads its people's roles by name, ``OrganizationPeople`` in persistence),
+execution the caller's session (``Sessions``), the inbox the lessons ask
+(``AskInbox``), and the briefing's lists (``BriefingSources``) and the team views' sessions, claims, results and
+handoffs (``TeamViewSources``) come from the contexts that own them; the others are looked up when first used,
+because they recall lessons and read notes."""
 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Final
@@ -18,7 +21,9 @@ from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
 from baton_server.knowledge.application.ports import (
+    AskInbox,
     BriefingSources,
+    ClaimsHere,
     Contribution,
     Directory,
     Listing,
@@ -26,6 +31,8 @@ from baton_server.knowledge.application.ports import (
     PersonNow,
     SessionFacts,
     Sessions,
+    StepsToResume,
+    StepToResume,
     TeamViewSources,
     WaitingRequest,
     WorkNowSources,
@@ -46,18 +53,50 @@ class KnowledgeBindings:
 
 
 @component
+class InboxLessonAsks(AskInbox):
+    """The Inbox's standing asks, looked up when a unit first refreshes one."""
+
+    def __init__(self, inbox: Provider[InboxApi]) -> None:
+        self._inbox = inbox
+
+    async def keep_ask(
+        self,
+        org_id: uuid.UUID,
+        *,
+        ref_type: str,
+        ref_id: str,
+        project_id: uuid.UUID | None,
+        member_ids: Collection[uuid.UUID],
+        summary: str,
+        since: dt.datetime,
+    ) -> None:
+        await self._inbox.get().keep_ask(
+            org_id,
+            ref_type=ref_type,
+            ref_id=ref_id,
+            project_id=project_id,
+            member_ids=member_ids,
+            summary=summary,
+            since=since,
+        )
+
+    async def end_ask(self, org_id: uuid.UUID, *, ref_type: str, ref_id: str) -> None:
+        await self._inbox.get().end_ask(org_id, ref_type=ref_type, ref_id=ref_id)
+
+
+@component
 class ExecutionSessionFacts(Sessions):
     def __init__(self, execution: Provider[ExecutionApi]) -> None:
         self._execution = execution
 
-    async def session_facts(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts:
-        facts = await self._execution.get().session_facts(principal, session_id)
+    async def session_facts(self, principal: Principal, session_id: uuid.UUID, *, acting: bool = False) -> SessionFacts:
+        facts = await self._execution.get().session_facts(principal, session_id, acting=acting)
         return SessionFacts(facts.id, facts.member_id, facts.project_id, facts.branch, facts.live)
 
 
 @component
 class ContextBriefingSources(BriefingSources):
-    """The briefing's lists from the contexts that own them (R29.4, R29.5, R35.8)."""
+    """The briefing's lists from the contexts that own them (R29.4, R29.5, R35.8, R35.14, R52.8)."""
 
     def __init__(
         self,
@@ -87,23 +126,45 @@ class ContextBriefingSources(BriefingSources):
         found, total = await self._execution.get().live_sessions(principal, project_id, exclude_session_id, limit)
         return Listing(found, total)
 
-    async def claims_by_others(self, principal: Principal, session_id: uuid.UUID, limit: int) -> Listing:
-        facts = await self._execution.get().session_facts(principal, session_id)
-        if facts.project_id is None:
-            return Listing([], 0)
-        source_id = await self._portfolio.get().single_source(principal.org_id, facts.project_id)
-        if source_id is None:
-            return Listing([], 0)
-        found, total = await self._coordination.get().claims_by_others(
-            principal, source_id=source_id, branch=facts.branch, limit=limit
+    async def claims_here(
+        self, principal: Principal, session_id: uuid.UUID, project_id: uuid.UUID, branch: str | None, limit: int
+    ) -> ClaimsHere:
+        source_id = await self._portfolio.get().single_source(principal.org_id, project_id)
+        found = await self._coordination.get().briefing_claims(
+            principal,
+            project_id=project_id,
+            source_id=source_id,
+            branch=branch,
+            besides_session=session_id,
+            limit=limit,
         )
-        return Listing(found, total)
+        return ClaimsHere(Listing(found.others, found.others_total), Listing(found.own, found.own_total))
 
     async def recent_decisions(
         self, principal: Principal, project_id: uuid.UUID, since: dt.datetime, limit: int
     ) -> Listing:
         found, total = await self._execution.get().recent_decisions(principal, project_id, since, limit)
         return Listing(found, total)
+
+    async def adopted_claims(self, principal: Principal, claim_ids: Sequence[uuid.UUID], limit: int) -> Listing:
+        shown = list(claim_ids[:limit])
+        bodies = await self._coordination.get().claim_bodies(principal, shown)
+        return Listing([bodies[claim] for claim in shown if claim in bodies], len(claim_ids))
+
+    async def unverified_steps(self, principal: Principal, project_id: uuid.UUID, limit: int) -> StepsToResume:
+        found, total = await self._execution.get().unverified_steps(principal, project_id, limit=limit)
+        steps = [StepToResume(step.step_id, step.number, step.name, step.checkpoint_at) for step in found]
+        return StepsToResume(steps, total)
+
+
+WHO_BATCH = 8
+"""Sessions whose claims ``who`` reads at a time when the answer has a ceiling."""
+
+
+def listed_size(session: Mapping[str, Any], claims: Sequence[Mapping[str, Any]]) -> int:
+    """The bytes of a session's entry in ``baton_who``'s answer, as its ceiling counts them (compact JSON, UTF-8)."""
+    entry = {"session": dict(session), "claims": list(claims)}
+    return len(json.dumps(entry, separators=(",", ":"), ensure_ascii=False, default=str).encode())
 
 
 @component
@@ -124,11 +185,40 @@ class ContextTeamViewSources(TeamViewSources):
         self._handoffs = handoffs
 
     async def who(
-        self, principal: Principal, project_ids: Collection[uuid.UUID], member_ids: Collection[uuid.UUID] | None
+        self,
+        principal: Principal,
+        project_ids: Collection[uuid.UUID],
+        member_ids: Collection[uuid.UUID] | None,
+        *,
+        claims_per_session: int | None = None,
+        listed_bytes: int | None = None,
     ) -> Sequence[Mapping[str, Any]]:
+        """With ``listed_bytes`` (the MCP answer's ceiling), the claims are read ``WHO_BATCH`` sessions at a time and
+        no further once the listed sessions alone pass it: the answer cuts sessions from the end, so the claims of
+        the later sessions never reach it, and those sessions come with none."""
         rows = await self._execution.get().live_session_rows(principal, project_ids, member_ids)
-        claims = await self._coordination.get().claims_of_sessions(principal, [session for _, _, session in rows])
-        return [{"session": body, "step": step, "claims": claims.get(session, [])} for body, step, session in rows]
+        sessions = [session for _, _, _, session in rows]
+        coordination = self._coordination.get()
+        if claims_per_session is None:
+            claims = await coordination.claims_of_sessions(principal, sessions)
+        elif listed_bytes is None:
+            claims = await coordination.claims_of_sessions(principal, sessions, limit=claims_per_session)
+        else:
+            claims = {}
+            listed = 2  # the list's brackets
+            for start in range(0, len(rows), WHO_BATCH):
+                batch = rows[start : start + WHO_BATCH]
+                read = await coordination.claims_of_sessions(
+                    principal, [session for *_, session in batch], limit=claims_per_session
+                )
+                claims.update(read)
+                listed += sum(listed_size(body, read.get(session, [])) + 1 for body, _, _, session in batch)
+                if listed > listed_bytes:
+                    break
+        return [
+            {"session": body, "step": step, "run_step": run_step, "claims": claims.get(session, [])}
+            for body, step, run_step, session in rows
+        ]
 
     async def session_lines(
         self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
@@ -191,6 +281,11 @@ class ContextWorkNow(WorkNowSources):
         found = await self._execution.get().team_now(org_id, member_ids)
         return {member: PersonNow(now.steps_running, dict(now.sessions_by_agent)) for member, now in found.items()}
 
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        return await self._execution.get().agents_at_work(org_id, agent_ids, project_ids)
+
     async def claims_held(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]:
         return await self._coordination.get().claims_held(org_id, member_ids)
 
@@ -218,6 +313,9 @@ class ContextWorkNow(WorkNowSources):
                         step.kind_of_work,
                         step.estimate_minutes,
                         step.version,
+                        item_id=run.item_id,
+                        goal=run.goal,
+                        waits_for=run.waits_for(step),
                     )
                 )
         return found

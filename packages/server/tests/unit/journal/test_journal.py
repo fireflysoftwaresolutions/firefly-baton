@@ -21,6 +21,7 @@ from packages.server.tests.unit.journal.fakes import (
     MemoryReaders,
     MemorySink,
     MemorySubjects,
+    exported,
 )
 from packages.server.tests.unit.shared.clock import FixedClock
 
@@ -312,6 +313,7 @@ async def test_a_failing_sink_is_counted_retried_and_reported() -> None:
     chain = await write_some(harness)
     harness.sink.fail = True
     checkpoint = await harness.writer.write(harness.memory.summary(chain), CheckpointReason.HOURLY, ORG)
+    harness.clock.advance(hours=2, seconds=1)
     state = await harness.service.sink_state(ORG)
     assert not state.healthy
     assert state.failed_writes == 1
@@ -324,7 +326,7 @@ async def test_a_failing_sink_is_counted_retried_and_reported() -> None:
 async def test_the_export_streams_a_header_entries_and_checkpoints() -> None:
     harness = Harness()
     chain = await write_some(harness)
-    lines = [line async for line in await harness.service.export(auditor(Scope.JOURNAL_EXPORT), chain, None, None)]
+    lines = await exported(harness.service, auditor(Scope.JOURNAL_EXPORT), chain)
     assert lines[0] == {
         "format": "baton-journal-export",
         "v": 1,
@@ -350,7 +352,7 @@ async def test_an_export_without_text_rights_holds_no_text() -> None:
         member_id=ANA,
         org_role=OrgRole.MEMBER,
     )
-    lines = [line async for line in await harness.service.export(reader, chain, None, None)]
+    lines = await exported(harness.service, reader, chain)
     assert all("texts" not in line for line in lines)
     assert "reason 1" not in json.dumps(lines)
 
@@ -361,4 +363,4 @@ async def test_reading_the_journal_needs_its_scope() -> None:
     with pytest.raises(Forbidden):
         await harness.service.verify(auditor(Scope.READ), chain)
     with pytest.raises(Forbidden):
-        await harness.service.export(auditor(Scope.JOURNAL_READ), chain, None, None)
+        await exported(harness.service, auditor(Scope.JOURNAL_READ), chain)

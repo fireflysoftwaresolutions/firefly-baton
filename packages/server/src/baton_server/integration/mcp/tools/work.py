@@ -1,10 +1,15 @@
 """Work items, plans and search (contracts/mcp.md: ``baton_tasks``, ``baton_task_add``, ``baton_task_start``,
-``baton_task_update``, ``baton_plans``, ``baton_plan_get``, ``baton_search``).
+``baton_task_update``, ``baton_plans``, ``baton_plan_get``, ``baton_plan_new``, ``baton_search``).
 
 Each sends the work context's command or query of its REST operation (``listItems``, ``createItem``,
-``transitionItem``, ``updateItem``, ``listPlans``, ``getPlan``, ``search``), with work items and plans named by their
-human ids (``T-…``, ``P-…``) as the API names them. ``baton_tasks`` without filters lists the caller's Now items.
-``baton_task_start`` takes the item's lock linked to the branch (R24.1). Changes of scope carry their reason (R23.3).
+``transitionItem``, ``updateItem``, ``listPlans``, ``getPlan``, ``createPlan``, ``search``), with work items and
+plans named by their human ids (``T-…``, ``P-…``) as the API names them. ``baton_tasks`` without filters lists the
+caller's Now items. ``baton_task_start`` takes the item's lock linked to the branch (R24.1). Changes of scope carry
+their reason (R23.3).
+
+``baton_plan_new`` saves a new draft, version 1, owned by the caller or the agent's person (R26.8, D241), so a person
+who works only in a chat saves the plan an empty Plans page asks for. Its text names the plan in its slots and never
+repeats the body: the caller just wrote it, and framing it back would spend the model's tokens on its own words.
 """
 
 from __future__ import annotations
@@ -17,15 +22,17 @@ from pyfly.container import component
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, name, quoted
+from baton_server.integration.mcp.text import Lines, member_name, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
 from baton_server.integration.mcp.tools.support import model
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.representation import body_id
 from baton_server.work.adapters.web.controller import item_update, new_item
-from baton_server.work.adapters.web.models import WorkItemCreate, WorkItemUpdate
+from baton_server.work.adapters.web.models import PlanCreate, WorkItemCreate, WorkItemUpdate
 from baton_server.work.application.commands import (
     CreateItem,
+    CreatePlan,
     GetPlan,
     ListItems,
     ListPlans,
@@ -90,6 +97,23 @@ def plan_text(plan: Mapping[str, Any], budget: int) -> str:
     return lines.text()
 
 
+def saved_plan_text(plan: Mapping[str, Any]) -> str:
+    """A new plan in its slots: id, title, kind, state, version, owner and how many requirement anchors baton read."""
+    owner = plan.get("owner")
+    anchors = len(cast("list[Any]", plan.get("anchors") or []))
+    where = f" in project {name(plan['project'])}" if plan.get("project") else ""
+    return (
+        Lines(1000)
+        .add(
+            f"Saved plan {name(plan.get('id'))} {name(plan.get('title'), 200)} ({name(plan.get('kind'))}, "
+            f"{name(plan.get('state'))}, version {name(plan.get('version'))}), "
+            + (f"owned by {member_name(owner)}" if owner else "no owner")
+            + f"{where}; {anchors} requirement anchors. Approving and revising it stay in the console and the CLI."
+        )
+        .text()
+    )
+
+
 def search_text(page: Mapping[str, Any], budget: int) -> str:
     hits = cast("list[Mapping[str, Any]]", page.get("items") or [])
     lines = Lines(budget).add(f"{len(hits)} matches." if hits else "Nothing matches.")
@@ -115,6 +139,7 @@ class WorkTools(ToolSet):
             "baton_task_update": self.update,
             "baton_plans": self.plans,
             "baton_plan_get": self.plan,
+            "baton_plan_new": self.plan_new,
             "baton_search": self.search,
         }
 
@@ -188,6 +213,21 @@ class WorkTools(ToolSet):
     async def plan(self, call: ToolCall) -> ToolAnswer:
         plan = await self._kit.ask(GetPlan(call.principal, str(call.get("plan")), call.get("version")))
         return ToolAnswer(plan, plan_text(plan, call.spec.text_budget), position_meta())
+
+    async def plan_new(self, call: ToolCall) -> ToolAnswer:
+        body = model(PlanCreate, {key: value for key, value in call.arguments.items() if key != "idempotency_key"})
+        command = CreatePlan(
+            call.principal,
+            body.kind,
+            body.title,
+            body.body,
+            project_id=body_id(body.project, "prj", "/project"),
+            initiative_id=body_id(body.initiative, "ini", "/initiative"),
+            path_hint=body.path_hint,
+            reason=body.reason,
+        )
+        plan = await self._kit.send(call, command)
+        return ToolAnswer(plan, saved_plan_text(plan), position_meta())
 
     async def search(self, call: ToolCall) -> ToolAnswer:
         kinds = call.text("kinds")

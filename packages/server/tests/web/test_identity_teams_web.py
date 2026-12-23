@@ -187,9 +187,13 @@ def test_a_person_sets_their_work_profile_and_their_agent_cannot(web: Web) -> No
     path = f"/v1/members/{encode('mbr', BEA)}/work-profile"
 
     mine = web.client.put(
-        path, headers=bearer("bea", **{"Idempotency-Key": "w-1"}), json={"capacity": 8, "capabilities": ["writing"]}
+        path,
+        headers=bearer("bea", **{"Idempotency-Key": "w-1"}),
+        json={"capacity": 8, "capabilities": ["writing"], "base_version": 1},
     )
-    refused = web.client.put(path, headers=bearer("bea-agent", **{"Idempotency-Key": "w-2"}), json={"capacity": 20})
+    refused = web.client.put(
+        path, headers=bearer("bea-agent", **{"Idempotency-Key": "w-2"}), json={"capacity": 20, "base_version": 2}
+    )
 
     body = answer(mine, "setMemberWork", 200)
     assert (body["capacity"], body["capabilities"]) == (8, ["writing"])

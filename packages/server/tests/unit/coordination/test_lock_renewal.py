@@ -4,11 +4,15 @@ leave after 30 days as a journaled change (ADR 0036)."""
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import pytest
+from pyfly.data.transaction.context import current_unit_of_work
 
 from baton_protocol.canonical import format_time
 from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.api import CoordinationApi
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import ClaimState, LockCause, ResourceKind
 from baton_server.coordination.domain.events import ItemLockExpiring, ItemLockRenewed
@@ -16,6 +20,7 @@ from baton_server.shared.kernel.errors import DomainError
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
 from packages.server.tests.unit.shared.clock import START
+from packages.server.tests.unit.shared.transactions import MemoryTransactionManager, memory_transactions
 
 LOCK_TIME = dt.timedelta(hours=8)
 
@@ -39,6 +44,43 @@ def lock_of(world: World, item: uuid.UUID):
     return next(claim for claim in world.store.rows.values() if claim.item_id == item)
 
 
+async def renew(
+    world: World,
+    who: Any = ANA,
+    *,
+    branch: str | None = None,
+    worked: Mapping[uuid.UUID, LockCause] | None = None,
+    activity_items: Mapping[uuid.UUID, uuid.UUID] | None = None,
+    units: MemoryTransactionManager | None = None,
+) -> int:
+    """A live session's heartbeat after it committed: coordination renews its locks outside the caller's unit."""
+    api = CoordinationApi(world.service, world.store, world.clock)
+    with memory_transactions() as opened:
+        try:
+            return await api.renew_locks_of_session(
+                who, project_id=PROJECT, branch=branch, worked=worked or {}, activity_items=activity_items
+            )
+        finally:
+            if units is not None:
+                units.log.extend(opened.log)
+
+
+def scope_locks_by_unit(world: World) -> list[tuple[int, list[str]]]:
+    """From now on, each scope lock the store takes, with the unit it is taken in (none outside a unit)."""
+    taken: list[tuple[int, list[str]]] = []
+    opening = world.store.open
+
+    async def open_in_unit(org_id: uuid.UUID, scopes: Sequence[str]) -> Any:
+        unit = current_unit_of_work()
+        assert unit is not None, "a scope lock outside a unit"
+        assert not unit.completed, "a scope lock after its unit ended"
+        taken.append((unit.id, list(scopes)))
+        return await opening(org_id, scopes)
+
+    world.store.open = open_in_unit
+    return taken
+
+
 async def test_the_holder_renews_their_lock_from_anywhere_without_a_session() -> None:
     world = World()
     item = await locked(world)
@@ -49,7 +91,7 @@ async def test_the_holder_renews_their_lock_from_anywhere_without_a_session() ->
     (renewal,) = renewed(world)
     assert (renewal["via"], renewal["lock_cause"]) == ("lock_work", "action")
     (fact,) = [fact for fact in world.seen if isinstance(fact, ItemLockRenewed)]
-    assert (fact.item_id, fact.cause) == (item, "action")
+    assert (fact.item_id, fact.cause, fact.holder_member_id) == (item, "action", ANA.member_id)  # whose warning closes
 
 
 async def test_only_the_holder_renews_a_lock() -> None:
@@ -95,10 +137,11 @@ async def test_a_live_session_working_in_the_item_renews_its_holders_lock(cause:
     world.facts.subscribe(ItemLockRenewed, world._seen)
     item = await locked(world)
     world.clock.advance(hours=1)
-    count = await world.service.renew_locks_of_session(ANA, project_id=PROJECT, branch=None, worked={item: cause})
+    count = await renew(world, worked={item: cause})
     assert count == 1
     assert [payload["lock_cause"] for payload in renewed(world)] == [cause.value]
-    assert [fact.cause for fact in world.seen if isinstance(fact, ItemLockRenewed)] == [cause.value]
+    facts = [(fact.cause, fact.holder_member_id) for fact in world.seen if isinstance(fact, ItemLockRenewed)]
+    assert facts == [(cause.value, ANA.member_id)]
 
 
 async def test_a_claim_of_the_session_on_one_of_the_items_activities_renews_the_lock() -> None:
@@ -107,13 +150,9 @@ async def test_a_claim_of_the_session_on_one_of_the_items_activities_renews_the_
     activity = uuid.uuid4()
     await world.service.request(ANA, ClaimSpec(kind=ResourceKind.ACTIVITY, activity_id=activity))
     world.clock.advance(hours=1)
-    other = await world.service.renew_locks_of_session(
-        ANA, project_id=PROJECT, branch=None, worked={}, activity_items={uuid.uuid4(): item}
-    )
+    other = await renew(world, activity_items={uuid.uuid4(): item})
     assert other == 0
-    count = await world.service.renew_locks_of_session(
-        ANA, project_id=PROJECT, branch=None, worked={}, activity_items={activity: item}
-    )
+    count = await renew(world, activity_items={activity: item})
     assert count == 1
     assert [payload["lock_cause"] for payload in renewed(world)] == ["claim"]
 
@@ -123,7 +162,8 @@ async def test_the_linked_branch_renews_only_code_locks_and_nothing_else_does() 
     code = await locked(world, branch="feat/x")
     writing = await locked(world)
     world.clock.advance(hours=1)
-    assert await world.service.renew_locks_of_session(ANA, project_id=PROJECT, branch="feat/x", worked={}) == 1
+    assert await renew(world, branch="main") == 0
+    assert await renew(world, branch="feat/x") == 1
     assert lock_of(world, code).lease_end == START + dt.timedelta(hours=1) + LOCK_TIME
     assert lock_of(world, writing).lease_end == START + LOCK_TIME
     assert [payload["lock_cause"] for payload in renewed(world)] == ["branch"]
@@ -133,12 +173,47 @@ async def test_another_members_session_renews_nobody_elses_lock() -> None:
     world = World()
     item = await locked(world)
     world.clock.advance(hours=1)
-    assert (
-        await world.service.renew_locks_of_session(
-            BEN, project_id=PROJECT, branch=None, worked={item: LockCause.ACTIVITY}
-        )
-        == 0
-    )
+    assert await renew(world, BEN, worked={item: LockCause.ACTIVITY}) == 0
+
+
+async def test_the_locks_are_chosen_in_one_read_unit_and_each_renewed_in_a_unit_and_scope_lock_of_its_own() -> None:
+    world = World()
+    first, second = await locked(world), await locked(world)
+    world.clock.advance(hours=1)
+    taken = scope_locks_by_unit(world)
+    units = MemoryTransactionManager()
+    count = await renew(world, worked={first: LockCause.ACTIVITY, second: LockCause.STEP}, units=units)
+    assert count == 2
+    begun = [(unit, read_only) for kind, unit, read_only in (e for e in units.log if e[0] == "begin")]
+    assert [read_only for _, read_only in begun] == [True, False, False]
+    assert units.outcomes() == ["commit", "commit", "commit"]
+    assert [unit for unit, _ in taken] == [begun[1][0], begun[2][0]]  # one scope lock in each renewal's unit
+    assert sorted(scopes for _, scopes in taken) == sorted([[f"item:{first}"], [f"item:{second}"]])
+    assert {lock_of(world, item).lease_end for item in (first, second)} == {START + dt.timedelta(hours=1) + LOCK_TIME}
+
+
+async def test_a_lock_whose_renewal_fails_leaves_the_next_lock_renewed_and_its_failure_is_raised_after() -> None:
+    world = World()
+    items = [await locked(world), await locked(world)]
+    world.clock.advance(hours=1)
+    opening = world.store.open
+    broken: list[uuid.UUID] = []
+
+    async def broken_for_the_first(org_id: uuid.UUID, scopes: Sequence[str]) -> Any:
+        if not broken:
+            broken.append(uuid.UUID(scopes[0].removeprefix("item:")))
+            raise RuntimeError("the scope lock of one item broke")
+        return await opening(org_id, scopes)
+
+    world.store.open = broken_for_the_first
+    units = MemoryTransactionManager()
+    with pytest.raises(RuntimeError, match="one item broke"):
+        await renew(world, worked=dict.fromkeys(items, LockCause.ACTIVITY), units=units)
+    (failing,) = broken
+    (renewing,) = [item for item in items if item != failing]
+    assert units.outcomes() == ["commit", "rollback", "commit"]
+    assert lock_of(world, failing).lease_end == START + LOCK_TIME
+    assert lock_of(world, renewing).lease_end == START + dt.timedelta(hours=1) + LOCK_TIME
 
 
 async def test_the_holder_hears_once_an_hour_before_the_lock_runs_out() -> None:

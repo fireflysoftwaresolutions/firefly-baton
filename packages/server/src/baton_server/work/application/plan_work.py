@@ -21,14 +21,24 @@ from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.assignment import Channel, Holder, HolderKind, channel_of
+from baton_server.shared.kernel.assignment import (
+    Candidate,
+    Channel,
+    Holder,
+    HolderKind,
+    channel_of,
+    require_may_work,
+)
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.work.application.assignments import member_ref
+from baton_server.work.application.load import run_items, seen_by
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import (
     Directory,
+    HeldUnits,
     Inbox,
     ItemQuery,
     ItemSort,
@@ -39,7 +49,7 @@ from baton_server.work.application.ports import (
     WorkLoad,
 )
 from baton_server.work.application.services import WorkService, item_unit
-from baton_server.work.application.views import ItemView, PlanView
+from baton_server.work.application.views import ItemView, PlanView, StepFacts
 from baton_server.work.domain.items import ItemState, WorkItem
 from baton_server.work.domain.plans import Plan
 from baton_server.work.domain.values import UNSET, Unset
@@ -63,6 +73,7 @@ class PlanWorkDeps:
     runs: PlanRuns | None = None
     load: WorkLoad | None = None
     inbox: Inbox | None = None
+    units: HeldUnits | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +131,7 @@ class PlanWorkView:
     take_requests_waiting: int
     load: list[PersonLoad] = field(default_factory=list[PersonLoad])
     step_takes: dict[uuid.UUID, int] = field(default_factory=dict[uuid.UUID, int])
+    step_facts: dict[uuid.UUID, StepFacts] = field(default_factory=dict[uuid.UUID, StepFacts])
 
 
 def require_reason(reason: str | None) -> str:
@@ -213,6 +225,29 @@ class PlanWorkService:
         found = await self._d.runs.plan_steps(principal, plan.id, moment=moment)
         return list(found.steps), list(found.run_ids)
 
+    async def step_facts(
+        self, principal: Principal, steps: Sequence[RunStep], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, StepFacts]:
+        """What each step's ``WorkUnit`` names beside the step (D580), now or as of ``moment``: its run's item when the
+        reader may see it, its run's goal and the first open step it waits for; one read of the steps and one of the
+        items, whatever their number."""
+        if self._d.units is None or not steps:
+            return {}
+        org_id = principal.org_id
+        listed = await self._d.units.steps(org_id, [step.step_id for step in steps], moment=moment)
+        served = {step.item_id for step in listed.values() if step.item_id is not None}
+        found = await self._d.units.items(org_id, served, moment=moment) if served else {}
+        at = moment.committed_at if moment is not None else None
+
+        async def overdue(org: uuid.UUID, items: Sequence[WorkItem]) -> set[uuid.UUID]:
+            return await self._d.work.overdue(org, items, at=at)
+
+        named = await run_items(org_id, found.values(), await seen_by(self._d.portfolio, principal), overdue)
+        return {
+            step_id: StepFacts(named.get(step.item_id) if step.item_id is not None else None, step.goal, step.waits_for)
+            for step_id, step in listed.items()
+        }
+
     async def work(
         self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
     ) -> PlanWorkView:
@@ -262,6 +297,9 @@ class PlanWorkService:
             take_requests_waiting=sum(view.take_requests_open for view in views) + sum(step_takes.values()),
             load=await self._loads(principal, units),
             step_takes=step_takes,
+            step_facts=await self.step_facts(
+                principal, [unit.step for unit in page.items if unit.step is not None], moment=moment
+            ),
         )
 
     async def _loads(self, principal: Principal, units: Sequence[Unit]) -> list[PersonLoad]:
@@ -277,8 +315,8 @@ class PlanWorkService:
         }
         if not people:
             return []
-        visible = await self._d.portfolio.visible_projects(principal)
-        counts = await self._d.load.load(principal.org_id, people, visible_projects=visible) if self._d.load else {}
+        seen = await seen_by(self._d.portfolio, principal)
+        counts = await self._d.load.load(principal.org_id, people, seen=seen) if self._d.load else {}
         facts = await self._d.directory.work_facts(principal.org_id, people)
         names = await self._d.directory.members(principal.org_id, people)
         ordered = sorted(people, key=lambda m: (names[m].display_name.casefold() if m in names else "", str(m)))
@@ -292,10 +330,7 @@ class PlanWorkService:
         items: list[WorkItem] = []
         for n, ref in enumerate(refs):
             item = await self._d.work.resolve_item(principal.org_id, ref)
-            same = (plan.project_id is not None and item.project_id == plan.project_id) or (
-                plan.initiative_id is not None and item.initiative_id == plan.initiative_id
-            )
-            if not same:
+            if not _of_scope(plan, item):
                 raise ValidationFailed(
                     "An item joins a plan of its own project or initiative.", errors=[(f"/items/{n}", "other scope")]
                 )
@@ -305,10 +340,11 @@ class PlanWorkService:
     async def add_work(
         self, principal: Principal, ref: str, *, items: Sequence[str], runs: Sequence[uuid.UUID], reason: str | None
     ) -> PlanWorkView:
-        """``addPlanWork``: an item in another plan moves here, and the entry names the plan it came from."""
+        """``addPlanWork``: an item in another plan moves here, and the entry names the plan it came from. The rights
+        come before the plan's kind and state, which answer only someone who may see the plan."""
         plan = await self._d.plan_service.resolve_plan(principal.org_id, ref)
-        plan.require_work()
         await self._require_manager(principal, plan, how=f'baton plan work add {plan.human_id} --reason "…"')
+        plan.require_work()
         why = await self._reason_text(principal, require_reason(reason))
         moved_from: list[dict[str, str]] = []
         added: list[uuid.UUID] = []
@@ -320,7 +356,8 @@ class PlanWorkService:
             item.plan_id = plan.id
             await self._d.items.save(item, based_on=item.version)
             added.append(item.id)
-        moved_runs = await self._move_runs(principal, runs, plan.id, why)
+        within = await self._projects_of(principal, plan)
+        moved_runs = await self._move_runs(principal, runs, plan.id, why, within=within, leaving=None)
         if added or moved_runs:
             payload = {
                 "items": [str(i) for i in added],
@@ -347,7 +384,7 @@ class PlanWorkService:
             item.plan_id = None
             await self._d.items.save(item, based_on=item.version)
             removed.append(item.id)
-        moved_runs = await self._move_runs(principal, runs, None, why)
+        moved_runs = await self._move_runs(principal, runs, None, why, within=None, leaving=plan.id)
         if removed or moved_runs:
             payload = {"items": [str(i) for i in removed], "runs": [str(r) for r in moved_runs], "moved_from": []}
             event = DomainEvent("plan.work_removed", "plan", plan.id, payload, (why,))
@@ -355,13 +392,34 @@ class PlanWorkService:
         return await self.work(principal, ref, limit=None, cursor=None)
 
     async def _move_runs(
-        self, principal: Principal, runs: Sequence[uuid.UUID], plan_id: uuid.UUID | None, why: TextField
+        self,
+        principal: Principal,
+        runs: Sequence[uuid.UUID],
+        plan_id: uuid.UUID | None,
+        why: TextField,
+        *,
+        within: frozenset[uuid.UUID] | None,
+        leaving: uuid.UUID | None,
     ) -> list[uuid.UUID]:
+        """Execution moves the runs, each read as a write (403 to a viewer of its project, D425): 422 for a run of a
+        project outside ``within`` or, with ``leaving``, a run that is not in that plan."""
         if not runs:
             return []
         if self._d.runs is None:
             raise ValidationFailed("Runs cannot join a plan here.", errors=[("/runs", "unavailable")])
-        return list(await self._d.runs.move_runs_to_plan(principal, runs, plan_id, reason=why))
+        moved = await self._d.runs.move_runs_to_plan(
+            principal, runs, plan_id, reason=why, within=within, leaving=leaving
+        )
+        return list(moved)
+
+    async def _projects_of(self, principal: Principal, plan: Plan) -> frozenset[uuid.UUID]:
+        """The projects whose runs a plan holds: its own, or its initiative's member projects."""
+        if plan.project_id is not None:
+            return frozenset({plan.project_id})
+        if plan.initiative_id is None:
+            return frozenset()
+        access = (await self._d.portfolio.initiatives(principal)).get(plan.initiative_id)
+        return access.project_ids if access is not None else frozenset()
 
     async def _reason_text(self, principal: Principal, reason: str) -> TextField:
         return await self._d.plan_service.text(principal, "reason", reason)
@@ -415,43 +473,68 @@ class PlanWorkService:
 
     async def _require_worker(self, principal: Principal, plan: Plan, member: uuid.UUID, pointer: str) -> None:
         """A plan's owner and its default accountable decide about its work, so they may work in its project: a
-        contributor or more, never a viewer (ADR 0048)."""
+        contributor or more, never a viewer; the assignment rule's 422 names the person (ADR 0048)."""
+        known = await self._d.directory.members(principal.org_id, [member])
         if plan.project_id is None:
-            known = await self._d.directory.members(principal.org_id, [member])
             if member not in known or known[member].former:
                 raise ValidationFailed("No such active member.", errors=[(pointer, "unknown member")])
             return
         workers = await self._d.portfolio.members_with_role(
             principal.org_id, plan.project_id, ProjectRole.CONTRIBUTOR, among=[member]
         )
-        if member not in workers:
-            raise ValidationFailed(
-                "This member may not work in the plan's project.", errors=[(pointer, "cannot work in the project")]
-            )
+        summary = known.get(member)
+        require_may_work(
+            pointer,
+            Candidate(
+                Holder.person(member),
+                may_work=member in workers,
+                person_ref=member_ref(member, summary.display_name, summary) if summary is not None else None,
+            ),
+        )
 
     # -- supersede ----------------------------------------------------------------------------------------------
 
     async def supersede(self, principal: Principal, ref: str, *, by: str, reason: str) -> PlanView:
         """``supersedePlan``: the open items and the runs still in flight move to the superseding plan with the
-        reason (R26.9); the plan becomes terminal."""
+        reason (R26.9); the plan becomes terminal. The rights come first (``PlanService.require_supersede``), then
+        the successor's scope: an open item or a run in flight it may not hold, as ``addPlanWork`` decides, answers
+        422 naming each at ``/by``, and nothing moves (D494)."""
         plan = await self._d.plan_service.resolve_plan(principal.org_id, ref)
         successor = await self._d.plan_service.resolve_plan(principal.org_id, by)
+        await self._d.plan_service.require_supersede(principal, plan, successor)
         moved_items: list[uuid.UUID] = []
         moved_runs: list[uuid.UUID] = []
-        why = await self._reason_text(principal, reason)
         if plan.holds_work and successor.holds_work and successor.id != plan.id:
-            await self._role(principal, plan, ProjectRole.MAINTAINER, Scope.PLANS)
-            for item in await self.plan_items(principal, plan):
-                if item.state.open:
-                    item.plan_id = successor.id
-                    await self._d.items.save(item, based_on=item.version)
-                    moved_items.append(item.id)
+            items = [item for item in await self.plan_items(principal, plan) if item.state.open]
             steps, _ = await self.plan_steps(principal, plan)
-            in_flight = sorted({s.run_id for s in steps if s.state in OPEN_STEP_STATES}, key=str)
-            moved_runs = await self._move_runs(principal, in_flight, successor.id, why)
+            project_of = {step.run_id: step.project_id for step in steps if step.state in OPEN_STEP_STATES}
+            in_flight = sorted(project_of, key=str)
+            within = await self._projects_of(principal, successor)
+            outside = [_other_scope(item.human_id) for item in items if not _of_scope(successor, item)]
+            outside += [_other_scope(encode("run", run)) for run in in_flight if project_of[run] not in within]
+            if outside:
+                raise ValidationFailed("Only work of the successor's own scope moves to it.", errors=outside)
+            why = await self._reason_text(principal, reason)
+            for item in items:
+                item.plan_id = successor.id
+                await self._d.items.save(item, based_on=item.version)
+                moved_items.append(item.id)
+            moved_runs = await self._move_runs(principal, in_flight, successor.id, why, within=within, leaving=plan.id)
         return await self._d.plan_service.supersede_plan(
             principal, ref, by=by, reason=reason, moved_items=tuple(moved_items), moved_runs=tuple(moved_runs)
         )
+
+
+def _of_scope(plan: Plan, item: WorkItem) -> bool:
+    """A plan holds only items of its own project, or items linked to its own initiative (addPlanWork's rule)."""
+    return (plan.project_id is not None and item.project_id == plan.project_id) or (
+        plan.initiative_id is not None and item.initiative_id == plan.initiative_id
+    )
+
+
+def _other_scope(ref: str) -> tuple[str, str]:
+    """supersedePlan's 422 names each item or run its successor may not hold, at the successor it names."""
+    return ("/by", f"other scope: {ref}")
 
 
 def _stp(step_id: uuid.UUID) -> str:

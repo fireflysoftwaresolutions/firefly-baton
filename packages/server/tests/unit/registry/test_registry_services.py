@@ -259,6 +259,28 @@ async def test_publishing_on_an_older_version_is_stale(harness: Harness) -> None
     assert raised.value.slug is ProblemType.STALE_VERSION
 
 
+@pytest.mark.parametrize("names", [{"version": 1}, {"ref": "org:result-kind/memo@1"}])
+async def test_a_publication_naming_a_published_version_is_stale_and_names_the_newest(
+    harness: Harness, names: dict[str, Any]
+) -> None:
+    """A published version never changes (AC-224, D411): a document naming version 1 again conflicts with what is
+    stored, 409 ``stale-version`` naming the newest version, and nothing is published."""
+    first = await harness.service.publish(harness.admin(), SchemaKind.RESULT_KIND, "memo", memo(), reason=REASON)
+    writes, published = harness.documents.writes, len(harness.entries("schema.published"))
+
+    with pytest.raises(Conflict) as raised:
+        await harness.service.publish(harness.admin(), SchemaKind.RESULT_KIND, "memo", memo(**names), reason=REASON)
+
+    assert raised.value.slug is ProblemType.STALE_VERSION
+    assert raised.value.extensions["current"] == {"ref": "org:result-kind/memo@1"}
+    assert harness.documents.writes == writes, "nothing published"
+    assert (await harness.documents.get(ORG, first.ref)) == first, "version 1 unchanged"
+    assert len(harness.entries("schema.published")) == published, "and nothing journaled"
+    with pytest.raises(ValidationFailed) as invalid:  # a version not published yet is no conflict, only invalid
+        await harness.service.publish(harness.admin(), SchemaKind.RESULT_KIND, "memo", memo(version=3), reason=REASON)
+    assert errors_of(invalid.value) == [("/document/version", "must be 2")]
+
+
 async def test_an_organization_definition_needs_an_admin_with_a_fresh_sign_in(harness: Harness) -> None:
     with pytest.raises(Forbidden) as raised:
         await harness.service.publish(harness.admin(fresh=False), SchemaKind.RESULT_KIND, "memo", memo(), reason=REASON)

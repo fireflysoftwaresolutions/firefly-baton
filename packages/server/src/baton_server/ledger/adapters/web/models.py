@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from baton_server.shared.web.representation import ClientTime
 
 ID = r"[0-9a-hjkmnp-tv-z]{26}$"
 GIT_OBJECT = r"^[0-9a-f]{40}([0-9a-f]{24})?$"
@@ -69,7 +70,7 @@ class ResultDetailsBody(BaseModel):
     tag_target: GitObject | None = None
     environment: str | None = None
     deploy_version: str | None = None
-    deployed_at: dt.datetime | None = None
+    deployed_at: ClientTime | None = None
     uri: str | None = None
     document_version_id: str | None = None
     content_hash: str | None = None
@@ -88,7 +89,7 @@ class ResultDetailsBody(BaseModel):
     schema_digest: Digest | None = None
     checksum: str | None = None
     checksum_algorithm: str | None = None
-    expires_hint: dt.datetime | None = None
+    expires_hint: ClientTime | None = None
     inputs: list[ResultId] | None = None
     method_uri: str | None = None
     method_sha256: Digest | None = None
@@ -156,13 +157,13 @@ class CitationCreate(BaseModel):
     doi: Doi | None = None
     result: ResultId | None = None
     part: dict[str, Any] | None = None
-    retrieved_at: dt.datetime
+    retrieved_at: ClientTime
     etag: Annotated[str, StringConstraints(max_length=300)] | None = None
     last_modified: Annotated[str, StringConstraints(max_length=100)] | None = None
     selector: TextQuoteSelector
     quote_sha256: Digest | None = None
     archive_url: Annotated[str, StringConstraints(max_length=2048)] | None = None
-    archive_datetime: dt.datetime | None = None
+    archive_datetime: ClientTime | None = None
 
 
 class FindingCreate(BaseModel):

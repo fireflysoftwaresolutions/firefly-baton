@@ -5,6 +5,9 @@ Every read checks the ``journal:read`` scope (``journal:export`` for an export) 
 their own entries. A ``listJournalEntries`` filter that names another member's history (their member, agent,
 device or session) passes the D51 gate first, which refuses or records ``access.member_history_read`` in a unit of
 its own before anything is read (ADR 0025).
+
+The checkpoint pass and retention run a page of chains per call, so their jobs (``jobs.py``) keep each unit short;
+failed sink writes and verifications that do not verify are counted in ``shared.observability.metrics``.
 """
 
 from __future__ import annotations
@@ -33,9 +36,11 @@ from baton_server.journal.application.ports import (
 )
 from baton_server.journal.domain.access import Reader
 from baton_server.journal.domain.entries import Entry
+from baton_server.journal.domain.paths import PathKeys, path_keys
 from baton_server.journal.domain.verification import (
     Checkpoint,
     CheckpointReason,
+    Failure,
     VerificationResult,
     checkpoint_due,
     sink_unreadable,
@@ -47,10 +52,19 @@ from baton_server.shared.kernel.events import ChainKind, ChainRef
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
+from baton_server.shared.observability.metrics import BatonMetrics
 
 log = logging.getLogger(__name__)
 
 SINK_LAG_ALERT = dt.timedelta(hours=2)
+"""An entry that has waited longer than this for a checkpoint written to the sink makes its chain stale."""
+CHECKPOINT_PAGE = 100
+"""Chains per unit of the checkpoint pass: each due chain is one insert and one sink write (with its fsync)."""
+RETENTION_PAGE = 50
+"""Chains per unit of retention: each is a checkpoint and the removal of a prefix."""
+ISSUED_AFTER = dt.timedelta(microseconds=1)
+"""How much later than the latest checkpoint a checkpoint is issued when the clock reads no later (the body's
+times have microseconds)."""
 
 
 def require_journal_reader(principal: Principal) -> None:
@@ -74,30 +88,61 @@ class SinkState:
     failed_writes: int
 
 
+@dataclass(frozen=True, slots=True)
+class ChainPass[T]:
+    """One page of a pass over an organization's chains: what it did, and the cursor of the next page."""
+
+    done: list[T]
+    next_cursor: str | None
+
+
 @service
 class CheckpointWriter:
-    """Writes checkpoints to the database and the external sink, retrying failed sink writes (C-BE-27)."""
+    """Writes checkpoints to the database and the external sink, retrying failed sink writes (C-BE-27).
 
-    def __init__(self, store: CheckpointStore, sink: CheckpointSink, clock: DatabaseClock) -> None:
+    One writer per chain at a time: each checkpoint names the digest of the latest one, and verification walks them
+    in ``last_seq`` then ``issued_at`` order, so two writers that read the same latest checkpoint (an export and the
+    hourly job) would fork the checkpoint chain (``checkpoint_chain_broken``). A write therefore runs in a
+    ``READ COMMITTED`` unit and takes the chain's checkpoint lock first (``CheckpointStore.lock_chain``); then it
+    reads the head and the latest checkpoint as committed after the lock, and covers that head rather than one a
+    caller read earlier, so a checkpoint never sorts before the one it follows. Its time is ``clock_timestamp()``
+    after the lock (ADR 0035 decision 1), and later than the latest's, so it sorts after a checkpoint of the same
+    head too.
+    """
+
+    def __init__(
+        self,
+        store: CheckpointStore,
+        sink: CheckpointSink,
+        clock: DatabaseClock,
+        *,
+        metrics: BatonMetrics | None = None,
+    ) -> None:
         self._store = store
         self._sink = sink
         self._clock = clock
+        self._metrics = metrics
         self.failed_writes = 0
         self._unwritten: dict[uuid.UUID, Checkpoint] = {}
 
     async def write(self, summary: ChainSummary, reason: CheckpointReason, org_id: uuid.UUID) -> Checkpoint:
+        """A checkpoint of the chain's head as committed now (``summary`` names the chain and its kind)."""
+        head = await self._store.lock_chain(org_id, summary.id)
         previous = await self._store.latest(org_id, summary.id)
+        issued_at = await self._clock.decision_time()
+        if previous is not None and issued_at <= previous.issued_at:  # a database clock that stepped back
+            issued_at = previous.issued_at + ISSUED_AFTER
         checkpoint = Checkpoint(
             org_id=org_id,
             id=uuid7(),
             chain_id=summary.id,
             chain_kind=summary.ref.kind,
             reason=reason,
-            first_seq=summary.head.first_retained_seq,
-            first_prev_hash=summary.head.retained_prev_hash,
-            last_seq=summary.head.seq,
-            last_hash=summary.head.hash,
-            issued_at=await self._clock.now(),
+            first_seq=head.first_retained_seq,
+            first_prev_hash=head.retained_prev_hash,
+            last_seq=head.seq,
+            last_hash=head.hash,
+            issued_at=issued_at,
             prev_checkpoint=previous.digest if previous is not None else None,
         )
         await self._store.add(checkpoint)
@@ -109,16 +154,20 @@ class CheckpointWriter:
             reference = await self._sink.write(checkpoint)
         except OSError:
             self.failed_writes += 1
+            if self._metrics is not None:
+                self._metrics.checkpoint_write_failed()
             self._unwritten[checkpoint.id] = checkpoint
             log.warning("checkpoint sink write failed", extra={"checkpoint": str(checkpoint.id)})
             return
         self._unwritten.pop(checkpoint.id, None)
         await self._store.record_sink(checkpoint.org_id, checkpoint.id, reference)
 
-    async def retry_unwritten(self) -> int:
-        """Retry every checkpoint whose sink write failed; returns how many are still unwritten."""
+    async def retry_unwritten(self, org_id: uuid.UUID | None = None) -> int:
+        """Retry every checkpoint whose sink write failed (only ``org_id``'s when given: the unit has that
+        organization bound); returns how many are still unwritten."""
         for checkpoint in list(self._unwritten.values()):
-            await self._push(checkpoint)
+            if org_id is None or checkpoint.org_id == org_id:
+                await self._push(checkpoint)
         return len(self._unwritten)
 
     def pending(self) -> Sequence[Checkpoint]:
@@ -139,6 +188,7 @@ class JournalService:
         *,
         subjects: HistorySubjects | None = None,
         readers: Readers | None = None,
+        metrics: BatonMetrics | None = None,
     ) -> None:
         self._reader = reader
         self._texts = texts
@@ -149,6 +199,7 @@ class JournalService:
         self._clock = clock
         self._subjects = subjects
         self._readers = readers
+        self._metrics = metrics
 
     async def reader_of(self, principal: Principal) -> Reader:
         """What the caller may read; without a project directory a reader sees only their own entries. A token
@@ -167,6 +218,14 @@ class JournalService:
 
     async def item_id(self, org_id: uuid.UUID, human_id: str) -> uuid.UUID | None:
         return await self._readers.item_id(org_id, human_id) if self._readers is not None else None
+
+    async def path_keys(self, org_id: uuid.UUID, project_id: uuid.UUID | None, path: str) -> PathKeys:
+        """The keys a read by ``path`` (a valid wire path) matches: under the project's path case when it names one,
+        both forms otherwise (journal.domain.paths)."""
+        case_sensitive = None
+        if project_id is not None and self._readers is not None:
+            case_sensitive = await self._readers.case_sensitive(org_id, project_id)
+        return path_keys(path, case_sensitive=case_sensitive)
 
     async def list_entries(
         self,
@@ -286,9 +345,16 @@ class JournalService:
     ) -> VerificationResult:
         """In one REPEATABLE READ snapshot (the caller's unit of work), against the sink's checkpoints. The walk
         always starts at the first retained entry, whose link the retention checkpoint anchors; ``to_seq`` ends it
-        early (a prefix)."""
-        await self.visible_chain(principal, chain_id)
-        return await self.verify_chain(principal.org_id, chain_id, to_seq=to_seq)
+        early (a prefix).
+
+        A result that does not verify is counted for the verification alert, except ``sink_unreadable``: the chain
+        may be intact, and the checkpoint sink's own alert covers a sink that cannot be read."""
+        summary = await self.visible_chain(principal, chain_id)
+        result = await self.verify_chain(principal.org_id, chain_id, to_seq=to_seq)
+        if not result.verified and result.failure is not Failure.SINK_UNREADABLE and self._metrics is not None:
+            project = summary.ref.owner_id if summary.ref.kind is ChainKind.PROJECT else None
+            self._metrics.verification_failed(project)
+        return result
 
     async def verify_chain(
         self, org_id: uuid.UUID, chain_id: uuid.UUID, *, to_seq: int | None = None
@@ -333,21 +399,12 @@ class JournalService:
             result, anchored_by=mapped(result.anchored_by), at_checkpoint=mapped(result.at_checkpoint)
         )
 
-    async def export(
-        self,
-        principal: Principal,
-        chain_id: uuid.UUID,
-        from_seq: int | None,
-        to_seq: int | None,
-        *,
-        since: dt.datetime | None = None,
-        until: dt.datetime | None = None,
-    ) -> AsyncIterator[Mapping[str, Any]]:
-        """The NDJSON lines of contracts/events.md: a header, one line per entry, one per checkpoint in range.
+    async def export_checkpoint(self, principal: Principal, chain_id: uuid.UUID) -> Checkpoint:
+        """An export's first unit (``READ COMMITTED``, so the checkpoint lock works): who may export the chain, then
+        the export's checkpoint of the chain's head.
 
         A project chain goes to the project's readers, the organization's and initiatives' chains to admins and
-        auditors only. Texts travel only with ``journal:export`` for an admin or auditor; an erased text is null
-        (C-BE-28, ADR 0016). ``since`` and ``until`` keep the entries recorded in ``[since, until)``."""
+        auditors only."""
         if not principal.has_scope(Scope.JOURNAL_EXPORT):
             raise Forbidden("The journal:export scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
         summary = await self._reader.chain(principal.org_id, chain_id)
@@ -356,11 +413,34 @@ class JournalService:
             raise NotFound("chain")
         if not reader.exports_chain(summary.ref):
             raise Forbidden("This chain is exported to admins and auditors only.")
+        return await self._writer.write(summary, CheckpointReason.EXPORT, principal.org_id)
+
+    async def export_lines(
+        self,
+        principal: Principal,
+        checkpoint: Checkpoint,
+        from_seq: int | None,
+        to_seq: int | None,
+        *,
+        since: dt.datetime | None = None,
+        until: dt.datetime | None = None,
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        """An export's second unit (a ``REPEATABLE READ`` snapshot taken after the first committed, so it holds
+        every entry the checkpoint covers): the NDJSON lines of contracts/events.md up to the checkpoint's head, a
+        header, one line per entry, one per checkpoint in range and the export's own.
+
+        Texts travel only with ``journal:export`` for an admin or auditor; an erased text is null (C-BE-28, ADR
+        0016). ``since`` and ``until`` keep the entries recorded in ``[since, until)``."""
+        summary = await self._reader.chain(principal.org_id, checkpoint.chain_id)
+        if summary is None:
+            raise NotFound("chain")
+        reader = await self.reader_of(principal)
         first = max(from_seq or summary.head.first_retained_seq, summary.head.first_retained_seq)
-        last = min(to_seq or summary.head.seq, summary.head.seq)
+        last = min(to_seq or checkpoint.last_seq, checkpoint.last_seq)
         with_texts = can_read_texts(principal) and reader.reads_texts
-        checkpoint = await self._writer.write(summary, CheckpointReason.EXPORT, principal.org_id)
-        return self._export_lines(principal.org_id, chain_id, first, last, with_texts, checkpoint, since, until)
+        return self._export_lines(
+            principal.org_id, checkpoint.chain_id, first, last, with_texts, checkpoint, since, until
+        )
 
     async def _export_lines(
         self,
@@ -414,62 +494,79 @@ class JournalService:
             page = PageRequest.of(CHAIN_SCAN_PAGE, chunk.next_cursor)
 
     async def run_checkpoints(self, org_id: uuid.UUID, since: dt.datetime) -> list[Checkpoint]:
-        """The hourly job: a checkpoint for each chain that changed, or that grew by 10,000 entries."""
+        """A checkpoint for each chain that changed since ``since``, or that grew by 10,000 entries, in one unit."""
         written: list[Checkpoint] = []
-        changed = set(await self._reader.changed_chains(org_id, since))
-        page = PageRequest(limit=500)
+        page = PageRequest(limit=CHECKPOINT_PAGE)
         while True:
-            chains = await self._reader.chains(org_id, page)
-            for summary in chains.items:
-                latest = await self._checkpoints.latest(org_id, summary.id)
-                reason = checkpoint_due(
-                    head_seq=summary.head.seq,
-                    last_checkpoint_seq=latest.last_seq if latest else 0,
-                    changed_since_hour=summary.id in changed,
-                )
-                if reason is not None:
-                    written.append(await self._writer.write(summary, reason, org_id))
-            if chains.next_cursor is None:
+            done = await self.checkpoint_page(org_id, since, page)
+            written.extend(done.done)
+            if done.next_cursor is None:
                 break
-            page = PageRequest.of(500, chains.next_cursor)
-        await self._writer.retry_unwritten()
+            page = PageRequest.of(CHECKPOINT_PAGE, done.next_cursor)
+        await self._writer.retry_unwritten(org_id)
         return written
 
+    async def checkpoint_page(self, org_id: uuid.UUID, since: dt.datetime, page: PageRequest) -> ChainPass[Checkpoint]:
+        """One page of the checkpoint pass: a chain that changed since ``since`` and has entries past its latest
+        checkpoint gets an hourly one, and every chain 10,000 entries past it a count one."""
+        written: list[Checkpoint] = []
+        chains = await self._reader.chains(org_id, page)
+        changed = set(await self._reader.changed_chains(org_id, since))
+        for summary in chains.items:
+            latest = await self._checkpoints.latest(org_id, summary.id)
+            reason = checkpoint_due(
+                head_seq=summary.head.seq,
+                last_checkpoint_seq=latest.last_seq if latest else 0,
+                changed_since_hour=summary.id in changed,
+            )
+            if reason is not None:
+                written.append(await self._writer.write(summary, reason, org_id))
+        return ChainPass(written, chains.next_cursor)
+
+    async def sink_writable(self) -> bool:
+        """Whether the checkpoint sink can take a write now (no database)."""
+        return await self._sink.healthy()
+
     async def sink_state(self, org_id: uuid.UUID) -> SinkState:
-        """Readiness and the lag alert: the newest external checkpoint of a changed chain older than 2 hours."""
-        now = await self._clock.now()
-        stale: list[uuid.UUID] = []
-        for chain_id in await self._reader.changed_chains(org_id, now - SINK_LAG_ALERT):
-            external = await self._sink.read_all(org_id, chain_id)
-            newest = max((checkpoint.issued_at for checkpoint in external), default=None)
-            if newest is None or now - newest > SINK_LAG_ALERT:
-                stale.append(chain_id)
+        """The checkpoint sink for readiness and the lag alert: whether it is writable with nothing waiting on this
+        replica, the chains whose oldest entry without a checkpoint in the sink is more than 2 hours old (from the
+        database's record of each sink write, so no unit holds a sink read), and this replica's failed writes."""
+        before = await self._clock.now() - SINK_LAG_ALERT
+        stale = tuple(await self._checkpoints.stale_chains(org_id, before=before))
         healthy = await self._sink.healthy() and not self._writer.pending()
-        return SinkState(healthy, tuple(stale), self._writer.failed_writes)
+        return SinkState(healthy, stale, self._writer.failed_writes)
 
     async def apply_retention(self, org_id: uuid.UUID, retention_months: int) -> list[tuple[uuid.UUID, int]]:
-        """Remove entries older than the retention period from the oldest end, each chain after a checkpoint.
+        """Remove entries older than the retention period from the oldest end, each chain after a checkpoint, in
+        one unit.
 
         Nothing is removed under a legal hold. A chain keeps verifying because the verifier starts at
         ``first_retained_seq`` with the retention checkpoint's ``first_prev_hash`` (AC-49).
         """
-        if await self._retention.legal_hold(org_id):
-            return []
-        now = await self._clock.now()
-        before = _months_before(now, retention_months)
         removed: list[tuple[uuid.UUID, int]] = []
-        page = PageRequest(limit=500)
+        page = PageRequest(limit=RETENTION_PAGE)
         while True:
-            chains = await self._reader.chains(org_id, page)
-            for summary in chains.items:
-                checkpoint = await self._writer.write(summary, CheckpointReason.RETENTION, org_id)
-                result = await self._retention.apply_retention(org_id, summary.id, before=before, checkpoint=checkpoint)
-                if result.removed:
-                    removed.append((summary.id, result.removed))
-            if chains.next_cursor is None:
-                break
-            page = PageRequest.of(500, chains.next_cursor)
-        return removed
+            done = await self.retention_page(org_id, retention_months, page)
+            removed.extend(done.done)
+            if done.next_cursor is None:
+                return removed
+            page = PageRequest.of(RETENTION_PAGE, done.next_cursor)
+
+    async def retention_page(
+        self, org_id: uuid.UUID, retention_months: int, page: PageRequest
+    ) -> ChainPass[tuple[uuid.UUID, int]]:
+        """One page of retention; under a legal hold nothing, and no further page."""
+        if await self._retention.legal_hold(org_id):
+            return ChainPass([], None)
+        before = _months_before(await self._clock.now(), retention_months)
+        removed: list[tuple[uuid.UUID, int]] = []
+        chains = await self._reader.chains(org_id, page)
+        for summary in chains.items:
+            checkpoint = await self._writer.write(summary, CheckpointReason.RETENTION, org_id)
+            result = await self._retention.apply_retention(org_id, summary.id, before=before, checkpoint=checkpoint)
+            if result.removed:
+                removed.append((summary.id, result.removed))
+        return ChainPass(removed, chains.next_cursor)
 
     async def erase_member_texts(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """Erasure deletes bodies and salts only; every commitment, and so every hash, stays (AC-45)."""

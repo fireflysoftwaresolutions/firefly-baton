@@ -19,7 +19,7 @@ from baton_server.journal.domain.verification import Checkpoint, CheckpointReaso
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import ChainKind, ChainRef
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
-from packages.server.tests.unit.journal.fakes import CheckpointStoreView
+from packages.server.tests.unit.journal.fakes import CheckpointStoreView, exported
 from packages.server.tests.unit.journal.test_journal import ORG, PROJECT, Harness, attribution, claim_event
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="pyfly's local archive needs POSIX directory handles")
@@ -171,7 +171,7 @@ async def test_an_export_without_a_readable_sink_carries_the_stored_checkpoints(
         member_id=uuid.uuid4(),
         org_role=OrgRole.AUDITOR,
     )
-    lines = [line async for line in await service.export(auditor, chain, None, None)]
+    lines = await exported(service, auditor, chain)
     assert [line["entry"]["seq"] for line in lines if "entry" in line] == [1, 2]
     (stored,) = [line for line in lines if "checkpoint" in line]
     assert (stored["checkpoint"]["reason"], stored["checkpoint"]["last_seq"]) == ("export", 2)

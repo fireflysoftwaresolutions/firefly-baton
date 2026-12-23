@@ -7,13 +7,17 @@ last seen id of each organization and empties its caches (data-model.md, "LISTEN
 
 ``live_events`` is under the tenant policy, so :meth:`PostgresLiveSource.events_after` reads one organization's
 events through :class:`LiveEventRepository` in a read unit with that organization bound.
+
+:meth:`PostgresLiveSource.down_for` answers how long the LISTEN connection has been down (from the start until its
+listeners are added, and from each loss until they are added again), for the replica's readiness (ADR 0037).
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
 import asyncpg
@@ -44,11 +48,18 @@ class PostgresLiveSource:
         *,
         connect_args: dict[str, Any] | None = None,
         reconnect_delays: Sequence[float] = (0.1, 0.5, 1.0),
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._dsn = asyncpg_dsn(dsn)
         self._events = events
         self._connect_args = dict(connect_args or {})
         self._reconnect_delays = tuple(reconnect_delays)
+        self._clock = clock
+        self._down_since: float | None = clock()
+
+    def down_for(self) -> float | None:
+        """Seconds the LISTEN connection has been down, or None while it listens."""
+        return self._clock() - self._down_since if self._down_since is not None else None
 
     async def listen(self, channels: Sequence[str]) -> AsyncGenerator[tuple[str, str]]:
         """Yield ``(channel, payload)`` for every notification on ``channels``, reconnecting when the connection
@@ -73,11 +84,14 @@ class PostgresLiveSource:
                     await connection.add_listener(
                         channel, lambda _c, _pid, name, payload, queue=queue: queue.put_nowait((name, payload))
                     )
+                self._down_since = None
                 if reconnected:
                     yield RECONNECTED
                 while (item := await queue.get()) is not None:
                     yield item
             finally:
+                if self._down_since is None:
+                    self._down_since = self._clock()
                 if not connection.is_closed():
                     await connection.close()
             reconnected = True

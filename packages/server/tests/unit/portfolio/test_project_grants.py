@@ -5,7 +5,7 @@ removal that would leave it behind."""
 
 import dataclasses
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 import pytest
 
@@ -14,6 +14,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.portfolio.application.moves import PersonWork, ProjectMoves
 from baton_server.portfolio.application.ports import HeldClaims
 from baton_server.portfolio.domain.events import ProjectWorkRightLost
+from baton_server.shared.kernel.confirmations import confirmed
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
@@ -29,6 +30,7 @@ from packages.server.tests.unit.portfolio.test_portfolio_services import (
 
 WHY = "Carl moved to the web launch for the quarter"
 SESSION_KIND = "session"  # the kind of token an agent's session holds, not a secret
+DEVICE_KIND = "device"  # the kind of token the person's CLI holds, not a secret
 DANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000dada")  # a viewer of the payments team
 ITEM, LOCK = "DOC-ihu5cyodam76", "T-ihu5cyodam77"
 CLAIM, PARKED, STEP, TAKE, RUN = (uuid.UUID(int=n) for n in (21, 22, 23, 24, 25))
@@ -164,13 +166,39 @@ async def test_the_work_goes_to_an_active_person_who_may_work_in_the_project_and
     assert stored.role is ProjectRole.CONTRIBUTOR
 
 
-async def test_an_agent_never_lowers_a_grant_that_takes_the_right_to_work(harness: Harness) -> None:
+def device_write(member: uuid.UUID) -> Principal:
+    """The person's device token on a mutating request, before a person confirmation is used (ADR 0047)."""
+    return dataclasses.replace(
+        principal(member), console_session_id=None, token_kind=DEVICE_KIND, token_id=uuid.UUID(int=0xD0),
+        confirmation_required=True,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("caller", [agent_of, device_write], ids=["agent", "device token"])
+async def test_an_agent_never_lowers_a_grant(harness: Harness, caller: Callable[[uuid.UUID], Principal]) -> None:
     project = await granted(harness)
     with pytest.raises(PersonRequired):
-        await harness.service.put_grant(agent_of(ANA), project, CARL, role="viewer", reason=WHY)
-    await harness.service.put_grant(agent_of(ANA), project, CARL, role="maintainer", reason=WHY)
+        await harness.service.put_grant(caller(ANA), project, CARL, role="viewer", reason=WHY)
+    with pytest.raises(PersonRequired):
+        await harness.service.delete_grant(caller(ANA), project, CARL)
     [stored] = await harness.service.grants(principal(ANA), project)
-    assert stored.role is ProjectRole.MAINTAINER  # a change that keeps the right to work has an agent path
+    assert stored.role is ProjectRole.CONTRIBUTOR
+
+
+@pytest.mark.parametrize("caller", [agent_of, device_write], ids=["agent", "device token"])
+async def test_an_agent_never_raises_a_grant(harness: Harness, caller: Callable[[uuid.UUID], Principal]) -> None:
+    """D306: every grant change is the person's, raised as well as lowered; the red team's agent made a viewer a
+    maintainer through putProjectGrant."""
+    project = await granted(harness)
+    with pytest.raises(PersonRequired) as refused:
+        await harness.service.put_grant(caller(ANA), project, CARL, role="maintainer", reason=WHY)
+    assert refused.value.slug == ProblemType.PERSON_REQUIRED
+    [stored] = await harness.service.grants(principal(ANA), project)
+    assert stored.role is ProjectRole.CONTRIBUTOR
+    with confirmed(device := device_write(ANA)):
+        await harness.service.put_grant(device, project, CARL, role="maintainer", reason=WHY)
+    [stored] = await harness.service.grants(principal(ANA), project)
+    assert stored.role is ProjectRole.MAINTAINER
 
 
 # Revoking a grant ---------------------------------------------------------------------------------------------------

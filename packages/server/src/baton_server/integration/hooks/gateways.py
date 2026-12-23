@@ -1,4 +1,4 @@
-"""The hook endpoints' ports over the ledger and identity (``integration.hooks.ports``)."""
+"""The hook endpoints' ports over the ledger, identity and the inbox (``integration.hooks.ports``)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ from collections.abc import Sequence
 
 from pyfly.container import Provider, component
 
+from baton_protocol.ids import encode
 from baton_server.execution.application.api import Session
 from baton_server.identity.application.api import IdentityApi
-from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.inbox.application.api import InboxApi, InboxKind
+from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, HookLedger
 from baton_server.ledger.application.api import LedgerApi, ResultDetails, WorkContext
 from baton_server.ledger.application.commands import RecordResult
+from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.principal import Principal
 
 
@@ -45,6 +48,7 @@ class LedgerRecords(HookLedger):
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        committed: Sequence[PathMention] = (),
     ) -> None:
         details = ResultDetails(
             repository=source_id,
@@ -61,6 +65,7 @@ class LedgerRecords(HookLedger):
                 details=details,
                 project_id=project_id,
                 session_id=session.id if session is not None else None,
+                paths=tuple(committed),
             )
         )
 
@@ -72,3 +77,30 @@ class IdentityCommitAuthors(CommitAuthors):
 
     async def member_of(self, org_id: uuid.UUID, author_email_sha256: str) -> uuid.UUID | None:
         return await self._identity.get().member_of_email_sha256(org_id, author_email_sha256)
+
+
+@component
+class InboxHolderNotices(HolderInbox):
+    """Lazy, like the ledger: the inbox is resolved at the first notice, never at construction."""
+
+    def __init__(self, inbox: Provider[InboxApi]) -> None:
+        self._inbox = inbox
+
+    async def tell(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        claim_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        summary: str,
+    ) -> None:
+        await self._inbox.get().notify(
+            org_id,
+            member_ids=[member_id],
+            kind=InboxKind.NOTICE.value,
+            ref_type="claim",
+            ref_id=encode("clm", claim_id),
+            summary=summary,
+            project_id=project_id,
+        )

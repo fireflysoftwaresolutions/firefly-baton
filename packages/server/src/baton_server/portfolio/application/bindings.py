@@ -82,9 +82,16 @@ class InboxMentions(Mentions):
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
+        written: str | None = None,
     ) -> None:
         await self._inbox.get().mention(
-            principal, source_type=source_type, source_id=source_id, text=text, project_id=project_id, ref=ref
+            principal,
+            source_type=source_type,
+            source_id=source_id,
+            text=text,
+            project_id=project_id,
+            ref=ref,
+            written=written,
         )
 
 

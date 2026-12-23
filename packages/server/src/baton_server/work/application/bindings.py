@@ -127,9 +127,18 @@ class ExecutionPlanRuns(PlanRuns):
         return await self._execution.get().plan_steps(principal, plan_id, moment=moment)
 
     async def move_runs_to_plan(
-        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+        self,
+        principal: Principal,
+        run_ids: Sequence[uuid.UUID],
+        plan_id: uuid.UUID | None,
+        *,
+        reason: TextField,
+        within: Collection[uuid.UUID] | None,
+        leaving: uuid.UUID | None,
     ) -> Sequence[uuid.UUID]:
-        return await self._execution.get().move_runs_to_plan(principal, run_ids, plan_id, reason=reason)
+        return await self._execution.get().move_runs_to_plan(
+            principal, run_ids, plan_id, reason=reason, within=within, leaving=leaving
+        )
 
     async def assign_step_for_distribution(
         self,

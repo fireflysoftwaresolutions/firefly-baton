@@ -22,6 +22,7 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
+from baton_server.knowledge.application.asks import LessonAsks
 from baton_server.knowledge.application.ports import LessonCache, LessonQuery, LessonRepository, RecallMarks, Sessions
 from baton_server.knowledge.domain.lessons import (
     TEXT_LIMIT,
@@ -118,6 +119,7 @@ class LessonDeps:
     journal: Journal
     clock: DatabaseClock
     sessions: Sessions | None = None
+    asks: LessonAsks | None = None
 
 
 @service
@@ -130,6 +132,15 @@ class LessonService:
     async def _text(self, principal: Principal, field_name: str, text: str, limit: int) -> TextField:
         return await self._d.journal.store_text(
             principal.org_id, field_name, text, author_member_id=principal.member_id, limit=limit
+        )
+
+    async def _imported_text(
+        self, principal: Principal, field_name: str, text: str, limit: int, author: uuid.UUID | None
+    ) -> TextField:
+        """A text of an imported lesson: as its original member wrote it, or by nobody when devkit names none;
+        never by the importing member, whose journal entry records the import."""
+        return await self._d.journal.store_text(
+            principal.org_id, field_name, text, author_member_id=author, limit=limit
         )
 
     @staticmethod
@@ -146,8 +157,14 @@ class LessonService:
                 principal.org_id, self._chain(lesson), events, principal.attribution(), project_id=lesson.project_id
             )
 
-    async def _changed(self, lesson: Lesson) -> None:
-        """Keep the search document and the replica caches in step with the lesson."""
+    def _asked(self, lesson: Lesson, waited: bool) -> None:
+        """The Inbox's lessons ask follows a lesson that started or stopped waiting for a person (D493)."""
+        if self._d.asks is not None:
+            self._d.asks.lesson_changed(lesson, waited=waited)
+
+    async def _changed(self, lesson: Lesson, waited: bool) -> None:
+        """Keep the search document, the replica caches and the Inbox's lessons ask in step with the lesson;
+        ``waited`` says whether it waited for a person's confirmation before this change."""
         if lesson.active:
             body = "\n".join(t.text for t in (lesson.prevention, lesson.happened, lesson.cause, lesson.fix) if t)
             await self._d.work.index(
@@ -165,6 +182,7 @@ class LessonService:
         else:
             await self._d.work.unindex(lesson.org_id, DocumentKind.LESSON, lesson.id)
         await self._d.cache.evict(lesson.org_id)
+        self._asked(lesson, waited)
 
     async def resolve_lesson(self, principal: Principal, ref: str) -> Lesson:
         """A lesson the caller may see: global, or of a visible project or initiative; and, unless shared, the
@@ -258,7 +276,7 @@ class LessonService:
         )
         await self._d.lessons.add(lesson)
         await self._record(principal, lesson, events)
-        await self._changed(lesson)
+        await self._changed(lesson, waited=False)
         return lesson
 
     async def lesson(self, principal: Principal, ref: str) -> Lesson:
@@ -339,11 +357,11 @@ class LessonService:
             anchors=anchors,
         )
         reason = await self._text(principal, "reason", why, REASON_LIMIT) if why else None
-        stored = lesson.version
+        stored, waited = lesson.version, lesson.awaits_confirmation
         events = lesson.change(changes, based_on=based_on, why=reason)
         await self._d.lessons.save(lesson, based_on=stored)
         await self._record(principal, lesson, events)
-        await self._changed(lesson)
+        await self._changed(lesson, waited)
         return lesson
 
     async def recur_lesson(
@@ -353,11 +371,11 @@ class LessonService:
         require_scope(principal, Scope.WORK)
         lesson = await self.writable_lesson(principal, ref)
         proof = await self._text(principal, "evidence", evidence, REASON_LIMIT)
-        stored = lesson.version
+        stored, waited = lesson.version, lesson.awaits_confirmation
         events = lesson.recur(proof, session_id=session_id, today=(await self._d.clock.now()).date())
         await self._d.lessons.save(lesson, based_on=stored)
         await self._record(principal, lesson, events)
-        await self._changed(lesson)
+        await self._changed(lesson, waited)
         return lesson
 
     async def supersede_lesson(self, principal: Principal, ref: str, *, by: str, reason: str) -> Lesson:
@@ -365,22 +383,22 @@ class LessonService:
         lesson = await self.writable_lesson(principal, ref)
         successor = await self.resolve_lesson(principal, by)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
-        stored = lesson.version
+        stored, waited = lesson.version, lesson.awaits_confirmation
         events = lesson.supersede(by=successor.id, reason=why)
         await self._d.lessons.save(lesson, based_on=stored)
         await self._record(principal, lesson, events)
-        await self._changed(lesson)
+        await self._changed(lesson, waited)
         return lesson
 
     async def retire_lesson(self, principal: Principal, ref: str, *, reason: str) -> Lesson:
         require_scope(principal, Scope.WORK)
         lesson = await self.writable_lesson(principal, ref)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
-        stored = lesson.version
+        stored, waited = lesson.version, lesson.awaits_confirmation
         events = lesson.retire(why)
         await self._d.lessons.save(lesson, based_on=stored)
         await self._record(principal, lesson, events)
-        await self._changed(lesson)
+        await self._changed(lesson, waited)
         return lesson
 
     async def merge_lessons(self, principal: Principal, *, keep: str, merge: Sequence[str], reason: str) -> Lesson:
@@ -390,17 +408,18 @@ class LessonService:
         merged = [await self.writable_lesson(principal, ref) for ref in dict.fromkeys(merge)]
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         today = (await self._d.clock.now()).date()
+        kept_waited = kept.awaits_confirmation
         for other in merged:
-            stored = other.version
+            stored, waited = other.version, other.awaits_confirmation
             events = other.merge_into(keep=kept.id, reason=why)
             await self._d.lessons.save(other, based_on=stored)
             await self._record(principal, other, events)
-            await self._changed(other)
+            await self._changed(other, waited)
             kept_stored = kept.version
             recurred = kept.recur(why, session_id=None, today=max(today, other.last_seen), count=other.occurrences)
             await self._d.lessons.save(kept, based_on=kept_stored)
             await self._record(principal, kept, recurred)
-        await self._changed(kept)
+        await self._changed(kept, kept_waited)
         return kept
 
     async def confirm_lesson(self, principal: Principal, ref: str, *, based_on: int | None) -> Lesson:
@@ -412,12 +431,13 @@ class LessonService:
         if lesson.shared:
             return lesson
         require_version(lesson.version, based_on)
-        stored = lesson.version
+        stored, waited = lesson.version, lesson.awaits_confirmation
         events = lesson.confirm(principal.member_id, await self._d.clock.now())
         if events:
             await self._d.lessons.save(lesson, based_on=stored)
             await self._record(principal, lesson, events)
             await self._d.cache.evict(lesson.org_id)
+            self._asked(lesson, waited)
         return lesson
 
     async def confirm_lessons(
@@ -470,11 +490,12 @@ class LessonService:
     async def _confirm_batch(self, principal: Principal, member_id: uuid.UUID, batch: Sequence[Lesson]) -> None:
         now = await self._d.clock.now()
         for lesson in batch:
-            stored = lesson.version
+            stored, waited = lesson.version, lesson.awaits_confirmation
             events = lesson.confirm(member_id, now)
             if events:
                 await self._d.lessons.save(lesson, based_on=stored)
                 await self._record(principal, lesson, events)
+                self._asked(lesson, waited)
         await self._d.cache.evict(principal.org_id)
 
     async def import_lesson(
@@ -541,6 +562,7 @@ class LessonService:
         }
         author = original_member or author_member_id
         lesson = await self._d.lessons.get_by_human_id(principal.org_id, human_id)
+        waited = lesson is not None and lesson.awaits_confirmation
         if lesson is None:
             stored: int | None = None
             lesson, events = await self._new_import(
@@ -561,14 +583,16 @@ class LessonService:
             for field, value in wanted.items():
                 current: TextField | None = getattr(lesson, field)
                 if (current.text if current else None) != value:
-                    texts[field] = await self._text(importer, field, value, TEXT_LIMIT) if value else None
+                    texts[field] = (
+                        await self._imported_text(importer, field, value, TEXT_LIMIT, author) if value else None
+                    )
             events = lesson.take_imported(state, texts=texts, why=None)
             why = await self._why(importer, history) if events else None
             if why is not None:
                 events[0] = dataclasses.replace(events[0], texts=(*events[0].texts, why))
         evidence = sections.get(EVIDENCE, "").strip()
         if events and evidence:
-            kept = await self._text(importer, "evidence", evidence, TEXT_LIMIT)
+            kept = await self._imported_text(importer, "evidence", evidence, TEXT_LIMIT, author)
             events[0] = dataclasses.replace(events[0], texts=(*events[0].texts, kept))
         member = principal.member_id
         if member is not None and author_member_id == member and not agent_authored:
@@ -583,13 +607,16 @@ class LessonService:
         }
         await self._record(importer, lesson, [event.with_payload(**origin) for event in events])
         if events:
-            await self._changed(lesson)
+            await self._changed(lesson, waited)
         return lesson.id, member is not None and lesson.confirmed_by_member_id == member
 
     async def _why(self, principal: Principal, history: Sequence[ImportHistory]) -> TextField | None:
-        """The reason of an imported change: the newest changelog entry's why."""
-        why = history[-1].why if history else None
-        return await self._text(principal, "why", why.strip(), REASON_LIMIT) if why and why.strip() else None
+        """The reason of an imported change: the newest changelog entry's why, as that entry's member wrote it."""
+        if not history:
+            return None
+        newest = history[-1]
+        why = (newest.why or "").strip()
+        return await self._imported_text(principal, "why", why, REASON_LIMIT, newest.original_member) if why else None
 
     async def _imported_scope(
         self, principal: Principal, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None
@@ -623,11 +650,7 @@ class LessonService:
 
         async def stored(field: str) -> TextField | None:
             value = wanted.get(field)
-            if not value:
-                return None
-            return await self._d.journal.store_text(
-                principal.org_id, field, value, author_member_id=author, limit=TEXT_LIMIT
-            )
+            return await self._imported_text(principal, field, value, TEXT_LIMIT, author) if value else None
 
         return Lesson.import_new(
             id=uuid7(),
@@ -670,12 +693,16 @@ class LessonService:
         query: RecallQuery,
         limit: int = PER_ANSWER,
         surface: str = "mcp",
+        journal: bool = True,
     ) -> list[Recalled]:
         """The lessons the query's anchors match, at most ``limit``; with a session, each lesson at most once an
-        hour, every lesson shown journaled as ``lesson.recalled`` (R29.3, R29.6, OQ-25)."""
+        hour, every lesson shown journaled as ``lesson.recalled`` (R29.3, R29.6, OQ-25). ``journal=False`` leaves the
+        marks and the entries to :meth:`mark_recalled`, for a caller that shows only some of them (the briefing's
+        cut). A recall that journals marks the lessons and writes ``lesson.recalled`` in the session's name, so it
+        reads only a session the caller may act in (D613): any other answers 404 like an unknown id."""
         require_scope(principal, Scope.READ)
         if session_id is not None and self._d.sessions is not None:
-            facts = await self._d.sessions.session_facts(principal, session_id)
+            facts = await self._d.sessions.session_facts(principal, session_id, acting=journal)
             project_id = project_id or facts.project_id
         stack: tuple[str, ...] = ()
         if project_id is not None:
@@ -698,17 +725,32 @@ class LessonService:
                 principal.org_id, session_id, [m.lesson.id for m in ranked], now - RECALL_WINDOW
             )
             ranked = [m for m in ranked if m.lesson.id not in seen]
-        shown = ranked[: max(1, min(limit, MAX_RECALL))]
-        if session_id is not None and shown:
-            await self._d.marks.mark(principal.org_id, session_id, [m.lesson.id for m in shown], now)
-            for match in shown:
-                payload = {
-                    "session": str(session_id),
-                    "anchor_kind": match.anchor_kind,
-                    "anchor": match.anchor,
-                    "surface": surface,
-                }
-                await self._record(
-                    principal, match.lesson, [DomainEvent("lesson.recalled", "lesson", match.lesson.id, payload)]
-                )
-        return [Recalled(m.lesson, m.anchor_kind, m.anchor) for m in shown]
+        shown = [Recalled(m.lesson, m.anchor_kind, m.anchor) for m in ranked[: max(1, min(limit, MAX_RECALL))]]
+        if session_id is not None and journal:
+            await self.mark_recalled(principal, session_id, shown, surface=surface, now=now)
+        return shown
+
+    async def mark_recalled(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        shown: Sequence[Recalled],
+        *,
+        surface: str,
+        now: dt.datetime | None = None,
+    ) -> None:
+        """The lessons a session was shown: each marked for the hour and journaled as ``lesson.recalled`` (R29.6)."""
+        if not shown:
+            return
+        at = now or await self._d.clock.now()
+        await self._d.marks.mark(principal.org_id, session_id, [recalled.lesson.id for recalled in shown], at)
+        for recalled in shown:
+            payload = {
+                "session": str(session_id),
+                "anchor_kind": recalled.anchor_kind,
+                "anchor": recalled.anchor,
+                "surface": surface,
+            }
+            await self._record(
+                principal, recalled.lesson, [DomainEvent("lesson.recalled", "lesson", recalled.lesson.id, payload)]
+            )

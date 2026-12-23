@@ -147,10 +147,16 @@ class Device(AggregateRoot[uuid.UUID]):
         self.version += 1
         return [EntryDraft("device.renamed", "device", self.id, {})]
 
-    def revoke(self, *, now: dt.datetime, lost: bool, tokens_revoked: int, sessions_ended: int) -> list[EntryDraft]:
-        """A lost or revoked device never validates again (overview, Device invariants)."""
+    def require_revocable(self) -> None:
+        """A second revocation answers 409 ``device-revoked`` before anything ends."""
         if not self.active:
             raise Conflict(ProblemType.DEVICE_REVOKED, "The device is already revoked.")
+
+    def revoke(
+        self, *, now: dt.datetime, lost: bool, tokens_revoked: int, sessions_ended: int, claims_released: int = 0
+    ) -> list[EntryDraft]:
+        """A lost or revoked device never validates again (overview, Device invariants)."""
+        self.require_revocable()
         self.status = DeviceStatus.LOST if lost else DeviceStatus.REVOKED
         self.revoked_at = now
         self.version += 1
@@ -163,6 +169,7 @@ class Device(AggregateRoot[uuid.UUID]):
                     "reason": "lost" if lost else "revoked",
                     "tokens_revoked": tokens_revoked,
                     "sessions_ended": sessions_ended,
+                    "claims_released": claims_released,
                 },
             )
         ]
@@ -177,8 +184,10 @@ def _device_name(name: str) -> str:
 
 @dataclass(slots=True, eq=False)
 class Agent(AggregateRoot[uuid.UUID]):
-    """An AI identity acting for one member (or service account), unique per host kind and label (R1.3), with the
-    capabilities and surfaces its member declares (R46.1)."""
+    """One host acting for one member (or service account) on one device or connector (R46.9, D528), with the
+    capabilities and surfaces its member declares (R46.1). baton finds it by its member or service account, its host
+    kind and its device, never by its label, which only names it: a new label renames the agent. ``device_id`` is
+    None only for an agent that runs on no device (the console's direct agent, an integrating system's)."""
 
     org_id: uuid.UUID
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored agent has its id
@@ -187,6 +196,7 @@ class Agent(AggregateRoot[uuid.UUID]):
     created_at: dt.datetime
     member_id: uuid.UUID | None = None
     service_account_id: uuid.UUID | None = None
+    device_id: uuid.UUID | None = None
     capabilities: tuple[str, ...] = ()
     surfaces: tuple[str, ...] = ()
     version: int = 1
@@ -203,6 +213,7 @@ class Agent(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
         member_id: uuid.UUID | None = None,
         service_account_id: uuid.UUID | None = None,
+        device_id: uuid.UUID | None = None,
     ) -> tuple[Agent, list[EntryDraft]]:
         validate_host_kind(host_kind)
         if (member_id is None) == (service_account_id is None):
@@ -215,6 +226,7 @@ class Agent(AggregateRoot[uuid.UUID]):
             created_at=now,
             member_id=member_id,
             service_account_id=service_account_id,
+            device_id=device_id,
         )
         return agent, [
             EntryDraft("agent.registered", "agent", agent_id, {"host_kind": host_kind, "label": agent.label})

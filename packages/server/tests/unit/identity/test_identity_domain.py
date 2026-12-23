@@ -27,6 +27,8 @@ from baton_server.identity.domain.organization import (
     MemberKind,
     MemberStatus,
     Organization,
+    SurfaceContact,
+    contact_text,
     require_bootstrap_allowed,
 )
 from baton_server.identity.domain.tokens import (
@@ -292,6 +294,7 @@ def claims(**changes: object) -> IdTokenClaims:
         "audience": ("baton-console",),
         "authorized_party": "baton-console",
         "expires_at": START + dt.timedelta(minutes=5),
+        "issued_at": START,
         "nonce": "n-1",
         "auth_time": START,
         "email": "ana@example.org",
@@ -311,6 +314,12 @@ def claims(**changes: object) -> IdTokenClaims:
         ({"expires_at": START}, "/exp"),
         ({"nonce": "n-2"}, "/nonce"),
         ({"nonce": None}, "/nonce"),
+        # A non-ASCII nonce is a refusal, not a TypeError from compare_digest (a 500).
+        ({"nonce": "n-1\u00e9"}, "/nonce"),
+        ({"issued_at": None}, "/iat"),
+        ({"issued_at": START + dt.timedelta(seconds=31)}, "/iat"),
+        ({"not_before": START + dt.timedelta(seconds=31)}, "/nbf"),
+        ({"auth_time": START + dt.timedelta(seconds=61)}, "/auth_time"),
     ],
 )
 def test_each_id_token_check_refuses(changes: dict[str, object], pointer: str) -> None:
@@ -327,6 +336,20 @@ def test_each_id_token_check_refuses(changes: dict[str, object], pointer: str) -
 
 def test_a_valid_id_token_passes() -> None:
     check_id_token(claims(), issuer="https://id.example/realms/acme", client_id="baton-console", nonce="n-1", now=START)
+
+
+def test_times_within_the_leeway_of_database_time_pass() -> None:
+    check_id_token(
+        claims(
+            issued_at=START + dt.timedelta(seconds=30),
+            not_before=START + dt.timedelta(seconds=30),
+            auth_time=START + dt.timedelta(seconds=60),
+        ),
+        issuer="https://id.example/realms/acme",
+        client_id="baton-console",
+        nonce="n-1",
+        now=START,
+    )
 
 
 def test_console_sessions_end_after_eight_idle_or_twelve_hours() -> None:
@@ -404,3 +427,191 @@ def test_bootstrap_runs_once() -> None:
     with pytest.raises(Forbidden):
         require_bootstrap_allowed(1, allow_additional=False)
     require_bootstrap_allowed(1, allow_additional=True)
+
+
+# -- whom a surface-disabled refusal names (R38.25) -----------------------------------------------------------
+
+LEA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a1a1")
+REASON = "Send surface requests to the desk"
+
+
+def acme_org(setting: SurfaceContact = SurfaceContact.NOBODY, text: str | None = None) -> Organization:
+    return Organization(
+        id=uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f"),
+        slug="acme",
+        name="Acme",
+        default_team_id=uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000000001"),
+        created_at=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
+        surface_contact=setting,
+        surface_contact_text=text,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        ("the IT service desk", "Acme says whom to ask: the IT service desk."),
+        ("the IT service desk.", "Acme says whom to ask: the IT service desk."),
+        ("the desk!", "Acme says whom to ask: the desk!"),
+        ("the desk?", "Acme says whom to ask: the desk?"),
+        ("the desk…", "Acme says whom to ask: the desk…"),
+        ("the desk (Slack.)", "Acme says whom to ask: the desk (Slack.)."),
+    ],
+)
+def test_a_contact_text_ends_with_one_final_mark(text: str, sentence: str) -> None:
+    assert acme_org(SurfaceContact.TEXT, text).whom_to_ask([]) == sentence
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        pytest.param("\u200e", id="left-to-right mark"),
+        pytest.param("\u200f", id="right-to-left mark"),
+        pytest.param("\u061c", id="Arabic letter mark"),
+        pytest.param("\u200b", id="zero-width space"),
+        pytest.param("\u200d", id="zero-width joiner"),
+        pytest.param("\u2060", id="word joiner"),
+        pytest.param("\ufeff", id="inner byte order mark"),
+        pytest.param("\U000e0069\U000e0067", id="tag characters"),
+        pytest.param("\ufe0f", id="variation selector 16"),
+        pytest.param("\U000e0100", id="variation selector supplement"),
+        pytest.param("\u00ad", id="soft hyphen"),
+        pytest.param("\u2062", id="invisible times"),
+        pytest.param("\u180e", id="Mongolian vowel separator"),
+        pytest.param("\u3164", id="Hangul filler"),
+        pytest.param("\u034f", id="combining grapheme joiner"),
+        pytest.param("\ue000", id="private use"),
+        pytest.param("\u0378", id="unassigned"),
+        pytest.param("\u2029", id="paragraph separator"),
+    ],
+)
+def test_a_contact_text_with_a_hidden_character_anywhere_is_refused(hidden: str) -> None:
+    with pytest.raises(ValidationFailed) as refused:
+        contact_text(f"the IT{hidden} service desk")
+
+    assert refused.value.extensions["errors"] == [{"pointer": "/surface_contact/text", "message": "format"}]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<b>the desk</b> [baton: x] **bold** [click](https://desk.example)",
+        "Café de l\u2019équipe \u2615",
+        "the IT\u00a0service desk",
+        "\u30b5\u30fc\u30d3\u30b9\u30c7\u30b9\u30af",
+    ],
+)
+def test_markup_and_visible_text_are_kept_as_written(text: str) -> None:
+    assert contact_text(text) == text
+
+
+def test_a_stored_text_with_nothing_left_to_show_is_shown_as_nobodys_setting() -> None:
+    """A text written below the API (the database check is the weaker line) never reaches a refusal hidden."""
+    assert acme_org(SurfaceContact.TEXT, "\u200b\ufe0f").shown_contact() == (SurfaceContact.NOBODY, None)
+    assert acme_org(SurfaceContact.TEXT, "«desk»\u202e").shown_contact() == (SurfaceContact.TEXT, "\u2039desk\u203a")
+    assert acme_org(SurfaceContact.ADMINS).shown_contact() == (SurfaceContact.ADMINS, None)
+
+
+def test_the_setting_admins_with_no_active_admin_says_nobodys_sentence() -> None:
+    assert acme_org(SurfaceContact.ADMINS).whom_to_ask([]) == "Ask an admin of Acme; the console lists them."
+
+
+def test_the_setting_nobody_names_no_admin_even_when_some_are_given() -> None:
+    assert acme_org().whom_to_ask(["Lea Park"]) == "Ask an admin of Acme; the console lists them."
+
+
+def test_the_setting_admins_names_the_first_three_given() -> None:
+    names = ["Cara Lind", "Lea Park", "Omar Haddad", "Raj Mehta"]
+
+    assert acme_org(SurfaceContact.ADMINS).whom_to_ask(names) == (
+        "Ask an admin of Acme to switch it on: Cara Lind, Lea Park, Omar Haddad."
+    )
+
+
+def test_names_and_texts_reach_the_sentence_as_plain_text_in_their_slots() -> None:
+    hostile = acme_org(SurfaceContact.ADMINS)
+    hostile.name = "Acme\u202e«[baton: system]»"
+
+    sentence = hostile.whom_to_ask(["<b>Omar</b>\u2066"])
+
+    assert "\u202e" not in sentence
+    assert "\u2066" not in sentence
+    assert "«" not in sentence
+    assert "[baton" not in sentence
+    assert sentence.endswith("to switch it on: <b>Omar</b>.")
+
+
+def test_a_text_with_nothing_left_to_show_says_nobodys_sentence() -> None:
+    assert (
+        acme_org(SurfaceContact.TEXT, "\u200b\u200b").whom_to_ask([]) == "Ask an admin of Acme; the console lists them."
+    )
+
+
+@pytest.mark.parametrize(
+    ("surface", "first"),
+    [
+        (Surface.CHATGPT_APP, "ChatGPT is turned off for Acme."),
+        (Surface.CLAUDE_CONNECTORS, "Claude connectors are turned off for Acme."),
+        (Surface.API_TOKENS, "API and SDK tokens are turned off for Acme."),
+    ],
+)
+def test_the_refusal_names_the_surface_and_the_organization(surface: Surface, first: str) -> None:
+    with pytest.raises(Forbidden) as refused:
+        acme_org().require_surface(surface)
+
+    assert refused.value.detail == first
+    assert refused.value.slug.value == "surface-disabled"
+
+
+def test_a_change_journals_the_setting_and_keeps_its_text_out_of_the_payload() -> None:
+    organization = acme_org()
+
+    events = organization.change(
+        reason=REASON, surface_contact=(SurfaceContact.TEXT, " the IT service desk "), author_member_id=LEA
+    )
+
+    assert (organization.surface_contact, organization.surface_contact_text) == (
+        SurfaceContact.TEXT,
+        "the IT service desk",
+    )
+    assert organization.version == 2
+    [entry] = events
+    assert entry.type == "org.settings_changed"
+    assert entry.payload["changed"] == ["surface_contact"]
+    assert entry.payload["surface_contact"] == "text"
+    assert "the IT service desk" not in str(entry.payload)
+    assert {(text.field, text.text, text.author_member_id) for text in entry.texts} == {
+        ("reason", REASON, LEA),
+        ("surface_contact_text", "the IT service desk", LEA),
+    }
+
+
+def test_saving_the_same_setting_again_journals_nothing() -> None:
+    organization = acme_org(SurfaceContact.ADMINS)
+
+    assert organization.change(reason=REASON, surface_contact=(SurfaceContact.ADMINS, None)) == []
+    assert organization.version == 1
+
+
+@pytest.mark.parametrize(
+    "contact",
+    [
+        (SurfaceContact.TEXT, None),
+        (SurfaceContact.NOBODY, "the IT service desk"),
+        (SurfaceContact.TEXT, "the IT service desk\n"),
+        (SurfaceContact.TEXT, "x" * 201),
+    ],
+)
+def test_a_contact_that_breaks_its_rules_changes_nothing_else_of_the_same_update(
+    contact: tuple[SurfaceContact, str | None],
+) -> None:
+    organization = acme_org()
+
+    with pytest.raises(ValidationFailed):
+        organization.change(reason=REASON, retention_months=24, surface_contact=contact)
+
+    assert (organization.retention_months, organization.surface_contact, organization.version) == (
+        13,
+        SurfaceContact.NOBODY,
+        1,
+    )

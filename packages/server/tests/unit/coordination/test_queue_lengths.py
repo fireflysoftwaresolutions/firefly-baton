@@ -3,7 +3,7 @@ whole set of claims at once: the hook's conflict answers and the claim views mak
 every scope involved, whatever the number of claims."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import cast
 
 from pyfly.container import Provider
@@ -44,9 +44,11 @@ class CountingClaims(MemoryClaims):
         self.batch_reads: list[list[str]] = []
         self.single_reads = 0
 
-    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str]) -> list[Claim]:
+    async def waiting_in_scopes(
+        self, org_id: uuid.UUID, scopes: Sequence[str], *, near: Mapping[uuid.UUID, Collection[str]] | None = None
+    ) -> list[Claim]:
         self.batch_reads.append(sorted(scopes))
-        return await super().waiting_in_scopes(org_id, scopes)
+        return await super().waiting_in_scopes(org_id, scopes, near=near)
 
     async def queue(self, org_id: uuid.UUID, claim: Claim) -> list[Claim]:
         self.single_reads += 1

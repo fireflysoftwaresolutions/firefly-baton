@@ -3,6 +3,7 @@ and queries on pyfly's buses, every answer validated against contracts/openapi.y
 If-Match, and the portfolio's rules (team leads, maintainers, the admin's step-up, overlapping prefixes) as the
 contract's problems."""
 
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -432,3 +433,43 @@ def test_milestones_are_created_read_listed_changed_and_closed_over_http(web: We
     assert answer(changed, "updateMilestone", 200)["name"] == "Q1 books"
     closed = web.client.post(f"{one}/transitions", headers=bearer("ana"), json={"event": "close", "base_version": 2})
     assert answer(closed, "transitionMilestone", 200)["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    "sent", ["2026-12-23T19:19:43Z", "2026-12-23T21:19:43+02:00"], ids=["whole-seconds-in-utc", "another-offset"]
+)
+def test_a_corpus_entry_takes_its_retrieval_time_in_any_rfc_3339_form_with_an_offset_and_answers_it_in_utc(
+    web: Web, sent: str
+) -> None:
+    path = f"/v1/sources/{corpus_of(web)}/corpus-entries"
+    entry = {"uri": "https://example.org/vendor-a.pdf", "title": "Vendor A annual review", "retrieved_at": sent}
+    added = answer(web.client.post(path, headers=bearer("ben"), json=entry), "addCorpusEntry", 201)
+    assert added["retrieved_at"] == "2026-12-23T19:19:43.000000Z"
+
+
+def test_a_corpus_entry_without_an_offset_on_its_retrieval_time_answers_422(web: Web) -> None:
+    path = f"/v1/sources/{corpus_of(web)}/corpus-entries"
+    entry = {"uri": "https://example.org/vendor-a.pdf", "title": "Vendor A annual review"}
+    entry["retrieved_at"] = "2026-12-23T19:19:43"
+    problem = answer(web.client.post(path, headers=bearer("ben"), json=entry), "addCorpusEntry", 422)
+    assert (problem["slug"], [error["pointer"] for error in problem["errors"]]) == ("validation", ["/retrieved_at"])
+
+
+@pytest.mark.parametrize(
+    "sent", ["2026-12-23T19:19:43Z", "2026-12-23T21:19:43+02:00"], ids=["whole-seconds-in-utc", "another-offset"]
+)
+def test_an_operation_report_takes_its_time_in_any_rfc_3339_form_with_an_offset_and_journals_it_in_utc(
+    web: Web, sent: str
+) -> None:
+    created = answer(register(web), "createProject", 201)
+    report = {"kind": "deploy", "target": "production", "project": created["id"], "at": sent}
+    assert answer(web.client.post("/v1/operations", headers=bearer("ana"), json=report), "reportOperation", 204) is None
+    (entry,) = web.harness.entries("operation.reported")
+    assert entry.client.time == dt.datetime(2026, 12, 23, 19, 19, 43, tzinfo=dt.UTC)
+
+
+def test_an_operation_report_without_an_offset_on_its_time_answers_422(web: Web) -> None:
+    created = answer(register(web), "createProject", 201)
+    report = {"kind": "deploy", "project": created["id"], "at": "2026-12-23T19:19:43"}
+    problem = answer(web.client.post("/v1/operations", headers=bearer("ana"), json=report), "reportOperation", 422)
+    assert (problem["slug"], [error["pointer"] for error in problem["errors"]]) == ("validation", ["/at"])

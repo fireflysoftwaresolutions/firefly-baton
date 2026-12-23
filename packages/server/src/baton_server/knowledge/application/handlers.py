@@ -220,7 +220,13 @@ class _ReportHandler:
 class ReportWhoHandler(_ReportHandler, QueryHandler[ReportWho, Body | str]):
     @transactional(read_only=True)
     async def do_handle(self, query: ReportWho) -> Body | str:
-        report = await self._reports.who(query.principal, project_id=query.project_id, team_id=query.team_id)
+        report = await self._reports.who(
+            query.principal,
+            project_id=query.project_id,
+            team_id=query.team_id,
+            claims_per_session=query.claims_per_session,
+            listed_bytes=query.listed_bytes,
+        )
         return who_markdown(report) if query.markdown else who_body(report)
 
 

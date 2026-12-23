@@ -32,6 +32,7 @@ from baton_server.identity.adapters.web.bodies import (
     AwayPeriodCreateBody,
     InvitationCreateBody,
     MemberDeactivateBody,
+    MemberEmailQueryBody,
     MemberMergeBody,
     MemberUpdateBody,
     MemberWorkProfileBody,
@@ -71,6 +72,7 @@ from baton_server.identity.application.messages import (
     CreateTeam,
     DeactivateMember,
     DeleteInvitation,
+    FindMemberByEmail,
     GetMember,
     GetOrganization,
     GetTeam,
@@ -80,6 +82,7 @@ from baton_server.identity.application.messages import (
     ListTeams,
     MergeMember,
     PreviewMemberMerge,
+    PreviewTeamMemberRemoval,
     ReactivateMember,
     RemoveAwayPeriod,
     RemoveTeamMember,
@@ -146,6 +149,7 @@ class OrganizationController:
             legal_hold=body.legal_hold,
             legal_hold_reason=body.legal_hold_reason,
             privacy_notice=body.privacy_notice.notice() if body.privacy_notice is not None else None,
+            surface_contact=body.surface_contact.contact() if body.surface_contact is not None else None,
         )
         return await self._commands.send(
             request, command, lambda organization: versioned(organization_body(organization), organization.version)
@@ -204,6 +208,20 @@ class TeamController:
         )
         members = await _members_of(self._identity, view)
         return _at(json_answer(versioned(team_view_body(view, members), view.team.version)), at)
+
+    @get_mapping("/{team_id:typeid}/members/{member_id:typeid}:removal-preview")
+    @pre_authorize(READ)
+    async def preview_team_member_removal(
+        self, team_id: PathVar[str], member_id: PathVar[str], as_of: QueryParam[str | None] = None
+    ) -> JSONResponse:
+        principal = current_principal()
+        team, member = path_id(team_id, "team", "team"), path_id(member_id, "mbr", "member")
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: ask(self._queries, PreviewTeamMemberRemoval(principal, team, member, moment)),
+        )
+        return JSONResponse(dict(body), headers=at.headers())
 
     @patch_mapping("/{team_id:typeid}")
     @pre_authorize(READ)
@@ -327,6 +345,16 @@ class MemberController:
 
         page, at = await self._reads.read(
             principal, parse_as_of(as_of), lambda moment: ask(self._queries, query(moment))
+        )
+        return JSONResponse(page_body(page, lambda profile: profile_body(profile, principal)), headers=at.headers())
+
+    @post_mapping("/members:find-by-email")
+    @pre_authorize(READ)
+    async def find_member_by_email(self, body: Valid[Body[MemberEmailQueryBody]]) -> JSONResponse:
+        """``findMemberByEmail`` (D254): the email comes in the body, so it stays out of URLs and request logs."""
+        principal = current_principal()
+        page, at = await self._reads.read(
+            principal, None, lambda _: ask(self._queries, FindMemberByEmail(principal, body.email))
         )
         return JSONResponse(page_body(page, lambda profile: profile_body(profile, principal)), headers=at.headers())
 
@@ -500,20 +528,34 @@ class MemberController:
     async def list_invitations(
         self, cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
     ) -> JSONResponse:
-        page = await ask(self._queries, ListInvitations(current_principal(), PageRequest.of(limit, cursor)))
-        return JSONResponse(page_body(page, invitation_body))
+        principal = current_principal()
+        page = await ask(self._queries, ListInvitations(principal, PageRequest.of(limit, cursor)))
+        inviters = {item.invited_by for item in page.items if item.invited_by is not None}
+        known = await self._identity.references(principal.org_id, members=inviters) if inviters else None
+        members = dict(known.members) if known is not None else {}
+        return JSONResponse(page_body(page, lambda invitation: invitation_body(invitation, members)))
 
     @post_mapping("/invitations")
     @pre_authorize(ADMIN)
     async def create_invitation(self, request: Request, body: Valid[Body[InvitationCreateBody]]) -> Response:
+        principal = current_principal()
         command = CreateInvitation(
-            current_principal(),
+            principal,
             body.email,
             OrgRole(body.org_role),
             team_id=body_id(body.team, "team", "/team") if body.team is not None else None,
             team_role=TeamRole(body.team_role) if body.team_role is not None else None,
         )
-        return await self._commands.send(request, command, lambda invitation: Answer(invitation_body(invitation), 201))
+        # The inviter is the caller (an admin, checked above): their name is read before the unit.
+        known = (
+            await self._identity.references(principal.org_id, members=[principal.member_id])
+            if principal.member_id is not None
+            else None
+        )
+        members = dict(known.members) if known is not None else {}
+        return await self._commands.send(
+            request, command, lambda invitation: Answer(invitation_body(invitation, members), 201)
+        )
 
     @delete_mapping("/invitations/{invitation_id:typeid}")
     @pre_authorize(ADMIN)

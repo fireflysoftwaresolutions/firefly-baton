@@ -16,6 +16,10 @@ from baton_server.execution.application.sessions import (
 )
 from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import Representations
+from baton_server.identity.application.authentication import SURFACE_OF_KIND, TRUST_OF_KIND
+from baton_server.identity.application.authentication import console_principal as identity_console_principal
+from baton_server.identity.application.device_login import ADMIN_SCOPES
+from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.application.api import Journal
@@ -82,6 +86,41 @@ def session_principal(session_id: uuid.UUID, member: uuid.UUID = ANA) -> Princip
     )
 
 
+def console_principal(
+    member: uuid.UUID = ANA, role: OrgRole = OrgRole.MEMBER, *, baton_session: uuid.UUID | None = None
+) -> Principal:
+    """The person signed in to the console, as identity builds her (``authentication.console_principal``): the
+    principal names both the console session and the execution session behind the sign-in (``session_id``, never
+    empty: ``console_sessions.baton_session_id`` is not nullable). ``World.console`` starts that execution session;
+    without ``baton_session`` the id names one the test does not need. It acts as the person (``channel_of``)."""
+    console, _, _ = ConsoleSession.open(
+        org_id=ORG,
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console:{member}"),
+        member_id=member,
+        baton_session_id=baton_session or uuid.uuid5(uuid.NAMESPACE_URL, f"console-baton-session:{member}"),
+        now=START,
+        auth_time=START,
+    )
+    return identity_console_principal(console, role)
+
+
+def admin_token_principal(member: uuid.UUID, device: uuid.UUID, role: OrgRole = OrgRole.ADMIN) -> Principal:
+    """An admin token as ``authenticate_bearer`` reads it: the member it was issued to after a step-up and the device
+    it was issued on (``device_login``), kind ``admin``, no session and no service account."""
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=ADMIN_SCOPES,
+        trust=TRUST_OF_KIND[TokenKind.ADMIN],
+        surface=SURFACE_OF_KIND[TokenKind.ADMIN],
+        member_id=member,
+        device_id=device,
+        token_kind=TokenKind.ADMIN.value,
+        org_role=role,
+        step_up_until=START + dt.timedelta(minutes=15),
+    )
+
+
 class World:
     def __init__(self) -> None:
         self.clock = FixedClock()
@@ -94,6 +133,7 @@ class World:
             texts=self.journal_store,
             text_writer=self.journal_store,
         )
+        self.journal = journal
         organization, _ = Organization.found(
             org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
         )
@@ -135,6 +175,7 @@ class World:
             journal,
             self.clock,
             StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
+            self.projects,
             self.procedures,
         )
         self.playbooks = PlaybookRuns(
@@ -172,8 +213,10 @@ class World:
             Lanes(self.state),
             Activities(self.state),
             Statuses(self.state),
-            Runs(self.state),
+            Runs(self.state, self.journal_store),
             self.items,
+            self.ledger,
+            run_items=self.items,
         )
         self.api = ExecutionApi(
             self.sessions,
@@ -204,6 +247,12 @@ class World:
             host_kind="claude-code", host_session_id=host_session_id, remote="github.com/acme/payments", branch="main"
         )
         return await self.sessions.start(device_principal(), request)
+
+    async def console(self, member: uuid.UUID = ANA, role: OrgRole = OrgRole.MEMBER) -> Principal:
+        """The member signed in to the console now: her sign-in's execution session started as identity starts it
+        (``start_console_session``) and the principal identity builds on it."""
+        baton_session = await self.sessions.start_console_session(ORG, member)
+        return console_principal(member, role, baton_session=baton_session)
 
 
 class _Given[T]:

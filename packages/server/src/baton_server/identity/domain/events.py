@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,15 +22,29 @@ class SessionTokensRevoked:
     org_id: uuid.UUID
     session_ids: tuple[uuid.UUID, ...]
     reason: str
+    token_id: uuid.UUID | None = None
+    """The one revoked token (``revokeToken``), for the ``token`` of ``claim.released`` and
+    ``handoff.claims_released``; None when several ended together."""
+
+
+@dataclass(slots=True)
+class RevocationTally:
+    """What the listeners of a revocation ended in its unit (facts run inline): the sessions and the claims they
+    released, carried ones included (ADR 0052 decision 1). ``device.revoked`` reports them."""
+
+    sessions_ended: int = 0
+    claims_released: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class DeviceRevoked:
-    """A device was marked lost or revoked: execution ends its sessions and coordination releases their claims."""
+    """A device was marked lost or revoked: execution ends its sessions and coordination releases their claims,
+    each adding what it ended to ``ended`` in the revocation's unit."""
 
     org_id: uuid.UUID
     device_id: uuid.UUID
     lost: bool
+    ended: RevocationTally = field(default_factory=RevocationTally, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +64,16 @@ class MemberDeactivated:
     member_id: uuid.UUID
     successor_id: uuid.UUID
     handoff_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class MemberReactivating:
+    """An admin reactivates a deactivated member, published in the reactivating unit before the member's row changes:
+    a context that must keep the member deactivated refuses by raising, which rolls the unit back (privacy, while the
+    member's erasure is approved, D584)."""
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +140,7 @@ IdentityFact = (
     | DeviceRevoked
     | DeviceCompromised
     | MemberDeactivated
+    | MemberReactivating
     | TeamMemberRemoved
     | DeviceRegistered
     | ConnectorTokenExpiring

@@ -4,11 +4,17 @@ and a forged audit record answers ``import-chain-broken``."""
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from pyfly.testing import PyFlyTestClient
 
+from baton_protocol.ids import encode
+from baton_server.integration.devkit import models
 from baton_server.integration.devkit.commands import (
+    AbandonImportHandler,
     CompleteImportHandler,
     CreateImportHandler,
     GetImportHandler,
@@ -16,9 +22,10 @@ from baton_server.integration.devkit.commands import (
     ListImportsHandler,
 )
 from baton_server.integration.devkit.controller import ImportController
-from baton_server.integration.devkit.service import ImportService
+from baton_server.integration.devkit.service import AUDIT_FILE, ImportService
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.unit.devkit.fakes import (
+    BEN_ID,
     MemoryImports,
     RecordingJournal,
     RecordingTargets,
@@ -35,13 +42,27 @@ BEANS = (
     CreateImportHandler,
     ImportBatchHandler,
     CompleteImportHandler,
+    AbandonImportHandler,
     GetImportHandler,
     ListImportsHandler,
 )
 ANA = principal()
 READER = replace(ANA, scopes=frozenset({Scope.READ}))
-CALLERS = {"ana": ANA, "reader": READER}
-OPEN = {"source_system": "devkit", "source_ref": "devkit:abc", "dry_run": False}
+BEN = principal(BEN_ID)
+CALLERS = {"ana": ANA, "reader": READER, "ben": BEN}
+# Ana imports her own history: she maps her machine to herself, and sends her machine's audit trail only.
+OPEN = {
+    "source_system": "devkit",
+    "source_ref": "devkit:abc",
+    "dry_run": False,
+    "identity_map": {"ana@m-a1b2c3d4": {"member": encode("mbr", ANA_ID)}},
+}
+CONTRACT = Path(__file__).resolve().parents[5] / "contracts" / "openapi.yaml"
+BENS_MONTH = "audit/ben@m-e5f6g7h8/2026-11.jsonl"
+
+
+def anas_records() -> list[dict[str, Any]]:
+    return [r for r in fixture_records() if r["source_file"] != BENS_MONTH]
 
 
 @dataclass
@@ -74,7 +95,7 @@ async def test_an_import_opens_takes_its_batches_and_completes_with_its_report(w
     report = answer(
         web.client.post(
             f"{path}/batches",
-            json={"records": fixture_records()},
+            json={"records": anas_records()},
             headers=bearer("ana", **{"Idempotency-Key": "batch-1"}),
         ),
         "importBatch",
@@ -114,7 +135,7 @@ async def test_a_token_without_the_import_scope_is_refused(web: Web) -> None:
 
 async def test_a_forged_audit_record_answers_import_chain_broken(web: Web) -> None:
     created = opened(web)
-    records = [r for r in fixture_records() if r["kind"] == "audit_record"]
+    records = [r for r in anas_records() if r["kind"] == "audit_record"]
     records[0]["payload"]["record"]["action"] = "task.delete"
     response = web.client.post(
         f"/v1/imports/{created['id']}/batches",
@@ -123,6 +144,26 @@ async def test_a_forged_audit_record_answers_import_chain_broken(web: Web) -> No
     )
     problem = answer(response, "importBatch", 409)
     assert problem["type"].endswith("/import-chain-broken")
+    assert "does not match its hash" in problem["detail"]
+    assert web.store.records == {}
+
+
+async def test_an_audit_trail_of_a_machine_the_identity_map_leaves_out_answers_import_chain_broken(web: Web) -> None:
+    created = opened(web)
+    records = [r for r in fixture_records() if r["source_file"] == BENS_MONTH]
+    response = web.client.post(
+        f"/v1/imports/{created['id']}/batches",
+        json={"records": records},
+        headers=bearer("ana", **{"Idempotency-Key": "m"}),
+    )
+    problem = answer(response, "importBatch", 409)
+    assert problem["type"].endswith("/import-chain-broken")
+    assert (problem["source_id"], problem["chain"], problem["position"]) == (
+        records[0]["source_id"],
+        "ben@m-e5f6g7h8/2026-11",
+        1,
+    )
+    assert "the machine it comes from is not in the identity map" in problem["detail"]
     assert web.store.records == {}
 
 
@@ -156,11 +197,53 @@ async def test_chain_breaks_sent_with_the_import_are_its_report_s_and_hold_its_b
     )
     problem = answer(response, "importBatch", 409)
     assert problem["type"].endswith("/import-chain-broken")
+    assert (problem["file"], problem["first_bad_line"]) == (month, 3)
 
 
-async def test_a_chain_break_in_a_file_the_contract_does_not_name_is_refused(web: Web) -> None:
-    breaks = [{"file": "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.jsonl", "first_bad_line": 1, "kind": "edited"}]
+async def test_a_day_file_or_held_day_chain_break_opens_the_import(web: Web) -> None:
+    breaks = [
+        {"file": "audit/ana@m-a1b2c3d4/2026-11/2026-11-21.held.json", "first_bad_line": 0, "kind": "unreadable"},
+        {"file": "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.jsonl", "first_bad_line": 1, "kind": "edited"},
+    ]
     response = web.client.post(
         "/v1/imports", json={**OPEN, "chain_breaks": breaks}, headers=bearer("ana", **{"Idempotency-Key": "day"})
     )
+    assert answer(response, "createImport", 201)["report"]["chain_breaks"] == breaks
+
+
+async def test_a_chain_break_in_a_file_the_contract_does_not_name_is_refused(web: Web) -> None:
+    breaks = [{"file": "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.json", "first_bad_line": 1, "kind": "edited"}]
+    response = web.client.post(
+        "/v1/imports", json={**OPEN, "chain_breaks": breaks}, headers=bearer("ana", **{"Idempotency-Key": "bad"})
+    )
     answer(response, "createImport", 422)
+
+
+async def test_an_open_import_answers_import_open_naming_who_started_it(web: Web) -> None:
+    created = opened(web)
+    mine = web.client.post("/v1/imports", json=OPEN, headers=bearer("ana", **{"Idempotency-Key": "open-2"}))
+    bens = {**OPEN, "identity_map": {}}
+    theirs = web.client.post("/v1/imports", json=bens, headers=bearer("ben", **{"Idempotency-Key": "open-3"}))
+    own, other = answer(mine, "createImport", 409), answer(theirs, "createImport", 409)
+    assert own["type"].endswith("/import-open")
+    assert (own["open_import"]["id"], own["open_import"]["source_ref"]) == (created["id"], "devkit:abc")
+    assert (other["open_import"]["id"], other["open_import"]["started_by"]["display_name"]) == (None, "Ana Lima")
+
+
+async def test_an_abandoned_import_answers_its_report_and_makes_room_for_another(web: Web) -> None:
+    created = opened(web)
+    path = f"/v1/imports/{created['id']}:abandon"
+    assert web.client.post(path, headers=bearer("ben", **{"Idempotency-Key": "ab-0"})).status_code == 404
+    ended = answer(web.client.post(path, headers=bearer("ana", **{"Idempotency-Key": "ab-1"})), "abandonImport", 200)
+    assert (ended["state"], ended["report"]["unverified_audit_records"]) == ("abandoned", 0)
+    replay = web.client.post(path, headers=bearer("ana", **{"Idempotency-Key": "ab-1"}))
+    assert (replay.headers["idempotency-replayed"], replay.json()) == ("true", ended)
+    again = web.client.post(path, headers=bearer("ana", **{"Idempotency-Key": "ab-2"}))
+    assert answer(again, "abandonImport", 409)["type"].endswith("/transition-not-allowed")
+    assert opened(web, "open-again")["state"] == "open"
+
+
+def test_the_body_and_the_service_check_chain_break_files_with_the_contracts_one_pattern() -> None:
+    schema = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]["ImportCreate"]
+    pattern = schema["properties"]["chain_breaks"]["items"]["properties"]["file"]["pattern"]
+    assert (models.AUDIT_FILE, AUDIT_FILE.pattern) == (pattern, pattern)

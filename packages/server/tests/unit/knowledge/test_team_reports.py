@@ -2,6 +2,7 @@
 load and work in progress over the projects the reader may see; work nobody holds, work whose responsible is away,
 the requests waiting with their age, as the contract writes them."""
 
+import dataclasses
 import datetime as dt
 import uuid
 
@@ -18,6 +19,7 @@ from baton_server.knowledge.application.report_bodies import ReportBodies
 from baton_server.knowledge.application.reports import project_overview_markdown, team_markdown
 from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.work.application.services import NewItem
 from baton_server.work.domain.items import ItemState
@@ -25,6 +27,10 @@ from packages.server.tests.unit.knowledge.test_knowledge_services import ANA, BE
 from packages.server.tests.web.support import schema_named, validate
 
 ANAS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e17000a0a0")
+ANAS_CODEX = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e17000c0de")
+ANAS_STUDIO = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170005700")
+ELSEWHERE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000e15e0")
+"""A project of another team, where Ana's Claude Code on ana-studio ran its only session."""
 STEP, RUN, REQUEST = (uuid.UUID(int=n) for n in (21, 22, 23))
 CREATED = dt.datetime(2026, 12, 1, 9, tzinfo=dt.UTC)
 
@@ -55,6 +61,7 @@ async def harness() -> Harness:
             RosterRow(_member(BEN, "Ben"), TeamRole.MEMBER, (), (), Availability(True, dt.date(2027, 1, 5), None)),
         ),
     )
+    built.work_now.at_work[built.project] = {ANAS_AGENT}  # it ran a session in the team's project
     return built
 
 
@@ -99,6 +106,62 @@ async def test_the_team_view_lists_each_person_in_name_order_with_load_work_now_
     assert "| Ben (away) | member | 1 of 5 |" in team_markdown(mine)
     with pytest.raises(NotFound):
         await harness.reports.team(principal(BEN), uuid.UUID(int=77))
+
+
+async def test_a_teams_page_lists_only_the_agents_at_work_in_its_projects_over_what_the_reader_may_see(
+    harness: Harness,
+) -> None:
+    """D530, AC-435: Ana's Claude Cowork ran a session in Payments, the team's project, and her Codex holds an open
+    item there; her Claude Code on ana-studio ran only in another team's project, so the team's page lists two of
+    her three agents. Carl sees no project of the team, so he reads no agent in it (M3228)."""
+    roster = harness.directory.rosters[TEAM]
+    cowork = roster.rows[0].agents[0]
+    codex = Agent(org_id=ORG, id=ANAS_CODEX, host_kind="codex", label="", created_at=CREATED, member_id=ANA)
+    studio = Agent(org_id=ORG, id=ANAS_STUDIO, host_kind="claude-code", label="", created_at=CREATED, member_id=ANA)
+    ana = dataclasses.replace(roster.rows[0], agents=(studio, cowork, codex))
+    harness.directory.rosters[TEAM] = dataclasses.replace(roster, rows=(ana, roster.rows[1]))
+    harness.work_now.at_work[ELSEWHERE] = {ANAS_STUDIO}
+    harness.directory.agent(ANAS_CODEX, ANA)
+    await _item(harness, "Size the market", assignee_agent_id=ANAS_CODEX)
+
+    report = await harness.reports.team(principal(BEN), TEAM)
+    body = await ReportBodies(harness.references, harness.portfolio_api).team(principal(BEN), report)
+
+    validate(body, schema_named("TeamView"))
+    assert [row["agent"]["id"] for row in body["rows"][0]["agents"]] == [
+        encode("agt", ANAS_AGENT),
+        encode("agt", ANAS_CODEX),
+    ]
+    assert body["rows"][1]["agents"] == []
+    outside = await harness.reports.team(principal(CARL), TEAM)
+    assert [row.roster.agents for row in outside.rows] == [(), ()]
+
+
+async def test_a_step_that_needs_a_new_responsible_names_its_runs_item_goal_and_the_step_it_waits_for(
+    harness: Harness,
+) -> None:
+    """Ben, away, holds step 7 of a run for the EU pricing study: the overview's row reads the study, its due date,
+    the run's goal and "Waits for 6 Fact check", as My work's row does (D580)."""
+    study = await harness.work.create_item(
+        principal(ANA),
+        NewItem(type="research", title="EU pricing study", project_id=harness.project, due_date=dt.date(2027, 1, 15)),
+    )
+    harness.directory.away(BEN, dt.date(2027, 1, 5))
+    goal = TextField("goal", "Size the EU card market", ANA)
+    report = OpenStep(
+        STEP, RUN, 7, "Write the report", "pending", Holder.person(BEN), ANA, frozenset(), frozenset(),
+        harness.project, None, "writing", 90, 1, item_id=study.item.id, goal=goal, waits_for=(6, "Fact check"),
+    )  # fmt: skip
+    harness.work_now.steps = [report]
+
+    overview = await harness.reports.project_overview(principal(ANA), harness.project)
+    body = await ReportBodies(harness.references, harness.portfolio_api).project_overview(principal(ANA), overview)
+
+    validate(body, schema_named("ProjectOverview"))
+    (step,) = [unit for unit in body["needs_new_responsible"] if unit["kind"] == "step"]
+    assert (step["item"], step["due_date"]) == ({"id": study.item.human_id, "title": "EU pricing study"}, "2027-01-15")
+    assert (step["run_goal"]["text"], step["run_goal"]["author"]["id"]) == (goal.text, encode("mbr", ANA))
+    assert step["waits_for"] == {"number": 6, "name": "Fact check"}
 
 
 async def test_the_project_overview_counts_open_work_who_holds_it_what_waits_and_who_needs_a_new_responsible(

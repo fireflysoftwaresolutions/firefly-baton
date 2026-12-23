@@ -15,6 +15,7 @@ from typing import Any
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
+from baton_server.coordination.domain.events import CarriedClaimsReleased
 from baton_server.handoffs.application.bodies import HandoffBodies
 from baton_server.handoffs.application.services import HandoffService
 from baton_server.handoffs.domain.events import HandoffAccepted
@@ -59,6 +60,20 @@ class HandoffsApi:
         """A briefing showed these pending handoffs to their receiver: each proposed one becomes acknowledged."""
         for handoff_id in dict.fromkeys(handoff_ids):
             await self._handoffs.acknowledge(principal, handoff_id)
+
+    @app_event_listener
+    async def on_carried_claims_released(self, fact: CarriedClaimsReleased) -> None:
+        """A revoked device or token released claims a pending handoff carried (D323), in the revocation's unit with
+        their scopes still locked: the handoff loses them and journals it, and its receivers hear which (D340)."""
+        await self._handoffs.release_claims(
+            fact.org_id,
+            fact.handoff_id,
+            list(zip(fact.claim_ids, fact.resources, strict=True)),
+            reason=fact.reason,
+            device_id=fact.device_id,
+            token_id=fact.token_id,
+            lost=fact.lost,
+        )
 
     @app_event_listener
     async def on_team_member_removed(self, fact: TeamMemberRemoved) -> None:

@@ -7,6 +7,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from baton_server.shared.web.representation import ClientTime
+
 ID = r"[0-9a-hjkmnp-tv-z]{26}$"
 ProjectId = Annotated[str, StringConstraints(pattern=rf"^prj_{ID}")]
 TeamId = Annotated[str, StringConstraints(pattern=rf"^team_{ID}")]
@@ -99,7 +101,7 @@ class CorpusEntryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
-    retrieved_at: dt.datetime
+    retrieved_at: ClientTime
     uri: Url | None = None
     result: Annotated[str, StringConstraints(pattern=r"^res_[0-9a-hjkmnp-tv-z]{26}$")] | None = None
 
@@ -132,9 +134,12 @@ class ProjectGrantRevoke(BaseModel):
 
 
 class NoteSectionUpdate(BaseModel):
+    """A note's or an initiative's section; ``title`` names a section of kind other (the domain checks its line)."""
+
     model_config = ConfigDict(extra="forbid")
 
     text: Annotated[str, StringConstraints(max_length=50_000)]
+    title: Annotated[str, StringConstraints(min_length=1, max_length=120)] | None = None
     reason: Reason
     base_version: Annotated[int, Field(ge=1)] | None = None
 
@@ -163,7 +168,7 @@ class OperationReport(BaseModel):
     kind: Annotated[str, StringConstraints(min_length=1, max_length=60)]
     target: Annotated[str, StringConstraints(max_length=300)] | None = None
     project: ProjectId | None = None
-    at: dt.datetime | None = None
+    at: ClientTime | None = None
 
 
 class InitiativeCreate(BaseModel):

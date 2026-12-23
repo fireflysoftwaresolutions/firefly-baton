@@ -29,9 +29,11 @@ from sqlalchemy import (
     Text,
     Uuid,
     and_,
+    any_,
     cast,
     column,
     delete,
+    exists,
     func,
     insert,
     literal,
@@ -46,7 +48,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import TSTZRANGE, distinct_on
 from sqlalchemy.orm import aliased
 
-from baton_server.coordination.application.api import SessionLeases, SessionTarget
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.api import SessionHolder, SessionLeases, SessionTarget
 from baton_server.execution.adapters.persistence.models import (
     ActivityModel,
     ClientEventModel,
@@ -80,6 +83,8 @@ from baton_server.execution.application.ports import (
     SessionRepository,
     SessionStepRuns,
     StatusRepository,
+    UnverifiedStep,
+    UnverifiedSteps,
 )
 from baton_server.execution.domain.sessions import (
     EndReason,
@@ -112,7 +117,8 @@ from baton_server.execution.domain.work import (
     StepState,
 )
 from baton_server.shared.kernel.assignment import Holder, HolderKind
-from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
+from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.models import SessionNoticeModel
@@ -123,6 +129,8 @@ from baton_server.shared.persistence.records import required_text_id, text_field
 LIVE = (SessionState.ACTIVE.value, SessionState.IDLE.value, SessionState.STALE.value)
 OPEN_ACTIVITY = (ActivityState.RUNNING.value, ActivityState.PAUSED.value)
 LIVE_RUN = (RunState.RUNNING.value, RunState.BLOCKED.value)
+UNFINISHED_RUN = (*LIVE_RUN, RunState.ORPHANED.value)
+"""A run whose steps may still be resumed: live, or orphaned by its session's end until a session carries it."""
 _OPEN_STEP_STATES = (
     StepState.PENDING.value,
     StepState.RUNNING.value,
@@ -133,6 +141,32 @@ _OPEN_STEP_STATES = (
 
 # Read-only: claims (coordination writes them) and active intervals (the ledger writes them).
 _claims = table("claims", column("org_id"), column("holder_session_id"), column("state"), schema="baton")
+_CLAIM_COLUMNS = (("org_id", Uuid()), ("holder_session_id", Uuid()), ("state", Text()))
+"""The columns of coordination's ``claims`` a session's count reads, by name (as of a moment through its history)."""
+_entries = table(
+    "journal_entries",
+    *(
+        column(name)
+        for name in (
+            "org_id",
+            "type",
+            "subject_type",
+            "subject_id",
+            "recorded_at",
+            "trust",
+            "member_id",
+            "agent_id",
+            "device_id",
+            "device_label",
+            "session_id",
+            "lane_id",
+            "service_account_id",
+            "on_behalf_member_id",
+        )
+    ),
+    schema="baton",
+)
+"""The journal's entries a run's start is read from, by name (layout.md): never through the journal's models."""
 _approvals = table(
     "approvals",
     column("org_id"),
@@ -153,6 +187,8 @@ _intervals = table(
 )
 _documents = table("schema_documents", column("org_id"), column("ref"), column("digest"), schema="baton")
 """Read-only: the digest of the playbook version a run pins (the registry writes its documents)."""
+_organizations = table("organizations", column("id", Uuid()), column("idle_after_minutes"), schema="baton")
+"""Read-only: an organization's idle time, which the sweeper's due read offsets by (identity writes it)."""
 
 
 def _enum_or_none[E](kind: type[E], value: str | None) -> E | None:
@@ -235,6 +271,7 @@ def _session_values(session: Session) -> dict[str, Any]:
         "forked_from_session_id": session.forked_from_session_id,
         "client_seq_high": session.client_seq_high,
         "surface": session.surface,
+        "outage_from": session.outage_from,
         **_place_values(session.place),
     }
 
@@ -292,6 +329,51 @@ def running_steps_statement(
     )
 
 
+def unverified_steps_statement(
+    org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, *, limit: int
+) -> Select[*tuple[Any, ...]]:
+    """The unverified steps of the project's unfinished runs held by the member or one of the member's agents,
+    newest run first and by number within a run, each with its newest checkpoint's time and the count of them all
+    (``UnverifiedSteps.unverified_of``). The member's agents are one array, read once, so each side of the holder's
+    OR probes its partial index (``run_steps_assignee_ix``, ``run_steps_agent_ix``), whose predicate the literal
+    state matches in a generic plan too; an ``IN`` subquery under the OR would filter a scan of every step instead.
+    PostgreSQL looks up the newest checkpoint after the sort and the limit, so only of the steps returned."""
+    agents = func.array(
+        select(_agents.c.id).where(_agents.c.org_id == org_id, _agents.c.member_id == member_id).scalar_subquery()
+    )
+    newest = (
+        select(func.max(RunStepCheckpointModel.recorded_at))
+        .where(
+            RunStepCheckpointModel.org_id == org_id,
+            RunStepCheckpointModel.step_id == RunStepModel.id,
+        )
+        .scalar_subquery()
+    )
+    return (
+        select(
+            RunStepModel.id,
+            RunStepModel.run_id,
+            RunStepModel.number,
+            RunStepModel.name,
+            newest.label("checkpoint_at"),
+            func.count().over().label("total"),
+        )
+        .join(
+            ProgressRunModel,
+            and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id),
+        )
+        .where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.state == literal_column(f"'{StepState.UNVERIFIED.value}'"),
+            or_(RunStepModel.assignee_member_id == member_id, RunStepModel.assignee_agent_id == any_(agents)),
+            ProgressRunModel.project_id == project_id,
+            ProgressRunModel.state.in_([literal_column(f"'{state}'") for state in UNFINISHED_RUN]),
+        )
+        .order_by(RunStepModel.run_id.desc(), RunStepModel.number, RunStepModel.id)
+        .limit(max(limit, 1))
+    )
+
+
 @repository
 class SqlSessions(
     Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases, MemberSessions
@@ -299,9 +381,36 @@ class SqlSessions(
     """``SessionRepository``, ``MemberSessions`` and coordination's ``SessionLeases``: the one writer of
     ``sessions``."""
 
-    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
+    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID, *, moment: Moment | None = None) -> Session | None:
+        """The session now, or as it stood at ``moment`` (None when it did not exist then, ADR 0036)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                SessionModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == session_id)
+            )
+            return _mapper.project(past, Session) if past is not None else None
         row = await self._require_session().get(SessionModel, (org_id, session_id), populate_existing=True)
         return _mapper.project(row, Session) if row is not None else None
+
+    async def locked(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
+        """The session ``FOR UPDATE``: the read waits for a unit that changes its row, and then reads its commit."""
+        row = await self._require_session().get(
+            SessionModel, (org_id, session_id), populate_existing=True, with_for_update=True
+        )
+        return _mapper.project(row, Session) if row is not None else None
+
+    async def locked_many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[Session]:
+        """The sessions ``FOR UPDATE`` in id order, in one statement (``ORDER BY id`` locks the rows in that order);
+        unknown ids are left out."""
+        if not session_ids:
+            return []
+        rows = await self._require_session().scalars(
+            select(SessionModel)
+            .where(SessionModel.org_id == org_id, SessionModel.id.in_(sorted(set(session_ids))))
+            .order_by(SessionModel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return [_mapper.project(row, Session) for row in rows]
 
     async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
         """The sessions of ``session_ids`` in one query; unknown ids are left out."""
@@ -389,6 +498,37 @@ class SqlSessions(
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, lambda row: _mapper.project(row, Session), sort_property="started_at")
 
+    async def others_live_in_project(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID,
+        member_id: uuid.UUID | None,
+        limit: int,
+    ) -> tuple[list[Session], int]:
+        """The newest ``limit`` live sessions of the project but ``besides_session``, in ``list``'s order (newest
+        ``started_at`` first, then id), of ``member_id`` only when given, and how many there are: one read on
+        ``sessions_live_project_ix``, the count a window over the same rows (the briefing's other sessions, R29.4)."""
+        criteria: list[Any] = [
+            SessionModel.org_id == org_id,
+            SessionModel.project_id == project_id,
+            SessionModel.state.in_(list(LIVE)),
+            SessionModel.id != besides_session,
+        ]
+        if member_id is not None:
+            criteria.append(SessionModel.member_id == member_id)
+        rows = (
+            await self._require_session().execute(
+                select(SessionModel, func.count().over().label("total"))
+                .where(*criteria)
+                .order_by(SessionModel.started_at.desc(), SessionModel.id)
+                .limit(max(limit, 1))
+            )
+        ).all()
+        total = int(rows[0].total) if rows else 0
+        return [_mapper.project(row[0], Session) for row in rows][: max(limit, 0)], total
+
     async def due_organizations(self) -> list[uuid.UUID]:
         """Organizations with a due lease, a stale heartbeat or a stale end (``baton_due_organizations``, a definer
         resolver: the sweeper reads it before it binds each organization)."""
@@ -397,10 +537,19 @@ class SqlSessions(
 
     async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
         """Live sessions whose idle, stale or end timer may have run out: the lease ended
-        (``sessions_lease_due_ix``), the heartbeat stopped (``sessions_heartbeat_ix``), or stale long enough
-        (``sessions_stale_ix``); the domain decides each one. Rows are locked ``FOR UPDATE SKIP LOCKED``, so
-        replicas sweeping at once take different sessions."""
+        (``sessions_lease_due_ix``), the heartbeat stopped (``sessions_heartbeat_ix``), active past the
+        organization's idle time since the last activity, or stale long enough (``sessions_stale_ix``); the domain
+        decides each one. An organization whose idle time cannot be read offsets by none, so every active session is
+        a candidate then, as before the offset.
+
+        Rows are locked ``FOR NO KEY UPDATE SKIP LOCKED``: replicas sweeping at once take different sessions, and
+        the foreign key checks of claims, activities and lanes on a held session (``FOR KEY SHARE``) do not wait for
+        the sweep, whose saves never change a session's key."""
         session = self._require_session()
+        idle_minutes = select(_organizations.c.idle_after_minutes).where(_organizations.c.id == org_id)
+        idle_since = literal(at, DateTime(timezone=True)) - func.make_interval(
+            0, 0, 0, 0, 0, func.coalesce(idle_minutes.scalar_subquery(), 0)
+        )
         found: list[uuid.UUID] = []
         for statement in (
             select(SessionModel.id).where(
@@ -413,11 +562,13 @@ class SqlSessions(
                 SessionModel.last_heartbeat_at < at - dt.timedelta(seconds=90),
             ),
             select(SessionModel.id).where(
-                SessionModel.org_id == org_id, SessionModel.state == "active", SessionModel.last_activity_at <= at
+                SessionModel.org_id == org_id,
+                SessionModel.state == "active",
+                SessionModel.last_activity_at <= idle_since,
             ),
             select(SessionModel.id).where(SessionModel.org_id == org_id, SessionModel.state == "stale"),
         ):
-            locked = statement.order_by(SessionModel.id).limit(limit).with_for_update(skip_locked=True)
+            locked = statement.order_by(SessionModel.id).limit(limit).with_for_update(skip_locked=True, key_share=True)
             for session_id in await session.scalars(locked):
                 if session_id not in found:
                     found.append(session_id)
@@ -452,18 +603,30 @@ class SqlSessions(
         )
         return list(rows)
 
-    async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
-        """Granted claims per session (``claims_session_live_ix``); sessions with none are left out."""
+    async def claims_held(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, int]:
+        """Granted claims per session (``claims_session_live_ix``), now or as of ``moment`` (coordination's
+        ``claims`` and its history, by name); sessions with none are left out."""
         if not session_ids:
             return {}
-        rows = await self._require_session().execute(
-            select(_claims.c.holder_session_id, func.count())
-            .where(
-                _claims.c.org_id == org_id,
-                _claims.c.holder_session_id.in_(list(dict.fromkeys(session_ids))),
-                _claims.c.state == "granted",
+        wanted = list(dict.fromkeys(session_ids))
+        claims: Any = _claims
+        if moment is not None:
+            claims = (
+                AsOfReader(self._require_session())
+                .union_of(
+                    "claims",
+                    _CLAIM_COLUMNS,
+                    moment,
+                    lambda t: and_(t.c.org_id == org_id, t.c.holder_session_id.in_(wanted), t.c.state == "granted"),
+                )
+                .subquery("claims_as_of")
             )
-            .group_by(_claims.c.holder_session_id)
+        rows = await self._require_session().execute(
+            select(claims.c.holder_session_id, func.count())
+            .where(claims.c.org_id == org_id, claims.c.holder_session_id.in_(wanted), claims.c.state == "granted")
+            .group_by(claims.c.holder_session_id)
         )
         return {row[0]: int(row[1]) for row in rows}
 
@@ -471,17 +634,26 @@ class SqlSessions(
     async def extend(
         self, org_id: uuid.UUID, session_id: uuid.UUID, lease_time: dt.timedelta, at: dt.datetime
     ) -> dt.datetime:
-        """``lease_end = GREATEST(lease_end, at + lease_time)``; returns the lease end."""
+        """``lease_end = GREATEST(lease_end, at + lease_time)`` of a live session; returns the lease end. The update
+        checks in the same statement that the session has not ended, so a grant that waited for the row of a session
+        another unit ended (a revocation) fails as ``session-ended`` instead of committing a lease past its end
+        (D514)."""
         lease_end = await self._require_session().scalar(
             update(SessionModel)
-            .where(SessionModel.org_id == org_id, SessionModel.id == session_id)
+            .where(
+                SessionModel.org_id == org_id,
+                SessionModel.id == session_id,
+                SessionModel.state != SessionState.ENDED.value,
+            )
             .values(lease_end=func.greatest(SessionModel.lease_end, at + lease_time))
             .returning(SessionModel.lease_end)
             .execution_options(synchronize_session=False)
         )
-        if lease_end is None:
+        if lease_end is not None:
+            return lease_end
+        if await self.get(org_id, session_id) is None:
             raise LookupError(f"session {session_id} does not exist")
-        return lease_end
+        raise Conflict(ProblemType.SESSION_ENDED, "The session has ended; start a new one to claim.")
 
     async def end(self, org_id: uuid.UUID, session_id: uuid.UUID, at: dt.datetime) -> None:
         """``lease_end = at, state = 'ended'``, run by the first batch of a session end after its scope locks."""
@@ -518,12 +690,16 @@ class SqlSessions(
                 SessionModel.state,
                 SessionModel.last_activity_at,
                 SessionModel.started_at,
+                SessionModel.place_source_id,
             )
             .where(*criteria)
             .order_by(SessionModel.last_activity_at.desc(), SessionModel.started_at.desc(), SessionModel.id)
             .with_for_update(read=True)
         )
-        return [SessionTarget(row.id, row.host_kind, row.state, row.last_activity_at, row.started_at) for row in rows]
+        return [
+            SessionTarget(row.id, row.host_kind, row.state, row.last_activity_at, row.started_at, row.place_source_id)
+            for row in rows
+        ]
 
     async def active(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
         state = await self._require_session().scalar(
@@ -531,16 +707,29 @@ class SqlSessions(
         )
         return state == SessionState.ACTIVE.value
 
-    async def member_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
-        """The member of a session that has not ended; None for an ended or unknown session, or one without a
-        member (a service account's)."""
+    async def project_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        """The project of a session that has not ended; None for an ended or unknown session, or one in no
+        project."""
         return await self._require_session().scalar(
-            select(SessionModel.member_id).where(
+            select(SessionModel.project_id).where(
                 SessionModel.org_id == org_id,
                 SessionModel.id == session_id,
                 SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
             )
         )
+
+    async def holder_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> SessionHolder | None:
+        """The member and the service account of a session that has not ended; None for an ended or unknown one."""
+        row = (
+            await self._require_session().execute(
+                select(SessionModel.member_id, SessionModel.service_account_id).where(
+                    SessionModel.org_id == org_id,
+                    SessionModel.id == session_id,
+                    SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
+                )
+            )
+        ).first()
+        return SessionHolder(row.member_id, row.service_account_id) if row is not None else None
 
     async def on_branch(
         self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str
@@ -614,20 +803,26 @@ class SqlLanes(Repository[LaneModel, tuple[uuid.UUID, uuid.UUID]], LaneRepositor
         return (await self.live_of_sessions(org_id, [session_id])).get(session_id, [])
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, list[Lane]]:
-        """The live lanes of each session, by start; sessions without one are left out."""
+        """The live lanes of each session, by start, now or as of ``moment``; sessions without one are left out."""
         if not session_ids:
             return {}
-        rows = await self._require_session().scalars(
-            select(LaneModel)
-            .where(
-                LaneModel.org_id == org_id,
-                LaneModel.session_id.in_(list(dict.fromkeys(session_ids))),
-                LaneModel.ended_at.is_(None),
+        wanted = list(dict.fromkeys(session_ids))
+        rows: Any
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                LaneModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(wanted), t.c.ended_at.is_(None)),
+                order_by=lambda c: [c.session_id, c.started_at, c.id],
             )
-            .order_by(LaneModel.session_id, LaneModel.started_at, LaneModel.id)
-        )
+        else:
+            rows = await self._require_session().scalars(
+                select(LaneModel)
+                .where(LaneModel.org_id == org_id, LaneModel.session_id.in_(wanted), LaneModel.ended_at.is_(None))
+                .order_by(LaneModel.session_id, LaneModel.started_at, LaneModel.id)
+            )
         found: dict[uuid.UUID, list[Lane]] = {}
         for row in rows:
             found.setdefault(row.session_id, []).append(_mapper.project(row, Lane))
@@ -669,7 +864,11 @@ def _active_ms() -> Any:
 
 
 def _activity(row: Any) -> Activity:
-    model: ActivityModel = row[0]
+    """An activity of a row of :func:`_activities`: the model, then ``active_ms``."""
+    return _activity_of(row[0], row.active_ms)
+
+
+def _activity_of(model: ActivityModel, active_ms: Any) -> Activity:
     return Activity(
         org_id=model.org_id,
         id=model.id,
@@ -682,7 +881,7 @@ def _activity(row: Any) -> Activity:
         state=ActivityState(model.state),
         paused_at=model.paused_at,
         ended_at=model.ended_at,
-        active_ms=int(row.active_ms),
+        active_ms=int(active_ms),
         resumed_at=None,
     )
 
@@ -726,11 +925,14 @@ class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], Acti
         return {row[0].id: _activity(row) for row in rows}
 
     async def current_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, Activity]:
-        """The newest running or paused activity of each session (``activities_session_ix``)."""
+        """The newest running or paused activity of each session (``activities_session_ix``); as of ``moment``, as it
+        stood then, its active time cut at the moment's commit time."""
         if not session_ids:
             return {}
+        if moment is not None:
+            return await self._current_as_of(org_id, list(dict.fromkeys(session_ids)), moment)
         rows = (
             await self._require_session().execute(
                 _activities()
@@ -744,6 +946,33 @@ class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], Acti
             )
         ).all()
         return {row[0].session_id: _activity(row) for row in rows}
+
+    async def _current_as_of(
+        self, org_id: uuid.UUID, session_ids: list[uuid.UUID], moment: Moment
+    ) -> dict[uuid.UUID, Activity]:
+        session = self._require_session()
+        models = await AsOfReader(session).models(
+            ActivityModel,
+            moment,
+            lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(session_ids), t.c.state.in_(OPEN_ACTIVITY)),
+            first_of=lambda c: [c.session_id],
+            order_by=lambda c: [c.session_id, c.started_at.desc(), c.id],
+        )
+        if not models:
+            return {}
+        at = moment.committed_at
+        length = func.least(func.upper(_intervals.c.period), at) - func.lower(_intervals.c.period)
+        spent = await session.execute(
+            select(_intervals.c.activity_id, func.coalesce(func.sum(func.extract("epoch", length) * 1000), 0))
+            .where(
+                _intervals.c.org_id == org_id,
+                _intervals.c.activity_id.in_([model.id for model in models]),
+                func.lower(_intervals.c.period) < at,
+            )
+            .group_by(_intervals.c.activity_id)
+        )
+        active = {row[0]: row[1] for row in spent}
+        return {model.session_id: _activity_of(model, active.get(model.id, 0)) for model in models}
 
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]:
         """Running and paused activities of the session (``activities_session_ix``)."""
@@ -1007,6 +1236,8 @@ def _run_values(run: ProgressRun) -> dict[str, Any]:
         "state": run.state.value,
         "started_at": run.started_at,
         "ended_at": run.ended_at,
+        "ended_by_member_id": run.ended_by_member_id,
+        "end_reason_text_id": text_id(run.end_reason, "progress_runs.end_reason_text_id"),
         "actual_active_minutes": _minutes(run.actual_active_minutes),
         "plan_id": run.plan_id,
         "item_id": run.item_id,
@@ -1036,10 +1267,12 @@ class SqlRuns(
     PlanRuns,
     ItemRuns,
     SessionStepRuns,
+    UnverifiedSteps,
 ):
     """Progress runs with their steps and step dependencies; a run and its steps are written together. Also
     ``RunningSteps`` (the team view's running steps), ``PlanRuns`` (a plan's runs), ``ItemRuns`` (the latest run
-    of each card of a board page) and ``SessionStepRuns`` (the runs whose running steps a session runs)."""
+    of each card of a board page), ``SessionStepRuns`` (the runs whose running steps a session runs) and
+    ``UnverifiedSteps`` (the steps a member's next session names, R52.8)."""
 
     async def _runs(
         self, org_id: uuid.UUID, models: Sequence[ProgressRunModel], moment: Moment | None = None
@@ -1120,6 +1353,7 @@ class SqlRuns(
             session,
             org_id,
             [model.goal_text_id for model in models]
+            + [model.end_reason_text_id for model in models]
             + [step.skip_reason_text_id for step in steps]
             + [
                 uuid.UUID(step.evidence["text_id"])
@@ -1192,6 +1426,8 @@ class SqlRuns(
                 if model.actual_active_minutes is not None
                 else None,
                 version=model.version,
+                ended_by_member_id=model.ended_by_member_id,
+                end_reason=texts.get(model.end_reason_text_id) if model.end_reason_text_id else None,
                 plan_id=model.plan_id,
                 item_id=model.item_id,
                 playbook_ref=model.playbook_ref,
@@ -1206,6 +1442,20 @@ class SqlRuns(
         runs = await self._runs(org_id, [model] if model is not None else [])
         return runs[0] if runs else None
 
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        """Each run's project (None for a run of no project), in one read of the runs alone, without their steps;
+        unknown ids are absent."""
+        if not run_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(ProgressRunModel.id, ProgressRunModel.project_id).where(
+                ProgressRunModel.org_id == org_id, ProgressRunModel.id.in_(sorted(set(run_ids)))
+            )
+        )
+        return {row.id: row.project_id for row in rows}
+
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None:
         """The session's running or blocked run (``progress_runs_live_uq``)."""
         model = await self._require_session().scalar(
@@ -1218,12 +1468,57 @@ class SqlRuns(
         runs = await self._runs(org_id, [model] if model is not None else [])
         return runs[0] if runs else None
 
+    async def started_by(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[Attribution, dt.datetime]]:
+        """Who started each run and when, as its ``run.started`` entry attributes it, in one read of the journal
+        (``journal_entries_subject_ix``, one probe per partition); a run whose start entry was erased is absent."""
+        if not run_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(_entries)
+            .where(
+                _entries.c.org_id == org_id,
+                _entries.c.subject_type == "run",
+                _entries.c.subject_id.in_(sorted(str(run_id) for run_id in set(run_ids))),
+                _entries.c.type == "run.started",
+            )
+            .order_by(_entries.c.subject_id, _entries.c.recorded_at)
+            .ext(distinct_on(_entries.c.subject_id))
+        )
+        return {
+            uuid.UUID(row.subject_id): (
+                Attribution(
+                    org_id=org_id,
+                    trust=TrustLevel(row.trust),
+                    member_id=row.member_id,
+                    agent_id=row.agent_id,
+                    device_id=row.device_id,
+                    device_label=DeviceLabel(row.device_label) if row.device_label is not None else None,
+                    session_id=row.session_id,
+                    lane_id=row.lane_id,
+                    service_account_id=row.service_account_id,
+                    on_behalf_of=row.on_behalf_member_id,
+                ),
+                row.recorded_at,
+            )
+            for row in rows
+        }
+
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, ProgressRun]:
-        """The running or blocked run of each session (``progress_runs_live_uq``)."""
+        """The running or blocked run of each session (``progress_runs_live_uq``), now or as of ``moment``."""
         if not session_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(session_ids))
+            past = await AsOfReader(self._require_session()).models(
+                ProgressRunModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(wanted), t.c.state.in_(LIVE_RUN)),
+            )
+            return {run.session_id: run for run in await self._runs(org_id, past, moment)}
         models = list(
             await self._require_session().scalars(
                 select(ProgressRunModel).where(
@@ -1246,6 +1541,33 @@ class SqlRuns(
             running_steps_statement(org_id, sorted(set(member_ids)), sorted(set(agent_ids)))
         )
         return [(row[0], row[1], row[2]) for row in rows]
+
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """The agents among those given that ran a session in one of the projects (any session the table keeps), or
+        are the responsible agent of an open step of a run in one of them, in one read (R46.9, D530)."""
+        if not agent_ids or not project_ids:
+            return frozenset()
+        agents, projects = sorted(set(agent_ids)), sorted(set(project_ids))
+        sessions = select(SessionModel.agent_id).where(
+            SessionModel.org_id == org_id, SessionModel.project_id.in_(projects), SessionModel.agent_id.in_(agents)
+        )
+        steps = (
+            select(RunStepModel.assignee_agent_id)
+            .join(
+                ProgressRunModel,
+                and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id),
+            )
+            .where(
+                RunStepModel.org_id == org_id,
+                RunStepModel.assignee_agent_id.in_(agents),
+                RunStepModel.state.in_([literal_column(f"'{state}'") for state in _OPEN_STEP_STATES]),
+                ProgressRunModel.project_id.in_(projects),
+            )
+        )
+        found = await self._require_session().scalars(sessions.union(steps))
+        return frozenset(agent for agent in found if agent is not None)
 
     async def latest_runs_of_items(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
@@ -1280,8 +1602,9 @@ class SqlRuns(
         return await self._runs(org_id, models)
 
     async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
-        """The runs with a running step whose session is ``session_id``, with their steps, by id: what the session's
-        end stops (ADR 0037). The steps are found on ``run_steps_session_ix``, whose predicate the literal state
+        """The runs not yet finished with a running step whose session is ``session_id``, with their steps, by id:
+        what the session's end stops (ADR 0037). A run that ended with a reason keeps the steps it ran as they were,
+        so nothing stops them. The steps are found on ``run_steps_session_ix``, whose predicate the literal state
         matches in a generic plan too."""
         running = select(RunStepModel.run_id).where(
             RunStepModel.org_id == org_id,
@@ -1291,11 +1614,53 @@ class SqlRuns(
         models = list(
             await self._require_session().scalars(
                 select(ProgressRunModel)
-                .where(ProgressRunModel.org_id == org_id, ProgressRunModel.id.in_(running))
+                .where(
+                    ProgressRunModel.org_id == org_id,
+                    ProgressRunModel.id.in_(running),
+                    ProgressRunModel.state.notin_([state.value for state in RunState if state.finished]),
+                )
                 .order_by(ProgressRunModel.id)
             )
         )
         return await self._runs(org_id, models)
+
+    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
+        """:meth:`running_of_session` for several sessions in one read (``run_steps_session_ix``), by id: the runs
+        whose running steps the sessions run, which their rows name (R16.24)."""
+        if not session_ids:
+            return []
+        running = select(RunStepModel.run_id).where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.session_id.in_(sorted(set(session_ids))),
+            RunStepModel.state == literal_column(f"'{StepState.RUNNING.value}'"),
+        )
+        models = list(
+            await self._require_session().scalars(
+                select(ProgressRunModel)
+                .where(
+                    ProgressRunModel.org_id == org_id,
+                    ProgressRunModel.id.in_(running),
+                    ProgressRunModel.state.notin_([state.value for state in RunState if state.finished]),
+                )
+                .order_by(ProgressRunModel.id)
+            )
+        )
+        return await self._runs(org_id, models)
+
+    async def at_work(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        """Whether a step or an activity runs in the session, in one round trip."""
+        step = select(RunStepModel.id).where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.session_id == session_id,
+            RunStepModel.state == literal_column(f"'{StepState.RUNNING.value}'"),
+        )
+        activity = select(ActivityModel.id).where(
+            ActivityModel.org_id == org_id,
+            ActivityModel.session_id == session_id,
+            ActivityModel.state == ActivityState.RUNNING.value,
+        )
+        found = await self._require_session().scalar(select(or_(exists(step), exists(activity))))
+        return bool(found)
 
     async def with_open_steps_of(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
@@ -1334,6 +1699,19 @@ class SqlRuns(
         models = list(await session.scalars(select(ProgressRunModel).where(*criteria).order_by(ProgressRunModel.id)))
         return await self._runs(org_id, models)
 
+    async def unverified_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, *, limit: int
+    ) -> tuple[list[UnverifiedStep], int]:
+        """The unverified steps of the project's running, blocked and orphaned runs (a session's end orphans the run
+        it owns) held by the member or one of the member's agents, newest run first and by number within a run, each
+        with its newest checkpoint's time, the count a window over the same rows: one read (``run_steps_assignee_ix``,
+        ``run_steps_agent_ix``, and one probe of ``run_step_checkpoints_step_ix`` per step shown)."""
+        statement = unverified_steps_statement(org_id, member_id, project_id, limit=limit)
+        rows = (await self._require_session().execute(statement)).all()
+        total = int(rows[0].total) if rows else 0
+        found = [UnverifiedStep(row.id, row.run_id, row.number, row.name, row.checkpoint_at) for row in rows]
+        return found[: max(limit, 0)], total
+
     async def step_sites(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, str | None, int | None]]:
@@ -1368,15 +1746,17 @@ class SqlRuns(
         end: dt.datetime,
         limit: int = 500,
     ) -> list[ProgressRun]:
-        """Runs done in ``[start, end)``, oldest first (``progress_runs_calibration_ix`` for a project)."""
+        """Runs done or ended in ``[start, end)`` in ``project_ids`` (none for an empty collection), oldest first: an
+        ended run still closed some of its steps (D534)."""
+        if not project_ids:
+            return []
         criteria: list[Any] = [
             ProgressRunModel.org_id == org_id,
-            ProgressRunModel.state == RunState.DONE.value,
+            ProgressRunModel.state.in_([RunState.DONE.value, RunState.ENDED.value]),
             ProgressRunModel.ended_at >= start,
             ProgressRunModel.ended_at < end,
+            ProgressRunModel.project_id.in_(sorted(set(project_ids))),
         ]
-        if project_ids:
-            criteria.append(ProgressRunModel.project_id.in_(list(project_ids)))
         if run_id is not None:
             criteria.append(ProgressRunModel.id == run_id)
         if kind_of_work is not None:
@@ -1440,15 +1820,38 @@ class SqlRuns(
         await self._write_steps(run, set())
 
     async def save(self, run: ProgressRun, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
-        """Write the run and its steps; ``StaleVersion`` when the run moved since ``based_on``."""
+        """Write the run and its steps; ``StaleVersion`` with the run's own version when the run or one of its steps
+        moved since ``based_on``, the ``ProgressRun.revision`` the write read.
+
+        The run row is locked first, so a concurrent write of the run waits for this one and its own check, a
+        statement later in READ COMMITTED, sees what this one committed: of two writes read from one revision, one
+        commits. The run's plan is not written here (``move_to_plan``)."""
         session = self._require_session()
+        current = await session.scalar(
+            select(ProgressRunModel.version)
+            .where(ProgressRunModel.org_id == run.org_id, ProgressRunModel.id == run.id)
+            .with_for_update()
+        )
+        if current is None:
+            raise LookupError(f"progress_runs {_key(run)} does not exist")
+        steps = await session.scalar(
+            select(func.coalesce(func.sum(RunStepModel.version), 0)).where(
+                RunStepModel.org_id == run.org_id, RunStepModel.run_id == run.id
+            )
+        )
+        if int(current) + int(steps or 0) != based_on:
+            raise StaleVersion(int(current))
         values = _run_values(run)
-        await write_versioned(
-            session,
-            ProgressRunModel,
-            _key(run),
-            {**{k: v for k, v in values.items() if k not in ("org_id", "id")}, "version": run.version},
-            based_on=based_on,
+        await session.execute(
+            update(ProgressRunModel)
+            .where(ProgressRunModel.org_id == run.org_id, ProgressRunModel.id == run.id)
+            .values(
+                {
+                    **{k: v for k, v in values.items() if k not in ("org_id", "id", "plan_id")},
+                    "version": run.version,
+                }
+            )
+            .execution_options(synchronize_session=False)
         )
         existing = set(
             await session.scalars(
@@ -1456,6 +1859,16 @@ class SqlRuns(
             )
         )
         await self._write_steps(run, existing)
+
+    async def move_to_plan(self, org_id: uuid.UUID, run_id: uuid.UUID, plan_id: uuid.UUID | None) -> None:
+        """Only the run's plan: no field of its verified state, so it moves no version, and a step write read before
+        the move never moves the run back (``save`` leaves the plan alone)."""
+        await self._require_session().execute(
+            update(ProgressRunModel)
+            .where(ProgressRunModel.org_id == org_id, ProgressRunModel.id == run_id)
+            .values(plan_id=plan_id)
+            .execution_options(synchronize_session=False)
+        )
 
     async def list(
         self,
@@ -1467,8 +1880,10 @@ class SqlRuns(
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
+        item_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]:
-        """Newest first by ``(started_at, id)``; ``member_id`` and ``owner_member_id`` both name the owner."""
+        """Newest first by ``(started_at, id)``; ``member_id`` and ``owner_member_id`` both name the owner;
+        ``item_id`` the runs that serve that item (``progress_runs_item_ix``)."""
         order = sort("started_at")
         after = position(page, ProgressRunModel, org_id=org_id, sort_property="started_at")
 
@@ -1476,6 +1891,8 @@ class SqlRuns(
             criteria: list[Any] = [root.org_id == org_id]
             if session_id is not None:
                 criteria.append(root.session_id == session_id)
+            if item_id is not None:
+                criteria.append(root.item_id == item_id)
             for owner in {member_id, owner_member_id} - {None}:
                 criteria.append(root.owner_member_id == owner)
             if project_id is not None:
@@ -1740,6 +2157,7 @@ def _checkpoint_values(checkpoint: StepCheckpoint) -> dict[str, Any]:
         "id": checkpoint.id,
         "run_id": checkpoint.run_id,
         "step_id": checkpoint.step_id,
+        "activity_id": checkpoint.activity_id,
         "cause": checkpoint.cause.value,
         "note_text_id": text_id(checkpoint.note, "run_step_checkpoints.note_text_id"),
         "result_ids": list(checkpoint.result_ids),
@@ -1751,32 +2169,29 @@ def _checkpoint_values(checkpoint: StepCheckpoint) -> dict[str, Any]:
 
 @repository
 class SqlCheckpoints(Repository[RunStepCheckpointModel, tuple[uuid.UUID, uuid.UUID]], CheckpointRepository):
-    """The checkpoints of run steps (``run_step_checkpoints``, ADR 0037): insert-only and kept with their runs, so a
-    read as of a moment reads the rows whose insert its journal position covers. Every read of a step's checkpoints
-    is on ``run_step_checkpoints_step_ix`` (org, step, ``recorded_at`` descending, id); an activity's checkpoints
-    are not this port's."""
+    """The checkpoints of run steps and activities (``run_step_checkpoints``, ADR 0037): insert-only and kept with
+    their runs, so a read as of a moment reads the rows whose insert its journal position covers. Every read of a
+    step's checkpoints is on ``run_step_checkpoints_step_ix`` (org, step, ``recorded_at`` descending, id), of an
+    activity's on ``run_step_checkpoints_activity_ix``."""
 
     async def _checkpoints(self, org_id: uuid.UUID, models: Sequence[RunStepCheckpointModel]) -> list[StepCheckpoint]:
         texts = await text_fields(self._require_session(), org_id, [model.note_text_id for model in models])
-        found: list[StepCheckpoint] = []
-        for model in models:
-            if model.run_id is None or model.step_id is None:
-                raise RuntimeError("a step's checkpoint names its run and step (run_step_checkpoints' checks)")
-            found.append(
-                StepCheckpoint(
-                    org_id=model.org_id,
-                    id=model.id,
-                    run_id=model.run_id,
-                    step_id=model.step_id,
-                    cause=CheckpointCause(model.cause),
-                    recorded_at=model.recorded_at,
-                    note=texts[model.note_text_id] if model.note_text_id is not None else None,
-                    result_ids=tuple(model.result_ids),
-                    claim_ids=tuple(model.claim_ids),
-                    session_id=model.session_id,
-                )
+        return [
+            StepCheckpoint(
+                org_id=model.org_id,
+                id=model.id,
+                run_id=model.run_id,
+                step_id=model.step_id,
+                cause=CheckpointCause(model.cause),
+                recorded_at=model.recorded_at,
+                note=texts[model.note_text_id] if model.note_text_id is not None else None,
+                result_ids=tuple(model.result_ids),
+                claim_ids=tuple(model.claim_ids),
+                session_id=model.session_id,
+                activity_id=model.activity_id,
             )
-        return found
+            for model in models
+        ]
 
     async def add(self, checkpoint: StepCheckpoint) -> None:
         await self._require_session().execute(insert(RunStepCheckpointModel).values(_checkpoint_values(checkpoint)))
@@ -1786,23 +2201,34 @@ class SqlCheckpoints(Repository[RunStepCheckpointModel, tuple[uuid.UUID, uuid.UU
     ) -> dict[uuid.UUID, StepCheckpoint]:
         """Each step's newest checkpoint (``recorded_at``, then the greater id), steps without one absent: one
         index probe per step (a lateral ``LIMIT 1``), however many checkpoints a step has."""
-        if not step_ids:
-            return {}
+        found = await self._newest(org_id, RunStepCheckpointModel.step_id, step_ids)
+        return {checkpoint.step_id: checkpoint for checkpoint in found if checkpoint.step_id is not None}
+
+    async def latest_of_activities(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        """Each activity's newest checkpoint, as ``latest_of_steps`` reads a step's."""
+        found = await self._newest(org_id, RunStepCheckpointModel.activity_id, activity_ids)
+        return {checkpoint.activity_id: checkpoint for checkpoint in found if checkpoint.activity_id is not None}
+
+    async def _newest(self, org_id: uuid.UUID, subject: Any, ids: Collection[uuid.UUID]) -> list[StepCheckpoint]:
+        if not ids:
+            return []
         wanted = (
-            func.unnest(literal(list(dict.fromkeys(step_ids)), ARRAY(Uuid())))
-            .table_valued("step_id")
+            func.unnest(literal(list(dict.fromkeys(ids)), ARRAY(Uuid())))
+            .table_valued("subject_id")
             .render_derived(name="wanted")
         )
         newest = (
             select(RunStepCheckpointModel)
-            .where(RunStepCheckpointModel.org_id == org_id, RunStepCheckpointModel.step_id == wanted.c.step_id)
+            .where(RunStepCheckpointModel.org_id == org_id, subject == wanted.c.subject_id)
             .order_by(RunStepCheckpointModel.recorded_at.desc(), RunStepCheckpointModel.id.desc())
             .limit(1)
             .lateral("newest")
         )
         row = aliased(RunStepCheckpointModel, newest)
         models = list(await self._require_session().scalars(select(row).select_from(wanted).join(newest, true())))
-        return {checkpoint.step_id: checkpoint for checkpoint in await self._checkpoints(org_id, models)}
+        return await self._checkpoints(org_id, models)
 
     async def of_step(
         self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None
@@ -1853,9 +2279,10 @@ class SqlStatusBlocks(Repository[StatusBlockModel, tuple[uuid.UUID, uuid.UUID]],
         )
 
     async def _blocks(self, org_id: uuid.UUID, statement: Select[Any]) -> list[StatusBlock]:
-        session = self._require_session()
-        models = list(await session.scalars(statement))
-        texts = await text_fields(session, org_id, [model.text_id for model in models])
+        return await self._of_models(org_id, list(await self._require_session().scalars(statement)))
+
+    async def _of_models(self, org_id: uuid.UUID, models: Sequence[StatusBlockModel]) -> list[StatusBlock]:
+        texts = await text_fields(self._require_session(), org_id, [model.text_id for model in models])
         return [
             StatusBlock(
                 org_id=model.org_id,
@@ -1868,10 +2295,23 @@ class SqlStatusBlocks(Repository[StatusBlockModel, tuple[uuid.UUID, uuid.UUID]],
             for model in models
         ]
 
-    async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]:
-        """The newest block of each session (``status_blocks_session_ix``, one index probe per session)."""
+    async def latest(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, StatusBlock]:
+        """The newest block of each session (``status_blocks_session_ix``, one index probe per session); as of
+        ``moment``, the newest posted by then."""
         if not session_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(session_ids))
+            past = await AsOfReader(self._require_session()).models(
+                StatusBlockModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(wanted)),
+                first_of=lambda c: [c.session_id],
+                order_by=lambda c: [c.session_id, c.posted_at.desc(), c.id.desc()],
+            )
+            return {block.session_id: block for block in await self._of_models(org_id, past)}
         newest = (
             select(StatusBlockModel)
             .where(StatusBlockModel.org_id == org_id, StatusBlockModel.session_id.in_(list(dict.fromkeys(session_ids))))
@@ -2036,15 +2476,33 @@ class SqlNotices(Repository[SessionNoticeModel, tuple[uuid.UUID, uuid.UUID]], No
 
 @repository
 class SqlClientEvents(Repository[ClientEventModel, tuple[uuid.UUID, uuid.UUID, int]], ClientEventLog):
-    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
-        """Record a client sequence; False when it was recorded before (replays are idempotent)."""
+    async def seen(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str, *, replayed: bool = False
+    ) -> bool:
+        """Record a client sequence, marked when an outage replay brought it (``client_events.replayed``); False when
+        it was recorded before (replays are idempotent)."""
         wrote = await insert_if_absent(
             self._require_session(),
             cast_table(ClientEventModel),
-            {"org_id": org_id, "session_id": session_id, "client_seq": client_seq, "kind": kind},
+            {"org_id": org_id, "session_id": session_id, "client_seq": client_seq, "kind": kind, "replayed": replayed},
             key=("org_id", "session_id", "client_seq"),
         )
         return wrote
+
+    async def received_before(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int) -> dt.datetime | None:
+        """When the session's latest live event with a lower client sequence reached baton, or None (one backward
+        read of the primary key, past the events a replay brought)."""
+        return await self._require_session().scalar(
+            select(ClientEventModel.received_at)
+            .where(
+                ClientEventModel.org_id == org_id,
+                ClientEventModel.session_id == session_id,
+                ClientEventModel.client_seq < client_seq,
+                ClientEventModel.replayed.is_(False),
+            )
+            .order_by(ClientEventModel.client_seq.desc())
+            .limit(1)
+        )
 
 
 def cast_table(model: type[Any]) -> Table:

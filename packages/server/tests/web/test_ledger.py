@@ -3,6 +3,8 @@ buses, every answer validated against contracts/openapi.yaml, idempotent records
 citations and fact checks, and the ledger's refusals as the contract's problems (self-approval, a rejection without a
 reason, a stale covered version, a finding without a citation, invisible results)."""
 
+import dataclasses
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -72,6 +74,10 @@ CALLERS = {
     "ana-hook": principal(ANA, session=ANAS_SESSION, trust=TrustLevel.GIT_HOOK),
     "ana": principal(ANA, session=ANAS_SESSION),
     "ben": principal(BEN, session=BENS_SESSION),
+    # Ben in the console: approvals are the person's, and a device token makes them only with a confirmation.
+    "ben-console": dataclasses.replace(
+        principal(BEN, session=BENS_SESSION), token_kind=None, token_id=None, console_session_id=uuid.UUID(int=0xC0)
+    ),
     "cara": principal(CARA),
     "outsider": principal(OUTSIDER),
 }
@@ -148,8 +154,12 @@ def test_a_check_and_an_independent_approval_follow_the_contract(web: Web) -> No
     checked = answer(check, "recordCheck", 201)
     assert (checked["outcome"], checked["summary"]["text"]) == ("passed", "52 passed")
     assert checked["ran_by"]["member"]["display_name"] == "Ben"
-    approved = web.client.post(
+    unconfirmed = web.client.post(
         f"/v1/results/{created['id']}:approve", headers=bearer("ben"), json={"evidence": [checked["id"]]}
+    )
+    assert answer(unconfirmed, "approveResult", 403)["slug"] == "person-required"  # the device token alone
+    approved = web.client.post(
+        f"/v1/results/{created['id']}:approve", headers=bearer("ben-console"), json={"evidence": [checked["id"]]}
     )
     approval = answer(approved, "approveResult", 201)
     assert (approval["verdict"], approval["target"], approval["evidence"]) == (
@@ -165,9 +175,11 @@ def test_the_producer_cannot_approve_and_a_rejection_needs_a_reason(web: Web) ->
     created = answer(record(web), "recordResult", 201)
     own = web.client.post(f"/v1/results/{created['id']}:approve", headers=bearer("ana"), json={})
     assert answer(own, "approveResult", 403)["slug"] == "self-approval"
-    bare = web.client.post(f"/v1/results/{created['id']}:reject", headers=bearer("ben"), json={})
+    bare = web.client.post(f"/v1/results/{created['id']}:reject", headers=bearer("ben-console"), json={})
     assert answer(bare, "rejectResult", 422)["slug"] == "reason-required"
-    stale = web.client.post(f"/v1/results/{created['id']}:approve", headers=bearer("ben"), json={"covers_version": 9})
+    stale = web.client.post(
+        f"/v1/results/{created['id']}:approve", headers=bearer("ben-console"), json={"covers_version": 9}
+    )
     # The contract's approveResult lists no 412 yet; the answer is the convention's stale-version problem.
     assert stale.status_code == 412
     validate(stale.json(), schema_named("Problem"))
@@ -285,7 +297,7 @@ def test_a_link_and_the_walk_answer_the_trace_shapes(web: Web) -> None:
     assert created["id"]
 
 
-def test_accounting_answers_its_reports_and_refuses_a_time_without_an_offset(web: Web) -> None:
+def test_accounting_answers_its_reports_and_refuses_a_time_that_names_no_moment(web: Web) -> None:
     time = web.client.get(
         f"/v1/accounting/time?scope=project&id={encode('prj', web.harness.project)}"
         "&from=2026-12-01T00:00:00Z&to=2026-12-21T00:00:00Z",
@@ -299,10 +311,78 @@ def test_accounting_answers_its_reports_and_refuses_a_time_without_an_offset(web
     assert answer(estimates, "accountingEstimates", 200)["rows"] == []
     export = web.client.get("/v1/accounting/export?scope=member&id=me", headers=bearer("ana"))
     assert all(row["scope"] == "member" for row in answer(export, "accountingExport", 200)["rows"])
-    naive = web.client.get("/v1/accounting/time?scope=member&id=me&from=2026-12-01T00:00:00", headers=bearer("ana"))
-    assert answer(naive, "accountingTime", 422)["errors"] == [{"pointer": "/query/from", "message": "an RFC 3339 time"}]
+    for sent in ("2026-12-01T00:00:00", "0001-01-01T00:00:00%2B23:59"):  # no offset; before year 1 in UTC
+        refused = web.client.get(f"/v1/accounting/time?scope=member&id=me&from={sent}", headers=bearer("ana"))
+        errors = answer(refused, "accountingTime", 422)["errors"]
+        assert errors == [{"pointer": "/query/from", "message": "an RFC 3339 time"}]
 
 
 def test_reads_need_read_and_records_need_the_ledger_scope(web: Web) -> None:
     assert answer(web.client.get("/v1/results"), "listResults", 401)["slug"] == "unauthorized"
     assert Scope.LEDGER in CALLERS["cara"].scopes
+
+
+SENT_TIMES = pytest.mark.parametrize(
+    "sent", ["2026-12-23T19:19:43Z", "2026-12-23T21:19:43+02:00"], ids=["whole-seconds-in-utc", "another-offset"]
+)
+TIMED_DETAILS = {
+    "deployed_at": ("deployment", {"environment": "production", "deploy_version": "2026.12.3"}),
+    "expires_hint": (
+        "dataset_version",
+        {
+            "dataset": {"namespace": "postgres://db.acme.example:5432", "name": "sales.public.orders"},
+            "tool": "lakefs",
+            "tool_ref": "c0ffee01",
+            "row_count": 48120,
+            "schema_digest": "a" * 64,
+        },
+    ),
+}
+
+
+@SENT_TIMES
+@pytest.mark.parametrize("field", sorted(TIMED_DETAILS))
+def test_a_time_in_a_results_details_takes_any_rfc_3339_form_with_an_offset_and_answers_it_in_utc(
+    web: Web, field: str, sent: str
+) -> None:
+    kind, details = TIMED_DETAILS[field]
+    created = answer(record(web, "ana", kind=kind, details={**details, field: sent}), "recordResult", 201)
+    assert created["details"][field] == "2026-12-23T19:19:43.000000Z"
+
+
+@pytest.mark.parametrize("field", sorted(TIMED_DETAILS))
+def test_a_time_in_a_results_details_without_an_offset_answers_422(web: Web, field: str) -> None:
+    kind, details = TIMED_DETAILS[field]
+    refused = record(web, "ana", kind=kind, details={**details, field: "2026-12-23T19:19:43"})
+    problem = answer(refused, "recordResult", 422)
+    assert (problem["slug"], [error["pointer"] for error in problem["errors"]]) == ("validation", [f"/details/{field}"])
+
+
+@SENT_TIMES
+@pytest.mark.parametrize("field", ["retrieved_at", "archive_datetime"])
+def test_a_citations_time_takes_any_rfc_3339_form_with_an_offset_and_answers_it_in_utc(
+    web: Web, field: str, sent: str
+) -> None:
+    cited = {
+        "uri": "https://stats.example.org/heat-pumps/2025",
+        "retrieved_at": "2026-12-20T16:05:00Z",
+        "archive_url": "https://web.archive.org/web/2026/https://stats.example.org/heat-pumps/2025",
+        "selector": {"type": "TextQuoteSelector", "exact": PASSAGE},
+    }
+    created = answer(finding(web, citations=[{**cited, field: sent}]), "recordFinding", 201)
+    assert created["citations"][0][field] == "2026-12-23T19:19:43.000000Z"
+
+
+@pytest.mark.parametrize("field", ["retrieved_at", "archive_datetime"])
+def test_a_citations_time_without_an_offset_answers_422(web: Web, field: str) -> None:
+    cited = {
+        "uri": "https://stats.example.org/heat-pumps/2025",
+        "retrieved_at": "2026-12-20T16:05:00Z",
+        "selector": {"type": "TextQuoteSelector", "exact": PASSAGE},
+        field: "2026-12-23T19:19:43",
+    }
+    problem = answer(finding(web, citations=[cited]), "recordFinding", 422)
+    assert (problem["slug"], [error["pointer"] for error in problem["errors"]]) == (
+        "validation",
+        [f"/citations/0/{field}"],
+    )

@@ -15,7 +15,7 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_server.knowledge.application.briefing import SHOWN, TTL_MS, Briefing
+from baton_server.knowledge.application.briefing import LIVE_SHOWN, SHOWN, TTL_MS, Briefing
 from baton_server.knowledge.application.lessons import LessonPage, Recalled
 from baton_server.knowledge.application.ports import LessonRepository
 from baton_server.knowledge.domain.lessons import Lesson
@@ -132,8 +132,8 @@ class KnowledgeBodies:
         return bodies
 
     async def briefing(self, org_id: uuid.UUID, briefing: Briefing) -> Body:
-        """The contract's ``Briefing``: the text form and each list's first five as their owners' bodies (the other
-        contexts' lists come as bodies already), with the count of the rest per list."""
+        """The contract's ``Briefing``: the text form and each list's first five (three live sessions, D649) as their
+        owners' bodies (the other contexts' lists come as bodies already), with the count of the rest per list."""
         note = briefing.note_current_state
         book = await self._references.book(
             org_id, members=[note.text.author_member_id] if note is not None and note.text.author_member_id else []
@@ -147,11 +147,12 @@ class KnowledgeBodies:
             "note_current_state": _authored(note.text, book) if note is not None else None,
             "now_items": await self._work.item_bodies(org_id, briefing.now_items.items[:SHOWN]),
             "locked_by_others": await self._work.item_bodies(org_id, briefing.locked_by_others.items[:SHOWN]),
-            "live_sessions": list(briefing.live_sessions.items[:SHOWN]),
+            "live_sessions": list(briefing.live_sessions.items[:LIVE_SHOWN]),
             "claims_by_others": list(briefing.claims_by_others.items[:SHOWN]),
             "lessons": await self.recalled(org_id, briefing.lessons),
             "recent_decisions": list(briefing.recent_decisions.items[:SHOWN]),
             "accepted_handoffs": list(briefing.accepted_handoffs.items[:SHOWN]),
+            "adopted_claims": list(briefing.adopted_claims.items[:SHOWN]),
             "counts": briefing.counts,
             "ttl_ms": TTL_MS,
         }

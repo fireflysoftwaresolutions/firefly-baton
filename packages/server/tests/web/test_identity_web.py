@@ -18,33 +18,45 @@ from pyfly.testing import PyFlyTestClient
 from baton_protocol.ids import encode
 from baton_server.identity.adapters.web.access import DeviceController
 from baton_server.identity.adapters.web.auth import AuthController
+from baton_server.identity.adapters.web.directory import MemberController
 from baton_server.identity.application.api import IdentityApi
 from baton_server.identity.application.console_login import ConsoleLoginService
 from baton_server.identity.application.device_login import DeviceLoginService
 from baton_server.identity.application.handlers import (
     CompleteConsoleLoginHandler,
     CreateConnectorTokenHandler,
+    CreateInvitationHandler,
+    DeleteInvitationHandler,
+    ListInvitationsHandler,
     ListTokensHandler,
     PollDeviceTokenHandler,
     ReissueTokenHandler,
     RequestDeviceCodeHandler,
+    RevokeTokenHandler,
     StartConsoleLoginHandler,
 )
+from baton_server.identity.application.people import InvitationService
 from baton_server.identity.application.ports import ConsoleSessionStore, OrganizationRepository
 from baton_server.identity.application.references import References
 from baton_server.identity.application.tokens import TokenService
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.teams import Invitation
 from baton_server.identity.domain.tokens import RevocationReason
+from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.idempotency import IdempotencyGate
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from baton_server.shared.persistence.synchronization import open_unit
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
-from packages.server.tests.unit.identity.test_identity_services import World
+from packages.server.tests.unit.identity.test_identity_access import BEA
+from packages.server.tests.unit.identity.test_identity_access import Directory as AccessWorld
+from packages.server.tests.unit.identity.test_identity_services import ANA, ORG, World
 from packages.server.tests.unit.shared.clock import START, FixedClock
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.web.support import MemoryIdempotency, answer, bearer, web_client
+from packages.server.tests.web.test_auth_login_cookie import assert_only_the_login_cookie_cleared
+from packages.server.tests.web.test_identity_teams_web import Positions
 
 
 class Directory:
@@ -73,6 +85,7 @@ async def web() -> AsyncIterator[Web]:
         AuthController,
         CreateConnectorTokenHandler,
         ReissueTokenHandler,
+        RevokeTokenHandler,
         ListTokensHandler,
         RequestDeviceCodeHandler,
         PollDeviceTokenHandler,
@@ -108,6 +121,36 @@ def test_a_replayed_token_call_answers_a_new_secret_and_revokes_the_first(web: W
     assert [encode("tok", t.id) for t in revoked] == [first["token_info"]["id"]]
     assert first["token_info"]["id"] != replay["token_info"]["id"]
     assert "token.rotated" in web.world.journaled()
+
+
+def _reported_compromised(web: Web, usable_from: str) -> Any:
+    """Ana reports her connector token copied, usable since ``usable_from``, three days after its issue."""
+    token = answer(_connector(web, "key-1"), "createConnectorToken", 201)["token_info"]["id"]
+    web.world.clock.advance(days=3)
+    body = {"compromised": True, "usable_from": usable_from, "reason": "It was pasted into a shared document"}
+    return web.client.post(f"/v1/tokens/{token}:revoke", headers=bearer("ana"), json=body)
+
+
+@pytest.mark.parametrize(
+    "sent", ["2026-12-23T19:19:43Z", "2026-12-23T21:19:43+02:00"], ids=["whole-seconds-in-utc", "another-offset"]
+)
+def test_a_compromised_tokens_usable_from_takes_any_rfc_3339_form_with_an_offset_and_journals_it_in_utc(
+    web: Web, sent: str
+) -> None:
+    answer(_reported_compromised(web, sent), "revokeToken", 200)
+    (reported,) = [
+        entry
+        for entries in web.world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "token.compromise_reported"
+    ]
+    assert reported.payload["usable_from"] == "2026-12-23T19:19:43.000000Z"
+
+
+@pytest.mark.parametrize("sent", ["2026-12-23T19:19:43", "2026-12-25T00:00:00Z"], ids=["no-offset", "after-now"])
+def test_a_compromised_tokens_usable_from_without_an_offset_or_after_now_answers_422(web: Web, sent: str) -> None:
+    problem = answer(_reported_compromised(web, sent), "revokeToken", 422)
+    assert (problem["slug"], [error["pointer"] for error in problem["errors"]]) == ("validation", ["/usable_from"])
 
 
 def test_the_idempotency_store_never_keeps_the_secret(web: Web) -> None:
@@ -319,7 +362,7 @@ def test_a_replayed_callback_sets_no_cookie_and_names_the_problem(sign_in: SignI
     response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == "/sign-in?problem=expired-token"
-    assert "set-cookie" not in response.headers
+    assert_only_the_login_cookie_cleared(response)
 
 
 def test_a_sign_in_without_an_invitation_is_access_denied(sign_in: SignIn) -> None:
@@ -328,9 +371,116 @@ def test_a_sign_in_without_an_invitation_is_access_denied(sign_in: SignIn) -> No
     sign_in.world.provider.claims = sign_in.world.claims(attempt.nonce, email="stranger@example.org")
     response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
     assert response.headers["location"] == "/sign-in?problem=access-denied"
-    assert "set-cookie" not in response.headers
+    assert_only_the_login_cookie_cleared(response)
 
 
 def test_a_step_up_login_asks_the_provider_for_max_age_zero(sign_in: SignIn) -> None:
     state = _start(sign_in, "step_up=true")
     assert sign_in.world.attempts.rows[state].max_age_seconds == 0
+
+
+# -- invitations over HTTP (D430, D437, D455) ------------------------------------------------------------------------
+
+
+class InvitationReferences:
+    """``IdentityApi.references`` over the directory world's members."""
+
+    def __init__(self, world: AccessWorld) -> None:
+        self._world = world
+
+    async def references(self, org_id: uuid.UUID, *, members: Collection[uuid.UUID] = (), **_: object) -> References:
+        known = self._world.state.members
+        return References(members={member: known[member] for member in members if member in known})
+
+
+@dataclass
+class Invitations:
+    client: PyFlyTestClient
+    world: AccessWorld
+
+
+@pytest.fixture
+async def invitations() -> AsyncIterator[Invitations]:
+    with memory_transactions():
+        world = AccessWorld()
+    callers = {
+        "bea": world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=1)),
+        "ana-admin": world.as_member(ANA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1)),
+    }
+    beans = (MemberController, ListInvitationsHandler, CreateInvitationHandler, DeleteInvitationHandler)
+    overrides: dict[type, Any] = {
+        InvitationService: world.invitation_service,
+        IdentityApi: InvitationReferences(world),
+        IdempotencyGate: MemoryIdempotency(),
+        StateReads: StateReads(Journal(world.journal_store, world.clock, positions=Positions())),
+    }
+    async with web_client(*beans, callers=callers, overrides=overrides) as client:
+        yield Invitations(client, world)
+
+
+def _send(invitations: Invitations, caller: str, email: str, key: str) -> Any:
+    return invitations.client.post(
+        "/v1/invitations", headers=bearer(caller, **{"Idempotency-Key": key}), json={"email": email}
+    )
+
+
+def test_invitations_name_who_invited(invitations: Invitations) -> None:
+    created = answer(_send(invitations, "ana-admin", "carla@example.org", "i-1"), "createInvitation", 201)
+    former = uuid.uuid4()
+    gone, _ = Invitation.invite(
+        org_id=ORG,
+        invitation_id=uuid.uuid4(),
+        email="dan@example.org",
+        org_role=OrgRole.MEMBER,
+        invited_by=former,
+        now=START,
+    )
+    invitations.world.state.invitations[gone.id] = gone
+
+    listed = answer(invitations.client.get("/v1/invitations", headers=bearer("ana-admin")), "listInvitations", 200)
+
+    ana = {"id": encode("mbr", ANA), "display_name": invitations.world.state.members[ANA].display_name, "former": False}
+    assert created["invited_by"] == ana
+    by_id = {item["id"]: item["invited_by"] for item in listed["items"]}
+    assert by_id[created["id"]] == ana
+    assert by_id[encode("inv", gone.id)] == {
+        "id": encode("mbr", former),
+        "display_name": "former member",
+        "former": True,
+    }
+
+
+def test_a_second_invitation_of_an_email_answers_409_invitation_open_naming_the_first(
+    invitations: Invitations,
+) -> None:
+    first = answer(_send(invitations, "ana-admin", "carla@example.org", "o-1"), "createInvitation", 201)
+
+    refused = answer(_send(invitations, "ana-admin", "CARLA@example.org", "o-2"), "createInvitation", 409)
+
+    assert (refused["slug"], refused["invitation"]) == ("invitation-open", first["id"])
+    assert len(invitations.world.state.invitations) == 1
+
+
+def test_a_non_admin_gets_the_same_403_for_an_invited_email_and_any_other(invitations: Invitations) -> None:
+    answer(_send(invitations, "ana-admin", "carla@example.org", "n-1"), "createInvitation", 201)
+
+    invited = answer(_send(invitations, "bea", "carla@example.org", "n-2"), "createInvitation", 403)
+    other = answer(_send(invitations, "bea", "nobody@example.org", "n-3"), "createInvitation", 403)
+
+    def without_instance(problem: dict[str, Any]) -> dict[str, Any]:
+        return {name: value for name, value in problem.items() if name != "instance"}
+
+    assert without_instance(invited) == without_instance(other)
+    assert "invitation" not in invited
+
+
+def test_withdrawing_an_invitation_answers_204_and_leaves_a_record(invitations: Invitations) -> None:
+    created = answer(_send(invitations, "ana-admin", "erin@example.org", "w-1"), "createInvitation", 201)
+
+    withdrawn = invitations.client.delete(
+        f"/v1/invitations/{created['id']}", headers=bearer("ana-admin", **{"Idempotency-Key": "w-2"})
+    )
+
+    assert answer(withdrawn, "deleteInvitation", 204) is None
+    assert invitations.world.state.invitations == {}
+    assert invitations.world.journaled()[-1] == "member.invitation_withdrawn"

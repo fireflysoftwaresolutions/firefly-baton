@@ -176,18 +176,19 @@ async def add_member(database: Any, org: Organization, display_name: str) -> Mem
             member.member_id,
         )
         await connection.execute(
-            "INSERT INTO agents (org_id, id, member_id, host_kind) VALUES ($1, $2, $3, 'claude-code')",
-            org.id,
-            member.agent_id,
-            member.member_id,
-        )
-        await connection.execute(
             "INSERT INTO devices (org_id, id, member_id, kind, name, platform) "
             "VALUES ($1, $2, $3, 'local', $4, 'linux')",
             org.id,
             member.device_id,
             member.member_id,
             f"{display_name.lower()}-laptop",
+        )
+        await connection.execute(  # Claude Code on that laptop (R46.9)
+            "INSERT INTO agents (org_id, id, member_id, host_kind, device_id) VALUES ($1, $2, $3, 'claude-code', $4)",
+            org.id,
+            member.agent_id,
+            member.member_id,
+            member.device_id,
         )
     return member
 

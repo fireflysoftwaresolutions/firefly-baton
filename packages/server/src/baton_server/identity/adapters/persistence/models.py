@@ -25,7 +25,7 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 
 class OrganizationModel(Base):
@@ -55,6 +55,12 @@ class OrganizationModel(Base):
     take_requests_per_person: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
     take_requests_per_agent: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
     distribution_units: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
+    sign_in_required: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    sign_in_suspend_after_days: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sign_in_policy_version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sign_in_required_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    surface_contact: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    surface_contact_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class TeamModel(Base):
@@ -109,6 +115,8 @@ class TeamMemberModel(Base):
     added_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    source: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    mapping_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class InvitationModel(Base):
@@ -161,6 +169,7 @@ class AgentModel(Base):
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     capacity: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
+    device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class RunnerEnvironmentModel(Base):
@@ -333,6 +342,14 @@ class ConsoleLoginAttemptModel(Base):
     max_age_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     organization_slug: Mapped[str | None] = mapped_column(Text, nullable=True)
+    purpose: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    org_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    login_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    broker_request: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    browser_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
 
 class ConsolePendingSignInModel(Base):
@@ -367,26 +384,9 @@ class ConsoleSessionModel(Base):
     idle_expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     auth_time: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-
-
-class DataRequestModel(Base):
-    __tablename__ = "data_requests"
-    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
-
-    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text)
-    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
-    requested_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
-    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
-    approved_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
-    due_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
-    completed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    artifact_ref_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    download_until: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    downloaded_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    refusal_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
-    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    purpose: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    identity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class AgentCapabilityModel(Base):
@@ -447,3 +447,205 @@ class PersonConfirmationModel(Base):
     expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     decided_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     used_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+# -- organization sign-in (ADR 0049, revision 0046) -----------------------------------------------------------------
+class IdentityProviderModel(Base):
+    """An organization's own provider: its live settings, its sealed secret, staged settings and their sealed secret."""
+
+    __tablename__ = "identity_providers"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    issuer: Mapped[str] = mapped_column(Text)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    workspace_domain: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    secret_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    secret_nonce: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    secret_key_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_last4: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_ends_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    secret_set_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    groups_from: Mapped[str] = mapped_column(Text)
+    groups_claim: Mapped[str | None] = mapped_column(Text, nullable=True)
+    staged: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    staged_secret_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    staged_secret_nonce: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    staged_secret_key_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    staged_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    staged_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    passed_test_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    turn_on_until: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    turned_on_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    removed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    mappings_version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class IdentityProviderTestModel(Base):
+    """A test sign-in of a provider's live or staged settings: not tracked, deleted 24 hours after it ended."""
+
+    __tablename__ = "identity_provider_tests"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    provider_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    of_settings: Mapped[str] = mapped_column(Text)
+    provider_version: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    steps: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
+    arrived: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    would: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    applied: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    started_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class IdentityGroupMappingModel(Base):
+    __tablename__ = "identity_group_mappings"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    provider_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    group_value: Mapped[str] = mapped_column(Text)
+    group_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    team_role: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class VerifiedDomainModel(Base):
+    __tablename__ = "verified_domains"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    domain: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    join_on_verified_email: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    challenge: Mapped[str] = mapped_column(Text)
+    verified_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_checked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    failing_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    removed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class MemberIdentityModel(Base):
+    """A provider identity linked to a member: the provider (null: the deployment provider), issuer and subject."""
+
+    __tablename__ = "member_identities"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    pairwise_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
+    linked_via: Mapped[str] = mapped_column(Text)
+    linked_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    last_sign_in_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    unlinked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    unlinked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class IdentityLinkModel(Base):
+    __tablename__ = "identity_links"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    provider_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    created_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    reason_text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    used_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    identity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class BreakGlassAdminModel(Base):
+    __tablename__ = "break_glass_admins"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "member_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    named_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class BrokerCodeModel(Base):
+    """A code the sign-in broker issued for an MCP sign-in: no row-level security, redeemed once within 60 seconds."""
+
+    __tablename__ = "broker_codes"
+    __table_args__ = (PrimaryKeyConstraint("code_hash"), {"schema": "baton"})
+
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    nonce: Mapped[str] = mapped_column(Text)
+    code_challenge: Mapped[str] = mapped_column(Text)
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    auth_time: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+
+
+class SignInRefusalCountModel(Base):
+    """The refusals of an hour past its first 60, by reason word and provider, until the hourly job journals them
+    (D381). The table has no primary key: its key is ``sign_in_refusal_counts_uq`` (``NULLS NOT DISTINCT``, the
+    deployment provider is null), which the mapper uses as the row's identity."""
+
+    __tablename__ = "sign_in_refusal_counts"
+    __table_args__ = ({"schema": "baton"},)
+
+    @declared_attr.directive
+    def __mapper_args__(cls) -> dict[str, Any]:  # noqa: N805 - a declared_attr receives the class
+        columns = cls.__table__.c
+        return {"primary_key": [columns.org_id, columns.hour, columns.reason, columns.provider_id]}
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    hour: Mapped[dt.datetime] = mapped_column(UtcDateTime(), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SignInNoticeSentModel(Base):
+    """An admins' once-a-day sign-in notice that went out (D460): one mark per kind, member, provider and UTC day."""
+
+    __tablename__ = "sign_in_notices_sent"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "kind", "member_id", "provider_id", "day"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    provider_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)

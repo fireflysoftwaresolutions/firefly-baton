@@ -1,8 +1,8 @@
 """The inbox's ports bound to the contexts that answer them: identity answers ``Directory`` as it is, the ledger
-records a run step's approval (``StepLedger``), looked up when first used because the ledger reads the inbox's
-neighbours, and the work context counts a requester's load with identity's capacity (``RequesterLoads``), looked up
-when first used because the work context builds on the inbox. ``StepApprovalFacts`` is answered by the execution
-context's playbook runs, which bind it."""
+records a run step's approval (``StepLedger``) and answers the marks of steps (``StepMarks``), looked up when first
+used because the ledger reads the inbox's neighbours, and the work context counts a requester's load with identity's
+capacity (``RequesterLoads``), looked up when first used because the work context builds on the inbox.
+``StepApprovalFacts`` is answered by the execution context's playbook runs, which bind it."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 from pyfly.container import Provider, bean, component, configuration
 
 from baton_server.identity.application.api import IdentityApi
-from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, StepLedger
+from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, StepLedger, StepMarks
 from baton_server.ledger.application.api import EvidenceKind, LedgerApi, Verdict
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.api import WorkApi
@@ -43,6 +43,19 @@ class WorkRequesterLoads(RequesterLoads):
             member: PersonLoad(counts[member].open if member in counts else 0, fact.capacity)
             for member, fact in facts.items()
         }
+
+
+@component
+class LedgerStepMarks(StepMarks):
+    """``Step.marks`` from the ledger, looked up when first used because the ledger reads the inbox's neighbours."""
+
+    def __init__(self, ledger: Provider[LedgerApi]) -> None:
+        self._ledger = ledger
+
+    async def steps_marks(
+        self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
+    ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
+        return await self._ledger.get().steps_marks(org_id, steps)
 
 
 @component

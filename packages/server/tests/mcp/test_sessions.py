@@ -13,9 +13,10 @@ from mcp import types
 from mcp.shared.exceptions import MCPError
 
 from baton_protocol.ids import encode
+from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import HOSTILE, VERSIONS, connected, path_claim, problem, text_of
+from packages.server.tests.mcp.support import HOSTILE, MODERN, VERSIONS, connected, http, path_claim, problem, text_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -188,3 +189,96 @@ async def test_a_session_works_in_the_place_it_names(
     session = (opened.structured_content or {})["session"]
     assert (session["place"]["source"]["id"], session["place"]["part"]) == (place["source"], place["part"])
     assert session["project"]["id"] == encode("prj", organization.project_id)
+
+
+def started_body(org: Organization, host: str) -> dict[str, Any]:
+    """A hook's ``startSession`` body in the organization's repository."""
+    return {"host_kind": "claude-code", "host_session_id": host, "repo": {"remote": f"github.com/{org.slug}/repo"}}
+
+
+async def by_hand(baton: Any, org: Organization, statement: str, *values: Any) -> None:
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(statement, org.id, *values)
+
+
+async def test_an_ended_sessions_token_answers_409_session_ended_on_rest_and_at_mcp(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    device = await issue(organization)
+    async with http(device) as rest:
+        started = await rest.post(f"{application.url}/v1/sessions", json=started_body(organization, "ended-1"))
+        assert started.status_code == 201, started.text
+        session, token = started.json()["session"]["id"], started.json()["session_token"]["token"]
+        # ended with the device token, so no replica holds the session token in its cache of recent callers
+        ended = await rest.post(f"{application.url}/v1/sessions/{session}:end", json={"reason": "host_end"})
+        assert ended.status_code == 202, ended.text
+    async with http(token) as rest:
+        again = await rest.get(f"{application.url}/v1/sessions/{session}")
+        listed = await rest.post(
+            f"{application.url}/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": MODERN},
+        )
+    assert (again.status_code, again.json().get("slug")) == (409, "session-ended"), again.text
+    assert again.json()["detail"] == "The session has ended; start a new one."
+    assert (listed.status_code, listed.json().get("slug")) == (409, "session-ended"), listed.text
+    assert "www-authenticate" not in listed.headers  # not an ended credential to sign in again with
+
+
+@pytest.mark.parametrize(
+    ("revoked", "graced"),
+    [("admin", False), ("rotated", True)],
+    ids=["revoked by an admin", "rotated, past its grace"],
+)
+async def test_a_session_token_revoked_for_another_reason_answers_401_token_revoked(
+    revoked: str,
+    graced: bool,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    session_id = await start_session(await issue(organization), organization)
+    token = await issue(organization, kind=TokenKind.SESSION, session_id=session_id)
+    await by_hand(
+        baton,
+        organization,
+        "UPDATE baton.tokens SET revoked_at = now(), revoked_reason = $2, "
+        "grace_until = CASE WHEN $4 THEN now() - interval '1 minute' END "
+        "WHERE org_id = $1 AND kind = 'session' AND session_id = $3",
+        revoked,
+        session_id,
+        graced,
+    )
+    async with http(token) as rest:
+        answered = await rest.get(f"{application.url}/v1/sessions/{encode('ses', session_id)}")
+    assert (answered.status_code, answered.json()["slug"]) == (401, "token-revoked"), answered.text
+
+
+async def test_a_new_session_is_never_started_with_a_revoked_device_token(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    device = await issue(organization)
+    await by_hand(
+        baton,
+        organization,
+        "UPDATE baton.tokens SET revoked_at = now(), revoked_reason = 'lost_device' "
+        "WHERE org_id = $1 AND kind = 'device' AND revoked_at IS NULL",
+    )
+    async with http(device) as rest:
+        started = await rest.post(f"{application.url}/v1/sessions", json=started_body(organization, "after-loss"))
+    assert (started.status_code, started.json()["slug"]) == (401, "token-revoked"), started.text
+
+
+async def test_a_rest_call_with_a_session_token_is_the_sessions_heartbeat(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    async with http(await issue(organization)) as rest:
+        started = await rest.post(f"{application.url}/v1/sessions", json=started_body(organization, "cli-1"))
+    assert started.status_code == 201, started.text
+    session = started.json()["session"]
+    async with http(started.json()["session_token"]["token"]) as rest:
+        read = await rest.get(f"{application.url}/v1/sessions/{session['id']}")
+    assert read.status_code == 200, read.text
+    assert (read.json()["state"], read.json()["last_seen_at"] > session["last_seen_at"]) == ("active", True)

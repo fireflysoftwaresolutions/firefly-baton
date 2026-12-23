@@ -5,17 +5,22 @@ For every call, in this order:
 1. The caller is the principal the authentication filter set; an admin token is refused (ADR 0024): no token an
    agent holds may act as an administrator at ``/mcp``.
 2. The tool's scopes (``x-baton.scopes``) are checked by the same ``BatonPermissionEvaluator`` that answers the REST
-   operations' ``@pre_authorize``; a missing one answers ``insufficient-scope``.
+   operations' ``@pre_authorize``; a missing one answers ``insufficient-scope``. A call whose operation refuses
+   viewers is marked ``viewer_refused``, as the REST filter marks a request (``viewers``, ADR 0048).
 3. The call takes its tokens from the REST rate limits (C-BE-20): a claim or a check from its session's claims
    and checks bucket, a write from the caller's mutations bucket; reads take none. A refusal answers 429
    ``rate-limited`` with ``retry_after``.
 4. The arguments are checked against the tool's input schema; a violation answers 422 ``validation`` with the
    argument's pointer. ``as_of`` answers 422 ``validation`` at ``/as_of`` on a tool whose handlers do not read a past
    moment yet, as the journal's reads do: an answer about the present must never pass for one about the past.
-5. A read tool first reads the organization's journal head (``HeadReader``), the position its answer includes at
+5. A call that names its ``session`` acts in it (``SessionBinder``, execution's rule for a hook event of the
+   session): the caller must hold the session, its own or one of its device's, live, else 404 ``not-found`` before
+   the tool runs; the tool then sees the session and its agent in the principal, so every entry the call journals
+   names both (contracts/mcp.md "Sessions").
+6. A read tool first reads the organization's journal head (``HeadReader``), the position its answer includes at
    least, for the answer's ``_meta``. The tool function sends its command or query on pyfly's buses (the REST
    controllers' handlers) and builds the answer.
-6. The structured content is checked against the tool's output schema before it leaves: an answer that breaks the
+7. The structured content is checked against the tool's output schema before it leaves: an answer that breaks the
    contract is never sent (500 with the request id; the details go to the log).
 
 Every refusal is a tool result with ``isError: true`` and the REST problem.
@@ -23,8 +28,10 @@ Every refusal is a tool result with ``isError: true`` and the REST problem.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol, cast
@@ -34,6 +41,7 @@ from mcp import types
 from pyfly.logging import get_logger
 from pyfly.security import SecurityContextHolder
 
+from baton_server.integration.mcp import viewers
 from baton_server.integration.mcp.answers import ToolAnswer, problem_of, refusal
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.catalog import Catalog, ToolSpec
@@ -57,6 +65,21 @@ class HeadReader(Protocol):
     async def moment(self, principal: Principal) -> tuple[dt.datetime, int]:
         """The database time and the organization's journal head, published as the answer's position."""
         ...
+
+
+class SessionBinder(Protocol):
+    async def act_in(self, principal: Principal, session_id: uuid.UUID) -> Principal:
+        """The caller acting in the live session it names; ``NotFound`` for a session that is not the caller's."""
+        ...
+
+
+SESSION = "session"
+
+
+def acts_in_session(spec: ToolSpec) -> bool:
+    """A tool whose input names the session the call acts in (``SessionHandle``)."""
+    properties = spec.input_schema.get("properties")
+    return isinstance(properties, Mapping) and SESSION in properties
 
 
 class ToolSet(ABC):
@@ -156,9 +179,11 @@ class ToolDispatcher:
         permissions: BatonPermissionEvaluator,
         buckets: BucketMap | None = None,
         heads: Sequence[HeadReader] = (),
+        sessions: SessionBinder | None = None,
     ) -> None:
         self._catalog = catalog
         self._heads = tuple(heads)
+        self._sessions = sessions
         self._permissions = permissions
         self._buckets = buckets if buckets is not None else BucketMap()
         functions: dict[str, ToolFunction] = {}
@@ -175,6 +200,7 @@ class ToolDispatcher:
         self._past = frozenset(past)
         self._inputs = {tool: validator_of(spec.input_schema) for tool, spec in self._specs()}
         self._outputs = {tool: validator_of(spec.output_schema) for tool, spec in self._specs()}
+        self._in_session = frozenset(tool for tool, spec in self._specs() if acts_in_session(spec))
 
     def _specs(self) -> list[tuple[str, ToolSpec]]:
         return [(tool.name, tool) for tool in self.served()]
@@ -189,11 +215,13 @@ class ToolDispatcher:
             function = self._functions.get(name)
             if spec is None or function is None:
                 raise NotFound("tool")
-            call = ToolCall(spec, self._authorized(spec), dict(arguments), _derived_key(context), _client(context))
+            principal = viewers.marked(self._authorized(spec), spec, arguments)
+            call = ToolCall(spec, principal, dict(arguments), _derived_key(context), _client(context))
             await self._take_tokens(spec, call.principal)
             self._check_arguments(spec, self._inputs[name], call.arguments)
             if AS_OF in call.arguments and name not in self._past:
                 raise ValidationFailed(AS_OF_NOT_ANSWERED, errors=[("/as_of", "not supported")])
+            call = await self._in_named_session(call)
             if spec.read_only:
                 for heads in self._heads[:1]:
                     await heads.moment(call.principal)
@@ -201,6 +229,15 @@ class ToolDispatcher:
         except Exception as error:  # every refusal and failure is the REST problem, as a tool error
             return refusal(problem_of(error))
         return self._checked(spec, answer)
+
+    async def _in_named_session(self, call: ToolCall) -> ToolCall:
+        """The call acting in the session it names, by execution's rule; a call that names none stays as it is."""
+        if self._sessions is None or call.spec.name not in self._in_session:
+            return call
+        named = call.id(SESSION, "ses")
+        if named is None:
+            return call
+        return dataclasses.replace(call, principal=await self._sessions.act_in(call.principal, named))
 
     def _authorized(self, spec: ToolSpec) -> Any:
         principal = optional_principal()

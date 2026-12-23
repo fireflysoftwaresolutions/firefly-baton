@@ -11,7 +11,7 @@ from collections.abc import Collection, Mapping, Sequence
 
 from pyfly.container import Provider, component
 
-from baton_server.identity.application.ports import MemberNotices, ProjectDirectory, TeamProject
+from baton_server.identity.application.ports import MemberNotices, ProjectDirectory, TeamHandover, TeamProject
 from baton_server.inbox.application.api import InboxApi, InboxKind
 from baton_server.portfolio.application.api import PortfolioApi
 
@@ -29,6 +29,22 @@ class PortfolioProjectDirectory(ProjectDirectory):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]:
         return await self._portfolio.get().projects_of_members(org_id, member_ids)
+
+
+@component
+class PortfolioTeamHandover(TeamHandover):
+    def __init__(self, portfolio: Provider[PortfolioApi]) -> None:
+        self._portfolio = portfolio
+
+    async def projects_kept_by_grant(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        return await self._portfolio.get().projects_kept_by_grant(org_id, member_id, project_ids)
+
+    async def work_to_hand_over(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> Mapping[str, object]:
+        return await self._portfolio.get().work_to_hand_over(org_id, member_ids, project_ids)
 
 
 @component

@@ -324,6 +324,27 @@ class Claim(AggregateRoot[uuid.UUID]):
             return Overlap.CERTAIN if found else Overlap.NONE
         return Overlap.CERTAIN if self.resource_value() == other.resource_value() else Overlap.NONE
 
+    def overlap_key(self) -> tuple[object, ...]:
+        """Everything :meth:`overlap_with` reads of this claim: two claims with equal keys overlap the same claims, so a
+        queue of identical waiters is tested once. Holder, mode, state and times are not in it."""
+        return (
+            self.kind,
+            self.source_id,
+            self.branch_scope,
+            self.patterns,
+            self.doc_uri,
+            self.library_key,
+            self.part_scheme,
+            self.part_value,
+            self.part_label,
+            self.dataset_namespace,
+            self.dataset_name,
+            self.partition,
+            self.named_key,
+            self.item_id,
+            self.activity_id,
+        )
+
     def overlaps(self, other: Claim) -> bool:
         """Two claims of one scope certainly overlap (some resource is covered by both)."""
         return self.overlap_with(other) is Overlap.CERTAIN
@@ -493,10 +514,28 @@ class Claim(AggregateRoot[uuid.UUID]):
         self.carried_by_handoff_id = None if state is not ClaimState.TRANSFERRED else self.carried_by_handoff_id
         self.changed = True
 
-    def release(self, *, now: dt.datetime, reason: str = "released") -> EntryDraft:
+    def release(
+        self,
+        *,
+        now: dt.datetime,
+        reason: str = "released",
+        device: uuid.UUID | None = None,
+        token: uuid.UUID | None = None,
+        handoff: uuid.UUID | None = None,
+    ) -> EntryDraft:
+        """``device``: the revoked device whose session held it (``device_lost``); ``token``: the one revoked token
+        that session used (``token_revoked``); ``handoff``: the pending handoff that carried it (events.md
+        ``claim.released``, D323)."""
         self._require("release", ClaimState.GRANTED)
         self.end(now=now, state=ClaimState.RELEASED, reason=reason)
-        return self.event("claim.released", {"reason": reason})
+        payload: dict[str, Any] = {"reason": reason}
+        if device is not None:
+            payload["device"] = device
+        if token is not None:
+            payload["token"] = token
+        if handoff is not None:
+            payload["handoff"] = handoff
+        return self.event("claim.released", payload)
 
     def withdraw(self, *, now: dt.datetime, reason: str = "withdrawn") -> EntryDraft:
         self._require("withdraw", ClaimState.WAITING)
@@ -571,11 +610,14 @@ class Claim(AggregateRoot[uuid.UUID]):
         self.changed = True
         return self.event("claim.renewed", {"lease_end": self.effective_end(), "via": "connector_call"})
 
-    def carry(self, handoff_id: uuid.UUID, until: dt.datetime) -> None:
+    def carry(self, handoff_id: uuid.UUID, until: dt.datetime) -> EntryDraft:
+        """A pending handoff carries the claim: its lease follows the handoff's expiry ``until`` (R35.5), and the
+        entry journals its ``after``, since ``carried_by`` and the version move (D420)."""
         self._require("carry", ClaimState.GRANTED)
         self.carried_by_handoff_id = handoff_id
         self.carried_until = until
         self.changed = True
+        return self.event("claim.carried", {"handoff": handoff_id, "until": until})
 
     def successor_for(self, *, claim_id: uuid.UUID, holder: Holder, lease_class: LeaseClass, now: dt.datetime) -> Claim:
         """A new waiting claim for another holder with the same resource, mode and reason (handoff accept, return,
@@ -610,6 +652,25 @@ class Claim(AggregateRoot[uuid.UUID]):
         )
 
     # -- facts -----------------------------------------------------------------------------------------------------
+    def resource_text(self) -> str:
+        """The resource as people read it (D380): the first pattern of a path claim; a document by its name (a URL's
+        last segment, decoded) with its part, ``report.md §Findings``; a dataset by its name with its partition,
+        ``sales/2026-q4 (region=eu)``; a named resource by its name; else its key (an item or an activity, whose
+        readable names other contexts hold). Whoever places it in a text cleans it there."""
+        if self.kind is ResourceKind.PATH and self.patterns:
+            return self.patterns[0].text
+        if self.kind in (ResourceKind.DOC, ResourceKind.DOC_PART) and self.doc_uri:
+            document = _document_name(self.doc_uri)
+            part = self.part if self.kind is ResourceKind.DOC_PART else None
+            return f"{document} §{_part_name(part)}" if part is not None else document
+        dataset = self.dataset if self.kind is ResourceKind.DATASET else None
+        if dataset is not None:
+            pairs = ", ".join(f"{key}={value}" for key, value in dataset.partition)
+            return f"{dataset.name} ({pairs})" if pairs else dataset.name
+        if self.kind is ResourceKind.NAMED and self.named_key:
+            return self.named_key
+        return self.resource_key()
+
     def resource_key(self) -> str:
         """The text key of claims.md, with the first pattern for path claims."""
         if self.kind is ResourceKind.PATH and self.source_id is not None:
@@ -739,3 +800,26 @@ def library_overlap(a: Claim, b: Claim) -> Overlap | None:
             return Overlap.CERTAIN if found else Overlap.NONE
         return None
     return None
+
+
+def _document_name(uri: str) -> str:
+    """A document as people name it: a URL by its last path segment, decoded (a folder keeps its slash), else the
+    document as the claim gives it."""
+    if "://" not in uri:
+        return uri
+    address = urlsplit(uri)
+    segments = [segment for segment in address.path.split("/") if segment]
+    if not segments:
+        return address.netloc or uri
+    return unquote(segments[-1]) + ("/" if address.path.endswith("/") else "")
+
+
+def _part_name(part: PartSelector) -> str:
+    """A part by its label, else its canonical value without the scheme's field name (``path=``, ``id=``, a heading
+    path with its escaped slashes read back)."""
+    if part.label:
+        return part.label
+    field_name, equals, value = part.value.partition("=")
+    if not equals or not field_name.isalpha():
+        return part.value
+    return value.replace("%2F", "/") if field_name == "path" else value

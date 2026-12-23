@@ -44,8 +44,14 @@ from baton_server.ledger.domain.results import (
     SupersedeReason,
 )
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
-from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.errors import (
+    Forbidden,
+    PersonRequired,
+    StaleVersion,
+    TransitionNotAllowed,
+    ValidationFailed,
+)
+from baton_server.shared.kernel.events import PathMention, TextField
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 REPO = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000e0e0")
@@ -109,6 +115,43 @@ def test_a_commit_seen_by_a_git_hook_is_observed_and_keyed_by_repository_and_sha
     assert events[0].payload["details"] == {"repository": str(REPO), "sha": SHA}
     assert (result.kind_ref, events[0].payload["kind_ref"]) == (COMMIT.ref, COMMIT.ref)
     assert events[0].payload["item"] == str(uuid.UUID(int=9))
+
+
+def test_a_commits_files_are_committed_paths_of_its_recorded_entry_so_the_journal_finds_it_by_path() -> None:
+    files = (
+        PathMention(REPO, "src/b.py", "src/b.py", "committed"),
+        PathMention(REPO, "docs/Notes.md", "docs/notes.md", "committed"),
+    )
+    _, events = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind="commit",
+        definition=COMMIT,
+        details=ResultDetails(repository=REPO, sha=SHA, paths_changed=2),
+        producer=producer(TrustLevel.GIT_HOOK),
+        links=ResultLinks(),
+        now=NOW,
+        committed=files,
+    )
+    (entry,) = events
+    assert (entry.type, entry.paths) == ("result.recorded", files)
+
+
+def test_only_a_commit_names_files_and_only_as_committed_paths() -> None:
+    edited = PathMention(REPO, "src/b.py", "src/b.py", "edited")
+    committed = PathMention(REPO, "src/b.py", "src/b.py", "committed")
+    report = ResultDetails(uri="https://example.org/budget", document_version_id="v1", content_hash="0" * 64)
+    with pytest.raises(ValueError, match="committed path"):
+        Result.record(
+            id=uuid.UUID(int=7), org_id=ORG, kind="commit", definition=COMMIT,
+            details=ResultDetails(repository=REPO, sha=SHA), producer=producer(TrustLevel.GIT_HOOK),
+            links=ResultLinks(), now=NOW, committed=(edited,),
+        )  # fmt: skip
+    with pytest.raises(ValueError, match="only a commit"):
+        Result.record(
+            id=uuid.UUID(int=8), org_id=ORG, kind="report", definition=REPORT, details=report,
+            producer=producer(TrustLevel.MCP_CONNECTOR), links=ResultLinks(), now=NOW, committed=(committed,),
+        )  # fmt: skip
 
 
 def test_a_result_an_agent_reports_through_a_connector_is_reported() -> None:
@@ -312,7 +355,7 @@ def approve(
     reason: str | None = None,
     verdict: Verdict = Verdict.APPROVED,
 ) -> Approval:
-    flagged = self_approved(approver, Producer(ANA, ANAS_SESSION), rules)
+    flagged = self_approved(approver, Producer(ANA, ANAS_SESSION), rules, as_person=approver.agent_id is None)
     approval, _ = Approval.record(
         id=uuid.UUID(int=5),
         org_id=ORG,
@@ -354,12 +397,21 @@ def test_an_agent_approves_only_the_kinds_of_work_policy_lists() -> None:
     bens_agent = Attribution(
         org_id=ORG, trust=TrustLevel.DEVICE_HOOK, member_id=BEN, agent_id=AGENT, session_id=OTHER_SESSION
     )
-    with pytest.raises(Forbidden):
+    with pytest.raises(PersonRequired):
         approve(bens_agent, ApprovalRules(False, agent_approvals_for=frozenset({"review"}), kind_of_work="backend"))
     approval = approve(
         bens_agent, ApprovalRules(False, agent_approvals_for=frozenset({"review"}), kind_of_work="review")
     )
     assert (approval.approver_member_id, approval.approver_agent_id) == (BEN, AGENT)
+
+
+def test_an_approval_that_does_not_act_as_the_person_needs_the_person_though_it_names_no_agent() -> None:
+    """A device token without a used person confirmation names no agent, yet is one an agent holds (ADR 0047)."""
+    bens_device = Attribution(org_id=ORG, trust=TrustLevel.DEVICE_CLI, member_id=BEN, device_id=uuid.UUID(int=3))
+    with pytest.raises(PersonRequired) as refused:
+        self_approved(bens_device, Producer(ANA, ANAS_SESSION), RULES, as_person=False, console_path="/inbox/x")
+    assert (refused.value.slug, refused.value.extensions["how"]) == ("person-required", {"console_path": "/inbox/x"})
+    assert self_approved(bens_device, Producer(ANA, ANAS_SESSION), RULES, as_person=True) is False
 
 
 def test_a_rejection_needs_a_reason() -> None:

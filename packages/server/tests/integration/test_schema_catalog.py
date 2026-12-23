@@ -23,6 +23,7 @@ NO_TENANT_POLICY = {
     "device_authorizations",  # rows exist before an organization is known
     "console_login_attempts",  # the same, for console sign-in
     "console_pending_sign_ins",  # a sign-in before its person chose an organization (D160)
+    "broker_codes",  # Keycloak redeems a code before the organization is known (ADR 0049); ids and hashes only
     "alembic_version",  # the schema version, read at startup
 }
 
@@ -37,6 +38,9 @@ REFERENCE_EXCEPTIONS = {
     ("run_step_roles", "holder_id"),  # the same, for a step
     ("board_wip_limits", "scope_id"),  # generated from project_id, plan_id and team_id, each with its key
     ("idempotency_keys", "principal_id"),
+    ("console_login_attempts", "target_id"),  # a provider test or an identity link, by the attempt's purpose
+    # an Entra ID tenant's id, not a row of baton
+    ("identity_providers", "tenant_id"),
     # attribution of the journal, the trace graph, search documents and import records
     ("journal_entries", "activity_id"),
     ("journal_entries", "agent_id"),
@@ -148,10 +152,14 @@ DEFINER_FUNCTIONS = {
     ("baton_organization_by_slug", "baton_resolver"),
     ("baton_organizations", "baton_resolver"),
     ("baton_sign_in_memberships", "baton_resolver"),
+    ("baton_sign_in_route", "baton_resolver"),
+    ("baton_memberships_for_identity", "baton_resolver"),
     ("baton_due_organizations", "baton_resolver"),
     ("baton_search_documents", "baton_search"),
     ("baton_search_titles", "baton_search"),
     ("baton_journal_paths_containing", "baton_search"),
+    ("baton_imported_checks", "baton_search"),
+    ("baton_member_payload_entries", "baton_search"),
     ("journal_chains_create_head", "baton_owner"),
     ("journal_entries_chain_guard", "baton_owner"),
     ("baton_journal_lock_head", "baton_owner"),
@@ -163,6 +171,7 @@ DEFINER_FUNCTIONS = {
     ("baton_history_copy", "baton_owner"),
     ("baton_erase_member_history", "baton_owner"),
     ("baton_history_apply_retention", "baton_owner"),
+    ("baton_sessions_apply_retention", "baton_owner"),  # ended sessions past the journal retention (0057)
 }
 
 JOURNAL_TABLES = ("journal_chains", "journal_heads", "journal_entries", "journal_paths", "journal_checkpoints")
@@ -221,8 +230,11 @@ async def test_lookup_roles_read_through_select_only_policies(baton: Any) -> Non
             "journal_heads",
             "journal_checkpoints",
             "members",  # a pending sign-in's memberships across organizations (baton_sign_in_memberships)
+            "verified_domains",  # routing an email to its organization's provider (baton_sign_in_route)
+            "identity_providers",  # the same, and each membership's provider state (baton_memberships_for_identity)
+            "member_identities",  # the deployment provider identities the chooser lists
         },
-        "search_read": {"search_documents", "journal_paths"},
+        "search_read": {"search_documents", "journal_paths", "journal_entries"},  # journal_entries: imported checks
     }
     async with baton.connect() as connection:
         for name, wanted in expected.items():

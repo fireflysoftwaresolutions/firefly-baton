@@ -9,16 +9,22 @@
 - **Answers.** ``json_answer`` writes a JSON body with the record's ``ETag``; ``page_body`` the contract's
   ``{items, next_cursor}``; ``time_or_none`` RFC 3339 in UTC; ``authored_text`` the contract's ``AuthoredText``
   with the frame agents receive (``shared.kernel.text.frame``).
+- **Times a client sends.** A ``date-time`` of the contract is any RFC 3339 time with its offset, whole seconds or
+  any fraction, ``Z`` or another offset: ``rfc3339_moment`` reads it as the moment in UTC, for a body field through
+  the ``ClientTime`` type and for a query parameter through ``query_time``. Every other reader of a client's time
+  (hooks, the watch, ``as_of``, imports) calls it too. baton's canonical form (six digits and ``Z``) is what baton
+  writes, never what it requires of a client.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from typing import Annotated, Any, Final
 
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -29,6 +35,34 @@ from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.text import frame
 from baton_server.shared.kernel.versions import etag, parse_if_match
+
+_RFC_3339: Final = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$"
+)
+
+
+def rfc3339_moment(value: str) -> dt.datetime | None:
+    """The moment an RFC 3339 time with its offset names (``2026-12-23T19:19:43Z``, ``2026-12-23T21:19:43+02:00``,
+    any fraction, ``t`` and ``z`` in lower case), in UTC. None for a time without an offset, a leap second, a moment
+    outside the years 1 to 9999 in UTC, and any other text."""
+    if not _RFC_3339.fullmatch(value):
+        return None
+    try:
+        return dt.datetime.fromisoformat(value.upper()).astimezone(dt.UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _client_time(value: object) -> dt.datetime:
+    if isinstance(value, str):
+        moment = rfc3339_moment(value)
+        if moment is not None:
+            return moment
+    raise ValueError("an RFC 3339 time with its offset")
+
+
+ClientTime = Annotated[dt.datetime, BeforeValidator(_client_time)]
+"""A body field of the contract's ``date-time``: read with ``rfc3339_moment``; anything else answers 422."""
 
 
 def typeid(prefix: str, value: uuid.UUID) -> str:
@@ -72,14 +106,13 @@ def query_bool(value: str | None, name: str) -> bool | None:
 
 
 def query_time(value: str | None, name: str) -> dt.datetime | None:
-    """An RFC 3339 time with its offset (``2026-12-21T17:00:00Z``), or None when absent."""
+    """A query parameter's RFC 3339 time with its offset (``2026-12-21T17:00:00Z``), read as ``rfc3339_moment``
+    reads a body's, or None when absent; anything else, a moment outside the years 1 to 9999 in UTC included,
+    answers 422."""
     if value is None:
         return None
-    try:
-        moment = dt.datetime.fromisoformat(value) if "T" in value else None
-    except ValueError:
-        moment = None
-    if moment is None or moment.tzinfo is None:
+    moment = rfc3339_moment(value)
+    if moment is None:
         raise ValidationFailed(f"{name} is an RFC 3339 time.", errors=[(f"/query/{name}", "an RFC 3339 time")])
     return moment
 

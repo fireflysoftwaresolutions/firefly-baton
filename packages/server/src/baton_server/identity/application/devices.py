@@ -12,7 +12,6 @@ import uuid
 
 from pyfly.container import service
 
-from baton_protocol.ids import encode
 from baton_server.identity.application.accounts import revoked_events
 from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.people import record
@@ -103,24 +102,40 @@ class DeviceService:
 
     async def revoke(self, principal: Principal, device_id: uuid.UUID, *, lost: bool, reason: str) -> Device:
         text = require_reason(reason)
-        device = await self.get(principal, device_id)
+        # The device's row first, before its tokens and sessions: a session start reads it FOR SHARE, so a start
+        # that read it first commits before this ends the device's live sessions, and one that comes later reads
+        # the device revoked.
+        device = await self._devices.lock(principal.org_id, device_id)
+        if device is None or not (principal.org_role in OVERSEERS or device.member_id == principal.member_id):
+            raise NotFound("device")
         own = device.member_id is not None and device.member_id == principal.member_id
         now = await self._clock.now()
         if not own:
             if principal.org_role is not OrgRole.ADMIN:
                 raise NotFound("device")
             require_step_up(principal, now)
+        device.require_revocable()
         tokens_reason = (
             RevocationReason.LOST_DEVICE if lost else (RevocationReason.LOGOUT if own else RevocationReason.ADMIN)
         )
         revoked = await self._tokens.revoke_where(device.org_id, now, tokens_reason, device_id=device.id)
         if revoked:
             await self._notifier.token_revoked(device.org_id, [token.id for token in revoked])
+        # The tokens are revoked first, in this unit, so no session of the device can adopt a claim after it; the
+        # listeners then end its sessions and release their claims and count both on the fact (ADR 0052 decision 1).
+        fact = DeviceRevoked(org_id=device.org_id, device_id=device.id, lost=lost)
+        await self._facts.publish(fact)
         previous = device.version
         reason_field = TextField("reason", text, principal.member_id)
         events = [
             EntryDraft(event.type, event.subject_type, event.subject_id, event.payload, (reason_field,))
-            for event in device.revoke(now=now, lost=lost, tokens_revoked=len(revoked), sessions_ended=0)
+            for event in device.revoke(
+                now=now,
+                lost=lost,
+                tokens_revoked=len(revoked),
+                sessions_ended=fact.ended.sessions_ended,
+                claims_released=fact.ended.claims_released,
+            )
         ]
         await self._devices.save(device, previous)
         if (
@@ -131,7 +146,6 @@ class DeviceService:
         ):
             await self._watermarks.put(device.org_id, device.member_id, device.mcp_client_id, now)
         await record(self._journal, principal, [*revoked_events(revoked, tokens_reason), *events])
-        await self._facts.publish(DeviceRevoked(org_id=device.org_id, device_id=device.id, lost=lost))
         return device
 
     async def list_agents(self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None) -> Page[Agent]:
@@ -157,7 +171,7 @@ class DeviceService:
         if capacity is not None and channel_of(principal) is Channel.AGENT:
             raise PersonRequired(
                 "Only the agent's person sets its capacity, in the console or with baton agent set.",
-                console_path=f"/agents/{encode('agt', agent.id)}",
+                console_path="/my-agents",
                 command="baton agent set",
             )
         if principal.token_kind in AGENT_BOUND_KINDS and principal.agent_id != agent.id:

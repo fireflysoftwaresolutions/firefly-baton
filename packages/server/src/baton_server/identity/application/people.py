@@ -9,12 +9,15 @@ deactivation also evicts the member's cached principals, so it holds on the next
 
 from __future__ import annotations
 
+import hashlib
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.authentication import Authenticator, require_step_up
 from baton_server.identity.application.ports import (
@@ -29,10 +32,10 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
-from baton_server.identity.domain.events import MemberDeactivated
-from baton_server.identity.domain.organization import Member, MemberKind, require_reason
+from baton_server.identity.domain.events import MemberDeactivated, MemberReactivating
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, require_reason
 from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
-from baton_server.identity.domain.tokens import RevocationReason
+from baton_server.identity.domain.tokens import RevocationReason, TokenKind
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
@@ -41,6 +44,7 @@ from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.versions import require_version
 
 
@@ -76,6 +80,20 @@ class MergePreview:
     placeholder: Member
     into: Member
     counts: MergeCounts
+
+
+def require_own_channel(principal: Principal) -> None:
+    """Only the person's own channels find a member by email (D254, the Security engineer's conditions): a console
+    session or their device token, never a session, connector, delegated, service, runner or admin token, since an
+    agent has no need to turn emails into members. Reads nothing, so a refused call learns nothing."""
+    if principal.member_id is None:
+        raise Forbidden("Only a person finds a member by email.")
+    if principal.console_session_id is not None:
+        return
+    device = principal.token_kind == TokenKind.DEVICE.value
+    if device and principal.session_id is None and principal.on_behalf_of is None:
+        return
+    raise Forbidden("Find a member by email from the console or your own device, not from an agent's token.")
 
 
 @service
@@ -121,6 +139,15 @@ class MemberService:
         return await self._members.list(
             principal.org_id, page, status=status, team_id=team_id, name_prefix=name_prefix, moment=moment
         )
+
+    async def find_by_email(self, principal: Principal, email: str) -> list[Member]:
+        """``findMemberByEmail`` (D254): the active member whose email is the whole address sent, compared as the
+        stored digest compares it (NFC, trimmed, lowercased, then SHA-256 in the database), never a prefix; [] on a
+        miss. Call :func:`require_own_channel` and the caller's read limit first."""
+        normalized = unicodedata.normalize("NFC", email).strip().lower()
+        digest = hashlib.sha256(normalized.encode("utf-8")).digest()
+        found = await self._members.find_by_email_sha256(principal.org_id, digest)
+        return [found] if found is not None else []
 
     async def get(self, principal: Principal, member_id: uuid.UUID, *, moment: AsOf | None = None) -> Member:
         member = await self._members.get(principal.org_id, member_id, moment=moment)
@@ -201,6 +228,9 @@ class MemberService:
             )
         ]
         await self._members.save(member, previous)
+        # The delegations before the tokens, as a replay of a delegated token locks them: a replay racing this
+        # removal waits on the delegation's row instead of holding it while this waits on its tokens (a deadlock).
+        await self._delegations.revoke_for_member(member.org_id, member.id, now)
         revoked = await self._tokens.revoke_where(
             member.org_id, now, RevocationReason.MEMBER_REMOVED, member_id=member.id
         )
@@ -211,7 +241,6 @@ class MemberService:
                 for token in revoked
             ]
         await self._console_sessions.end_for_member(member.org_id, member.id, now)
-        await self._delegations.revoke_for_member(member.org_id, member.id, now)
         await record(self._journal, principal, events)
         self._authenticator.evict_member(member.org_id, member.id)
         await self._facts.publish(
@@ -247,11 +276,17 @@ class MemberService:
     async def reactivate(self, principal: Principal, member_id: uuid.UUID) -> Member:
         require_admin(principal)
         require_step_up(principal, await self._clock.now())
-        member = await self.get(principal, member_id)
+        # The member's row first: an erasure's approval locks it after its request and reads the status under it,
+        # so the two queue on the row and the second sees the first's answer (D584).
+        member = await self._members.lock(principal.org_id, member_id)
+        if member is None:
+            raise NotFound("member")
         if member.merged_into_member_id is not None:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "A merged placeholder is not reactivated.")
         previous = member.version
         events = member.reactivate()
+        # before the row changes: privacy refuses while the member's erasure is approved (D584)
+        await self._facts.publish(MemberReactivating(org_id=principal.org_id, member_id=member.id))
         await self._members.save(member, previous)
         await record(self._journal, principal, events)
         return member
@@ -305,16 +340,38 @@ def _joined_order(membership: TeamMembership) -> tuple[str, str]:
 @service
 class InvitationService:
     def __init__(
-        self, invitations: InvitationRepository, teams: TeamRepository, journal: Journal, clock: DatabaseClock
+        self,
+        invitations: InvitationRepository,
+        teams: TeamRepository,
+        journal: Journal,
+        clock: DatabaseClock,
+        members: MemberRepository,
+        organizations: OrganizationRepository | None = None,
     ) -> None:
         self._invitations = invitations
         self._teams = teams
+        self._members = members
+        self._organizations = organizations
         self._journal = journal
         self._clock = clock
 
     async def list(self, principal: Principal, page: PageRequest) -> Page[Invitation]:
         require_admin(principal)
         return await self._invitations.list_open(principal.org_id, page)
+
+    async def _held_by(self, org_id: uuid.UUID, member: Member) -> str:
+        """The refusal's words, naming the member who holds the email (admins see members' emails already)."""
+        organization = await self._organizations.get(org_id) if self._organizations is not None else None
+        where = sanitize_inline(organization.name) if organization is not None else "this organization"
+        who = sanitize_inline(member.display_name)
+        if member.status is MemberStatus.DEACTIVATED:
+            return (
+                f"{who} is a deactivated member of {where}. Reactivate them in People, then send them a link from "
+                "Organization > Sign-in."
+            )
+        return (
+            f"{who} is already a member of {where}. Send them a link from Organization > Sign-in to move their sign-in."
+        )
 
     async def create(
         self,
@@ -336,6 +393,11 @@ class InvitationService:
             team = await self._teams.get(principal.org_id, team_id)
             if team is None or team.archived:
                 raise NotFound("team")
+        holders = await self._members.holding_email(principal.org_id, email)
+        if holders:
+            # D342, D355, D357: that person moves to another identity by a link, never by a second member; a
+            # deactivated member is reactivated first.
+            raise Conflict(ProblemType.ALREADY_MEMBER, await self._held_by(principal.org_id, holders[0]))
         invitation, event = Invitation.invite(
             org_id=principal.org_id,
             invitation_id=uuid7(),
@@ -346,13 +408,51 @@ class InvitationService:
             team_id=team_id,
             team_role=team_role,
         )
+        events: list[EntryDraft] = []
+        found = await self._invitations.unaccepted_for(principal.org_id, email)
+        if found is not None:
+            if found.open(now):
+                raise invitation_open(found.id)
+            # D437: the expired one goes in this unit (the open-invitation index keys it until then), journaled
+            # before the new one's member.invited; a replacement that lost a race to another admin's deletes nothing.
+            if await self._invitations.delete(principal.org_id, found.id):
+                events.append(
+                    EntryDraft(
+                        "member.invitation_replaced", "invitation", found.id, {"replaced_by": str(invitation.id)}
+                    )
+                )
         await self._invitations.add(invitation)
-        await record(self._journal, principal, [event])
+        await record(self._journal, principal, [*events, event])
         return invitation
 
     async def delete(self, principal: Principal, invitation_id: uuid.UUID) -> None:
+        """deleteInvitation: an unaccepted invitation goes, journaled ``member.invitation_withdrawn`` with its role
+        and never its email (D455)."""
         require_admin(principal)
         invitation = await self._invitations.get(principal.org_id, invitation_id)
         if invitation is None or invitation.accepted_at is not None:
             raise NotFound("invitation")
-        await self._invitations.delete(principal.org_id, invitation_id)
+        if not await self._invitations.delete(principal.org_id, invitation_id):
+            raise NotFound("invitation")
+        await record(
+            self._journal,
+            principal,
+            [
+                EntryDraft(
+                    "member.invitation_withdrawn",
+                    "invitation",
+                    invitation_id,
+                    {"org_role": invitation.org_role.value},
+                )
+            ],
+        )
+
+
+def invitation_open(invitation_id: uuid.UUID) -> Conflict:
+    """409 ``invitation-open`` naming the open invitation by its id only (D437): the caller is an admin, who reads the
+    rest with listInvitations."""
+    return Conflict(
+        ProblemType.INVITATION_OPEN,
+        "That email has an open invitation. Withdraw it before you send a new one.",
+        extensions={"invitation": encode("inv", invitation_id)},
+    )

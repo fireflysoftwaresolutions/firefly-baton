@@ -107,6 +107,18 @@ class UpdateNoteSection(Command[Body]):
     text: str
     reason: str
     based_on: int | None
+    title: str | None = None
+
+
+@dataclass(frozen=True)
+class UpdateInitiativeSection(Command[Body]):
+    principal: Principal
+    initiative_id: uuid.UUID
+    section: str
+    text: str
+    reason: str
+    based_on: int | None
+    title: str | None = None
 
 
 @dataclass(frozen=True)

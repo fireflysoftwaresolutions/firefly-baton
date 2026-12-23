@@ -11,6 +11,9 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
+from baton_server.inbox.application.bodies import InboxBodies
+from baton_server.inbox.application.commands import AnswerRequest
+from baton_server.inbox.application.handlers import AnswerRequestHandler
 from baton_server.inbox.application.ports import StepApprovalState
 from baton_server.inbox.domain.events import StepApprovalAnswered
 from baton_server.inbox.domain.inbox import InboxKind
@@ -21,12 +24,14 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.principal import Principal, Surface
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, Harness, chat, principal
+from packages.server.tests.unit.shared.transactions import memory_transactions
 
 STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000006")
 RUN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2a0000000001")
 CHECK = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-c4ec00000001")
 REPORT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2e9000000001")
 SUBJECT = f"step:{encode('stp', STEP)}"
+CHAT_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
 
 
 @pytest.fixture
@@ -193,6 +198,28 @@ async def test_only_the_console_or_the_approvers_own_chat_through_the_confirmed_
     )
     assert view.request.answered_by_agent_id == BENS_AGENT
     assert harness.ledger.approvals[0]["as_person"] is True
+
+
+async def test_an_answer_from_the_approvers_chat_session_records_that_session_on_the_approval(harness: Harness) -> None:
+    """The answering session reaches the ledger, which records it as the approval's ``approver_session_id`` (the MCP
+    tool knows the session from its ``session`` argument; the token names none at ``/mcp``)."""
+    asked = await opened(harness)
+    handler = AnswerRequestHandler(
+        harness.service, harness.steps, harness.takes, InboxBodies(harness.references, harness.directory)
+    )
+    command = AnswerRequest(
+        chat(ANA, agent=BENS_AGENT),
+        asked.id,
+        None,
+        approve=True,
+        evidence=(CHECK,),
+        confirmed_tool=True,
+        session_is_own_chat=True,
+        session_id=CHAT_SESSION,
+    )
+    with memory_transactions():
+        await handler.do_handle(command)
+    assert [approval["session_id"] for approval in harness.ledger.approvals] == [CHAT_SESSION]
 
 
 async def test_a_producer_answers_self_approval_and_the_request_stays_open(harness: Harness) -> None:

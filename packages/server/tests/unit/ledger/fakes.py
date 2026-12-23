@@ -10,6 +10,7 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 
+from baton_protocol.ids import decode
 from baton_server.ledger.application.ports import (
     FindingMark,
     FindingQuery,
@@ -27,7 +28,7 @@ from baton_server.ledger.domain.accounting import ActiveInterval
 from baton_server.ledger.domain.approvals import Approval, TargetKind
 from baton_server.ledger.domain.checks import Check
 from baton_server.ledger.domain.findings import Citation, CitationCheck, CitationOutcome, Finding
-from baton_server.ledger.domain.refs import Direction, NodeRef
+from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType
 from baton_server.ledger.domain.results import DatasetRef, Result, ResultKind, ResultState
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
@@ -99,6 +100,7 @@ class MemoryResults:
                 and (query.since is None or r.recorded_at >= query.since)
                 and (query.step_id is None or r.step_id == query.step_id)
                 and (query.item_ids is None or r.item_id in query.item_ids)
+                and (query.step_ids is None or r.step_id in query.step_ids)
             )
 
         rows = sorted((r for r in self.rows.values() if keep(r)), key=lambda r: (r.recorded_at, r.id), reverse=True)
@@ -121,8 +123,16 @@ class MemoryResults:
         return newest
 
     async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+        """As the repository answers: a commit or file node by its result's node, any other result node by the id
+        it names (``result:res_x`` and ``finding:res_x`` both name result ``x``)."""
         live = [r for r in self.rows.values() if r.org_id == org_id and r.state is not ResultState.SUPERSEDED]
-        return {r.node: copy.deepcopy(r) for r in sorted(live, key=lambda r: r.recorded_at) if r.node in refs}
+        found = {r.node: copy.deepcopy(r) for r in sorted(live, key=lambda r: r.recorded_at) if r.node in refs}
+        for ref in refs:
+            if ref.is_result and ref.type not in (NodeType.COMMIT, NodeType.FILE) and ref not in found:
+                result = self.rows.get(decode(ref.id, "res"))
+                if result is not None and result.org_id == org_id:
+                    found[ref] = copy.deepcopy(result)
+        return found
 
     async def by_commit(self, org_id: uuid.UUID, sha_prefix: str, limit: int) -> Sequence[Result]:
         found = [

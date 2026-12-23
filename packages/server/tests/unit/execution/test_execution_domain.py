@@ -20,15 +20,23 @@ from baton_server.execution.domain.sessions import (
 from baton_server.execution.domain.work import (
     Activity,
     ActivityState,
+    CheckpointCause,
     Decision,
     ProgressRun,
     RunMode,
     RunState,
     Step,
+    StepCheckpoint,
     StepState,
 )
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    PersonRequired,
+    TransitionNotAllowed,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.events import TextField
 from packages.server.tests.unit.shared.clock import START
 
@@ -58,6 +66,51 @@ def session(liveness: Liveness = Liveness.HEARTBEAT) -> Session:
 
 def at(**delta: float) -> dt.datetime:
     return START + dt.timedelta(**delta)
+
+
+def test_a_session_born_offline_never_counts_its_outage_from_after_its_own_start() -> None:
+    """A device clock ahead of baton's buffers a start later than the session's start in database time, which
+    ``sessions_outage_from_ck`` refuses: the outage then counts from the session's start."""
+    born, _ = Session.start(
+        org_id=ORG,
+        session_id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        host_kind="claude-code",
+        liveness=Liveness.HEARTBEAT,
+        trust=TrustLevel.DEVICE_HOOK,
+        now=START,
+        lease_time=TIMERS.lease_time,
+        member_id=ANA,
+        outage_from=at(minutes=3),
+    )
+    assert born.outage_from == born.started_at
+
+
+def born_offline(buffered_start: dt.datetime) -> Session:
+    """A session a replay creates at ``START`` from the start its device buffered at ``buffered_start``."""
+    born, _ = Session.start(
+        org_id=ORG,
+        session_id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        host_kind="claude-code",
+        liveness=Liveness.HEARTBEAT,
+        trust=TrustLevel.DEVICE_HOOK,
+        now=START,
+        lease_time=TIMERS.lease_time,
+        member_id=ANA,
+        outage_from=buffered_start,
+    )
+    return born
+
+
+def test_a_session_born_offline_counts_its_outage_from_no_earlier_than_the_buffers_seven_days() -> None:
+    """The device's outage buffer keeps 7 days of events (hooks.md): a start buffered 30 days ago, which no buffered
+    event can follow, would make every claim granted in the 23 days before a conflict after the outage."""
+    assert born_offline(START - dt.timedelta(days=30)).outage_from == START - dt.timedelta(days=7)
+
+
+def test_a_session_born_offline_keeps_a_buffered_start_inside_the_buffers_seven_days() -> None:
+    assert born_offline(START - dt.timedelta(days=2)).outage_from == START - dt.timedelta(days=2)
 
 
 def test_a_heartbeat_pushes_the_lease_and_never_shortens_it() -> None:
@@ -213,6 +266,31 @@ def test_an_activity_counts_its_running_time_only() -> None:
     assert refused.value.allowed == ()
 
 
+def test_a_running_activity_records_a_checkpoint_of_its_own() -> None:
+    activity, _ = Activity.start(
+        org_id=ORG, activity_id=uuid.uuid4(), session_id=uuid.uuid4(), item_id=uuid.uuid4(), title="survey", now=START
+    )
+    result, claim = uuid.uuid4(), uuid.uuid4()
+    checkpoint, entry = StepCheckpoint.of_activity(
+        org_id=ORG,
+        checkpoint_id=uuid.uuid4(),
+        activity=activity,
+        cause=CheckpointCause.RESULT,
+        now=at(minutes=5),
+        result_ids=[result, result],
+        claim_ids=[claim],
+        session_id=activity.session_id,
+    )
+    assert (checkpoint.activity_id, checkpoint.run_id, checkpoint.step_id) == (activity.id, None, None)
+    assert (entry.type, entry.subject_type, entry.subject_id) == ("step.checkpointed", "activity", activity.id)
+    assert entry.payload == {"cause": "result", "results": [result], "claims": [claim]}
+    activity.transition("pause", at(minutes=6))
+    with pytest.raises(TransitionNotAllowed):
+        StepCheckpoint.of_activity(
+            org_id=ORG, checkpoint_id=uuid.uuid4(), activity=activity, cause=CheckpointCause.CLAIM, now=at(minutes=7)
+        )
+
+
 def run_with_steps() -> ProgressRun:
     run, _ = ProgressRun.start(
         org_id=ORG,
@@ -257,6 +335,26 @@ def test_a_step_closes_only_with_evidence_and_after_its_dependencies() -> None:
     assert run.headline() == "1 of 3 steps · now 2. api"
 
 
+def test_a_pending_step_waits_for_its_first_open_dependency_by_number_until_it_closes() -> None:
+    """Only a pending step waits, and only for a dependency still open: the api, running while the design it depends
+    on is open again, waits for nothing, and once the api closes the release waits for the docs alone."""
+    run = run_with_steps()
+    run.add_steps([Step(uuid.uuid4(), 0, "release", depends_on=(3, 2))])
+    design, api, docs, release = run.steps
+    before = [run.waits_for(step) for step in run.steps]
+    run.transition_step(design.id, "start", now=START)
+    run.transition_step(design.id, "close", now=START, glyph="✓", text=evidence())
+    run.transition_step(api.id, "start", now=START)
+    run.transition_step(design.id, "reopen", now=START, reason=TextField("reason", "the schema changed", ANA))
+    reopened = [run.waits_for(step) for step in (api, docs, release)]
+    for step in (design, api):
+        run.transition_step(step.id, "close", now=START, glyph="✓", text=evidence())
+
+    assert before == [None, (1, "design"), (2, "api"), (2, "api")]
+    assert reopened == [None, (2, "api"), (2, "api")]
+    assert [run.waits_for(step) for step in (docs, release)] == [None, (3, "docs")]
+
+
 def test_reopening_a_step_flags_its_closed_dependents() -> None:
     run = run_with_steps()
     design, api, docs = run.steps
@@ -284,17 +382,17 @@ def test_a_blocked_step_blocks_the_run() -> None:
     assert events[-1].type == "run.state_changed"
 
 
-def test_a_run_ends_done_only_when_finished_or_with_a_reason() -> None:
+def test_a_run_ends_done_only_when_finished_and_otherwise_ends_ended_with_a_reason() -> None:
     run = run_with_steps()
     with pytest.raises(Conflict):
-        run.end(now=at(minutes=5), waiting_decisions=0, reason=None)
+        run.end(now=at(minutes=5), waiting_decisions=0, reason=None, by=ANA)
     (ended,) = run.end(
-        now=at(minutes=12, seconds=20), waiting_decisions=1, reason=TextField("reason", "out of scope", ANA)
+        now=at(minutes=12, seconds=20), waiting_decisions=1, reason=TextField("reason", "out of scope", ANA), by=ANA
     )
-    assert ended.payload["outcome"] == "done"
+    assert ended.payload["outcome"] == "ended"
     assert ended.payload["forced"] is True
     assert ended.payload["active_minutes_x10"] == 123
-    assert run.state is RunState.DONE
+    assert run.state is RunState.ENDED
 
 
 def test_a_steps_active_minutes_run_from_its_start_to_its_close_and_the_run_sums_them() -> None:
@@ -306,7 +404,7 @@ def test_a_steps_active_minutes_run_from_its_start_to_its_close_and_the_run_sums
     run.transition_step(api.id, "close", now=at(minutes=52, seconds=30), glyph="⚠", text=evidence())
     run.transition_step(docs.id, "skip", now=at(minutes=53), reason=TextField("reason", "not needed", ANA))
     assert (design.active_minutes, api.active_minutes, docs.active_minutes) == (30.0, 12.5, None)
-    (ended,) = run.end(now=at(minutes=90), waiting_decisions=0, reason=None)
+    (ended,) = run.end(now=at(minutes=90), waiting_decisions=0, reason=None, by=ANA)
     assert run.actual_active_minutes == 42.5
     assert ended.payload["active_minutes_x10"] == 425
 
@@ -320,7 +418,7 @@ def test_a_run_whose_steps_never_started_counts_its_wall_time() -> None:
         goal=TextField("goal", "ship", ANA),
         now=START,
     )
-    run.end(now=at(minutes=20), waiting_decisions=0, reason=None)
+    run.end(now=at(minutes=20), waiting_decisions=0, reason=None, by=ANA)
     assert run.actual_active_minutes == 20.0
 
 
@@ -357,6 +455,50 @@ def test_run_and_step_entries_carry_their_verified_state() -> None:
     (moved,) = run.transition_step(step.id, "start", now=START)
     assert moved.payload["after"]["state"] == "running"
     assert moved.payload["after"]["version"] == 2
+
+
+def test_a_steps_changes_move_the_steps_version_and_journal_only_the_step() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    session_id = uuid.uuid4()
+    entries = [
+        *run.add_steps([Step(uuid.uuid4(), 0, "review")]),
+        *run.update_step(design.id, estimate_minutes=30),
+        *run.transition_step(design.id, "start", now=START, session_id=session_id),
+        *run.hold_for_approvals(design.id, glyph="✓", text=evidence(), results=()),
+    ]
+    design.needs_approval = True
+    entries += run.release_hold(design.id)
+    entries += run.unverify_on_session_end(design.id, session_id=session_id, checkpoint_id=uuid.uuid4(), now=START)
+    entries += run.resume_step(design.id, session_id=session_id, checkpoint_id=uuid.uuid4(), now=START)
+    assert [entry.subject_type for entry in entries] == ["step"] * 7
+    assert run.version == 1
+    assert design.version == 7
+    assert entries[-1].payload["after"]["version"] == design.version
+
+
+def test_a_block_that_blocks_the_run_moves_and_journals_both() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    run.transition_step(design.id, "start", now=START)
+    blocked, changed = run.transition_step(design.id, "block", now=START)
+    assert (blocked.subject_type, blocked.payload["after"]["version"]) == ("step", 3)
+    assert (changed.type, changed.payload["after"]["version"]) == ("run.state_changed", 2)
+    unblocked, running = run.transition_step(design.id, "unblock", now=START)
+    assert (unblocked.payload["after"]["version"], running.payload["after"]["version"]) == (4, 3)
+    assert run.version == 3
+
+
+def test_a_runs_revision_moves_with_every_change_of_the_run_or_a_step() -> None:
+    run = run_with_steps()
+    revisions = [run.revision]
+    run.transition_step(run.steps[0].id, "start", now=START)
+    revisions.append(run.revision)
+    run.add_steps([Step(uuid.uuid4(), 0, "review")])
+    revisions.append(run.revision)
+    run.orphan()
+    revisions.append(run.revision)
+    assert revisions == sorted(set(revisions))
 
 
 def test_updating_a_step_changes_its_plan_and_bumps_its_version() -> None:
@@ -416,10 +558,10 @@ def test_steps_a_decision_names_need_an_approval_before_the_run_ends() -> None:
         run.transition_step(step.id, "close", now=START, glyph="✓", text=evidence())
     assert run.missing_approvals() == [design.id]
     with pytest.raises(Conflict):
-        run.end(now=START, waiting_decisions=0, reason=None)
-    run.approve_step(design.id)
+        run.end(now=START, waiting_decisions=0, reason=None, by=ANA)
+    design.approved = True  # the ledger recorded the approval; the run reads it as it loads (SqlRuns)
     assert run.missing_approvals() == []
-    run.end(now=START, waiting_decisions=0, reason=None)
+    run.end(now=START, waiting_decisions=0, reason=None, by=ANA)
     assert run.state is RunState.DONE
 
 
@@ -491,8 +633,24 @@ def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
     assert [event.type for event in events] == ["decision.opened", "decision.taken"]
     assert decision.chosen == "A"
     assert decision.automatic
-    (changed,) = decision.decide(letter="B", by=ANA, now=START)
+    (changed,) = decision.decide(letter="B", by=ANA, as_person=False, now=START)  # an agent may change it
     assert changed.payload == {"from": "A", "to": "B"}
+
+
+def test_an_auto_decision_is_changed_only_by_its_askers_member() -> None:
+    decision, _ = Decision.open(
+        org_id=ORG,
+        decision_id=uuid.uuid4(),
+        question=TextField("question", "Empty lines?", ANA),
+        options=options(),
+        recommended="A",
+        mode=RunMode.AUTO,
+        now=START,
+        author_member_id=ANA,
+    )
+    with pytest.raises(Forbidden):
+        decision.decide(letter="B", by=uuid.uuid4(), as_person=True, now=START)
+    assert (decision.chosen, decision.automatic, decision.version) == ("A", True, 1)
 
 
 def test_a_guided_decision_waits_for_its_person_only() -> None:
@@ -511,8 +669,11 @@ def test_a_guided_decision_waits_for_its_person_only() -> None:
     assert len(events) == 1
     assert decision.waiting
     with pytest.raises(Forbidden):
-        decision.decide(letter="A", by=ANA, now=START)
-    decision.decide(letter="B", by=ben, now=START)
+        decision.decide(letter="A", by=ANA, as_person=True, now=START)
+    with pytest.raises(PersonRequired):  # Ben's agent, never Ben himself (AC-134)
+        decision.decide(letter="A", by=ben, as_person=False, now=START)
+    assert decision.waiting
+    decision.decide(letter="B", by=ben, as_person=True, now=START)
     assert (decision.chosen, decision.automatic) == ("B", False)
 
 

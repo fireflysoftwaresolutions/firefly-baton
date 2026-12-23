@@ -96,7 +96,7 @@ class StepTakes:
         based_on: int | None,
     ) -> StepTakeOutcome:
         """``takeStep``: taken at once what R56.1 allows, else a take request to the decider baton chooses (R56.3)."""
-        run = await self._runs.run(principal, run_id)
+        run = await self._runs.writable_run(principal, run_id)
         step = run.step(step_id)
         project_id = run.project_id
         if project_id is None:

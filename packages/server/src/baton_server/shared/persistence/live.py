@@ -22,6 +22,7 @@ from sqlalchemy import func, insert, select
 from baton_server.shared.persistence.locks import lock_live
 from baton_server.shared.persistence.models import LiveEventModel
 from baton_server.shared.persistence.notify import Channel, notify_on
+from baton_server.shared.persistence.positions import POSITION_ATTRIBUTE
 from baton_server.shared.persistence.synchronization import LAST, before_commit, open_unit
 
 _BUFFER = "baton.live_events"
@@ -119,6 +120,14 @@ class LiveEventWriter:
         before_commit(LAST, self._flush)
 
     async def _flush(self) -> None:
-        buffered: list[LiveEvent] = open_unit().attributes.pop(_BUFFER, [])
-        if buffered:
-            await self._events.write_all(buffered)
+        """The buffered events, each event of a journal entry (one with a ``batonchain``) with the unit's journal
+        position as ``batonposition``, allocated just before (events.md, "Live stream")."""
+        unit = open_unit()
+        buffered: list[LiveEvent] = unit.attributes.pop(_BUFFER, [])
+        if not buffered:
+            return
+        position = unit.attributes.get(POSITION_ATTRIBUTE)
+        for event in buffered:
+            if event.event.get("batonchain") is not None:
+                event.event["batonposition"] = position
+        await self._events.write_all(buffered)

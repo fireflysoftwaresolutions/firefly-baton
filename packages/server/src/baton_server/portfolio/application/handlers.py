@@ -51,6 +51,7 @@ from baton_server.portfolio.application.commands import (
     TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
+    UpdateInitiativeSection,
     UpdateMilestone,
     UpdateNoteSection,
     UpdateProject,
@@ -216,7 +217,19 @@ class UpdateNoteSectionHandler(_PortfolioHandler, CommandHandler[UpdateNoteSecti
     async def do_handle(self, m: UpdateNoteSection) -> Body:
         return await self._bodies.section(
             await self._p.write_note_section(
-                m.principal, m.project_id, m.section, m.text, reason=m.reason, based_on=m.based_on
+                m.principal, m.project_id, m.section, m.text, reason=m.reason, based_on=m.based_on, title=m.title
+            )
+        )
+
+
+@command_handler
+@service
+class UpdateInitiativeSectionHandler(_PortfolioHandler, CommandHandler[UpdateInitiativeSection, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdateInitiativeSection) -> Body:
+        return await self._bodies.section(
+            await self._p.write_initiative_section(
+                m.principal, m.initiative_id, m.section, m.text, reason=m.reason, based_on=m.based_on, title=m.title
             )
         )
 

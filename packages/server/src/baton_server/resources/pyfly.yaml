@@ -37,6 +37,10 @@ pyfly:
         show-components: "never"
     server:
       port: 9090
+  # pyfly's admin dashboard (/admin on the management port) is off: its defaults switch it on without sign-in, and the
+  # management port serves only health, info and metrics (docs/operations.md).
+  admin:
+    enabled: false
   data:
     enabled: true
     relational:
@@ -53,6 +57,9 @@ pyfly:
       connect-args:
         timeout: 5
         command_timeout: 30
+      # Readiness fails while PostgreSQL does not answer SELECT 1 within 1 second (ADR 0037).
+      health:
+        timeout: 1
   cqrs:
     enabled: true
     # Rights are checked by @pre_authorize on the controllers and by the handlers, not by the bus.
@@ -65,8 +72,20 @@ pyfly:
     provider: "postgres"
     outbox:
       auto-create-tables: false
+  # Every profile runs the scheduler, so every profile takes each locked job's cluster lock in PostgreSQL: one replica
+  # runs each tick of a job declared with lock=..., and the others skip it. The lock is a session-level advisory lock
+  # on a connection of the primary pool, held only while the job runs (autocommit, so the role's idle-in-transaction
+  # and transaction timeouts never end it), released when the run ends or fails, at the job's lock_ttl, or by
+  # PostgreSQL when the replica's connection drops. It needs no table. Its key is a 64-bit BLAKE2b hash of the job's
+  # lock name (baton.<job> or Class.method), where baton's own transaction locks hash 'baton:<kind>:...' texts with
+  # hashtextextended: the two never share a name, and the keys are apart by a 64-bit hash.
+  # baton-server job run takes the same lock (docs/operations.md, "Run a scheduled job now").
   scheduling:
     enabled: true
+    lock:
+      provider: "postgres"
+      postgres:
+        advisory: true
   # MCP protocol sessions of 2025-11-25 clients live in the shared SQL store (pyfly_mcp_sessions, migration 0001),
   # so every replica serves every session; the table belongs to the migrations, never to pyfly's DDL.
   mcp:
@@ -90,8 +109,14 @@ pyfly:
       extra-patterns:
         BATON_TOKEN: "btn_[a-z]{3}_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}"
         OAUTH_PARAMETER: "(?i)\\b(?:code|state|device_code|access_token|refresh_token|id_token)=[^&\\s\"]+"
+        # A typed email keeps only its domain (ADR 0049 decision 2); an identity link's id ties a member to a move
+        # and is replaced (D310), so the TYPEID shapes kept below leave lnk_ out.
+        LOGIN_HINT: "(?i)(?<=login_hint=)[^&\\s\"]+?(?=%40|@)"
+        IDENTITY_LINK: "\\blnk_[0-9a-hjkmnp-tv-z]{26}\\b"
+        # A data request download's one-time reference (base64url of 32 random bytes) never reaches a log.
+        DATA_REQUEST_REF: "(?<=[?&]ref=)[0-9A-Za-z_-]{43}"
       preserve-patterns:
-        TYPEID: "\\b[a-z]{2,4}_[0-9a-hjkmnp-tv-z]{26}\\b"
+        TYPEID: "\\b(?!lnk_)[a-z]{2,4}_[0-9a-hjkmnp-tv-z]{26}\\b"
       deny-fields: ["password", "token", "secret", "authorization", "cookie", "set-cookie", "x-baton-access-reason",
         "access_reason", "x-baton-csrf", "client_secret", "code", "device_code", "state"]
       # Server access logs and anything else written to stdout and stderr pass the same redaction.
@@ -106,10 +131,48 @@ pyfly:
 baton:
   profile: "prod"
   public-url: "${PYFLY_BATON_PUBLIC_URL:}"
+  # On SIGTERM readiness fails at once and the replica serves this many seconds more, so the load balancer stops
+  # sending it requests before it stops taking them (ADR 0037).
+  shutdown:
+    drain-delay: 5
+  # The deployment provider (the console's OpenID Connect client): every key is declared here, so its environment
+  # variable binds (PYFLY_BATON_OIDC_PROVIDER_NAME, PYFLY_BATON_OIDC_SECOND_FACTOR_ACR). provider-name is what the
+  # sign-in button names; second-factor lists what shows a break-glass admin's second factor (RFC 8176 amr values,
+  # and acr values, which baton also sends as acr_values), comma separated.
   oidc:
     issuer: ""
     client-id: ""
     client-secret: ""
+    provider-name: ""
+    second-factor:
+      amr: "mfa,otp,hwk,swk"
+      acr: ""
+  # Organization sign-in (ADR 0049): hosts of organization issuers that may resolve to private addresses, the DNS
+  # resolvers of domain verification (empty: the system's), and the Keycloak stand-ins of the dev and test profiles,
+  # which the prod profile refuses.
+  identity:
+    private-issuers: ""
+    dns:
+      nameservers: ""
+    emulation:
+      entra-authority: ""
+      google-issuer: ""
+      insecure-issuers: ""
+  # The secret store's key ring (D292): key-id=base64url pairs of 32 random bytes, comma separated, and the id new
+  # secrets are sealed with. The prod profile refuses to start without it.
+  secrets:
+    keys: ""
+    active-key: ""
+  # baton's broker for the MCP authorization server (ADR 0049 decision 13): the one client baton-broker's secret (the
+  # realm holds it too), the realm's broker endpoint as its one redirect, and the ID tokens' ES256 key ring
+  # (key-id=base64url PKCS#8 DER of a P-256 key, comma separated) with the id that signs. Every key is published:
+  # add a key at least 10 minutes before it signs, keep a retired one at least 15 minutes (deploy/keycloak/README.md).
+  # Needed whenever baton.mcp.oauth.enabled is true.
+  broker:
+    client-secret: ""
+    redirect-uri: ""
+    signing-keys: ""
+    active-signing-key: ""
   trusted-proxies: ""
   checkpoint-sink:
     kind: "none"

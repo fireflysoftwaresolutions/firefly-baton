@@ -7,3 +7,6 @@ pyfly:
 baton:
   profile: "dev"
   public-url: "${PYFLY_BATON_PUBLIC_URL:http://127.0.0.1:8080}"
+  # No load balancer drains a developer's or a test's replica: Ctrl+C and SIGTERM stop it at once.
+  shutdown:
+    drain-delay: 0

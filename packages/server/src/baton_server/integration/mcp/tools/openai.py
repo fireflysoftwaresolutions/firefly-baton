@@ -47,7 +47,7 @@ class ConsoleLinks:
             return f"{self._origin}/items/{ref}"
         if ref.startswith("dec_"):
             return f"{self._origin}/inbox"
-        return f"{self._origin}/trace?from={ref}"
+        return f"{self._origin}/history?from={ref}"  # History opens the result's trace (the console's ?from=)
 
 
 def item_body_text(item: Mapping[str, Any], budget: int) -> str:

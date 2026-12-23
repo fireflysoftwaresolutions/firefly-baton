@@ -33,6 +33,7 @@ from baton_server.integration.mcp.text import (
     quoted,
     resource_label,
 )
+from baton_server.shared.web.representation import rfc3339_moment
 
 SHOWN_SESSIONS = 5
 LISTED_MORE = 3
@@ -87,6 +88,8 @@ class BoardView:
     console: str = ""
     handoff_titles: Mapping[str, Sequence[str]] = field(default_factory=dict[str, Sequence[str]])
     """The titles of the first work items each handoff carries, by the handoff's id."""
+    held_counts: Mapping[str, int] = field(default_factory=dict[str, int])
+    """How many claims each listed session holds, by its ``ses_`` id, when ``claims`` carries only its first few."""
 
 
 def zone_of(value: str | None) -> ZoneInfo:
@@ -97,14 +100,10 @@ def zone_of(value: str | None) -> ZoneInfo:
 
 
 def parse_time(value: object) -> dt.datetime | None:
+    """A time of baton's answers, or an ``{at}`` holding one, as its moment in UTC; None for anything else."""
     if isinstance(value, Mapping):
         value = cast("Mapping[str, Any]", value).get("at")
-    if not isinstance(value, str):
-        return None
-    try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
+    return rfc3339_moment(value) if isinstance(value, str) else None
 
 
 def clock(value: object, zone: str) -> str:
@@ -287,14 +286,15 @@ def session_line(view: BoardView, session: Mapping[str, Any]) -> str:
     own = [claim for claim in view.claims if session_id_of(claim) == session.get("id")]
     held = [claim for claim in own if claim.get("state") == "granted"]
     waits = [claim for claim in own if claim.get("state") == "waiting"]
+    holding = max(len(held), view.held_counts.get(str(session.get("id")), 0))
     tail: list[str] = []
     verb = "hold" if mine else "holds"
     if session.get("state") == "stale" and held:
         lapse = min(str(cast("Mapping[str, Any]", claim.get("lease_end") or {}).get("at") or "") for claim in held)
         owner = "Your" if mine else f"{member_name(session.get('member'))}'s"
         tail.append(f"{owner} claim on {short_label(held[0])} lapses at {clock(lapse, view.zone)}")
-    elif len(held) > 2:
-        tail.append(f"{verb} {len(held)} claims")
+    elif holding > 2:
+        tail.append(f"{verb} {holding} claims")
     elif held:
         modes = ", ".join(dict.fromkeys(name(claim.get("mode")) for claim in held))
         tail.append(f"{verb} {' and '.join(short_label(claim) for claim in held)}" + (f" ({modes})" if mine else ""))
@@ -317,6 +317,13 @@ def ordered_sessions(view: BoardView) -> list[Mapping[str, Any]]:
         )
 
     return sorted(view.sessions, key=rank)
+
+
+def shown_sessions(view: BoardView) -> list[Mapping[str, Any]]:
+    """The sessions the text gives a line of their own: the reader's, then the others that are not idle, at most
+    ``SHOWN_SESSIONS``; the claims the text reads are only theirs."""
+    ordered = ordered_sessions(view)
+    return [item for item in ordered if item.get("state") != "idle" or is_mine(view, item)][:SHOWN_SESSIONS]
 
 
 def fallback_text(view: BoardView, budget: int = BRIEFING_LIMIT) -> str:
@@ -357,7 +364,7 @@ def fallback_text(view: BoardView, budget: int = BRIEFING_LIMIT) -> str:
         people = len({str(cast("Mapping[str, Any]", item.get("member") or {}).get("id")) for item in sessions})
         if sessions:
             lines.add(f"Who works in {name(project.get('name'), 80)} ({people} people, {len(sessions)} sessions):")
-            shown = [item for item in sessions if item.get("state") != "idle" or is_mine(view, item)][:SHOWN_SESSIONS]
+            shown = shown_sessions(view)
             lines.extend(session_line(view, session) for session in shown)
             rest = [item for item in sessions if item not in shown]
             if rest:

@@ -92,13 +92,39 @@ class KnowledgeApi:
         )
         return await self._bodies.recalled(principal.org_id, recalled)
 
-    async def compose_briefing(self, principal: Principal, session_id: uuid.UUID) -> Briefing:
-        return await self.briefing.compose(principal, session_id)
+    async def compose_briefing(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Briefing:
+        return await self.briefing.compose(
+            principal, session_id, reserve=reserve, adopted=adopted, adopting=adopting, recall=recall
+        )
 
-    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> dict[str, Any]:
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> dict[str, Any]:
         """The session-start briefing as the contract's ``Briefing`` (``getBriefing``, the hook and MCP session
-        start)."""
-        return await self._bodies.briefing(principal.org_id, await self.compose_briefing(principal, session_id))
+        start); its text leaves ``reserve`` characters for the fixed lines the hook answer adds after it. A start
+        passes the claims it ``adopted`` and how many it is still ``adopting`` (claims.md P16), which the first
+        line names and ``adopted_claims`` lists. Only a start passes ``recall``, which marks and journals the lessons
+        shown; a read of the briefing writes nothing (D628)."""
+        composed = await self.compose_briefing(
+            principal, session_id, reserve=reserve, adopted=adopted, adopting=adopting, recall=recall
+        )
+        return await self._bodies.briefing(principal.org_id, composed)
 
     async def import_lesson(
         self,

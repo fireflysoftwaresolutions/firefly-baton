@@ -8,20 +8,25 @@ The execution context's playbook runs open a run step's approval requests with `
 every exit criterion but the approvals holds (again for a step nobody could approve, when the project's access
 changes, R37.13), withdraw them with ``withdraw_step_approval_requests`` when the step leaves running, and close the
 step on ``StepApprovalAnswered`` (ADR 0042 decision 10, ADR 0043).
+
+The knowledge context keeps a standing ask with ``keep_ask`` and ``end_ask``: the lessons a project's agents wrote
+that wait for a person, one item per member who may confirm them (D493).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
+from baton_server.coordination.domain.events import ItemLockRenewed
 from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered, MemberDeactivated
+from baton_server.inbox.application.asks import StandingAsks
 from baton_server.inbox.application.bodies import InboxBodies
 from baton_server.inbox.application.ports import MentionTarget, StepApprovalFacts, StepApprovalState
 from baton_server.inbox.application.services import InboxService
@@ -67,12 +72,18 @@ __all__ = [
 @service
 class InboxApi:
     def __init__(
-        self, service: InboxService, steps: StepApprovalService, takes: TakeRequests, bodies: InboxBodies
+        self,
+        service: InboxService,
+        steps: StepApprovalService,
+        takes: TakeRequests,
+        bodies: InboxBodies,
+        asks: StandingAsks | None = None,
     ) -> None:
         self.service = service
         self.steps = steps
         self.takes = takes
         self._bodies = bodies
+        self._asks = asks
 
     async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[Request]) -> list[dict[str, Any]]:
         """The contract's ``Request`` bodies of these requests, in their order."""
@@ -102,6 +113,13 @@ class InboxApi:
         """The unit's open take requests, oldest first (``take_requests_open``, a card's ``take_requested``): now, or
         as of ``moment``."""
         return await self.takes.open_about(org_id, unit, moment=moment)
+
+    async def open_take_counts(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, int]:
+        """How many open take requests each unit has (My work's steps), now or as of ``moment``, in one statement;
+        a unit with none is left out."""
+        return await self.takes.open_counts(org_id, units, moment=moment)
 
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
@@ -227,9 +245,16 @@ class InboxApi:
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
+        written: str | None = None,
     ) -> Sequence[MentionTarget]:
         return await self.service.mention(
-            principal, source_type=source_type, source_id=source_id, text=text, project_id=project_id, ref=ref
+            principal,
+            source_type=source_type,
+            source_id=source_id,
+            text=text,
+            project_id=project_id,
+            ref=ref,
+            written=written,
         )
 
     async def notify(
@@ -244,7 +269,15 @@ class InboxApi:
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
+        waiting_since: dt.datetime | None = None,
+        ends_at: dt.datetime | None = None,
     ) -> Sequence[InboxItem]:
+        """``reason``: a person's text for a reassignment or a break, with its author, kept beside the summary as
+        ``InboxItem.reason`` (D258). ``waiting_since`` and ``ends_at``: since when someone waits on the members for
+        it and when what it is about ends, as the record gives them (a handoff's expiry), which order the inbox
+        (D196); a lock warning's end comes from its group key."""
         return await self.service.notify(
             org_id,
             member_ids=member_ids,
@@ -255,7 +288,17 @@ class InboxApi:
             project_id=project_id,
             group_key=group_key,
             exclude=exclude,
+            reason=reason,
+            reason_author_member_id=reason_author_member_id,
+            waiting_since=waiting_since,
+            ends_at=ends_at,
         )
+
+    @app_event_listener
+    async def on_item_lock_renewed(self, fact: ItemLockRenewed) -> None:
+        """A renewed lock's open warnings close in the renewal's unit: they name an end that no longer holds."""
+        if fact.holder_member_id is not None:
+            await self.service.lock_renewed(fact.org_id, fact.holder_member_id, fact.claim_id)
 
     async def close(
         self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
@@ -264,6 +307,41 @@ class InboxApi:
         return await self.service.close_ref(
             org_id, ref_type=ref_type, ref_id=ref_id, taken_by_member_id=taken_by_member_id
         )
+
+    # -- standing asks (D493) ----------------------------------------------------------------------------------------
+
+    def _standing(self) -> StandingAsks:
+        if self._asks is None:
+            raise RuntimeError("the inbox was built without its standing asks")
+        return self._asks
+
+    async def keep_ask(
+        self,
+        org_id: uuid.UUID,
+        *,
+        ref_type: str,
+        ref_id: str,
+        project_id: uuid.UUID | None,
+        member_ids: Collection[uuid.UUID],
+        summary: str,
+        since: dt.datetime,
+    ) -> None:
+        """One open notice per member of ``member_ids`` about the record (``ref_type`` one of ``STANDING_ASKS``),
+        saying ``summary`` and dated ``since``, with ``open`` as its only action; the other members' open items about
+        it close. The same facts again change nothing."""
+        await self._standing().keep(
+            org_id,
+            ref_type=ref_type,
+            ref_id=ref_id,
+            project_id=project_id,
+            member_ids=member_ids,
+            summary=summary,
+            since=since,
+        )
+
+    async def end_ask(self, org_id: uuid.UUID, *, ref_type: str, ref_id: str) -> None:
+        """Nothing the ask is about waits any more: every open item about the record closes."""
+        await self._standing().end(org_id, ref_type=ref_type, ref_id=ref_id)
 
     async def expire_due(self, org_id: uuid.UUID) -> int:
         """Expire due requests; a step approval request instead stays open while its step runs (R37.12)."""

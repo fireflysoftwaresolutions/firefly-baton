@@ -132,7 +132,7 @@ class MilestoneService:
 
     async def _writable(self, principal: Principal, project_id: uuid.UUID) -> Project:
         project, _ = await self._access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
-        require_person(principal, console_path=f"/projects/{project.key}/milestones", command="baton milestone")
+        require_person(principal, console_path=f"/projects/{project.key}/work/milestones", command="baton milestone")
         project.ensure_writable()
         return project
 

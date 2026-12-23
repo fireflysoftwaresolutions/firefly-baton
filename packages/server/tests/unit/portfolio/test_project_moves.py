@@ -134,7 +134,22 @@ async def test_moving_a_project_hands_each_leaving_persons_work_to_work_to_as_on
     assert [member for member, _ in fact.leaving] == sorted([ANA, BEN], key=str)
     [changed] = harness.entries("project.changed")
     assert changed.payload["team"] == str(WEB_TEAM)
-    assert "handoff" not in changed.payload  # two people leave: two handoffs, each journaled by the handoffs context
+    # Two people leave: the entry lists both handoffs in member id order, the ids the handoffs context builds them
+    # under; the deprecated single handoff stays unset, since the move created more than one.
+    assert changed.payload["handoffs"] == [str(handoff) for _, handoff in fact.leaving]
+    assert len(set(changed.payload["handoffs"])) == 2
+    assert "handoff" not in changed.payload
+
+
+async def test_a_move_that_one_person_leaves_names_its_handoff_in_both_fields(harness: Harness) -> None:
+    project = await harness.register()
+    harness.directory.join(ANA, WEB_TEAM, "member")
+    await harness.service.update_project(principal(ANA), project, ProjectChanges(team_id=WEB_TEAM), based_on=1)
+    [fact] = [f for f in harness.facts_seen.published if isinstance(f, ProjectTeamChanged)]  # type: ignore[attr-defined]
+    [(member, handoff)] = fact.leaving
+    assert member == BEN
+    [changed] = harness.entries("project.changed")
+    assert (changed.payload["handoff"], changed.payload["handoffs"]) == (str(handoff), [str(handoff)])
 
 
 async def test_a_move_refuses_a_receiver_who_leaves_with_the_work(harness: Harness) -> None:

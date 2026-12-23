@@ -22,7 +22,13 @@ from baton_server.identity.application.ports import (
 )
 from baton_server.identity.domain.devices import Agent
 from baton_server.identity.domain.events import OrganizationFounded
-from baton_server.identity.domain.organization import MemberStatus, Organization, require_bootstrap_allowed
+from baton_server.identity.domain.organization import (
+    MemberKind,
+    MemberStatus,
+    Organization,
+    SurfaceContact,
+    require_bootstrap_allowed,
+)
 from baton_server.identity.domain.teams import Invitation, Team, TeamRole
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.attribution import Attribution
@@ -102,6 +108,7 @@ class OrganizationService:
         legal_hold: bool | None = None,
         legal_hold_reason: str | None = None,
         privacy_notice: Mapping[str, str] | None = None,
+        surface_contact: tuple[SurfaceContact, str | None] | None = None,
     ) -> Organization:
         """``updateOrganization``: admin with step-up; surface switches and settings each journaled."""
         require_step_up(principal, await self._clock.now())
@@ -119,6 +126,7 @@ class OrganizationService:
             legal_hold=legal_hold,
             legal_hold_reason=legal_hold_reason,
             privacy_notice=dict(privacy_notice) if privacy_notice is not None else None,
+            surface_contact=surface_contact,
             author_member_id=principal.member_id,
         )
         if events:
@@ -220,6 +228,21 @@ class OrganizationService:
                 names[team_id] = team.name
         return names
 
+    async def people_roles(self, org_id: uuid.UUID) -> dict[uuid.UUID, OrgRole]:
+        """Each active person's organization role; placeholders and former members are left out."""
+        roles: dict[uuid.UUID, OrgRole] = {}
+        page = PageRequest(limit=500)
+        while True:
+            chunk = await self._members.list(org_id, page, status=MemberStatus.ACTIVE.value)
+            roles.update(
+                (member.id, member.org_role)
+                for member in chunk.items
+                if member.status is MemberStatus.ACTIVE and member.kind is MemberKind.PERSON
+            )
+            if chunk.next_cursor is None:
+                return roles
+            page = PageRequest.of(500, chunk.next_cursor)
+
     async def active_members(self, org_id: uuid.UUID) -> list[MemberSummary]:
         summaries: list[MemberSummary] = []
         page = PageRequest(limit=500)
@@ -274,13 +297,18 @@ class OrganizationService:
         return organization.default_team_id
 
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
-        """The agent of a session: found by (member or service account, host kind, label), created on first use."""
+        """The agent of a session (R46.9, D528): found by its member (or service account), host kind and the caller's
+        device or connector, none for the console, and created on first use. ``label`` only names a new agent: it
+        never finds one, so a renamed agent keeps its name and its id in its next session; True when it was created."""
+        member_id = principal.member_id
+        service_account_id = None if member_id else principal.service_account_id
+
         agent = await self._agents.find(
             principal.org_id,
-            member_id=principal.member_id,
-            service_account_id=None if principal.member_id else principal.service_account_id,
+            member_id=member_id,
+            service_account_id=service_account_id,
             host_kind=host_kind,
-            label=label,
+            device_id=principal.device_id,
         )
         if agent is not None:
             return agent, False
@@ -290,10 +318,13 @@ class OrganizationService:
             host_kind=host_kind,
             label=label,
             now=await self._clock.now(),
-            member_id=principal.member_id,
-            service_account_id=None if principal.member_id else principal.service_account_id,
+            member_id=member_id,
+            service_account_id=service_account_id,
+            device_id=principal.device_id,
         )
-        await self._agents.add(agent)
+        stored = await self._agents.add(agent)
+        if stored.id != agent.id:
+            return stored, False  # a concurrent first session on the same device registered it
         await self._journal.record(
             principal.org_id, ChainRef.organization(principal.org_id), events, principal.attribution()
         )

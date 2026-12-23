@@ -16,15 +16,20 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from enum import StrEnum
+from typing import Any, Protocol
 
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
+from baton_server.identity.domain.confirmations import PersonConfirmation
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization
 from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.group_sync import CurrentMembership, GroupMapping
 from baton_server.identity.domain.organization import Member, Organization
-from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
+from baton_server.identity.domain.providers import ProviderKind, ProviderSettings
+from baton_server.identity.domain.sign_in_policy import IdentityProvider, ProviderIdentityTimes, SettingsUnderTest
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -33,32 +38,58 @@ __all__ = [
     "AgentRepository",
     "AwayPeriod",
     "AwayPeriodRepository",
+    "BrokerCode",
+    "BrokerCodeStore",
     "ConnectorRevocationStore",
     "ConsoleSessionStore",
     "Delegation",
     "DelegationRepository",
     "DeviceAuthorizationStore",
     "DeviceRepository",
+    "DomainStatus",
+    "GroupMappingStore",
+    "IdentityLink",
+    "IdentityLinkRepository",
+    "IdentityMembership",
+    "IdentityProviderRepository",
     "Invitation",
     "InvitationRepository",
+    "LinkState",
+    "LinkedVia",
     "LoginAttemptStore",
+    "MappedMemberships",
+    "MemberIdentity",
+    "MemberIdentityRepository",
     "MemberNotices",
     "MemberRepository",
     "MergeCounts",
     "OrganizationRepository",
     "PendingSignInStore",
+    "PersonConfirmationRepository",
     "PlaceholderReferences",
     "ProjectDirectory",
+    "ProviderTest",
+    "ProviderTestState",
+    "ProviderTestStore",
     "ResolvedToken",
     "ServiceAccount",
     "ServiceAccountRepository",
     "SignInMembership",
+    "SignInPolicy",
+    "SignInPolicyRepository",
+    "SignInRoute",
+    "StoredGroupMapping",
+    "StoredProvider",
     "Team",
+    "TeamHandover",
     "TeamMembership",
     "TeamProject",
     "TeamRepository",
     "TokenRevocationNotifier",
     "TokenStore",
+    "UnlinkReason",
+    "VerifiedDomain",
+    "VerifiedDomainRepository",
 ]
 
 
@@ -109,6 +140,25 @@ class TeamRepository(Protocol):
         ...
 
 
+class MappedMemberships(Protocol):
+    """``team_members`` as group mappings make them (``source``, ``mapping_id``; R61.7): ``SqlTeams`` writes them, as it
+    writes every membership."""
+
+    async def sourced_memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[CurrentMembership]:
+        """The member's memberships with their source (``manual`` or ``mapping``), by team id: what ``GroupSync``
+        compares with a sign-in's groups."""
+        ...
+
+    async def put_mapped_member(self, org_id: uuid.UUID, membership: TeamMembership, mapping_id: uuid.UUID) -> bool:
+        """A membership a group mapping makes (source ``mapping``): inserted, or its role and mapping changed when it
+        is a mapping's already; a membership set by hand is never changed (False)."""
+        ...
+
+    async def lead_counts(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Each team's number of leads, in one read; teams without a lead are absent."""
+        ...
+
+
 class MemberRepository(Protocol):
     async def get(self, org_id: uuid.UUID, member_id: uuid.UUID, *, moment: AsOf | None = None) -> Member | None: ...
     async def get_many(
@@ -119,6 +169,11 @@ class MemberRepository(Protocol):
 
     async def find_by_oidc(self, org_id: uuid.UUID, issuer: str, subject: str) -> Member | None: ...
     async def find_by_email(self, org_id: uuid.UUID, email: str) -> Member | None: ...
+    async def holding_email(self, org_id: uuid.UUID, email: str) -> Sequence[Member]:
+        """The active and deactivated members whose email equals ``email`` as ``joining.email_key`` compares them
+        (trimmed, NFC, case-folded; D342, D353), by id. Erased members hold no email."""
+        ...
+
     async def find_by_email_sha256(self, org_id: uuid.UUID, digest: bytes) -> Member | None:
         """The active member whose verified email, trimmed and lowercased, has this SHA-256 (G-3); the digest is
         compared in the query and never stored or logged."""
@@ -127,6 +182,10 @@ class MemberRepository(Protocol):
     async def add(self, member: Member) -> None: ...
     async def save(self, member: Member, based_on: int) -> None: ...
     async def count_active_admins(self, org_id: uuid.UUID) -> int: ...
+    async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The active admins of the organization, by id (the people a sign-in notice goes to)."""
+        ...
+
     async def count_active_people(self, org_id: uuid.UUID) -> int:
         """Members of kind person with status active (placeholders and service accounts are not members)."""
         ...
@@ -174,7 +233,16 @@ class InvitationRepository(Protocol):
         """The open, unexpired invitation for this email or this issuer and subject (bootstrap)."""
         ...
 
-    async def add(self, invitation: Invitation) -> None: ...
+    async def unaccepted_for(self, org_id: uuid.UUID, email: str) -> Invitation | None:
+        """The unaccepted invitation whose email has ``email``'s ``joining.email_key``, expired or not; an open one
+        before an expired one (D437)."""
+        ...
+
+    async def add(self, invitation: Invitation) -> None:
+        """Insert it; ``Conflict`` (``invitation-open``, naming the invitation that holds the email) when another
+        unaccepted invitation of that email was stored first (``invitations_open_uq``)."""
+        ...
+
     async def accept(self, org_id: uuid.UUID, invitation_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime) -> bool:
         """Mark it accepted once; False when another sign-in took it first (single use)."""
         ...
@@ -232,10 +300,15 @@ class AgentRepository(Protocol):
         member_id: uuid.UUID | None,
         service_account_id: uuid.UUID | None,
         host_kind: str,
-        label: str,
-    ) -> Agent | None: ...
-    async def add(self, agent: Agent) -> None:
-        """Insert; when a concurrent first session inserted the same identity, do nothing (unique index)."""
+        device_id: uuid.UUID | None,
+    ) -> Agent | None:
+        """The agent of one member (or service account), host kind and device or connector, None for no device
+        (R46.9); never found by its label."""
+        ...
+
+    async def add(self, agent: Agent) -> Agent:
+        """Insert and answer the stored agent: ``agent``, or the one a concurrent first session stored for the same
+        member, host kind and device (until the split by device, D559, also the same label)."""
         ...
 
     async def save(self, agent: Agent, based_on: int) -> None: ...
@@ -251,6 +324,11 @@ class AgentRepository(Protocol):
 
 class DeviceRepository(Protocol):
     async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None: ...
+    async def lock(self, org_id: uuid.UUID, device_id: uuid.UUID, *, shared: bool = False) -> Device | None:
+        """The device, its row locked until the unit ends: ``FOR UPDATE``, or ``FOR SHARE`` when ``shared``. A
+        revocation locks it first; a session start reads it shared, so the two run one after the other."""
+        ...
+
     async def get_many(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]: ...
     async def find_by_install(
         self, org_id: uuid.UUID, member_id: uuid.UUID, install_id_hash: bytes
@@ -312,6 +390,13 @@ class TokenStore(Protocol):
         actor); returns them."""
         ...
 
+    async def lock_work_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, shared: bool) -> bool:
+        """Lock the work session a session token belongs to until the unit ends (``FOR SHARE`` for a replay,
+        ``FOR NO KEY UPDATE`` for the session's end) and answer whether it is still live. A replay that reissues a
+        session token and the session's end then run one after the other, in either order: the end comes before
+        the session's tokens in both, as the delegation does for a delegated token."""
+        ...
+
     async def list(
         self,
         org_id: uuid.UUID,
@@ -336,6 +421,11 @@ class TokenRevocationNotifier(Protocol):
 
 class DelegationRepository(Protocol):
     async def get(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None: ...
+    async def lock_shared(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
+        """The delegation with its row ``FOR SHARE`` until the unit ends: a replay that reissues its token and its
+        revocation (which updates the row first) then run one after the other, in either order."""
+        ...
+
     async def add(self, delegation: Delegation) -> None: ...
     async def revoke(self, org_id: uuid.UUID, delegation_id: uuid.UUID, at: dt.datetime) -> bool: ...
     async def revoke_for_member(
@@ -445,6 +535,20 @@ class ConnectorRevocationStore(Protocol):
 
     async def not_before(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str) -> dt.datetime | None: ...
 
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: the member's watermarks go (an erased member signs in nowhere, so none has a use left); answers
+        how many."""
+        ...
+
+
+class RunnerSubjectStore(Protocol):
+    """``runner_member_subjects``: the subject a cloud runner's workload token carries for a member (C-BE-10)."""
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: every subject that names the member goes, as their sign-in identities lose theirs; answers how
+        many."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class MergeCounts:
@@ -487,9 +591,509 @@ class ProjectDirectory(Protocol):
     ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]: ...
 
 
+class TeamHandover(Protocol):
+    """What a team removal's preview asks the portfolio (bound in ``bindings``): the projects where a member keeps
+    the right to work through a grant of their own, and the contract's ``WorkToHandOver`` of members in projects."""
+
+    async def projects_kept_by_grant(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]: ...
+    async def work_to_hand_over(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> Mapping[str, object]: ...
+
+
 class MemberNotices(Protocol):
     """Tell people of a change made to them (R59.2, R59.5), in their inbox, in the open unit."""
 
     async def tell(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, summary: str, ref_type: str, ref_id: str
     ) -> None: ...
+
+
+class PersonConfirmationRepository(Protocol):
+    """``person_confirmations`` (ADR 0047): written once, decided once, used once; every change conditional."""
+
+    async def add(self, confirmation: PersonConfirmation) -> None: ...
+    async def get(self, org_id: uuid.UUID, confirmation_id: uuid.UUID) -> PersonConfirmation | None: ...
+    async def lock(self, org_id: uuid.UUID, confirmation_id: uuid.UUID) -> PersonConfirmation | None:
+        """The confirmation with its row ``FOR UPDATE`` until the unit ends."""
+        ...
+
+    async def count_pending(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """The member's pending, unexpired confirmations, counted under the member row's lock."""
+        ...
+
+    async def pending_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[PersonConfirmation]: ...
+    async def decide(
+        self, org_id: uuid.UUID, confirmation_id: uuid.UUID, *, approved: bool
+    ) -> PersonConfirmation | None:
+        """Approve or decline a pending, unexpired one; None when it was decided, expired or unknown."""
+        ...
+
+    async def use(self, org_id: uuid.UUID, confirmation_id: uuid.UUID) -> bool:
+        """Mark an approved, unexpired one used; False for any other."""
+        ...
+
+
+# -- organization sign-in (ADR 0049, R61; data-model.md "Organization sign-in") -------------------------------------
+# The stored rows of an organization's provider, its tests and group mappings, its verified domains, the identities
+# that link members to sign-ins, identity links, the sign-in policy with its break-glass admins, and the broker's
+# codes. Lookups that run before the organization is known go through baton_sign_in_route and
+# baton_memberships_for_identity in resolver units; broker codes have no row-level security.
+
+
+@dataclass(frozen=True, slots=True)
+class StoredProvider:
+    """An organization's provider as stored: the aggregate, and what only the row keeps."""
+
+    provider: IdentityProvider
+    created_by_member_id: uuid.UUID
+    created_at: dt.datetime
+    mappings_version: int
+    """``putGroupMappings``'s version, apart from the provider's own ``version``."""
+    settings: ProviderSettings | None = None
+    """The row's settings, which a removed provider keeps (its ``live`` is None once its secret is wiped)."""
+
+    @property
+    def kind(self) -> ProviderKind:
+        live = self.provider.live
+        if live is not None:
+            return live.settings.kind
+        if self.settings is None:
+            raise ValueError("a stored provider names its kind")
+        return self.settings.kind
+
+
+class IdentityProviderRepository(Protocol):
+    """``identity_providers`` (tracked in history): at most one provider that is not removed per organization.
+
+    Secrets are written as given: resealing a staged secret under the live field when staged settings become live
+    (``IdentityProvider.reseal_staged_secret``) is the secret store's, before ``save``. A removed provider keeps its
+    last settings in the row (they are not null) and loses both secrets; it reads with ``live`` None."""
+
+    async def get(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> StoredProvider | None: ...
+    async def current(self, org_id: uuid.UUID) -> StoredProvider | None:
+        """The organization's provider that is not removed (``identity_providers_one_uq``), or None."""
+        ...
+
+    async def lock(self, org_id: uuid.UUID, provider_id: uuid.UUID) -> StoredProvider | None:
+        """The provider, its row ``FOR UPDATE`` until the unit ends (a test's result applies staged settings)."""
+        ...
+
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, include_removed: bool = False, moment: AsOf | None = None
+    ) -> Page[StoredProvider]:
+        """By ``created_at``, then id (``listIdentityProviders``)."""
+        ...
+
+    async def add(self, provider: IdentityProvider, *, created_by_member_id: uuid.UUID) -> None:
+        """Insert; ``Conflict`` (``transition-not-allowed``) when the organization has a provider that is not
+        removed. The insert runs in a savepoint, so the unit stays usable after the refusal."""
+        ...
+
+    async def save(self, provider: IdentityProvider, based_on: int) -> None:
+        """Every column the aggregate holds, guarded by ``version``: ``StaleVersion`` when the row moved."""
+        ...
+
+
+class ProviderTestState(StrEnum):
+    WAITING_FOR_SIGN_IN = "waiting_for_sign_in"
+    PASSED = "passed"
+    FAILED = "failed"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderTest:
+    """A test sign-in of a provider's live or staged settings (``identity_provider_tests``, not tracked, deleted 24
+    hours after it ended, or after it started when its sign-in never came back). ``steps``, ``arrived`` and ``would``
+    are the contract's ``IdentityProviderTest`` members as JSON values; ``arrived`` holds the admin's claims (personal
+    data)."""
+
+    org_id: uuid.UUID
+    id: uuid.UUID
+    provider_id: uuid.UUID
+    of: SettingsUnderTest
+    provider_version: int
+    started_by_member_id: uuid.UUID
+    state: ProviderTestState = ProviderTestState.WAITING_FOR_SIGN_IN
+    steps: tuple[Mapping[str, Any], ...] = ()
+    arrived: Mapping[str, Any] | None = None
+    would: Mapping[str, Any] | None = None
+    applied: bool = False
+    started_at: dt.datetime | None = None
+    """None on ``add``: the database's ``now()``."""
+    ended_at: dt.datetime | None = None
+
+
+class ProviderTestStore(Protocol):
+    async def add(self, test: ProviderTest) -> None: ...
+    async def delete_started_by(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: the tests an admin started, which hold their own sign-in claims; answers how many went."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, test_id: uuid.UUID) -> ProviderTest | None: ...
+    async def latest(self, org_id: uuid.UUID, provider_id: uuid.UUID) -> ProviderTest | None:
+        """The provider's newest test (``IdentityProvider.last_test``), by ``started_at`` then id."""
+        ...
+
+    async def finish(
+        self,
+        org_id: uuid.UUID,
+        test_id: uuid.UUID,
+        *,
+        state: ProviderTestState,
+        steps: Sequence[Mapping[str, Any]],
+        arrived: Mapping[str, Any] | None = None,
+        would: Mapping[str, Any] | None = None,
+        applied: bool = False,
+    ) -> ProviderTest | None:
+        """End a waiting test once, at the database's ``now()``; None when it ended already or is unknown (a replayed
+        callback). ``state`` is passed, failed or expired."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class StoredGroupMapping:
+    """A provider group mapped to a team (``identity_group_mappings``); ``id`` names it in ``team_members``."""
+
+    id: uuid.UUID
+    provider_id: uuid.UUID
+    group_value: str
+    team_id: uuid.UUID
+    role: TeamRole
+    group_name: str | None = None
+    created_at: dt.datetime | None = None
+
+    @property
+    def mapping(self) -> GroupMapping:
+        return GroupMapping(self.group_value, self.team_id, self.role)
+
+
+class GroupMappingStore(Protocol):
+    async def list(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[StoredGroupMapping]:
+        """The provider's mappings by group, then team id, then id; the answer's order by team name is the caller's
+        (it reads the team names to answer them)."""
+        ...
+
+    async def replace(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, mappings: Sequence[StoredGroupMapping], *, based_on: int
+    ) -> int:
+        """Make ``mappings`` the provider's whole set and answer the new ``mappings_version``: guarded by
+        ``identity_providers.mappings_version`` (``StaleVersion``); a mapping whose group and team stay keeps its id
+        (its memberships keep their ``mapping_id``) and takes the new role and name; one that goes is deleted (its
+        memberships keep source ``mapping`` with ``mapping_id`` null). At most 200, and a group once per team
+        (``ValidationFailed``)."""
+        ...
+
+
+class DomainStatus(StrEnum):
+    PENDING = "pending"
+    VERIFIED = "verified"
+    FAILING = "failing"
+    LAPSED = "lapsed"
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedDomain:
+    """An email domain an organization claims (``verified_domains``, tracked except ``last_checked_at``). ``domain``
+    is kept lowercase, in the form ``joining.email_domain`` answers; ``challenge`` is the TXT record's token."""
+
+    org_id: uuid.UUID
+    id: uuid.UUID
+    domain: str
+    challenge: str
+    status: DomainStatus = DomainStatus.PENDING
+    join: bool = False
+    verified_at: dt.datetime | None = None
+    last_checked_at: dt.datetime | None = None
+    failing_since: dt.datetime | None = None
+    removed_at: dt.datetime | None = None
+    created_at: dt.datetime | None = None
+    version: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class SignInRoute:
+    """Where ``baton_sign_in_route`` routes an email's domain: the organization and its provider, which is on."""
+
+    org_id: uuid.UUID
+    slug: str
+    provider_id: uuid.UUID
+
+
+class VerifiedDomainRepository(Protocol):
+    async def get(
+        self, org_id: uuid.UUID, domain_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> VerifiedDomain | None: ...
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None) -> Page[VerifiedDomain]:
+        """The domains that are not removed, by domain, then id (``listVerifiedDomains``)."""
+        ...
+
+    async def add(self, domain: VerifiedDomain) -> None:
+        """Insert; ``Conflict`` (``transition-not-allowed``) when the organization claims the domain already."""
+        ...
+
+    async def save(self, domain: VerifiedDomain, based_on: int) -> None:
+        """Guarded by ``version`` (``StaleVersion``); ``Conflict`` (``domain-taken``, naming no organization) when
+        another organization of the deployment verified the domain."""
+        ...
+
+    async def record_check(self, org_id: uuid.UUID, domain_id: uuid.UUID) -> None:
+        """``last_checked_at`` at the database's ``now()``: no version, no journal entry (the daily check)."""
+        ...
+
+    async def due(self, org_id: uuid.UUID, checked_before: dt.datetime) -> Sequence[VerifiedDomain]:
+        """The domains that are not removed and were not looked up since ``checked_before``, never-checked first."""
+        ...
+
+    async def joinable(self, org_id: uuid.UUID) -> frozenset[str]:
+        """The verified (or failing) domains with join on, for ``joining``."""
+        ...
+
+    async def route(self, domain: str) -> SignInRoute | None:
+        """``baton_sign_in_route`` in a resolver unit; ``domain`` already lowercase, as ``email_domain`` answers."""
+        ...
+
+
+class LinkedVia(StrEnum):
+    SIGN_IN = "sign_in"
+    INVITATION = "invitation"
+    DOMAIN = "domain"
+    GROUP = "group"
+    LINK = "link"
+    BOOTSTRAP = "bootstrap"
+    BACKFILL = "backfill"
+
+
+class UnlinkReason(StrEnum):
+    ADMIN = "admin"
+    PROVIDER_REMOVED = "provider_removed"
+    ERASED = "erased"
+
+
+@dataclass(frozen=True, slots=True)
+class MemberIdentity:
+    """A provider identity linked to a member (``member_identities``, tracked except ``last_sign_in_at``):
+    ``provider_id`` None is the deployment provider; issuer, subject and pairwise subject are null once erased,
+    the subject hash stays (``providers.identity_key``)."""
+
+    org_id: uuid.UUID
+    id: uuid.UUID
+    member_id: uuid.UUID
+    provider_id: uuid.UUID | None
+    issuer: str | None
+    subject: str | None
+    subject_hash: bytes
+    linked_via: LinkedVia
+    pairwise_sub: str | None = None
+    linked_at: dt.datetime | None = None
+    """None on ``add``: the database's ``now()``."""
+    last_sign_in_at: dt.datetime | None = None
+    unlinked_at: dt.datetime | None = None
+    unlinked_reason: UnlinkReason | None = None
+
+    @property
+    def linked(self) -> bool:
+        return self.unlinked_at is None
+
+
+@dataclass(frozen=True, slots=True)
+class IdentityMembership:
+    """An active person membership of a deployment provider identity (``baton_memberships_for_identity``), with the
+    organization's provider while it is on (None otherwise)."""
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID
+    slug: str
+    name: str
+    provider_id: uuid.UUID | None
+
+
+class MemberIdentityRepository(Protocol):
+    async def find(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID | None, issuer: str, subject: str
+    ) -> MemberIdentity | None:
+        """The linked identity of this provider (None: the deployment provider), issuer and subject
+        (``member_identities_uq``), or None."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, identity_id: uuid.UUID) -> MemberIdentity | None: ...
+    async def of_member(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[MemberIdentity]:
+        """The member's linked identities by ``linked_at``, then id (``listMemberIdentities``)."""
+        ...
+
+    async def of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[MemberIdentity]]:
+        """Each member's linked identities, in one read, as ``of_member`` orders them; members with none are absent."""
+        ...
+
+    async def add(self, identity: MemberIdentity) -> bool:
+        """Link it; False when this provider, issuer and subject are linked already (a concurrent first sign-in won),
+        in a savepoint, so the unit stays usable."""
+        ...
+
+    async def unlink(self, org_id: uuid.UUID, identity_id: uuid.UUID, reason: UnlinkReason) -> MemberIdentity | None:
+        """Unlink a linked identity at the database's ``now()`` and answer it; ``erased`` clears its issuer, subject
+        and pairwise subject too. None when it was not linked."""
+        ...
+
+    async def unlink_for_provider(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, reason: UnlinkReason = UnlinkReason.PROVIDER_REMOVED
+    ) -> Sequence[MemberIdentity]:
+        """Unlink every linked identity of the provider (a removed provider); answers them."""
+        ...
+
+    async def erase_for_member(
+        self, org_id: uuid.UUID, member_id: uuid.UUID
+    ) -> Sequence[tuple[uuid.UUID, uuid.UUID | None]]:
+        """Erasure: every identity of the member, linked or not, loses its issuer, subject and pairwise subject, is
+        unlinked as ``erased``, and its subject hash becomes 32 random bytes, so nothing recomputes it from an issuer
+        and a subject (D382); answers each identity's id and provider, by id. Run before
+        ``MemberRepository.erase_history``, which refuses while an identity still names the member."""
+        ...
+
+    async def provider_times(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, *, member_ids: Collection[uuid.UUID] | None = None
+    ) -> Mapping[uuid.UUID, ProviderIdentityTimes]:
+        """What the suspension window reads (D303, D328), for each member with a linked identity at the provider (of
+        ``member_ids`` when given): the latest ``last_sign_in_at`` and ``linked_at`` of their identities there, and
+        the latest ``last_sign_in_at`` of their deployment provider identity."""
+        ...
+
+    async def record_sign_in(self, org_id: uuid.UUID, identity_id: uuid.UUID) -> None:
+        """``last_sign_in_at`` at the database's ``now()`` (D308): no version, no journal entry."""
+        ...
+
+    async def memberships_for_identity(self, issuer: str, subject: str) -> Sequence[IdentityMembership]:
+        """``baton_memberships_for_identity`` in a resolver unit: by organization name, slug, then id."""
+        ...
+
+
+class LinkState(StrEnum):
+    OPEN = "open"
+    USED = "used"
+    REVOKED = "revoked"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class IdentityLink:
+    """A link an admin sent a member to move them to the organization's provider (``identity_links``, tracked; 7 days
+    at most). Every change is conditional on the link being open."""
+
+    org_id: uuid.UUID
+    id: uuid.UUID
+    member_id: uuid.UUID
+    provider_id: uuid.UUID
+    created_by_member_id: uuid.UUID
+    reason_text_id: uuid.UUID
+    expires_at: dt.datetime
+    state: LinkState = LinkState.OPEN
+    created_at: dt.datetime | None = None
+    """None on ``add``: the database's ``now()``."""
+    used_at: dt.datetime | None = None
+    identity_id: uuid.UUID | None = None
+
+
+class IdentityLinkRepository(Protocol):
+    async def add(self, link: IdentityLink) -> bool:
+        """Insert an open link; False when the member has an open link to this provider (``identity_links_open_uq``),
+        in a savepoint, so the unit stays usable."""
+        ...
+
+    async def get(
+        self, org_id: uuid.UUID, link_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> IdentityLink | None: ...
+    async def open_for(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, provider_id: uuid.UUID
+    ) -> IdentityLink | None: ...
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, state: LinkState | None = None, moment: AsOf | None = None
+    ) -> Page[IdentityLink]:
+        """By ``created_at`` newest first, then id (``listIdentityLinks``)."""
+        ...
+
+    async def use(self, org_id: uuid.UUID, link_id: uuid.UUID, identity_id: uuid.UUID) -> IdentityLink | None:
+        """Mark an open link that has not expired by the database's ``now()`` used, with the identity it recorded,
+        which must be linked to the link's member at the link's provider; answers it, or None for any other (single
+        use)."""
+        ...
+
+    async def revoke(self, org_id: uuid.UUID, link_id: uuid.UUID) -> bool: ...
+    async def revoke_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def revoke_for_provider(self, org_id: uuid.UUID, provider_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def expire_due(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The open links whose ``expires_at`` passed by the database's ``now()`` become expired; answers them."""
+        ...
+
+    async def erase_reasons_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: the reason of every link that moves the member, which names the person it moves, loses its body
+        and salt (``erased_at`` set, the commitment kept), as the retention erases the reason of a link it deletes. A
+        reason one request gave several people's links goes for all of them (D706). The links stay, holding ids only;
+        answers how many texts were erased."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SignInPolicy:
+    """An organization's sign-in policy (``organizations.sign_in_*``) and its break-glass admins
+    (``break_glass_admins``), by the time they were named, then member id."""
+
+    required: bool
+    suspend_after_days: int
+    version: int
+    required_since: dt.datetime | None
+    break_glass_admins: tuple[uuid.UUID, ...] = ()
+
+
+class SignInPolicyRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, *, moment: AsOf | None = None) -> SignInPolicy | None: ...
+    async def forget_break_glass_admin(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """Erasure: the member is no break-glass admin any more (no version: the policy's own writes keep theirs);
+        True when they were one."""
+        ...
+
+    async def save(self, org_id: uuid.UUID, policy: SignInPolicy, based_on: int) -> None:
+        """Write the policy with ``policy.version``, guarded by ``sign_in_policy_version`` (``StaleVersion``), and
+        make ``policy.break_glass_admins`` the whole set (an admin who stays keeps when they were named). The
+        organization's own ``version`` does not change."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerCode:
+    """A code the sign-in broker issued for an MCP sign-in (``broker_codes``): ids, a nonce, the PKCE challenge, the
+    redirect address and ``auth_time``, never an email or a name; at most 60 seconds, ``auth_time`` at most
+    ``created_at``."""
+
+    code_hash: bytes
+    org_id: uuid.UUID
+    member_id: uuid.UUID
+    nonce: str
+    code_challenge: str
+    redirect_uri: str
+    auth_time: dt.datetime
+    created_at: dt.datetime
+    expires_at: dt.datetime
+
+
+class BrokerCodeStore(Protocol):
+    """``broker_codes`` (no row-level security: the code is redeemed before the organization is known)."""
+
+    async def put(self, code: BrokerCode) -> None:
+        """Insert the row as given; the cap of 1,000 live codes raises ``Unavailable``."""
+        ...
+
+    async def redeem(self, code_hash: bytes) -> BrokerCode | None:
+        """``DELETE … WHERE code_hash = … AND expires_at > now() RETURNING …``: the code once, None when unknown,
+        redeemed already or expired."""
+        ...

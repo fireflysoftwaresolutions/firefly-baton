@@ -13,9 +13,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from baton_protocol.paths import Pattern, covers
+from baton_protocol.paths import Pattern, ancestor_keys, covers
 from baton_server.coordination.domain.claims import (
     Claim,
+    ClaimPattern,
     ClaimState,
     Holder,
     LeaseClass,
@@ -99,13 +100,8 @@ def decide_request(
         for claim in granted
         if not claim.same_holder(request.holder) and claim.overlap_with(request) is Overlap.POSSIBLE
     )
-    blockers = tuple(
-        claim
-        for claim in waiting
-        if not claim.same_holder(request.holder)
-        and claim.overlaps(request)
-        and not compatible(request.mode, claim.mode)
-    )
+    ahead = tuple(claim for claim in waiting if queued_behind(request, claim))
+    blockers = tuple(claim for claim in ahead if not claim.same_holder(request.holder))
     if not conflicts and not blockers:
         return RequestDecision(Outcome.GRANT, listed=listed, possible=possible)
     if request.auto and policy.enforcement is Enforcement.ADVISE:
@@ -116,8 +112,8 @@ def decide_request(
             Outcome.QUEUE,
             conflicts=conflicts,
             listed=listed,
-            position=len(blockers) + 1,
-            blocked_by=conflicts + blockers,
+            position=len(ahead) + 1,
+            blocked_by=conflicts + ahead,
             possible=possible,
         )
     reason = "queue_full" if wait else "conflict"
@@ -138,22 +134,32 @@ def upgrade_allowed(claim: Claim, granted: Sequence[Claim], waiting: Sequence[Cl
     )
 
 
+def queued_behind(claim: Claim, earlier: Claim) -> bool:
+    """The claim queues behind an earlier waiter that overlaps it in an incompatible mode, its own holder's included
+    (no overtaking, R7.1): a request that waits anyway counts its holder's waiters in its position and ``blocked_by``
+    and is promoted after them, but they alone never make it wait, since one holder's claims never conflict (R5.2,
+    AC-206, D519)."""
+    return earlier.id != claim.id and earlier.overlaps(claim) and not compatible(claim.mode, earlier.mode)
+
+
 def blocked(waiter: Claim, candidates: Sequence[Claim], earlier: Sequence[Claim], now: dt.datetime) -> bool:
-    """P8 for one waiter: a live granted claim of another holder among the waiter's own conflict candidates, or an
-    earlier waiter still waiting, conflicts with it (no overtaking, R7.1); all its patterns must be free (R7.5)."""
+    """P8 for one waiter: a live granted claim of another holder among the waiter's own conflict candidates
+    conflicts with it, or it queues behind an earlier waiter still waiting (no overtaking, R7.1, its own holder's
+    included); all its patterns must be free (R7.5)."""
     held = (claim for claim in candidates if claim.id != waiter.id and claim.live(now))
-    return any(waiter.conflicts_with(claim) for claim in held) or any(waiter.conflicts_with(other) for other in earlier)
+    return any(waiter.conflicts_with(claim) for claim in held) or any(queued_behind(waiter, other) for other in earlier)
 
 
 def promotions(candidates: Sequence[Claim], now: dt.datetime) -> list[Claim]:
-    """P8: waiters to grant, in order; a waiter that stays blocks later waiters it conflicts with (no overtaking)."""
+    """P8: waiters to grant, in order; a waiter that stays blocks later waiters that queue behind it (no
+    overtaking, its own holder's later waiters included)."""
     granted, waiting = _active(candidates, now)
     held = list(granted)
     still_waiting: list[Claim] = []
     chosen: list[Claim] = []
     for waiter in waiting:
         blocked = any(waiter.conflicts_with(claim) for claim in held) or any(
-            waiter.conflicts_with(earlier) for earlier in still_waiting
+            queued_behind(waiter, earlier) for earlier in still_waiting
         )
         if blocked:
             still_waiting.append(waiter)
@@ -208,20 +214,47 @@ def check_path(
         if claim.kind is ResourceKind.PATH and claim.live(now) and branch_covered(claim, branch_key)
     ]
     if any(pattern.covers_path(path_key) for pattern in exempt):
-        exact = tuple(
-            claim
-            for claim in live
-            if not claim.same_holder(caller)
-            and not (own is not None and own(claim))
-            and any(p.exempt_exact and p.pattern.key[:-1] == path_key for p in claim.patterns)
-            and not compatible(mode, claim.mode)
-        )
-        return PathCheck(path, PathAnswer.CONFLICT if exact else PathAnswer.EXEMPT, exact)
+        return _exempt(path, path_key, live, caller=caller, mode=mode, own=own)
+    covering = [claim for claim in live if any(p.pattern.covers_path(path_key) for p in claim.patterns)]
+    return _decide(path, covering, caller=caller, mode=mode, own=own)
+
+
+def _exempt(
+    path: str,
+    path_key: tuple[str, ...],
+    live: Sequence[Claim],
+    *,
+    caller: Holder,
+    mode: Mode,
+    own: Callable[[Claim], bool] | None,
+) -> PathCheck:
+    """An exempt path, among claims already found live and on the check's branch: only another holder's exact claim
+    on it, in a mode the caller's cannot share, conflicts (ADR 0006)."""
+    exact = tuple(
+        claim
+        for claim in live
+        if not claim.same_holder(caller)
+        and not (own is not None and own(claim))
+        and any(p.exempt_exact and p.pattern.key[:-1] == path_key for p in claim.patterns)
+        and not compatible(mode, claim.mode)
+    )
+    return PathCheck(path, PathAnswer.CONFLICT if exact else PathAnswer.EXEMPT, exact)
+
+
+def _decide(
+    path: str,
+    covering: Sequence[Claim],
+    *,
+    caller: Holder,
+    mode: Mode,
+    own: Callable[[Claim], bool] | None,
+) -> PathCheck:
+    """:func:`check_path` on the live claims of the check's branch that cover the path, in the candidates' order:
+    holder and mode decide."""
 
     def mine(claim: Claim) -> bool:
         return claim.same_holder(caller) or (own is not None and own(claim))
 
-    covering = [claim for claim in live if any(p.pattern.covers_path(path_key) for p in claim.patterns)]
     others = [claim for claim in covering if not mine(claim)]
     conflicts = tuple(claim for claim in others if not compatible(mode, claim.mode))
     if conflicts:
@@ -231,6 +264,117 @@ def check_path(
     if others:
         return PathCheck(path, PathAnswer.LISTED, tuple(others))
     return PathCheck(path, PathAnswer.OK)
+
+
+class CheckIndex:
+    """The candidates and exempt patterns of one check, indexed once by each pattern's prefix key (claims.md P2).
+
+    A pattern covers a path only when its literal leading segments are the path's first segments, so its prefix key
+    is one of the path's ancestor keys (the same keys the candidate query reads). Each path is tested only against the
+    patterns filed under its ancestor keys, each distinct pattern once, since a pattern has one prefix: a pattern
+    elsewhere costs the path nothing, even when its claim also has a root-level pattern (a root-level claim with a
+    file of its own elsewhere), and the exempt list's files at the root are tested only for themselves. The live and
+    branch tests, which do not depend on the path, are made once per claim here.
+
+    Claims with the same patterns form one group (a source's many root-level claims share a few patterns), so a
+    covering pattern adds its groups' claims at once: a free path costs a test per pattern on its line, not a visit
+    per claim."""
+
+    def __init__(
+        self,
+        candidates: Sequence[Claim],
+        branch_key: tuple[str, ...] | None,
+        now: dt.datetime,
+        exempt: Sequence[Pattern] = (),
+    ) -> None:
+        self._claims = [
+            claim
+            for claim in candidates
+            if claim.kind is ResourceKind.PATH and claim.live(now) and branch_covered(claim, branch_key)
+        ]
+        groups: dict[tuple[ClaimPattern, ...], int] = {}
+        self._groups: list[list[int]] = []
+        """Each distinct pattern list: the orders of its claims among the candidates."""
+        self._patterns: dict[str, dict[tuple[str, ...], tuple[Pattern, list[int]]]] = {}
+        """Prefix key → each distinct pattern key with that prefix: the pattern, and the groups that hold it."""
+        for order, claim in enumerate(self._claims):
+            index = groups.get(claim.patterns)
+            if index is None:
+                index = groups[claim.patterns] = len(self._groups)
+                self._groups.append([])
+                for claim_pattern in claim.patterns:
+                    pattern = claim_pattern.pattern
+                    filed = self._patterns.setdefault(pattern.prefix_key, {})
+                    holders = filed.setdefault(pattern.key, (pattern, []))[1]
+                    if not holders or holders[-1] != index:
+                        holders.append(index)
+            self._groups[index].append(order)
+        self._exempt: dict[str, list[Pattern]] = {}
+        """Prefix key → the exempt patterns with that prefix."""
+        for pattern in exempt:
+            self._exempt.setdefault(pattern.prefix_key, []).append(pattern)
+
+    def exempt(self, path_key: tuple[str, ...], ancestors: Sequence[str]) -> bool:
+        """Whether an exempt pattern covers the path (``ancestors`` its ancestor keys): only the exempt patterns
+        filed under them are tested."""
+        for ancestor in ancestors:
+            filed = self._exempt.get(ancestor)
+            if filed is not None and any(pattern.covers_path(path_key) for pattern in filed):
+                return True
+        return False
+
+    def candidates(self, ancestors: Sequence[str]) -> list[Claim]:
+        """The claims with a pattern that may cover the path whose ancestor keys are given, in the candidates' order,
+        each once."""
+        near: set[int] = set()
+        for ancestor in ancestors:
+            filed = self._patterns.get(ancestor)
+            if filed is not None:
+                for _, holders in filed.values():
+                    near.update(holders)
+        return self._in_order(near)
+
+    def covering(self, path_key: tuple[str, ...], ancestors: Sequence[str]) -> list[Claim]:
+        """The claims with a pattern that covers the path, in the candidates' order: each distinct pattern filed under
+        one of the path's ancestor keys (``ancestors``) tested once."""
+        found: set[int] = set()
+        for ancestor in ancestors:
+            filed = self._patterns.get(ancestor)
+            if filed is not None:
+                for pattern, holders in filed.values():
+                    if pattern.covers_path(path_key):
+                        found.update(holders)
+        return self._in_order(found)
+
+    def _in_order(self, groups: set[int]) -> list[Claim]:
+        """The claims of ``groups``, in the candidates' order."""
+        return [self._claims[order] for order in sorted(order for index in groups for order in self._groups[index])]
+
+
+def check_paths(
+    paths: Sequence[tuple[str, tuple[str, ...]]],
+    branch_key: tuple[str, ...] | None,
+    candidates: Sequence[Claim],
+    *,
+    caller: Holder,
+    mode: Mode,
+    exempt: Sequence[Pattern],
+    now: dt.datetime,
+    own: Callable[[Claim], bool] | None = None,
+) -> list[PathCheck]:
+    """P2 for each ``(path, key)`` of a check: :func:`check_path` on the candidates and exempt patterns
+    :class:`CheckIndex` finds for the path, which answers what testing every candidate and every exempt pattern
+    answers. The index decides each candidate's liveness and branch once for the check, and each path tests only the
+    patterns filed under its ancestor keys, each distinct one once, walking only the claims whose patterns cover it."""
+    index = CheckIndex(candidates, branch_key, now, exempt)
+    found: list[PathCheck] = []
+    for path, key in paths:
+        ancestors = ancestor_keys(key)
+        if index.exempt(key, ancestors):
+            found.append(_exempt(path, key, index.candidates(ancestors), caller=caller, mode=mode, own=own))
+        else:
+            found.append(_decide(path, index.covering(key, ancestors), caller=caller, mode=mode, own=own))
+    return found
 
 
 def check_resource(

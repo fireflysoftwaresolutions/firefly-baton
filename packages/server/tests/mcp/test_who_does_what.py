@@ -290,16 +290,3 @@ async def test_a_distribution_is_not_applied_from_a_coding_session(
         work = await client.call_tool("baton_plan_work", {"plan": plan})
     assert problem(applied)["slug"] == "session-not-eligible"
     assert (work.structured_content or {})["totals"]["unassigned"] == 1
-
-
-async def test_a_step_is_not_taken_through_baton_take_yet(
-    application: Running, organization: Organization, issue: Callable[..., Any]
-) -> None:
-    token = await issue(organization)
-    async with connected(application.url, token, MODERN) as client:
-        handle = await session_of(client)
-        refused = await client.call_tool(
-            "baton_take", {"session": handle, "unit": "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4"}
-        )
-    assert problem(refused)["slug"] == "validation"
-    assert [error["pointer"] for error in problem(refused)["errors"]] == ["/unit"]

@@ -58,7 +58,21 @@ from baton_server.shared.persistence.pages import bound, page_of, position, prop
 from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
-from baton_server.work.adapters.persistence.board import limits_as_of
+from baton_server.work.adapters.persistence.board import (
+    AGENT_COLUMNS,
+    CURRENT,
+    DEPENDENCY_COLUMNS,
+    RUN_COLUMNS,
+    STEP_COLUMNS,
+    STEP_ROLE_COLUMNS,
+    UNDATED,
+    UnitTables,
+    item_types,
+    limits_as_of,
+    named_table,
+    units_counts_statement,
+    units_page_statement,
+)
 from baton_server.work.adapters.persistence.models import (
     CommentModel,
     LabelModel,
@@ -78,16 +92,25 @@ from baton_server.work.application.ports import (
     DependencyGraph,
     DependencyRow,
     DuplicateRecord,
+    HeldUnits,
     ItemCounts,
     ItemQuery,
     ItemSort,
+    ItemTitles,
     LabelRepository,
+    ListedStep,
     MilestoneCounts,
     PlanQuery,
     PlanRepository,
+    ScopedTitle,
     SearchHit,
     SearchIndex,
     TitleRow,
+    UnitCounts,
+    UnitKind,
+    UnitPlace,
+    UnitQuery,
+    UnitRow,
     WatchRepository,
     WipLimit,
     WorkHistory,
@@ -528,7 +551,7 @@ async def _item_projection(
 
 
 @repository
-class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkItemRepository):
+class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkItemRepository, ItemTitles):
     """Work items with their labels (``work_item_labels``): the item's writes are the only writes of both."""
 
     async def _items(self, org_id: uuid.UUID, rows: Sequence[WorkItemModel]) -> list[WorkItem]:
@@ -863,6 +886,17 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
         )
         return [branch for branch in rows if branch is not None]
 
+    async def titles_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ScopedTitle]:
+        """Title, project and initiative of the items of these human ids, in one query (``work_items_human_uq``)."""
+        if not human_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(
+                WorkItemModel.human_id, WorkItemModel.title, WorkItemModel.project_id, WorkItemModel.initiative_id
+            ).where(WorkItemModel.org_id == org_id, WorkItemModel.human_id.in_(sorted(set(human_ids))))
+        )
+        return {row.human_id: ScopedTitle(row.human_id, row.title, row.project_id, row.initiative_id) for row in rows}
+
     async def open_titles(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[TitleRow]:
         """Id, human id and title of the project's open items, by human id (``work_items_board_ix``)."""
         rows = await self._require_session().execute(
@@ -1185,6 +1219,17 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
         more than one was imported from the same path."""
         found = await self._where(org_id, PlanModel.imported.is_(True), PlanModel.path_hint == path)
         return min(found, key=lambda plan: (plan.created_at, plan.id)) if found else None
+
+    async def human_ids(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """The P- ids of these plans that exist, in one statement on the primary key."""
+        if not plan_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(PlanModel.id, PlanModel.human_id).where(
+                PlanModel.org_id == org_id, PlanModel.id.in_(sorted(set(plan_ids)))
+            )
+        )
+        return {row.id: row.human_id for row in rows}
 
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         """The plans of these human ids that exist, with their current body (``plans_human_uq``)."""
@@ -1638,6 +1683,214 @@ def _as_of_keys(order: Any) -> list[AsOfKey]:
     ]
 
 
+_CLOSED_STEPS = frozenset({"done", "skipped", "unverified"})
+"""The states a step a pending step waits for no longer holds it back in (execution's ``StepState.closed``)."""
+
+
+def _unit_tables(session: AsyncSession, org_id: uuid.UUID, moment: Moment | None) -> UnitTables:
+    """My work's tables now, or their rows valid at ``moment`` (each filtered on the organization; the read's own
+    filters reach both halves of each union)."""
+    if moment is None:
+        return CURRENT
+    reader = AsOfReader(session)
+
+    def org(t: Any) -> ColumnElement[bool]:
+        return t.c.org_id == org_id
+
+    return UnitTables(
+        items=reader.union(WorkItemModel, moment, org).subquery("items_then"),
+        item_roles=reader.union(WorkItemRoleModel, moment, org).subquery("item_roles_then"),
+        steps=reader.union_of("run_steps", STEP_COLUMNS, moment, org).subquery("steps_then"),
+        runs=reader.union_of("progress_runs", RUN_COLUMNS, moment, org).subquery("runs_then"),
+        step_roles=reader.union_of("run_step_roles", STEP_ROLE_COLUMNS, moment, org).subquery("step_roles_then"),
+        run_items=reader.union(WorkItemModel, moment, org).subquery("run_items_then"),
+    )
+
+
+def _place(row: Any) -> UnitPlace:
+    due: dt.date = row.due
+    if row.kind == 0:
+        return UnitPlace(None if due == UNDATED else due, UnitKind.ITEM, None, None, str(row.key))
+    return UnitPlace(None if due == UNDATED else due, UnitKind.STEP, row.run_id, int(row.number), str(row.key))
+
+
+def _responsible(row: Any) -> Holder | None:
+    """A step's responsible from its columns, as execution's ``Step.responsible`` reads them."""
+    if row.assignee_lane_id is not None:
+        return Holder.lane(row.assignee_lane_id, agent=row.assignee_agent_id, person=row.assignee_member_id)
+    if row.assignee_agent_id is not None:
+        return Holder.agent(row.assignee_agent_id, person=row.assignee_member_id)
+    if row.assignee_team_id is not None:
+        return Holder.team(row.assignee_team_id)
+    if row.assignee_member_id is not None:
+        return Holder.person(row.assignee_member_id)
+    return None
+
+
+def _role_holder(row: Any, people: Mapping[uuid.UUID, uuid.UUID | None]) -> Holder:
+    if row.agent_id is not None:
+        return Holder.agent(row.agent_id, person=people.get(row.agent_id))
+    if row.team_id is not None:
+        return Holder.team(row.team_id)
+    return Holder.person(row.member_id)
+
+
+@repository
+class SqlHeldUnits(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], HeldUnits):
+    """My work (``listAssignments``): one statement pages over items and steps in My work's order (board.py's
+    ``units_page_statement``), then the page's items and steps load by id, a statement per table whatever the page's
+    size; execution's tables are read by name. As of a moment, every table is read through its history, and the
+    reader's rights are those of the time of the read."""
+
+    async def page(
+        self, org_id: uuid.UUID, query: UnitQuery, *, after: UnitPlace | None, limit: int, moment: Moment | None = None
+    ) -> list[UnitRow]:
+        if query.held.holds_nothing or query.seen.nothing:
+            return []
+        session = self._require_session()
+        tables = _unit_tables(session, org_id, moment)
+        rows = await session.execute(units_page_statement(org_id, query, after=after, limit=limit, tables=tables))
+        return [UnitRow(_place(row), row.id, row.item_id if row.kind == 1 else None) for row in rows]
+
+    async def counts(self, org_id: uuid.UUID, query: UnitQuery, *, teams: Collection[uuid.UUID]) -> UnitCounts:
+        if query.held.holds_nothing or query.seen.nothing:
+            return UnitCounts(0, 0)
+        row = (await self._require_session().execute(units_counts_statement(org_id, query, teams=teams))).one()
+        return UnitCounts(int(row.items), int(row.steps), int(row.team_items), int(row.team_steps))
+
+    async def items(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, WorkItem]:
+        wanted = sorted(set(item_ids))
+        if not wanted:
+            return {}
+        session = self._require_session()
+        if moment is None:
+            rows: Sequence[WorkItemModel] = list(
+                await session.scalars(
+                    select(WorkItemModel)
+                    .where(WorkItemModel.org_id == org_id, WorkItemModel.id.in_(wanted))
+                    .execution_options(populate_existing=True)
+                )
+            )
+        else:
+            rows = await AsOfReader(session).models(
+                WorkItemModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+        return {item.id: item for item in await _item_projection(session, org_id, rows, moment)}
+
+    async def steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, ListedStep]:
+        """The steps with their runs, roles and goals, and every step of their runs for what a pending step waits
+        for: the runs' steps, the runs, the dependencies, the roles, the roles' agents and the goals, one statement
+        each."""
+        wanted = sorted(set(step_ids))
+        if not wanted:
+            return {}
+        session = self._require_session()
+        reader = AsOfReader(session)
+
+        def rows_of(name: str, columns: tuple[tuple[str, Any], ...], where: Callable[[Any], Any]) -> Any:
+            named = named_table(name, columns)
+            if moment is None:
+                return select(*named.c).where(where(named))
+            return reader.union_of(name, columns, moment, where)
+
+        page = rows_of("run_steps", STEP_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))).subquery()
+        run_ids = select(page.c.run_id)
+        steps = list(
+            await session.execute(
+                rows_of("run_steps", STEP_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.run_id.in_(run_ids)))
+            )
+        )
+        found_runs = sorted({row.run_id for row in steps})
+        runs = {
+            row.id: row
+            for row in await session.execute(
+                rows_of("progress_runs", RUN_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(found_runs)))
+            )
+        }
+        waiting: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for edge in await session.execute(
+            rows_of(
+                "step_dependencies", DEPENDENCY_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.step_id.in_(wanted))
+            )
+        ):
+            waiting.setdefault(edge.step_id, []).append(edge.depends_on)
+        roles = list(
+            await session.execute(
+                rows_of(
+                    "run_step_roles", STEP_ROLE_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.step_id.in_(wanted))
+                )
+            )
+        )
+        agent_ids = sorted({row.agent_id for row in roles if row.agent_id is not None})
+        people: dict[uuid.UUID, uuid.UUID | None] = {}
+        if agent_ids:
+            people = {
+                row.id: row.member_id
+                for row in await session.execute(
+                    rows_of("agents", AGENT_COLUMNS, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(agent_ids)))
+                )
+            }
+        held: dict[tuple[uuid.UUID, str], set[Holder]] = {}
+        for row in roles:
+            held.setdefault((row.step_id, row.role), set()).add(_role_holder(row, people))
+        goals = await text_fields(session, org_id, [run.goal_text_id for run in runs.values()])
+        by_id = {row.id: row for row in steps}
+        listed: dict[uuid.UUID, ListedStep] = {}
+        for step_id in wanted:
+            row = by_id.get(step_id)
+            run = runs.get(row.run_id) if row is not None else None
+            if row is None or run is None:
+                continue
+            listed[step_id] = ListedStep(
+                run_id=run.id,
+                item_id=run.item_id,
+                step_id=row.id,
+                number=row.number,
+                name=row.name,
+                state=row.state,
+                kind_of_work=row.kind_of_work,
+                estimate_minutes=row.estimate_minutes,
+                version=row.version,
+                responsible=_responsible(row),
+                accountable=row.accountable_member_id or run.owner_member_id,
+                consulted=frozenset(held.get((row.id, "consulted"), set())),
+                informed=frozenset(held.get((row.id, "informed"), set())),
+                project_id=run.project_id,
+                plan_id=run.plan_id,
+                goal=goals.get(run.goal_text_id) if run.goal_text_id is not None else None,
+                waits_for=_waits_for(row, waiting.get(row.id, ()), by_id),
+            )
+        return listed
+
+    async def type_names(self, org_id: uuid.UUID, keys: Collection[str]) -> dict[str, str]:
+        """The organization's names of the item types ``keys`` names, as they are now (a name is a label)."""
+        wanted = sorted(set(keys))
+        if not wanted:
+            return {}
+        rows = await self._require_session().execute(
+            select(item_types.c.key, item_types.c.name).where(
+                item_types.c.org_id == org_id, item_types.c.key.in_(wanted)
+            )
+        )
+        return {str(key): str(name) for key, name in rows}
+
+
+def _waits_for(step: Any, depends_on: Sequence[uuid.UUID], steps: Mapping[uuid.UUID, Any]) -> tuple[int, str] | None:
+    """The first step not yet closed, by number, that a pending step depends on (D516); None for any other state
+    and for a pending step no open step holds back."""
+    if step.state != "pending":
+        return None
+    holding = [steps[d] for d in depends_on if d in steps and steps[d].state not in _CLOSED_STEPS]
+    if not holding:
+        return None
+    first = min(holding, key=lambda other: other.number)
+    return int(first.number), str(first.name)
+
+
 @repository
 class SqlWorkHistory(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkHistory):
     """``WorkHistory`` (ADR 0036, R51): work items with their labels and roles, plans and board limits as of a past
@@ -1727,6 +1980,21 @@ class SqlWorkHistory(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], Wor
 
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: Moment) -> Plan | None:
         return await self._plan(org_id, moment, lambda t: and_(t.c.org_id == org_id, t.c.human_id == human_id))
+
+    async def plan_human_ids(
+        self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID], *, moment: Moment
+    ) -> Mapping[uuid.UUID, str]:
+        """The P- ids of these plans that existed at ``moment``, in one statement over ``plans`` and its history."""
+        if not plan_ids:
+            return {}
+        wanted = sorted(set(plan_ids))
+        found = (
+            AsOfReader(self._require_session())
+            .union(PlanModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted)))
+            .subquery("plans_then")
+        )
+        rows = await self._require_session().execute(select(found.c.id, found.c.human_id))
+        return {row.id: row.human_id for row in rows}
 
     async def _plan(
         self, org_id: uuid.UUID, moment: Moment, where: Callable[[Any], ColumnElement[bool]]

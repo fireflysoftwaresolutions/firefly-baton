@@ -34,10 +34,11 @@ from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.milestones import Milestone
-from baton_server.portfolio.domain.notes import NoteSection
+from baton_server.portfolio.domain.notes import InitiativeSection, NoteSection
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Project, ProjectStatus
 from baton_server.portfolio.domain.sources import Source
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
@@ -318,13 +319,13 @@ class PortfolioBodies:
             "generated": generated_body(view.facts),
         }
 
-    async def section(self, section: NoteSection) -> Body:
+    async def section(self, section: NoteSection | InitiativeSection) -> Body:
         attributions = [section.updated_by] if section.updated_by is not None else []
         book = await self._references.book(section.org_id, attributions=attributions, members=_authors([section.text]))
         return self._section(section, book)
 
     @staticmethod
-    def _section(section: NoteSection, book: ReferenceBook) -> Body:
+    def _section(section: NoteSection | InitiativeSection, book: ReferenceBook) -> Body:
         text = _authored(section.text, book)
         body: Body = {"section": section.section.value}
         if section.title is not None:
@@ -391,15 +392,17 @@ class PortfolioBodies:
     async def initiatives(self, org_id: uuid.UUID, views: Sequence[InitiativeView]) -> list[Body]:
         texts: list[TextField | None] = []
         members: list[uuid.UUID] = []
+        writers: list[Attribution] = []
         project_ids: set[uuid.UUID] = set()
         for view in views:
             initiative = view.initiative
             texts += [initiative.goal, initiative.scope_in, initiative.scope_out, initiative.current_state]
             texts += [w.next_step for w in view.workstreams] + [c.description for c in view.contracts]
-            texts += [r.mitigation for r in view.risks]
+            texts += [r.mitigation for r in view.risks] + [s.text for s in view.sections]
             members += [w.owner_member_id for w in view.workstreams if w.owner_member_id is not None]
+            writers += [s.updated_by for s in view.sections if s.updated_by is not None]
             project_ids |= {w.project_id for w in view.workstreams}
-        book = await self._references.book(org_id, members=members + _authors(texts))
+        book = await self._references.book(org_id, members=members + _authors(texts), attributions=writers)
         keys = {p.id: p.key for p in (await self._portfolio.projects_by_id(org_id, project_ids)).values()}
         return [self._initiative(view, book, keys) for view in views]
 
@@ -423,6 +426,7 @@ class PortfolioBodies:
             "workstreams": [self._workstream(w, book, keys) for w in view.workstreams if w.project_id in keys],
             "contracts": [self._contract(c, book) for c in view.contracts],
             "risks": [self._risk(r, book) for r in view.risks],
+            "sections": [self._section(section, book) for section in view.sections],
             "your_role": "member" if view.member else "viewer",
             "version": initiative.version,
         }

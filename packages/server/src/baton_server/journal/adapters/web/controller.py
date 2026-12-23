@@ -16,7 +16,7 @@ from pyfly.web import Body, Header, PathVar, QueryParam, Valid, get_mapping, pos
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_server.journal.adapters.web.models import VerificationRequest
+from baton_server.journal.adapters.web.models import StateVerificationRequest, VerificationRequest
 from baton_server.journal.application.commands import (
     ExportJournal,
     GetJournalEntry,
@@ -24,8 +24,10 @@ from baton_server.journal.application.commands import (
     ListCheckpoints,
     ListJournalEntries,
     VerifyJournal,
+    VerifyState,
 )
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import body_id, json_answer, path_id, query_id, query_time
 
@@ -60,8 +62,9 @@ def _sequence(value: int | None, name: str) -> int | None:
 @rest_controller
 @request_mapping("/v1/journal")
 class JournalController:
-    def __init__(self, queries: QueryBus) -> None:
+    def __init__(self, queries: QueryBus, gateway: CommandGateway) -> None:
         self._queries = queries
+        self._gateway = gateway
 
     @get_mapping("/entries")
     @pre_authorize(READ)
@@ -152,6 +155,20 @@ class JournalController:
             to_seq=body.to_seq,
         )
         return json_answer(await self._queries.query(query))
+
+    @post_mapping("/state-verifications")
+    @pre_authorize(READ)
+    async def verify_state(self, request: Request, body: Valid[Body[StateVerificationRequest]]) -> Response:
+        """Admins and auditors (the service checks the role); the walk and its entry run once per idempotency key."""
+        if len(set(body.families)) != len(body.families):
+            raise ValidationFailed("families are unique.", errors=[("/families", "uniqueItems")])
+        command = VerifyState(
+            current_principal(),
+            families=tuple(body.families),
+            project_id=body_id(body.project, "prj", "/project"),
+            up_to_position=body.up_to_position,
+        )
+        return await self._gateway.send(request, command, Answer)
 
     @get_mapping("/export")
     @pre_authorize(EXPORT)

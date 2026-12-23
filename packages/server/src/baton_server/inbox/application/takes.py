@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Final
 
 from pyfly.container import service
@@ -98,6 +98,7 @@ class TakeRequests:
             ref_id=_ref(request.id),
             summary=f"Asked to take {sanitize_inline(title, 200)}",
             project_id=project_id,
+            ends_at=request.due_at,
         )
         return request
 
@@ -109,6 +110,14 @@ class TakeRequests:
             else await self._inbox.history().open_about(org_id, unit, moment=moment)
         )
         return [request for request in found if request.is_take]
+
+    async def open_counts(
+        self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, int]:
+        """How many open take requests each unit has, now or as of ``moment``, in one statement."""
+        if moment is None:
+            return await self._d.requests.open_take_counts(org_id, units)
+        return await self._inbox.history().open_take_counts(org_id, units, moment=moment)
 
     async def open_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
         """Every open take request of a project, oldest first."""
@@ -266,5 +275,6 @@ class TakeRequests:
             ref_id=_ref(request.id),
             summary="A take request was passed on to you",
             project_id=request.project_id,
+            ends_at=request.due_at,
         )
         return request

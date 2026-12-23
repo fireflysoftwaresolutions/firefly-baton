@@ -16,7 +16,7 @@ from typing import Any
 from pyfly.container import Provider, component
 
 from baton_protocol.ids import decode, encode
-from baton_server.coordination.application.api import CoordinationApi, LockCause
+from baton_server.coordination.application.api import ClaimFilter, ClaimState, CoordinationApi, LockCause
 from baton_server.execution.application.ports import (
     CoordinationGateway,
     IdentityGateway,
@@ -27,7 +27,9 @@ from baton_server.execution.application.ports import (
     PersonAvailability,
     PlanTakeFacts,
     PlaybookRegistry,
+    ProjectName,
     ProjectResolver,
+    RunItems,
     SessionProject,
     SourceRef,
     TakeGateway,
@@ -54,8 +56,12 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
 from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
+from baton_server.work.application.api import WorkApi
 
 DEFAULT_LEASE_MINUTES = 10
 
@@ -87,6 +93,14 @@ class PortfolioProjects(ProjectResolver):
             project_id: info.key
             for project_id, info in (await self._portfolio.get().projects(org_id, project_ids)).items()
         }
+
+    async def project_names(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectName]:
+        if not project_ids:
+            return {}
+        found = await self._portfolio.get().projects(org_id, project_ids)
+        return {project_id: ProjectName(info.key, info.name) for project_id, info in found.items()}
 
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._portfolio.get().visible_projects(principal)
@@ -124,6 +138,9 @@ class IdentityDirectory(IdentityGateway):
 
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
         return await self._identity.get().resolve_agent(principal, host_kind=host_kind, label=label)
+
+    async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
+        return await self._identity.get().device_active(org_id, device_id)
 
     async def issue_session_token(
         self, principal: Principal, *, session_id: uuid.UUID, device_id: uuid.UUID, agent_id: uuid.UUID | None
@@ -202,8 +219,17 @@ class IdentityDirectory(IdentityGateway):
 
 @component
 class CoordinationClaims(CoordinationGateway):
-    def __init__(self, coordination: Provider[CoordinationApi]) -> None:
+    def __init__(self, coordination: Provider[CoordinationApi], clock: DatabaseClock) -> None:
         self._coordination = coordination
+        self._clock = clock
+
+    async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
+        return await self._coordination.get().lock_scopes_of_sessions(org_id, session_ids)
+
+    async def confirm_scopes_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], locked: Collection[str]
+    ) -> None:
+        await self._coordination.get().confirm_scopes_of_sessions(org_id, session_ids, locked)
 
     async def end_session(
         self,
@@ -213,9 +239,17 @@ class CoordinationClaims(CoordinationGateway):
         reason: str,
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
     ) -> tuple[int, int]:
         return await self._coordination.get().end_session(
-            org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
+            org_id,
+            session_id,
+            reason=reason,
+            attribution=attribution,
+            first_batch=first_batch,
+            device_id=device_id,
+            token_id=token_id,
         )
 
     async def renew_locks_of_session(
@@ -245,6 +279,19 @@ class CoordinationClaims(CoordinationGateway):
     async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
         held = await self._coordination.get().claims_of_sessions(principal, [session_id])
         return sorted(decode(str(claim["id"]), "clm") for claim in held.get(session_id, []))
+
+    async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
+        coordination = self._coordination.get()
+        now = await self._clock.now()
+        held = ClaimFilter(session_id=session_id, states=(ClaimState.GRANTED,))
+        found: list[uuid.UUID] = []
+        page = PageRequest(limit=500)
+        while True:
+            batch = await coordination.claims_of(org_id, held, page)
+            found.extend(claim.id for claim in batch.items if claim.live(now))
+            if batch.next_cursor is None:
+                return sorted(found)
+            page = PageRequest.of(500, batch.next_cursor)
 
 
 @component
@@ -293,6 +340,13 @@ class LedgerApprovals(LedgerGateway):
     ) -> list[Mapping[str, Any]]:
         return list(await self._ledger.get().step_marks(org_id, step_id, project_id))
 
+    async def step_approvals(
+        self, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        if not step_ids:
+            return {}
+        return await self._ledger.get().step_approvals(org_id, step_ids)
+
 
 @component
 class InboxDecisions(InboxGateway):
@@ -331,6 +385,8 @@ class InboxDecisions(InboxGateway):
         summary: str,
         project_id: uuid.UUID | None,
         exclude: uuid.UUID | None = None,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
     ) -> None:
         if member_ids:
             await self._inbox.get().notify(
@@ -342,6 +398,8 @@ class InboxDecisions(InboxGateway):
                 summary=summary,
                 project_id=project_id,
                 exclude=exclude,
+                reason=reason,
+                reason_author_member_id=reason_author_member_id,
             )
 
 
@@ -352,8 +410,19 @@ class KnowledgeBriefings(KnowledgeGateway):
     def __init__(self, knowledge: Provider[KnowledgeApi]) -> None:
         self._knowledge = knowledge
 
-    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
-        return await self._knowledge.get().briefing_body(principal, session_id)
+    async def briefing_body(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Mapping[str, Any]:
+        return await self._knowledge.get().briefing_body(
+            principal, session_id, reserve=reserve, adopted=adopted, adopting=adopting, recall=recall
+        )
 
     async def recall_bodies(
         self,
@@ -377,6 +446,17 @@ class KnowledgeBriefings(KnowledgeGateway):
 
 
 @component
+class WorkRunItems(RunItems):
+    """The items runs serve, as work names them to the reader (``WorkApi.run_items``). Lazy: work reads execution."""
+
+    def __init__(self, work: Provider[WorkApi]) -> None:
+        self._work = work
+
+    async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
+        return await self._work.get().run_items(principal, item_ids) if item_ids else {}
+
+
+@component
 class WorkItems(ItemDirectory):
     """Items by their human ids from work's item directory. Lazy, as the ledger's: work reads execution back."""
 
@@ -394,6 +474,14 @@ class WorkItems(ItemDirectory):
             return {}
         found = await self._items.get().item_summaries(org_id, item_ids)
         return {item_id: summary.human_id for item_id, summary in found.items()}
+
+    async def item_projects(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID | None]:
+        if not item_ids:
+            return {}
+        found = await self._items.get().item_summaries(org_id, item_ids)
+        return {item_id: summary.project_id for item_id, summary in found.items()}
 
 
 SUPERSEDED_PLAN = "superseded"

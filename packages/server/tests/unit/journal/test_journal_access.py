@@ -19,6 +19,7 @@ from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFai
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
+from packages.server.tests.unit.journal.fakes import exported
 from packages.server.tests.unit.journal.test_journal import ANA, ORG, PROJECT, Harness
 from packages.server.tests.unit.shared.clock import START
 
@@ -180,10 +181,8 @@ async def test_the_organizations_chain_is_exported_to_admins_and_auditors_only()
     await team(harness)
     organization = await harness.memory.chain_id(ORG, ChainRef.organization(ORG))
     with pytest.raises(Forbidden):
-        await harness.service.export(caller(ANA), organization, None, None)
-    lines = [
-        line async for line in await harness.service.export(caller(IDA, OrgRole.AUDITOR), organization, None, None)
-    ]
+        await exported(harness.service, caller(ANA), organization)
+    lines = await exported(harness.service, caller(IDA, OrgRole.AUDITOR), organization)
     assert [line["entry"]["payload"]["fencing_token"] for line in lines if "entry" in line] == [4]
 
 
@@ -192,7 +191,7 @@ async def test_an_export_carries_an_erased_text_as_null_and_keeps_its_commitment
     await team(harness)
     await harness.service.erase_member_texts(ORG, BEN)
     chain = await harness.project_chain()
-    lines = [line async for line in await harness.service.export(caller(IDA, OrgRole.AUDITOR), chain, None, None)]
+    lines = await exported(harness.service, caller(IDA, OrgRole.AUDITOR), chain)
     entries = [line for line in lines if "entry" in line]
     texts = {line["entry"]["payload"]["fencing_token"]: list(line["texts"].values()) for line in entries}
     assert texts == {1: ["reason 1"], 2: [None]}
@@ -280,4 +279,4 @@ async def test_a_token_limited_to_one_project_reads_that_project_only_even_for_a
     assert fencing(found.items) == [1, 2]
     organization = await harness.memory.chain_id(ORG, ChainRef.organization(ORG))
     with pytest.raises(Forbidden):
-        await harness.service.export(delegated, organization, None, None)
+        await exported(harness.service, delegated, organization)

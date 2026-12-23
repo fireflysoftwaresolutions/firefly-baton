@@ -35,7 +35,7 @@ DECLARE
   h uuid := gen_random_uuid(); req uuid := gen_random_uuid(); les uuid := gen_random_uuid();
   imp uuid := gen_random_uuid(); entry_hash bytea := sha256(convert_to(o::text || 'entry', 'UTF8'));
   chk uuid := gen_random_uuid(); cit uuid := gen_random_uuid(); fnd uuid := gen_random_uuid();
-  corpus uuid := gen_random_uuid();
+  corpus uuid := gen_random_uuid(); idp uuid := gen_random_uuid(); ident uuid := gen_random_uuid();
 BEGIN
   INSERT INTO organizations (id, slug, name, default_team_id) VALUES (o, 'seed-' || tag, 'Seed', team);
   INSERT INTO teams (org_id, id, name) VALUES (o, team, 'Core');
@@ -60,6 +60,17 @@ BEGIN
             now() + interval '12 hours', now() + interval '8 hours', now());
   INSERT INTO texts (org_id, id, field, author_member_id, body, salt, commitment)
     VALUES (o, t1, 'note', m1, 'seed text', substring(sha256('salt'::bytea) FROM 1 FOR 16), sha256('commitment'::bytea));
+  INSERT INTO identity_providers (org_id, id, kind, name, issuer, client_id, secret_ciphertext, secret_nonce, secret_key_id, secret_last4, secret_set_at, groups_from, created_by_member_id)
+    VALUES (o, idp, 'oidc', 'Company sign-in', 'https://login.' || tag || '.test', 'baton', '\x00'::bytea, substring(zero FROM 1 FOR 12), 'k1', 'wxyz', now(), 'none', m1);
+  INSERT INTO identity_provider_tests (org_id, id, provider_id, of_settings, provider_version, started_by_member_id) VALUES (o, gen_random_uuid(), idp, 'live', 1, m1);
+  INSERT INTO identity_group_mappings (org_id, id, provider_id, group_value, team_id, team_role) VALUES (o, gen_random_uuid(), idp, 'research', team, 'member');
+  INSERT INTO verified_domains (org_id, id, domain, challenge) VALUES (o, gen_random_uuid(), tag || '.seed.test', repeat('c', 43));
+  INSERT INTO member_identities (org_id, id, member_id, issuer, subject, subject_hash, linked_via) VALUES (o, ident, m1, 'https://sign-in.seed.test', tag, sha256(convert_to(tag, 'UTF8')), 'sign_in');
+  INSERT INTO identity_links (org_id, id, member_id, provider_id, created_by_member_id, reason_text_id, expires_at, state, used_at, identity_id)
+    VALUES (o, gen_random_uuid(), m1, idp, m1, t1, now() + interval '7 days', 'used', now(), ident);
+  INSERT INTO break_glass_admins (org_id, member_id) VALUES (o, m1);
+  INSERT INTO sign_in_refusal_counts (org_id, hour, reason, provider_id, count) VALUES (o, date_trunc('hour', now(), 'UTC'), 'signature', idp, 3), (o, date_trunc('hour', now(), 'UTC'), 'not_a_member', NULL, 1);
+  INSERT INTO sign_in_notices_sent (org_id, kind, member_id, provider_id, day) VALUES (o, 'email_of_member', m1, idp, current_date);
 
   INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES (o, src, 'git', 'github.com/seed/' || tag, 'https://github.com/seed/' || tag);
   INSERT INTO projects (org_id, id, key, name, team_id) VALUES (o, prj, 'seed-' || tag || '/repo', 'Repo', team);
@@ -167,6 +178,8 @@ BEGIN
   INSERT INTO import_records (org_id, source_system, source_id, source_version, record_kind, target_id, import_id, content_sha256)
     VALUES (o, 'devkit', 'T-1', 1, 'item', wi, imp, sha256('content'::bytea));
   INSERT INTO data_requests (org_id, id, kind, member_id, requested_by_member_id, due_at) VALUES (o, gen_random_uuid(), 'export', m1, m1, now() + interval '30 days');
+  -- only the history retention writes its mark: a batch that finds nothing past the cutoff still makes it
+  PERFORM baton_history_apply_retention(o, 1);
 END
 $seed$;
 """

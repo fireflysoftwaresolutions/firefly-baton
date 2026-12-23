@@ -7,7 +7,8 @@ account holds three ``realm-management`` roles of the baton realm only, mapped i
 
 - ``view-clients``: a dynamically registered client's redirect URIs, read once when the member's connector device is
   created (its id says nothing; the redirect hosts say which vendor it is), and the session counts of a client;
-- ``manage-users``: revoking a member's consent and sessions for one client when its connector is revoked;
+- ``manage-users``: finding the realm user the broker made for a member (its username is the member's ``mbr_`` id)
+  and revoking its consent and sessions for one client when the member's connector is revoked;
 - ``manage-clients``: the cleanup marks a registered client unused and deletes it after 24 hours unused.
 
 ``baton.keycloak.*``: ``base-url`` (Keycloak's internal address, where the admin API answers), ``realm``,
@@ -15,16 +16,20 @@ account holds three ``realm-management`` roles of the baton realm only, mapped i
 cleanup's notice at 80 percent compares with. Unset, no admin client is configured: every dynamically registered
 client is unknown and refused, the pre-registered clients still work, nothing is revoked at Keycloak (the watermark
 still refuses a revoked connector) and the cleanup does nothing. Every call is bounded (HTTPS, or HTTP to a loopback
-host; no redirects; 5 seconds; 64 KiB, 512 KiB for a page of clients) and a client's redirect URIs are cached: an
-hour for a found client, a minute for none.
+host; no redirects; no proxy from the environment; ``httpx.Timeout(5.0, connect=2.0)``; 64 KiB, 512 KiB for a page of
+clients) and goes through the ``keycloak-admin`` outbound wrapper (a breaker, a bulkhead, at most 3 retries of a read,
+never of a write or the token request); a client's redirect URIs are cached: an hour for a found client, a minute for
+none.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json as jsonlib
 import re
 import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any, Self, cast
@@ -35,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from pyfly.container import component
 from pyfly.core import config_properties
 
+from baton_server.identity.adapters.oidc.fetcher import Fetched, FetchRefused, direct_request
+from baton_server.identity.adapters.oidc.outbound import Dependency, Outbound, OutboundCalls
 from baton_server.identity.adapters.oidc.provider import checked_endpoint
 from baton_server.identity.application.outbound import (
     AuthorizationServerRefusal,
@@ -45,6 +52,7 @@ from baton_server.identity.application.outbound import (
     RegisteredClients,
     RevocationOutcome,
 )
+from baton_server.identity.domain.broker import broker_subject
 from baton_server.shared.kernel.errors import Unavailable
 
 TIMEOUT_SECONDS = 5.0
@@ -61,9 +69,11 @@ DEFAULT_MAX_CLIENTS = 1000
 UNUSED_SINCE = "baton.unused-since"
 # Every connector client of the realm has the MCP audience scope by default (deploy/keycloak/realm-baton.json).
 MCP_SCOPE = "baton-mcp"
-_CLIENT_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")
+# The realm user's attribute that the broker's ID token sets to the member's ``mbr_`` id at every sign-in.
+MEMBER_ATTRIBUTE = "baton_member"
+# A client id goes into an admin path as one segment; httpx removes the dot segments "." and "..", so neither is one.
+_CLIENT_ID = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,200}$")
 _KEY = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-_SUBJECT = re.compile(r"^[A-Za-z0-9._@:-]{1,255}$")
 _REALM = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 _RETRYABLE = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -98,6 +108,17 @@ class KeycloakProperties(BaseModel):
     @property
     def configured(self) -> bool:
         return self.base_url is not None
+
+
+def _realm_user_id(key: object) -> bool:
+    """Whether ``key`` is a realm user's id as Keycloak makes it: a UUID in its canonical form (lowercase, with
+    hyphens). Only such an id goes into an admin path, so no answer can turn the path into another resource's."""
+    if not isinstance(key, str):
+        return False
+    try:
+        return str(uuid.UUID(key)) == key
+    except ValueError:
+        return False
 
 
 def registered_by_a_connector(entry: Mapping[str, Any]) -> bool:
@@ -135,9 +156,17 @@ def _redirect_uris(entry: Mapping[str, Any]) -> tuple[str, ...]:
 
 @component
 class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker, RegisteredClients):
-    def __init__(self, properties: KeycloakProperties, monotonic: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        properties: KeycloakProperties,
+        monotonic: Callable[[], float] = time.monotonic,
+        outbound: OutboundCalls | None = None,
+    ) -> None:
         self._properties = properties
         self._monotonic = monotonic
+        self._outbound: Outbound = (
+            outbound.keycloak_admin if outbound is not None else Outbound(Dependency.KEYCLOAK_ADMIN)
+        )
         self._known: OrderedDict[str, tuple[tuple[str, ...] | None, float]] = OrderedDict()
         self._token: tuple[str, float] | None = None
         self._lock = asyncio.Lock()
@@ -169,17 +198,46 @@ class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker,
 
     # -- revoking a member's sessions for one client (manage-users) --------------------------------------------------
 
-    async def revoke_offline_sessions(self, subject: str, client_id: str) -> RevocationOutcome:
+    async def revoke_offline_sessions(self, member_id: uuid.UUID, client_id: str) -> RevocationOutcome:
         if not self._properties.configured:
             return RevocationOutcome.NOT_CONFIGURED
-        if not _SUBJECT.fullmatch(subject) or not _CLIENT_ID.fullmatch(client_id):
-            raise AuthorizationServerRefusal("The account or client id is not one the identity provider takes.")
-        response = await self._send("DELETE", f"/users/{quote(subject, safe='')}/consents/{quote(client_id, safe='')}")
-        if response.status_code == 204:
+        if not _CLIENT_ID.fullmatch(client_id):
+            raise AuthorizationServerRefusal("The client id is not one the identity provider takes.")
+        user = await self._realm_user(broker_subject(member_id))
+        if user is None:
+            return RevocationOutcome.NO_ACCOUNT
+        response = await self._send("DELETE", f"/users/{quote(user, safe='')}/consents/{quote(client_id, safe='')}")
+        if response.status == 204:
             return RevocationOutcome.REVOKED
-        if response.status_code == 404:
+        if response.status == 404:
             return RevocationOutcome.NOTHING_TO_REVOKE
         raise self._failure(response)
+
+    async def _realm_user(self, member: str) -> str | None:
+        """Keycloak's id of the realm user the broker made for ``member`` (an ``mbr_`` id): the user whose username
+        is exactly ``member`` and whose ``baton_member`` attribute, when the answer carries it, names that member
+        too; None when the realm holds no such user."""
+        response = await self._send(
+            "GET", "/users", params={"username": member, "exact": "true", "briefRepresentation": "false"}
+        )
+        if response.status != 200:
+            raise self._failure(response)
+        answer = self._json(response)
+        if not isinstance(answer, list):
+            raise Unavailable("The identity provider answered unexpectedly.")
+        for entry in cast("list[Any]", answer):
+            if not isinstance(entry, dict):
+                continue
+            user = cast("dict[str, Any]", entry)
+            key = user.get("id")
+            if user.get("username") != member or not _realm_user_id(key):
+                continue
+            attributes = user.get("attributes")
+            named = cast("dict[str, Any]", attributes).get(MEMBER_ATTRIBUTE) if isinstance(attributes, dict) else None
+            if named is not None and named != [member]:
+                continue
+            return key
+        return None
 
     # -- the registered clients and their cleanup (view-clients, manage-clients) -------------------------------------
 
@@ -236,12 +294,12 @@ class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker,
         """Only this attribute changes: Keycloak's client update leaves every field the representation omits as it
         is, and an empty value removes the attribute."""
         response = await self._send("PUT", f"/clients/{self._key(client)}", json={"attributes": {UNUSED_SINCE: value}})
-        if response.status_code not in (204, 404):
+        if response.status not in (204, 404):
             raise self._failure(response)
 
     async def delete(self, client: RegisteredClient) -> None:
         response = await self._send("DELETE", f"/clients/{self._key(client)}")
-        if response.status_code not in (204, 404):
+        if response.status not in (204, 404):
             raise self._failure(response)
 
     @staticmethod
@@ -256,24 +314,33 @@ class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker,
         return cast("str", self._properties.base_url).rstrip("/")
 
     async def _send(
-        self, method: str, path: str, *, params: dict[str, str] | None = None, json: object | None = None
-    ) -> httpx.Response:
-        """One admin API call of the realm with the admin client's token; a 401 drops the token so the next call
-        fetches a new one."""
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: object | None = None,
+        max_bytes: int = PAGE_MAX_BYTES,
+    ) -> Fetched:
+        """One admin API call of the realm with the admin client's token, through the ``keycloak-admin`` wrapper (a
+        read is retried, a write is not); a 401 drops the token so the next call fetches a new one."""
         token = await self._access_token()
         realm = quote(cast("str", self._properties.realm), safe="")
+        url = httpx.URL(f"{self._base()}/admin/realms/{realm}{path}", params=params)
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+        content: bytes | None = None
+        if json is not None:
+            headers["Content-Type"] = "application/json"
+            content = jsonlib.dumps(json).encode("utf-8")
+
+        async def call() -> Fetched:
+            return await direct_request(method, str(url), headers=headers, content=content, max_bytes=max_bytes)
+
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
-                response = await client.request(
-                    method,
-                    f"{self._base()}/admin/realms/{realm}{path}",
-                    params=params,
-                    json=json,
-                    headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
-                )
-        except httpx.HTTPError:
+            response = await self._outbound.fetch(call, idempotent=method == "GET")
+        except FetchRefused:
             raise Unavailable("The identity provider is unreachable.") from None
-        if response.status_code == 401:
+        if response.status == 401:
             self._token = None
         return response
 
@@ -285,14 +352,17 @@ class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker,
             realm = quote(cast("str", self._properties.realm), safe="")
             secret = cast("SecretStr", self._properties.client_secret).get_secret_value()
             try:
-                async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
-                    response = await client.post(
+                response = await self._outbound.fetch(
+                    lambda: direct_request(
+                        "POST",
                         f"{self._base()}/realms/{realm}/protocol/openid-connect/token",
                         data={"grant_type": "client_credentials"},
                         auth=(cast("str", self._properties.client_id), secret),
                         headers={"Accept": "application/json"},
-                    )
-            except httpx.HTTPError:
+                    ),
+                    idempotent=False,
+                )
+            except FetchRefused:
                 raise Unavailable("The identity provider is unreachable.") from None
             document = self._json(response)
             token = document.get("access_token") if isinstance(document, dict) else None
@@ -303,17 +373,17 @@ class KeycloakClientDirectory(ConnectorClientDirectory, ConnectorSessionRevoker,
             return token
 
     @staticmethod
-    def _failure(response: httpx.Response) -> Exception:
+    def _failure(response: Fetched) -> Exception:
         """A 401 (the token just ended), a timeout, a rate limit or a server error may pass; anything else will not."""
-        if response.status_code == 401 or response.status_code in _RETRYABLE:
+        if response.status == 401 or response.status in _RETRYABLE:
             return Unavailable("The identity provider did not answer.")
-        return AuthorizationServerRefusal(f"The identity provider refused the request ({response.status_code}).")
+        return AuthorizationServerRefusal(f"The identity provider refused the request ({response.status}).")
 
     @staticmethod
-    def _json(response: httpx.Response, *, max_bytes: int = MAX_BYTES) -> Any:
-        if response.status_code != 200 or len(response.content) > max_bytes:
+    def _json(response: Fetched, *, max_bytes: int = MAX_BYTES) -> Any:
+        if response.status != 200 or len(response.content) > max_bytes:
             raise Unavailable("The identity provider answered unexpectedly.")
         try:
-            return response.json()
+            return jsonlib.loads(response.content)
         except ValueError:
             raise Unavailable("The identity provider answered unexpectedly.") from None

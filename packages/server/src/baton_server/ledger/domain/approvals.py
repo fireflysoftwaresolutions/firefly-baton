@@ -3,7 +3,8 @@
 The approver is never the member on whose behalf the work was done, nor the session that produced it. In an
 organization with exactly one member, that member's approval from another session is allowed when policy keeps
 the default, and every view labels it "self-approved (one-member organization)". An agent approves only kinds of
-work the policy lists (OQ-11).
+work the policy lists (OQ-11); any other approval through a token an agent holds, the device token without a used
+person confirmation included, answers 403 ``person-required`` (ADR 0047).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pyfly.domain import AggregateRoot, ValueObject
 from baton_protocol.problems import ProblemType
 from baton_server.ledger.domain.values import REASON_LIMIT, require_reason
 from baton_server.shared.kernel.attribution import Attribution
-from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft, TextField
 
 EVIDENCE_LIMIT: Final = 50
@@ -67,8 +68,21 @@ class ApprovalRules(ValueObject):
         return self.kind_of_work is not None and self.kind_of_work in self.agent_approvals_for
 
 
-def self_approved(approver: Attribution, producer: Producer, rules: ApprovalRules) -> bool:
+def self_approved(
+    approver: Attribution,
+    producer: Producer,
+    rules: ApprovalRules,
+    *,
+    as_person: bool,
+    console_path: str = "/inbox",
+) -> bool:
     """Whether a result's approval is the one-member organization's self-approval; 403 when it may not be made.
+
+    ``as_person``: the call acts as the person (``channel_of`` is not ``AGENT``: the console, an admin token, the
+    device token with a used person confirmation, or a host-confirmed chat answer) and names no agent's session.
+    The caller decides it from the principal, never from ``approver.agent_id`` alone, which a device token leaves
+    empty. Anything else is an agent, which approves only the kinds of work the policy lists (``person-required``
+    with ``console_path`` otherwise).
 
     Plans and steps are checked by the contexts that own them (who may approve a plan is the plan's rule); they
     record their approval with the flag this function, or their own rule, gave.
@@ -83,8 +97,11 @@ def self_approved(approver: Attribution, producer: Producer, rules: ApprovalRule
         raise Forbidden(
             "The member the work was done for cannot approve it; ask another member.", slug=ProblemType.SELF_APPROVAL
         )
-    if approver.agent_id is not None and not (own and single) and not rules.agents_may_approve:
-        raise Forbidden("The policy does not let agents approve this kind of work; a person approves it.")
+    if not as_person and not (own and single) and not rules.agents_may_approve:
+        raise PersonRequired(
+            "The policy does not let agents approve this kind of work; your person approves it.",
+            console_path=console_path,
+        )
     return own and single
 
 

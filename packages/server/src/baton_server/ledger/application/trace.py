@@ -22,6 +22,7 @@ from baton_server.ledger.application.ports import (
     ApprovalRepository,
     CheckRepository,
     ExecutionNodes,
+    ImportedChecks,
     NodeFacts,
     ResultRepository,
     TraceEdge,
@@ -57,6 +58,8 @@ RESTRICTED_LABEL = "Session of another member"
 _WORK_NODES = frozenset({NodeType.ITEM, NodeType.PLAN, NodeType.REQUIREMENT})
 _PORTFOLIO_NODES = frozenset({NodeType.INITIATIVE, NodeType.PROJECT})
 _LEDGER_NODES = RESULT_NODES | {NodeType.CHECK, NodeType.APPROVAL}
+_IMPORTED_NODES = frozenset({NodeType.ITEM, NodeType.PLAN})
+"""The nodes an imported devkit audit record names by its target (imported.audit_record.target)."""
 
 
 def restricted(facts: NodeFacts, reader_member_id: uuid.UUID | None, now: dt.datetime) -> bool:
@@ -67,6 +70,19 @@ def restricted(facts: NodeFacts, reader_member_id: uuid.UUID | None, now: dt.dat
         and facts.ended_at is not None
         and now - facts.ended_at > RESTRICTED_AFTER
     )
+
+
+def _seen(
+    project_id: uuid.UUID | None,
+    initiative_id: uuid.UUID | None,
+    visible: frozenset[uuid.UUID],
+    readable: frozenset[uuid.UUID],
+) -> bool:
+    """An item or a plan the reader may see: of a project it sees, or with no project, of an initiative it may read
+    (R1.5); anything else is described as an unknown node is, not at all."""
+    if project_id is not None:
+        return project_id in visible
+    return initiative_id is not None and initiative_id in readable
 
 
 @service
@@ -83,6 +99,7 @@ class TraceService:
         items: ItemDirectory,
         portfolio: PortfolioApi,
         nodes: ExecutionNodes,
+        imported: ImportedChecks | None = None,
     ) -> None:
         self._graph = graph
         self._results = results
@@ -94,6 +111,7 @@ class TraceService:
         self._items = items
         self._portfolio = portfolio
         self._nodes = nodes
+        self._imported = imported
 
     async def _ledger_facts(
         self, principal: Principal, refs: Collection[NodeRef], visible: frozenset[uuid.UUID]
@@ -142,19 +160,25 @@ class TraceService:
         org_id = principal.org_id
         out: dict[NodeRef, NodeFacts] = {}
         items = await self._items.items_by_human_id(org_id, {r.id for r in refs if r.type is NodeType.ITEM})
+        plan_ids = {r.id.split("#", 1)[0] for r in refs if r.type in (NodeType.PLAN, NodeType.REQUIREMENT)}
+        plans = await self._items.plans_by_human_id(org_id, plan_ids)
+        found = [*items.values(), *plans.values()]
+        readable = (
+            frozenset(await self._portfolio.initiatives(principal))
+            if any(summary.project_id is None for summary in found)
+            else frozenset[uuid.UUID]()
+        )
         for ref in refs:
             if ref.type is NodeType.ITEM and ref.id in items:
                 item = items[ref.id]
-                if item.project_id is None or item.project_id in visible:
+                if _seen(item.project_id, item.initiative_id, visible, readable):
                     out[ref] = NodeFacts(item.title, item.state.value, item.id, item.project_id)
-        plan_ids = {r.id.split("#", 1)[0] for r in refs if r.type in (NodeType.PLAN, NodeType.REQUIREMENT)}
-        plans = await self._items.plans_by_human_id(org_id, plan_ids)
         for ref in refs:
             if ref.type not in (NodeType.PLAN, NodeType.REQUIREMENT):
                 continue
             human_id, _, anchor = ref.id.partition("#")
             plan = plans.get(human_id)
-            if plan is None or (plan.project_id is not None and plan.project_id not in visible):
+            if plan is None or not _seen(plan.project_id, plan.initiative_id, visible, readable):
                 continue
             label = f"{anchor} of {plan.title}" if anchor else plan.title
             out[ref] = NodeFacts(label, plan.state, plan.id, plan.project_id)
@@ -192,18 +216,42 @@ class TraceService:
         if others:
             facts.update(await self._nodes.describe(principal, others))
         now = await self._clock.now()
+        checks = await self._imported_checks(principal, facts)
         views: dict[NodeRef, NodeView] = {}
         for ref, fact in facts.items():
             if ref.type is NodeType.SESSION and restricted(fact, principal.member_id, now):
                 views[ref] = NodeView(ref, RESTRICTED_LABEL, restricted=True)
             else:
-                views[ref] = NodeView(ref, fact.label, fact.state, fact, unattributed=fact.unattributed)
+                views[ref] = NodeView(
+                    ref, fact.label, fact.state, fact, unattributed=fact.unattributed, imported_checks=checks.get(ref)
+                )
         return views
+
+    async def _imported_checks(
+        self, principal: Principal, refs: Collection[NodeRef]
+    ) -> dict[NodeRef, tuple[bool, bool]]:
+        """For the visible item and plan nodes that imported devkit audit records name, whether baton verified all
+        of them (D364); nothing while no reader of the imported records is bound."""
+        targets = {ref: ref.id for ref in refs if ref.type in _IMPORTED_NODES}
+        if self._imported is None or not targets:
+            return {}
+        found = await self._imported.imported_checks(principal.org_id, set(targets.values()))
+        return {ref: found[target] for ref, target in targets.items() if target in found}
+
+    async def _names(self, org_id: uuid.UUID, node: NodeRef) -> tuple[NodeRef, ...]:
+        """The node, and when it names a result by its id (``result:res_…``, the id the API shows) the node that
+        result is in the graph (``commit:<sha>``, ``finding:res_…``), under which the ledger writes its edges."""
+        if not node.is_result or node.type in (NodeType.COMMIT, NodeType.FILE):
+            return (node,)
+        found = (await self._results.by_nodes(org_id, [node])).get(node)
+        if found is None or found.node == node:
+            return (node,)
+        return (node, found.node)
 
     async def _starts(self, principal: Principal, start: WalkStart) -> tuple[NodeRef, ...]:
         org_id = principal.org_id
         if start.node is not None:
-            return (start.node,)
+            return await self._names(org_id, start.node)
         if start.commit_prefix is not None:
             found = await self._results.by_commit(org_id, start.commit_prefix, START_MATCHES)
         else:
@@ -250,11 +298,17 @@ class TraceService:
         check_edge(from_ref, relation, to_ref)
         if command.reason is not None and len(command.reason) > REASON_LIMIT:
             raise ValidationFailed("A reason is at most 500 characters.", errors=[("/reason", "too long")])
+        # The facts (project, subject) are those of the nodes the caller named: a commit's node can stand for
+        # results of other projects, a result's id for that result alone.
         found = await self.describe(principal, [from_ref, to_ref])
         source = found[from_ref].facts if from_ref in found else None
         target = found[to_ref].facts if to_ref in found else None
         if source is None or target is None:
             raise NotFound("node")
+        # D405: a result named by its id is stored under its graph node, where the ledger writes its own edges, so
+        # every walk reaches the link from either name; the answer names the nodes as stored.
+        from_ref = (await self._names(principal.org_id, from_ref))[-1]
+        to_ref = (await self._names(principal.org_id, to_ref))[-1]
         project_id = source.project_id or target.project_id
         await self._access.require_contributor(principal, project_id, "node")
         subject = source.record_id

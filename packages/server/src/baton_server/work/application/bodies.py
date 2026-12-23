@@ -24,6 +24,7 @@ from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
 from baton_server.shared.kernel.text import frame, sanitize_inline
+from baton_server.shared.kernel.work_units import UnitRoles, item_work_unit, step_work_unit
 from baton_server.work.application.board import BoardScope, BoardView
 from baton_server.work.application.distribution import Applied, Preview
 from baton_server.work.application.plan_work import PlanWorkView
@@ -38,6 +39,8 @@ from baton_server.work.application.ports import (
     WorkItemRepository,
 )
 from baton_server.work.application.views import (
+    AssignedStep,
+    AssignmentPage,
     ChangelogLine,
     CommentView,
     Dependencies,
@@ -47,6 +50,7 @@ from baton_server.work.application.views import (
     PlanView,
     ReconcileReport,
     RevisionView,
+    StepFacts,
 )
 from baton_server.work.domain.board import COLUMN_LABELS
 from baton_server.work.domain.items import ItemEvent, WorkItem
@@ -208,8 +212,11 @@ class WorkBodies:
     async def item(self, view: ItemView) -> Body:
         return (await self.items(view.item.org_id, [view]))[0]
 
-    async def units(self, org_id: uuid.UUID, views: Sequence[ItemView]) -> list[Body]:
-        """The contract's ``WorkUnit`` bodies of items (Who does what, a take's answer, a distribution)."""
+    async def units(
+        self, org_id: uuid.UUID, views: Sequence[ItemView], *, type_names: Mapping[str, str] | None = None
+    ) -> list[Body]:
+        """The contract's ``WorkUnit`` bodies of items (Who does what, a take's answer, a distribution, My work); with
+        ``type_names``, each names its type and the step members, which an item leaves null."""
         members = [
             m
             for view in views
@@ -227,33 +234,71 @@ class WorkBodies:
             if a is not None
         ]
         book = await self._references.book(org_id, members=members, agents=agents)
-        return [self._unit(view, book) for view in views]
+        return [self._unit(view, book, type_names) for view in views]
 
     @staticmethod
-    def _unit(view: ItemView, book: ReferenceBook) -> Body:
+    def _unit(view: ItemView, book: ReferenceBook, type_names: Mapping[str, str] | None = None) -> Body:
         item = view.item
         responsible = item.responsible
+        key = item.type.value
+        return item_work_unit(
+            human_id=item.human_id,
+            title=item.title,
+            project_id=item.project_id,
+            plan=view.plan[0] if view.plan is not None else None,
+            state=item.state.value,
+            roles=UnitRoles(
+                responsible=assignee_ref(responsible, book, view.team_names) if responsible is not None else None,
+                accountable=book.member(item.accountable_member_id),
+                consulted=[assignee_ref(h, book, view.team_names) for h in _ordered(item.consulted)],
+                informed=[assignee_ref(h, book, view.team_names) for h in _ordered(item.informed)],
+            ),
+            due_date=item.due_date,
+            overdue=view.overdue,
+            milestone=view.milestone,
+            capability=item.capability,
+            estimate_minutes=item.estimate_minutes,
+            take_requests_open=view.take_requests_open,
+            version=item.version,
+            item_type=(key, type_names.get(key) or key) if type_names is not None else None,
+        )
+
+    async def assignments(self, org_id: uuid.UUID, page: AssignmentPage) -> Body:
+        """``WorkUnitPage`` of My work: the page's units in My work's order as ``WorkUnit`` bodies, every item with its
+        type and every step with its item, its run's goal and what it waits for, and the counts (null but on the
+        first page of the default read)."""
+        views = [unit for unit in page.units if isinstance(unit, ItemView)]
+        assigned = [unit for unit in page.units if isinstance(unit, AssignedStep)]
+        steps = [unit.step for unit in assigned]
+        holders = [h for s in steps for h in (s.responsible, *s.consulted, *s.informed) if h is not None]
+        members = [h.member_id for h in holders if h.member_id is not None]
+        members += [s.accountable for s in steps if s.accountable is not None]
+        members += _authors([s.goal for s in steps])
+        agents = [h.agent_id for h in holders if h.agent_id is not None]
+        book = await self._references.book(org_id, members=members, agents=agents)
+        items = dict(
+            zip(
+                [view.item.id for view in views],
+                await self.units(org_id, views, type_names=page.type_names),
+                strict=True,
+            )
+        )
+        units = [
+            items[unit.item.id] if isinstance(unit, ItemView) else _assigned_step_unit(unit, book)
+            for unit in page.units
+        ]
+        counts = page.counts
         return {
-            "unit": f"item:{item.human_id}",
-            "kind": "item",
-            "id": item.human_id,
-            "number": None,
-            "title": item.title,
-            "run": None,
-            "project": encode("prj", item.project_id) if item.project_id is not None else None,
-            "plan": view.plan[0] if view.plan is not None else None,
-            "state": item.state.value,
-            "responsible": assignee_ref(responsible, book, view.team_names) if responsible is not None else None,
-            "accountable": book.member(item.accountable_member_id),
-            "consulted": [assignee_ref(h, book, view.team_names) for h in _ordered(item.consulted)],
-            "informed": [assignee_ref(h, book, view.team_names) for h in _ordered(item.informed)],
-            "due_date": item.due_date.isoformat() if item.due_date is not None else None,
-            "overdue": view.overdue,
-            "milestone": view.milestone,
-            "capability": item.capability,
-            "estimate_minutes": item.estimate_minutes,
-            "take_requests_open": view.take_requests_open,
-            "version": item.version,
+            "items": units,
+            "next_cursor": page.next_cursor,
+            "counts": {
+                "items": counts.items,
+                "steps": counts.steps,
+                "team_items": counts.team_items,
+                "team_steps": counts.team_steps,
+            }
+            if counts is not None
+            else None,
         }
 
     async def plan_work(self, org_id: uuid.UUID, found: PlanWorkView) -> Body:
@@ -266,6 +311,7 @@ class WorkBodies:
         holders = [h for s in steps for h in (s.responsible, *s.consulted, *s.informed) if h is not None]
         members += [h.member_id for h in holders if h.member_id is not None]
         members += [s.accountable for s in steps if s.accountable is not None]
+        members += _authors([facts.goal for facts in found.step_facts.values()])
         agents = [h.agent_id for h in holders if h.agent_id is not None]
         book = await self._references.book(org_id, members=members, agents=agents)
         item_bodies = {
@@ -277,8 +323,16 @@ class WorkBodies:
             if unit.item is not None:
                 units.append(item_bodies[unit.item.item.id])
             elif unit.step is not None:
+                step_id = unit.step.step_id
                 units.append(
-                    _step_unit(unit.step, plan.human_id, book, teams, found.step_takes.get(unit.step.step_id, 0))
+                    _step_unit(
+                        unit.step,
+                        plan.human_id,
+                        book,
+                        teams,
+                        found.step_takes.get(step_id, 0),
+                        found.step_facts.get(step_id),
+                    )
                 )
         return {
             "plan": {
@@ -407,7 +461,11 @@ class WorkBodies:
         people = list(members) + [
             m
             for view in views
-            for m in (view.item.assignee_member_id, view.lock.holder_member_id if view.lock else None)
+            for m in (
+                view.item.assignee_member_id,
+                view.lock.holder_member_id if view.lock else None,
+                view.take_requested_by,
+            )
             if m
         ]
         robots = list(agents) + [view.item.assignee_agent_id for view in views if view.item.assignee_agent_id]
@@ -441,6 +499,7 @@ class WorkBodies:
             if h is not None
         ]
         members = [h.member_id for h in holders if h.member_id is not None]
+        members += _authors([facts.goal for facts in preview.step_facts.values()])
         agents = [h.agent_id for h in holders if h.agent_id is not None]
         book = await self._references.book(org_id, members=members, agents=agents)
         item_views = [p.unit.item for p in preview.proposals if p.unit.item is not None]
@@ -453,7 +512,9 @@ class WorkBodies:
             if unit.item is not None:
                 unit_body = bodies[unit.item.item.id]
             elif unit.step is not None:
-                unit_body = _step_unit(unit.step, plan.human_id, book, teams, 0)
+                unit_body = _step_unit(
+                    unit.step, plan.human_id, book, teams, 0, preview.step_facts.get(unit.step.step_id)
+                )
             else:
                 continue
             units.append(
@@ -790,36 +851,57 @@ def _made_by(attribution: Attribution | None) -> Attribution:
     return attribution
 
 
-def _step_unit(step: RunStep, plan: str, book: ReferenceBook, teams: Mapping[uuid.UUID, str], takes: int) -> Body:
-    """A run step as a ``WorkUnit``: the step's name and state, its roles, its kind of work as its capability."""
+GOAL_LIMIT = 2_000
+"""A run's goal, as a run takes it (``createRun``)."""
+
+
+def _assigned_step_unit(assigned: AssignedStep, book: ReferenceBook) -> Body:
+    """A step of My work as a ``WorkUnit``: its run's item (title and due date, R57.15, D473) when the reader may see
+    it, its run's goal framed as authored text, and the first open step it waits for (D516)."""
+    step = assigned.step
+    facts = StepFacts(assigned.item, step.goal, step.waits_for)
+    return _step_unit(step, assigned.plan, book, assigned.team_names, assigned.take_requests_open, facts)
+
+
+def _step_unit(
+    step: RunStep,
+    plan: str | None,
+    book: ReferenceBook,
+    teams: Mapping[uuid.UUID, str],
+    takes: int,
+    facts: StepFacts | None,
+) -> Body:
+    """A run step as a ``WorkUnit``: the step's name and state, its roles, its kind of work as its capability, and
+    what ``facts`` names: its run's item, the run's goal framed as authored text, and the step it waits for (D580);
+    a producer that read none sends them null."""
     responsible = None
     if step.responsible is not None:
         responsible = assignee_ref(step.responsible, book, teams)
         if step.responsible.lane_id is not None:
             responsible["lane"] = {"id": encode("lan", step.responsible.lane_id), "label": ""}
-    step_id = encode("stp", step.step_id)
-    return {
-        "unit": f"step:{step_id}",
-        "kind": "step",
-        "id": step_id,
-        "number": step.number,
-        "title": step.name,
-        "run": encode("run", step.run_id),
-        "project": encode("prj", step.project_id) if step.project_id is not None else None,
-        "plan": plan,
-        "state": step.state,
-        "responsible": responsible,
-        "accountable": book.member(step.accountable),
-        "consulted": [assignee_ref(h, book, teams) for h in _ordered(step.consulted)],
-        "informed": [assignee_ref(h, book, teams) for h in _ordered(step.informed)],
-        "due_date": None,
-        "overdue": False,
-        "milestone": None,
-        "capability": step.kind_of_work,
-        "estimate_minutes": step.estimate_minutes,
-        "take_requests_open": takes,
-        "version": step.version,
-    }
+    facts = facts or StepFacts()
+    return step_work_unit(
+        step_id=step.step_id,
+        number=step.number,
+        name=step.name,
+        run_id=step.run_id,
+        project_id=step.project_id,
+        plan=plan,
+        state=step.state,
+        roles=UnitRoles(
+            responsible=responsible,
+            accountable=book.member(step.accountable),
+            consulted=[assignee_ref(h, book, teams) for h in _ordered(step.consulted)],
+            informed=[assignee_ref(h, book, teams) for h in _ordered(step.informed)],
+        ),
+        capability=step.kind_of_work,
+        estimate_minutes=step.estimate_minutes,
+        take_requests_open=takes,
+        version=step.version,
+        item=facts.item,
+        run_goal=authored(facts.goal, book, GOAL_LIMIT) if facts.goal is not None else None,
+        waits_for=facts.waits_for,
+    )
 
 
 def plan_work_markdown(body: Body) -> str:
@@ -895,7 +977,8 @@ def _card(
         "more_labels": max(0, len(view.label_names) - 3),
         "steps": {"done": steps[0], "counted": steps[1]} if steps is not None else None,
         "marks": [dict(mark) for mark in marks],
-        "take_requested": view.take_requests_open > 0,
+        "take_requested": view.take_requested,
+        "take_requested_by": book.member(view.take_requested_by) if view.take_requested_by is not None else None,
         "rank": item.board_rank or "",
         "version": item.version,
         "moves": [

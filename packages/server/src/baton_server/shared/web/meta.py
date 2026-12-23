@@ -14,24 +14,27 @@ from __future__ import annotations
 import datetime as dt
 import re
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from importlib import metadata
-from typing import Any
+from typing import Any, Literal
 
 from pyfly.container import rest_controller, service
 from pyfly.core import Config
 from pyfly.data.transaction import TransactionTemplate
 from pyfly.security import pre_authorize
-from pyfly.web import get_mapping, request_mapping
+from pyfly.web import QueryParam, get_mapping, request_mapping
 from starlette.responses import JSONResponse
 
 from baton_protocol.canonical import format_time
+from baton_protocol.ids import encode
 from baton_server.configuration import BatonProperties
 from baton_server.coordination.application.api import MAX_PATHS_PER_CHECK, MAX_PATTERNS, MAX_WAITERS
-from baton_server.identity.application.api import IdentityApi, Organization
+from baton_server.identity.application.api import IdentityApi, Organization, SignInProvider
 from baton_server.journal.application.api import Journal, JournalExtent
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import BadRequest
 from baton_server.shared.kernel.pagination import MAX_LIMIT
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.web.problems import request_id
@@ -43,6 +46,11 @@ DEVICE_AUTHORIZATION_PATH = "/v1/auth/device/code"
 CONSOLE_LOGIN_PATH = "/auth/login"
 PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+PROVIDERS_ON_SECONDS = 30.0
+"""How long a replica keeps whether any organization's provider is on (``Meta.auth.organization_providers``)."""
+monotonic = time.monotonic
+"""The replica's own clock for that half minute (a test replaces it here, never in ``time``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,9 +71,17 @@ class Limits:
         }
 
 
-def auth_body(properties: BatonProperties, *, mcp: bool) -> dict[str, Any]:
+def auth_body(
+    properties: BatonProperties,
+    *,
+    mcp: bool,
+    organization_providers: bool = False,
+    organization_provider: SignInProvider | Literal["unasked"] | None = "unasked",
+) -> dict[str, Any]:
     """``Meta.auth``: absolute URLs on the public origin; the issuer and its name only when OIDC is configured, the
-    MCP resource and its metadata only while ``/mcp`` is served."""
+    MCP resource and its metadata only while ``/mcp`` is served; whether any organization's provider is on (the
+    sign-in page then asks for the email first, R61.6); and, when the request named an organization, its provider
+    while on, else null."""
     origin = properties.public_url
     body: dict[str, Any] = {}
     if properties.oidc.issuer is not None:
@@ -76,6 +92,14 @@ def auth_body(properties: BatonProperties, *, mcp: bool) -> dict[str, Any]:
     if mcp:
         body["mcp_resource"] = properties.mcp_resource
         body["protected_resource_metadata"] = origin + PROTECTED_RESOURCE_METADATA_PATH
+    body["organization_providers"] = organization_providers
+    if organization_provider != "unasked":
+        provider = organization_provider
+        body["organization_provider"] = (
+            {"id": encode("idp", provider.id), "kind": provider.kind, "name": provider.name}
+            if provider is not None
+            else None
+        )
     return body
 
 
@@ -101,6 +125,8 @@ def meta_body(
     mcp: bool,
     limits: Limits = Limits(),
     journal: dict[str, Any] | None = None,
+    organization_providers: bool = False,
+    organization_provider: SignInProvider | Literal["unasked"] | None = "unasked",
 ) -> dict[str, Any]:
     """The contract's ``Meta``; ``journal`` is left out when None."""
     body: dict[str, Any] = {
@@ -109,7 +135,12 @@ def meta_body(
         "api_versions": list(API_VERSIONS),
         "time": format_time(now),
         "organization": {"name": organization.name, "slug": organization.slug} if organization is not None else None,
-        "auth": auth_body(properties, mcp=mcp),
+        "auth": auth_body(
+            properties,
+            mcp=mcp,
+            organization_providers=organization_providers,
+            organization_provider=organization_provider,
+        ),
         "limits": limits.body(),
     }
     if journal is not None:
@@ -141,14 +172,21 @@ class ServiceInformation:
         self._clock = clock
         self._mcp = _mcp_served(config)
         self._version = metadata.version("firefly-baton-server")
+        self._providers_on: tuple[float, bool] | None = None
 
-    async def describe(self) -> dict[str, Any]:
+    async def describe(self, organization_slug: str | None = None) -> dict[str, Any]:
         unit = _unit_request_id()
+        named: uuid.UUID | None = None
         with bind_transaction_settings(TransactionSettings.resolver(unit)):
             async with TransactionTemplate().transaction(read_only=True):
                 organization_ids = await self._identity.organization_ids()
                 now = await self._clock.now()
+                if organization_slug is not None:
+                    named = await self._identity.organization_id_by_slug(organization_slug)
         organization, journal = await self._only_organization(organization_ids, unit)
+        provider: SignInProvider | Literal["unasked"] | None = "unasked"
+        if organization_slug is not None:
+            provider = await self._provider_of(named, unit) if named is not None else None
         return meta_body(
             self._properties,
             version=self._version,
@@ -156,7 +194,31 @@ class ServiceInformation:
             organization=organization,
             mcp=self._mcp,
             journal=journal,
+            organization_providers=await self._any_provider_on(organization_ids, unit),
+            organization_provider=provider,
         )
+
+    async def _provider_of(self, org_id: uuid.UUID, unit: str) -> SignInProvider | None:
+        with bind_transaction_settings(TransactionSettings.system(org_id, unit)):
+            async with TransactionTemplate().transaction(read_only=True):
+                return await self._identity.sign_in_provider(org_id)
+
+    async def _any_provider_on(self, organization_ids: list[uuid.UUID], unit: str) -> bool:
+        """Whether any organization's provider is on, each read in a read-only unit bound to it (row-level security
+        hides the others' from a resolver unit). A v1 deployment holds one organization (``Meta.organization``), so
+        the pass is one read; it is kept ``PROVIDERS_ON_SECONDS`` per replica, so this public answer costs at most
+        one pass a half minute however often it is asked."""
+        kept = self._providers_on
+        moment = monotonic()
+        if kept is not None and moment - kept[0] < PROVIDERS_ON_SECONDS:
+            return kept[1]
+        found = False
+        for org_id in organization_ids:
+            if await self._provider_of(org_id, unit) is not None:
+                found = True
+                break
+        self._providers_on = (moment, found)
+        return found
 
     async def _only_organization(
         self, organization_ids: list[uuid.UUID], unit: str
@@ -178,5 +240,9 @@ class MetaController:
 
     @get_mapping("/meta")
     @pre_authorize("permitAll")
-    async def get_meta(self) -> JSONResponse:
-        return JSONResponse(await self._information.describe())
+    async def get_meta(self, organization: QueryParam[str | None] = None) -> JSONResponse:
+        """``organization`` is the slug of ``/sign-in?org=``: its provider is named while on, else null; an unknown
+        slug answers null too, so a slug cannot be probed."""
+        if organization is not None and not _SLUG.fullmatch(organization):
+            raise BadRequest("organization is an organization's slug.")
+        return JSONResponse(await self._information.describe(organization))

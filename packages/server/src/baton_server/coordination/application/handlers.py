@@ -24,13 +24,16 @@ from baton_server.coordination.application.commands import (
     CheckAndClaim,
     CheckPaths,
     CheckSpec,
+    CountSessionClaims,
     GetClaim,
     GetClaimQueue,
     GetClaimsMap,
     ListClaims,
+    MemberHasClaims,
     ReleaseClaim,
     RenewClaim,
     RequestClaim,
+    WaitingBehind,
     WithdrawClaim,
 )
 from baton_server.coordination.application.ports import ClaimFilter, ClaimHistory, ClaimReader, Items, Projects
@@ -39,6 +42,7 @@ from baton_server.coordination.application.views import (
     ClaimView,
     ClaimViews,
     OutcomeView,
+    WaitingQueue,
     require_history,
 )
 from baton_server.coordination.application.visibility import readable, readable_projects
@@ -158,6 +162,7 @@ class _Checks:
         self._projects = projects
 
     async def check(self, principal: Principal, check: CheckSpec, *, auto_claim: bool) -> CheckView:
+        principal = await self._claims.in_session(principal, check.session_id)
         source = check.source_id
         if source is None and check.project_id is not None and check.paths:
             source = await self._projects.single_source(principal.org_id, check.project_id)
@@ -248,6 +253,33 @@ async def _claim(
 
 @query_handler
 @service
+class CountSessionClaimsHandler(QueryHandler[CountSessionClaims, dict[uuid.UUID, int]]):
+    def __init__(self, reader: ClaimReader) -> None:
+        super().__init__()
+        self._reader = reader
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: CountSessionClaims) -> dict[uuid.UUID, int]:
+        wanted = list(dict.fromkeys(query.session_ids))
+        found = await self._reader.live_counts_of_sessions(query.principal.org_id, wanted)
+        return {session: found.get(session, 0) for session in wanted}
+
+
+@query_handler
+@service
+class MemberHasClaimsHandler(QueryHandler[MemberHasClaims, bool]):
+    def __init__(self, reader: ClaimReader) -> None:
+        super().__init__()
+        self._reader = reader
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: MemberHasClaims) -> bool:
+        member = query.principal.member_id
+        return member is not None and await self._reader.any_of_member(query.principal.org_id, member)
+
+
+@query_handler
+@service
 class GetClaimQueueHandler(QueryHandler[GetClaimQueue, list[ClaimView]]):
     def __init__(
         self, reader: ClaimReader, views: ClaimViews, projects: Projects, history: ClaimHistory | None = None
@@ -296,15 +328,42 @@ class ListClaimsHandler(QueryHandler[ListClaims, Page[ClaimView]]):
             kind=wanted.kind,
             states=wanted.states or tuple(ClaimState),
             source_id=wanted.source_id,
+            # in the read, so the page's cursor never carries the time and id of a claim the reader may not see
+            visible_projects=await self._projects.visible_projects(principal),
         )
         if query.moment is None:
             page = await self._reader.list(principal.org_id, claim_filter, wanted.page)
         else:
             history = require_history(self._history)
             page = await history.list(principal.org_id, claim_filter, wanted.page, moment=query.moment)
-        kept = [claim for claim in page.items if await _visible(self._projects, principal, claim)]
-        kept = [claim for claim in kept if _matches(claim, wanted.covers, wanted.overlaps)]
+        kept = [claim for claim in page.items if _matches(claim, wanted.covers, wanted.overlaps)]
         return Page(await self._views.views(principal, kept, moment=query.moment), page.next_cursor)
+
+
+@query_handler
+@service
+class WaitingBehindHandler(QueryHandler[WaitingBehind, dict[uuid.UUID, list[ClaimView]]]):
+    def __init__(self, views: ClaimViews) -> None:
+        super().__init__()
+        self._views = views
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: WaitingBehind) -> dict[uuid.UUID, list[ClaimView]]:
+        """One read of the waiting claims of the held claims' scopes, each scope indexed once (``WaitingQueue``)."""
+        held = [claim for claim in query.claims if claim.state is ClaimState.GRANTED]
+        queues = {
+            scope: WaitingQueue(queue)
+            for scope, queue in (await self._views.readable_queues(query.principal, held)).items()
+        }
+        behind: dict[uuid.UUID, list[Claim]] = {}
+        for claim in held:
+            queue = queues.get(claim.scope)
+            found = [waiter for waiter in queue.overlapping(claim) if waiter.conflicts_with(claim)] if queue else []
+            if found:
+                behind[claim.id] = found
+        waiters = list({waiter.id: waiter for found in behind.values() for waiter in found}.values())
+        views = {view.claim.id: view for view in await self._views.views(query.principal, waiters)}
+        return {claim_id: [views[waiter.id] for waiter in found] for claim_id, found in behind.items()}
 
 
 @query_handler

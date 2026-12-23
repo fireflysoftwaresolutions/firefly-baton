@@ -26,6 +26,7 @@ from baton_server.execution.adapters.persistence import execution
 from baton_server.portfolio.adapters.persistence import milestones
 from baton_server.work.adapters.persistence import board
 from baton_server.work.adapters.persistence.board import Board, BoardScope
+from baton_server.work.application.ports import AssignmentRole, HeldBy, Seen, UnitKind, UnitPlace, UnitQuery
 from packages.server.tests.integration.conftest import BatonDatabase, create_organization
 
 type Statement = Select[*tuple[Any, ...]]
@@ -115,6 +116,17 @@ class Hot:
     limit_ms: float = 50.0
 
 
+def seen(values: dict[str, Any]) -> Seen:
+    """A member who sees every project, and runs in no project as their owner or a holder of an open step."""
+    return Seen(frozenset(values["visible"]), member_id=values["member"])
+
+
+def mine(values: dict[str, Any]) -> UnitQuery:
+    """My work's default read of the busiest person, with their agent."""
+    held = HeldBy(AssignmentRole.RESPONSIBLE, people=frozenset({values["member"]}), agents=frozenset(values["mine"]))
+    return UnitQuery(held, seen(values))
+
+
 def scope(kind: BoardScope, key: str) -> Callable[[dict[str, Any]], Board]:
     return lambda values: Board(kind, values[key])
 
@@ -171,13 +183,28 @@ HOT = [
     Hot("my board counts", counts(BoardScope.MINE, "member"), frozenset({"work_items_board_member_ix"})),
     Hot(
         "load: open items of 20 people",
-        lambda values: board.load_items_statement(values["org"], values["people"], visible_projects=values["visible"]),
+        lambda values: board.load_items_statement(values["org"], values["people"], seen=seen(values)),
         frozenset({"work_items_assignee_ix", "work_items_board_member_ix"}),
     ),
     Hot(
         "load: open steps of 20 people and their agents",
-        lambda values: board.load_steps_statement(values["org"], values["people"], visible_projects=values["visible"]),
+        lambda values: board.load_steps_statement(values["org"], values["people"], seen=seen(values)),
         frozenset({"run_steps_assignee_ix", "run_steps_agent_ix"}),
+    ),
+    Hot(
+        "My work: the first page of a person's items and steps",
+        lambda values: board.units_page_statement(values["org"], mine(values), after=None, limit=51),
+        frozenset({"work_items_assignee_ix", "work_items_board_member_ix"}),
+    ),
+    Hot(
+        "My work: a later page, after a step",
+        lambda values: board.units_page_statement(values["org"], mine(values), after=values["after_step"], limit=51),
+        frozenset({"run_steps_assignee_ix", "run_steps_agent_ix"}),
+    ),
+    Hot(
+        "My work: the counts of a person and their teams",
+        lambda values: board.units_counts_statement(values["org"], mine(values), teams=[values["team"]]),
+        frozenset({"run_steps_team_ix", "work_items_board_team_ix"}),
     ),
     Hot(
         "team view: running steps of 20 people and their agents",
@@ -266,6 +293,19 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
                     people,
                 )
             ]
+            mine = [
+                row["id"]
+                for row in await connection.fetch(
+                    "SELECT id FROM baton.agents WHERE org_id = $1 AND member_id = $2", org.id, member
+                )
+            ]
+            first_step = await connection.fetchrow(  # a step of the busiest person, after which a page starts
+                "SELECT s.id, s.run_id, s.number FROM baton.run_steps s WHERE s.org_id = $1 "
+                "AND s.assignee_member_id = $2 AND s.state IN ('pending', 'running', 'blocked', 'unverified') "
+                "ORDER BY s.run_id, s.number LIMIT 1",
+                org.id,
+                member,
+            )
             assert busiest is not None, "the seed fills a project's ready column"
             deep = await connection.fetchrow(  # the card after which the 6th page of the cell starts
                 "SELECT board_rank, id FROM baton.work_items WHERE org_id = $1 AND project_id = $2 AND state = 'ready' "
@@ -293,6 +333,12 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
             "team": team,
             "people": people,
             "agents": agents,
+            "mine": mine,
+            "after_step": UnitPlace(
+                None, UnitKind.STEP, first_step["run_id"], first_step["number"], str(first_step["id"])
+            )
+            if first_step is not None
+            else None,
             "milestones": milestone_ids,
         }
         return values, large

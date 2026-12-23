@@ -56,6 +56,13 @@ def long_name(value: object, limit: int = QUOTE_LIMIT) -> str:
     return kept if len(kept) <= limit else kept[: limit - 1] + ELLIPSIS
 
 
+def whole_name(value: object, limit: int = QUOTE_LIMIT) -> str | None:
+    """A value that is only right whole, such as a command to run or a page to open: ``long_name()`` without its cut,
+    or ``None`` when it is longer than ``limit``, so the caller names where the structured answer has it instead."""
+    kept = long_name(value, ANSWER_LIMIT)
+    return kept if len(kept) <= limit else None
+
+
 def baton_line(text: str, limit: int = ANSWER_LIMIT) -> str:
     """One of baton's own lines that may hold a value baton did not write: removed code points and newlines go."""
     kept = "".join(" " if character == "\n" else character for character in text if not is_removed(character))
@@ -160,14 +167,37 @@ def holder_name(holder: object) -> str:
     return member_name(summary.get("member"))
 
 
+def moment(seconds: Mapping[str, Any]) -> str:
+    """A ``Seconds`` value as "2026-12-23T09:30:00Z (in 8 min)": the server's time and the minutes left."""
+    remaining = int(seconds.get("seconds_remaining") or 0)
+    minutes = max(1, round(remaining / 60)) if remaining else 0
+    return f"{name(seconds.get('at'), 40)} (in {minutes} min)"
+
+
 def until(seconds: object) -> str:
     """A ``Seconds`` value as "until 14:05:00Z (in 8 min)"."""
     if not isinstance(seconds, Mapping):
         return "with no lease end"
-    value = cast("Mapping[str, Any]", seconds)
-    remaining = int(value.get("seconds_remaining") or 0)
-    minutes = max(1, round(remaining / 60)) if remaining else 0
-    return f"until {name(value.get('at'), 40)} (in {minutes} min)"
+    return f"until {moment(cast('Mapping[str, Any]', seconds))}"
+
+
+def expires(seconds: object) -> str:
+    """When something ends on its own, as "expires at 14:05:00Z (in 8 min)"."""
+    if not isinstance(seconds, Mapping):
+        return "with no expiry"
+    return f"expires at {moment(cast('Mapping[str, Any]', seconds))}"
+
+
+def source_label(claim: object) -> str:
+    """ " in Market research drive": the source a claim's resource belongs to (``Claim.source``), or nothing for a
+    claim no source holds (a named, item or activity claim, a document no source of the project binds)."""
+    if not isinstance(claim, Mapping):
+        return ""
+    source = cast("Mapping[str, Any]", claim).get("source")
+    if not isinstance(source, Mapping):
+        return ""
+    named = cast("Mapping[str, Any]", source).get("name")
+    return f" in {name(named)}" if named else ""
 
 
 def resource_label(claim: object, limit: int = 200) -> str:

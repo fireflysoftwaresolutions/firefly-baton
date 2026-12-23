@@ -309,6 +309,13 @@ class Lesson(AggregateRoot[uuid.UUID]):
     def active(self) -> bool:
         return self.status is not LessonStatus.RETIRED
 
+    @property
+    def awaits_confirmation(self) -> bool:
+        """Written by an agent (or imported for someone else), confirmed by nobody yet, and not ended: it waits for a
+        person, and until then reaches only its author (D47). A project's waiting lessons are the Inbox's ask to its
+        contributors and maintainers (D493)."""
+        return not self.shared and self.active
+
     def reaches(self, member_id: uuid.UUID | None) -> bool:
         """Whether recall may show this lesson to a session of ``member_id`` (D47)."""
         return self.shared or (member_id is not None and member_id == self.recorded_by_member_id)

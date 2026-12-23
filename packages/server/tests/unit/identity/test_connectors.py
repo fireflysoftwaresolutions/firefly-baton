@@ -22,7 +22,14 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import DeviceLabel, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized
 from baton_server.shared.kernel.facts import FactBus
-from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.kernel.principal import (
+    Principal,
+    PrincipalKind,
+    RefusedCaller,
+    Scope,
+    Surface,
+    refused_caller_of,
+)
 from packages.server.tests.unit.identity.fakes import (
     Agents,
     Devices,
@@ -116,9 +123,9 @@ def signed_in(
     *,
     at: dt.datetime = START,
     scopes: frozenset[Scope] = frozenset({Scope.READ, Scope.CLAIMS}),
-    subject: str = SUBJECT,
+    member: uuid.UUID = ANA,
 ) -> ConnectorSignIn:
-    return ConnectorSignIn(issuer=ISSUER, subject=subject, client_id=client_id, auth_time=at, scopes=scopes)
+    return ConnectorSignIn(issuer=ISSUER, member_id=member, client_id=client_id, auth_time=at, scopes=scopes)
 
 
 async def test_the_first_call_creates_the_members_connector_device_and_agent_and_announces_it() -> None:
@@ -188,8 +195,35 @@ async def test_an_account_that_is_no_member_is_refused() -> None:
     world = World()
 
     with pytest.raises(Unauthorized):
-        await world.connect(signed_in(subject="someone-else"))
+        await world.connect(signed_in(member=uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000dead")))
     assert world.state.devices == {}
+
+
+async def test_the_member_is_resolved_from_baton_member_never_from_keycloak_s_subject() -> None:
+    """The realm's own ``sub`` names a Keycloak user: a member whose stored OIDC subject equals it is no match."""
+    world = World()
+    other = active_member(ORG, uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0"), START)
+    other.oidc_issuer, other.oidc_subject = ISSUER, "keycloak-user-of-bea"
+    world.state.members[other.id] = other
+
+    principal = await world.connect(signed_in())
+
+    assert principal.member_id == ANA
+
+
+async def test_the_member_s_own_organization_is_the_one_the_call_acts_in() -> None:
+    world = World()
+    harbor = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e70")
+    organization, _ = Organization.found(
+        org_id=harbor, slug="harbor", name="Harbor", default_team_id=uuid.uuid4(), now=START
+    )
+    world.state.organizations[harbor] = organization
+    bea = active_member(harbor, uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b1"), START)
+    world.state.members[bea.id] = bea
+
+    principal = await world.connect(signed_in(member=bea.id))
+
+    assert (principal.org_id, principal.member_id) == (harbor, bea.id)
 
 
 async def test_an_inactive_member_is_refused_and_eviction_makes_it_hold_at_once() -> None:
@@ -290,9 +324,24 @@ async def test_a_switched_off_surface_refuses_the_connector_at_its_first_and_lat
     with pytest.raises(Forbidden) as later:
         await world.connect(signed_in(CHATGPT_CLIENT))
     with pytest.raises(Forbidden) as first:
-        await world.connect(signed_in(CHATGPT_CLIENT, subject=SUBJECT, at=START + dt.timedelta(seconds=1)))
+        await world.connect(signed_in(CHATGPT_CLIENT, at=START + dt.timedelta(seconds=1)))
 
     assert later.value.slug is first.value.slug is ProblemType.SURFACE_DISABLED
+    device_id = next(iter(world.state.devices))
+    assert refused_caller_of(later.value) == refused_caller_of(first.value) == RefusedCaller(ORG, ANA, device_id)
+
+
+async def test_a_switched_off_surface_names_the_member_before_their_connector_has_a_device() -> None:
+    """The refusal carries the active member it refuses, so /mcp can name whom to ask; there is no device yet."""
+    world = World(Directory({CHATGPT_CLIENT: ("https://chatgpt.com/connector_platform_oauth_redirect",)}))
+    world.state.organizations[ORG].surfaces[Surface.CHATGPT_APP] = False
+
+    with pytest.raises(Forbidden) as refused:
+        await world.connect(signed_in(CHATGPT_CLIENT))
+
+    assert refused.value.slug is ProblemType.SURFACE_DISABLED
+    assert refused_caller_of(refused.value) == RefusedCaller(ORG, ANA, None)
+    assert world.state.devices == {}
 
 
 @pytest.mark.parametrize(

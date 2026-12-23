@@ -23,6 +23,9 @@ from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.text import is_removed, sanitize_inline
 
 STALE_AFTER_HEARTBEAT = dt.timedelta(seconds=90)
+REPLAY_WINDOW = dt.timedelta(days=7)
+"""How far back an outage replay reaches: a device's outage buffer keeps 7 days of events (contracts/hooks.md,
+"Outage buffer"; the CLI's ``MAX_AGE_SECONDS``), so a session born offline counts its outage from no earlier."""
 STATUS_LIMIT = 2000
 LOG_OUTCOME_LIMIT = 500
 PART_LABEL_LIMIT = 300
@@ -192,6 +195,9 @@ class Session(AggregateRoot[uuid.UUID]):
     end_reason: EndReason | None = None
     forked_from_session_id: uuid.UUID | None = None
     client_seq_high: int = 0
+    outage_from: dt.datetime | None = None
+    """The start of the outage in which a replay created the session (a session born offline); None for one started
+    live."""
     version: int = 1
 
     @classmethod
@@ -220,9 +226,13 @@ class Session(AggregateRoot[uuid.UUID]):
         branch: str | None = None,
         forked_from: uuid.UUID | None = None,
         place: WorkPlace | None = None,
+        outage_from: dt.datetime | None = None,
     ) -> tuple[Session, list[EntryDraft]]:
         """``place`` is where the session works; a git session that names only its branch works in that branch of
-        its source, and a place whose part is a branch sets the branch the git rules read."""
+        its source, and a place whose part is a branch sets the branch the git rules read. ``outage_from`` is the
+        start a device buffered for a session born offline, which its replay creates: kept, never after the session's
+        own start (a device clock ahead of baton's) and never more than :data:`REPLAY_WINDOW` before it (a start no
+        buffered event can follow, which would count every claim granted since as granted during the outage)."""
         if member_id is None and service_account_id is None:
             raise ValueError("a session acts for a member or a service account")
         if place is not None and place.empty:
@@ -260,6 +270,7 @@ class Session(AggregateRoot[uuid.UUID]):
             place=place,
             surface=surface,
             forked_from_session_id=forked_from,
+            outage_from=max(min(outage_from, now), now - REPLAY_WINDOW) if outage_from is not None else None,
         )
         event = EntryDraft(
             "session.started",

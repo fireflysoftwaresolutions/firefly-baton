@@ -6,7 +6,8 @@ hour. ``resource`` is the canonical resource URI, the value the audience mapper 
 
 ``/mcp/all`` is the same server with every tool listed on a chat host (D209): its own resource
 ``https://<baton>/mcp/all``, a path because a resource should not carry a query (RFC 8707), with its own document at
-``/.well-known/oauth-protected-resource/mcp/all`` that differs only in ``resource``.
+``/.well-known/oauth-protected-resource/mcp/all`` that differs only in ``resource``. ``resource_documentation`` is
+there only when ``baton.mcp.oauth.documentation-url`` names a page.
 """
 
 from __future__ import annotations
@@ -44,14 +45,17 @@ def protected_resource_metadata(
     properties: BatonProperties, oauth: McpOAuthProperties, *, full: bool = False
 ) -> dict[str, Any]:
     issuer = oauth.issuer_of(properties)
-    return {
+    document: dict[str, Any] = {
         "resource": full_set_resource(properties.mcp_resource) if full else properties.mcp_resource,
         "authorization_servers": [issuer] if issuer is not None else [],
         "scopes_supported": list(SCOPES_SUPPORTED),
         "bearer_methods_supported": ["header"],
         "resource_name": "firefly baton",
-        "resource_documentation": oauth.documentation_of(properties),
     }
+    documentation = oauth.documentation_of()
+    if documentation is not None:
+        document["resource_documentation"] = documentation
+    return document
 
 
 @rest_controller

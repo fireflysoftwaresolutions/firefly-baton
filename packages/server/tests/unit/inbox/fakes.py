@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import uuid
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
@@ -47,6 +48,10 @@ class Directory(FakeDirectory):
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return [agent for agent, member in self.agent_people.items() if member == member_id]
+
+
+def _nulls_last(moment: dt.datetime | None) -> tuple[bool, float]:
+    return (moment is None, moment.timestamp() if moment is not None else 0.0)
 
 
 def _after[T](rows: list[T], page: PageRequest) -> list[T]:
@@ -103,6 +108,11 @@ class MemoryRequests:
     async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
         found = [r for r in self.rows.values() if r.state.value == "open" and r.subject_ref == subject_ref]
         return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
+
+    async def open_take_counts(self, org_id: uuid.UUID, subject_refs: Collection[str]) -> Mapping[str, int]:
+        wanted = set(subject_refs)
+        open_takes = [r for r in self.rows.values() if r.is_take and r.state.value == "open" and r.subject_ref]
+        return dict(Counter(r.subject_ref for r in open_takes if r.subject_ref in wanted))
 
     async def open_takes_by(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
@@ -170,8 +180,25 @@ class MemoryInbox:
             and (query.project_id is None or i.project_id == query.project_id)
             and (query.visible_projects is None or i.project_id is None or i.project_id in query.visible_projects)
         ]
-        rows.sort(key=lambda i: (i.done, -i.created_at.timestamp(), i.id))
+        if query.done:
+            rows.sort(key=lambda i: (-i.created_at.timestamp(), i.id))
+        else:  # D196: who waits on the reader, then what ends first (nulls last), then newest first, then the id
+            rows.sort(
+                key=lambda i: (*_nulls_last(i.waiting_since), *_nulls_last(i.ends_at), -i.created_at.timestamp(), i.id)
+            )
         return page_of(_after(rows, page)[: page.limit + 1], page, lambda i: Cursor((None,), i.id))
+
+    async def open_lock_warnings(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, claim_id: uuid.UUID
+    ) -> Sequence[InboxItem]:
+        return [
+            copy.deepcopy(i)
+            for i in sorted(self.rows.values(), key=lambda i: i.created_at)
+            if i.member_id == member_id
+            and i.kind is InboxKind.LOCK_EXPIRING
+            and (i.group_key or "").startswith(f"lock:{claim_id}:")
+            and not i.done
+        ]
 
     async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:
         return [copy.deepcopy(i) for i in self.rows.values() if i.group_key == group_key and not i.done]
@@ -266,3 +293,8 @@ class MemoryRequestHistory:
 
     async def open_about(self, org_id: uuid.UUID, subject_ref: str, *, moment: AsOf) -> Sequence[Request]:
         return await self._at(moment).open_about(org_id, subject_ref)
+
+    async def open_take_counts(
+        self, org_id: uuid.UUID, subject_refs: Collection[str], *, moment: AsOf
+    ) -> Mapping[str, int]:
+        return await self._at(moment).open_take_counts(org_id, subject_refs)

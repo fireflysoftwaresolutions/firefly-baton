@@ -8,12 +8,13 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
 from pyfly.container import service
 
-from baton_server.portfolio.application.access import require_scope
+from baton_server.portfolio.application.access import remembering_roles, require_scope
 from baton_server.portfolio.application.bodies import (
     PortfolioBodies,
     milestone_ref,
@@ -33,7 +34,7 @@ from baton_server.portfolio.domain.initiatives import Risk
 from baton_server.portfolio.domain.notes import NoteSection, section_key
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility, due_cutoff, is_overdue
 from baton_server.shared.kernel.errors import Forbidden, NotFound
-from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 
 type Body = dict[str, Any]
 
@@ -154,6 +155,19 @@ class PortfolioApi:
         people = await self._moves.work_to_hand_over(org_id, member_ids, project_ids)
         return await self._bodies.work_to_hand_over(org_id, people)
 
+    async def projects_kept_by_grant(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """Those of ``project_ids`` where the member's own grant lets them work (contributor or maintainer): a team
+        removal's preview leaves their work there, as the handover does."""
+        wanted = set(project_ids)
+        grants = await self._service.deps.grants.for_member(org_id, member_id)
+        return frozenset(
+            grant.project_id
+            for grant in grants
+            if grant.project_id in wanted and grant.role.at_least(ProjectRole.CONTRIBUTOR)
+        )
+
     # -- milestones (R58.5) ------------------------------------------------------------------------------------------
 
     def _milestone_service(self) -> MilestoneService:
@@ -217,6 +231,11 @@ class PortfolioApi:
         """Every project the caller may see and the caller's role on it (C-SN-03)."""
         return await self._service.access.roles(principal)
 
+    def remembering_roles(self, principal: Principal) -> AbstractContextManager[None]:
+        """For the block, the caller's roles are read once and every check of its projects shares them (a read made
+        of many lists, such as the briefing, that changes no team, grant or project)."""
+        return remembering_roles(principal)
+
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._service.access.visible(principal)
 
@@ -248,6 +267,20 @@ class PortfolioApi:
         R37.9; who may work in it, R54.1), restricted to ``among`` when given. Organization admins are not listed
         unless the project's team or a grant names them."""
         return await self._service.access.members_with_role(org_id, project_id, role, among)
+
+    async def audience(
+        self,
+        org_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID],
+        people: Mapping[uuid.UUID, OrgRole],
+        *,
+        organization: bool = False,
+    ) -> frozenset[uuid.UUID]:
+        """Of ``people`` (``IdentityApi.people_roles``), those who may see at least one of the projects, auditors left
+        out: whom confirmed imported lessons reach (D98). Every admin, the owning teams' people and the members
+        granted a role; everyone when a project has organization visibility, or with ``organization`` (the
+        organization's own lessons)."""
+        return await self._service.access.audience(org_id, project_ids, people, organization)
 
     async def require_project(
         self,
@@ -330,12 +363,20 @@ class PortfolioApi:
         return await self._service.initiative_access(principal.org_id, roles)
 
     async def require_initiative(
-        self, principal: Principal, initiative_id: uuid.UUID, *, write: bool
+        self, principal: Principal, initiative_id: uuid.UUID, *, write: bool, scope: Scope | None = None
     ) -> InitiativeAccess:
-        require_scope(principal, Scope.WORK if write else Scope.READ)
+        """404 when invisible, 403 without ``scope`` (``work`` for a write, ``read`` otherwise, unless named, as the
+        importer names ``import`` and a plan ``plans``) or, for a write, without a member project's contributor role.
+        A write never names ``read``, which a read-only token holds. Whether the initiative exists for the caller is
+        decided before the scope, as ``require_project`` does, so a token without the scope learns nothing of an
+        initiative, or of a record of one, it may not see (R1.5)."""
+        needed = scope or (Scope.WORK if write else Scope.READ)
+        if write and needed is Scope.READ:
+            raise ValueError("a write of an initiative's records names a writing scope, never read")
         access = (await self.initiatives(principal)).get(initiative_id)
         if access is None:
             raise NotFound("initiative")
+        require_scope(principal, needed)
         if write and not access.member:
             raise Forbidden("Contributors or maintainers of a member project change its records (R22.2).")
         return access

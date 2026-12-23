@@ -9,11 +9,12 @@ import asyncio
 import dataclasses
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pyfly.context import ApplicationContext
 
+from baton_protocol.problems import ProblemType
 from baton_server.integration.devkit.ports import AppliedRecord, ImportStore, NewImport
 from baton_server.shared.kernel.errors import Conflict
 from baton_server.shared.kernel.pagination import PageRequest
@@ -62,6 +63,7 @@ async def test_an_organization_has_one_open_import_even_when_two_open_at_once(
     assert len(opened) == 1
     assert [type(error) for error in refused] == [Conflict]
     assert "already open" in str(refused[0])
+    assert cast(Conflict, refused[0]).slug is ProblemType.IMPORT_OPEN
     other = await in_unit(settings(other_organization), lambda: imports.open(new_import(other_organization)))
     assert other.state == "open"  # another organization's import is its own
     finished = await in_unit(
@@ -169,3 +171,57 @@ async def test_a_savepoint_undoes_only_its_block_and_the_unit_goes_on(store: Any
         settings(organization), lambda: imports.latest(organization.id, "devkit", ["T-kept", "T-refused", "T-after"])
     )
     assert sorted(latest) == ["T-after", "T-kept"]
+
+
+async def test_the_open_import_is_found_and_an_abandoned_one_makes_room(store: Any, organization: Any) -> None:
+    assert await in_unit(settings(organization), lambda: imports.open_import(organization.id)) is None
+    job = await in_unit(settings(organization), lambda: imports.open(new_import(organization)))
+    found = await in_unit(settings(organization), lambda: imports.open_import(organization.id))
+    assert found is not None
+    assert (found.id, found.source_ref, found.dry_run, found.started_by_member_id) == (
+        job.id,
+        "fp:repo-1",
+        False,
+        organization.member_id,
+    )
+
+    async def refused_then_read() -> Any:
+        with pytest.raises(Conflict):
+            await imports.open(new_import(organization))
+        return await imports.open_import(organization.id)  # the unit goes on after the refusal
+
+    assert (await in_unit(settings(organization), refused_then_read)).id == job.id
+    ended = await in_unit(
+        settings(organization), lambda: imports.finish(organization.id, job.id, state="abandoned", report={"n": 2})
+    )
+    assert (ended.state, ended.report) == ("abandoned", {"n": 2})
+    assert await in_unit(settings(organization), lambda: imports.open_import(organization.id)) is None
+    assert (await in_unit(settings(organization), lambda: imports.open(new_import(organization)))).state == "open"
+
+
+async def test_a_chains_head_is_the_furthest_one_its_organizations_imports_applied(
+    store: Any, organization: Any, other_organization: Any
+) -> None:
+    """Abandoned and completed imports hold what their batches applied; a dry run and another organization hold
+    nothing here (C-MG-04)."""
+
+    def report(**chains: list[Any]) -> dict[str, Any]:
+        return {"counts": {}, "_state": {"chains": {k.replace("_", "@", 1): v for k, v in chains.items()}}}
+
+    async def ended(org: Any, state: str, value: dict[str, Any], *, dry_run: bool = False) -> None:
+        job = dataclasses.replace(new_import(org), dry_run=dry_run)
+        await in_unit(settings(org), lambda: imports.open(job))
+        await in_unit(settings(org), lambda: imports.finish(org.id, job.id, state=state, report=value))
+
+    await ended(organization, "completed", report(ana_mbp=[3, "c3"], ben_mbp=[2, "b2"]))
+    await ended(organization, "abandoned", report(ana_mbp=[5, "a5"]))
+    await ended(organization, "completed", report(ana_mbp=[9, "d9"], cid_mbp=[4, "x4"]), dry_run=True)
+    await ended(organization, "completed", {"counts": {}})  # a report an older server wrote, without chains
+    await ended(other_organization, "completed", report(ben_mbp=[7, "o7"]))
+    heads = await in_unit(
+        settings(organization), lambda: imports.chain_heads(organization.id, ["ana@mbp", "ben@mbp", "cid@mbp"])
+    )
+    assert heads == {"ana@mbp": (5, "a5"), "ben@mbp": (2, "b2")}
+    assert await in_unit(settings(organization), lambda: imports.chain_heads(organization.id, ["ben@mbp"])) == {
+        "ben@mbp": (2, "b2")
+    }

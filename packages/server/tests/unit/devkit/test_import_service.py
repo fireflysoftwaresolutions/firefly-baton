@@ -5,31 +5,53 @@ sign-in maps identities to other members (C-MG-02)."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import dataclasses
 import hashlib
-from typing import Any
+import json
+from typing import Any, cast
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_import import importer, plan_import, run_import
+from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
+from baton_sdk import BatonProblemError
+from baton_server.integration.devkit.appliers import approver_of
+from baton_server.integration.devkit.commands import import_body
+from baton_server.integration.devkit.ports import History, Scope
 from baton_server.integration.devkit.service import ImportService, public
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from packages.server.tests.unit.devkit.fakes import (
     ANA_ID,
     BEN_ID,
+    MACHINE,
     MemoryImports,
     RecordingJournal,
     RecordingTargets,
+    audit_records,
+    chain_lines,
     fixture_records,
+    line,
     principal,
     provider,
+    v2,
 )
-from packages.server.tests.unit.shared.clock import FixedClock
+from packages.server.tests.unit.shared.clock import START, FixedClock
 
 ANA = "ana@m-a1b2c3d4"
 BEN = "ben@m-e5f6g7h8"
+# The identity maps an honest import sends: a member maps their own machine; the fixture also holds Ben's machine,
+# which only an admin maps, to Ben.
+OWN = {ANA: {"member": encode("mbr", ANA_ID)}}
+TEAM = {**OWN, BEN: {"member": encode("mbr", BEN_ID)}}
+
+
+def without_audit_of(machine: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The records without one machine's audit trail, for an import that leaves that machine unmapped."""
+    return [r for r in records if not (r["kind"] == "audit_record" and r["payload"]["chain"].startswith(machine))]
 
 
 class World:
@@ -49,9 +71,13 @@ class World:
         identity_map: dict[str, dict[str, str]] | None = None,
         size: int = 500,
     ) -> dict[str, Any]:
-        caller = who or principal()
+        caller = who or principal(admin=True, stepped_up=True)
         row = await self.service.create(
-            caller, source_ref="devkit:abc", source_commit=None, dry_run=dry_run, identity_map=identity_map or {}
+            caller,
+            source_ref="devkit:abc",
+            source_commit=None,
+            dry_run=dry_run,
+            identity_map=TEAM if identity_map is None else identity_map,
         )
         report: dict[str, Any] = {}
         for start in range(0, len(records), size):
@@ -118,7 +144,7 @@ async def test_a_dry_run_plans_every_record_and_writes_nothing_but_its_report(wo
     assert world.targets.calls == []
     assert world.store.records == {}
     assert world.journal.of_type("imported.audit_record") == []
-    assert report["unmapped_identities"] == [ANA, BEN]
+    assert report["unmapped_identities"] == []
 
 
 async def test_a_dry_run_reports_the_refusals_the_import_meets() -> None:
@@ -149,7 +175,7 @@ async def test_a_dry_run_in_many_batches_resolves_the_projects_an_earlier_batch_
 
 
 async def test_changelog_actors_become_member_ids_and_unmapped_ones_placeholders(world: World) -> None:
-    report = await world.run(fixture_records(), identity_map={ANA: {"member": encode("mbr", ANA_ID)}})
+    report = await world.run(without_audit_of(BEN, fixture_records()), identity_map=OWN)
     _, target, scope, _, assignee = world.targets.of("item:T-iabc00aaaaaa")
     assert assignee == ANA_ID
     assert [h.original_member for h in target.history] == [
@@ -174,9 +200,9 @@ async def test_an_edited_audit_record_refuses_its_batch(world: World) -> None:
     records = fixture_records()
     forged = next(r for r in records if r["kind"] == "audit_record")
     forged["payload"]["record"]["action"] = "task.delete"
-    caller = principal()
+    caller = principal(admin=True, stepped_up=True)
     row = await world.service.create(
-        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map={}
+        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map=TEAM
     )
     with pytest.raises(Conflict) as refused:
         await world.service.batch(caller, row.id, records)
@@ -189,7 +215,7 @@ async def test_an_audit_record_that_skips_the_one_before_it_refuses_its_batch(wo
     audit = [r for r in fixture_records() if r["kind"] == "audit_record" and r["payload"]["chain"].startswith("ana")]
     caller = principal()
     row = await world.service.create(
-        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map={}
+        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map=OWN
     )
     await world.service.batch(caller, row.id, audit[:2])
     with pytest.raises(Conflict) as refused:
@@ -238,9 +264,9 @@ async def test_imported_history_older_than_retention_is_counted(world: World) ->
 async def test_the_importers_own_lessons_are_counted_confirmed_and_agents_lessons_not(world: World) -> None:
     caller = principal()
     row = await world.service.create(
-        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map={}
+        caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map=OWN
     )
-    await world.service.batch(caller, row.id, fixture_records())
+    await world.service.batch(caller, row.id, without_audit_of(BEN, fixture_records()))
     done = await world.service.complete(caller, row.id)
     # Ana's archived lesson is hers; her other one an agent wrote; Ben's maps to a placeholder.
     assert (done.report["counts"]["lesson"]["confirmed"], done.report["counts"]["lesson"]["unconfirmed"]) == (1, 2)
@@ -270,7 +296,7 @@ async def test_mapping_another_member_needs_an_admin_with_a_recent_sign_in(world
 
 
 async def test_only_its_starter_or_an_admin_sees_and_feeds_an_import(world: World) -> None:
-    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map={})
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
     with pytest.raises(NotFound):
         await world.service.batch(principal(BEN_ID), row.id, fixture_records()[:1])
     assert (await world.service.get(principal(BEN_ID, admin=True), row.id)).id == row.id
@@ -279,16 +305,16 @@ async def test_only_its_starter_or_an_admin_sees_and_feeds_an_import(world: Worl
 
 async def test_a_completed_import_takes_no_more_batches(world: World) -> None:
     caller = principal()
-    row = await world.service.create(caller, source_ref="r", source_commit=None, dry_run=True, identity_map={})
+    row = await world.service.create(caller, source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
     await world.service.complete(caller, row.id)
     with pytest.raises(Conflict):
         await world.service.batch(caller, row.id, fixture_records()[:1])
 
 
 async def test_a_second_open_import_is_refused(world: World) -> None:
-    await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map={})
+    await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
     with pytest.raises(Conflict):
-        await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map={})
+        await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
 
 
 def _page() -> PageRequest:
@@ -299,9 +325,16 @@ ANA_MONTH = "audit/ana@m-a1b2c3d4/2026-11.jsonl"
 BEN_MONTH = "audit/ben@m-e5f6g7h8/2026-11.jsonl"
 
 
-async def open_with_breaks(world: World, breaks: list[dict[str, Any]], *, dry_run: bool = False) -> Any:
+async def open_with_breaks(
+    world: World, breaks: list[dict[str, Any]], *, dry_run: bool = False, who: Any = None
+) -> Any:
     return await world.service.create(
-        principal(), source_ref="devkit:abc", source_commit=None, dry_run=dry_run, identity_map={}, chain_breaks=breaks
+        who or principal(),
+        source_ref="devkit:abc",
+        source_commit=None,
+        dry_run=dry_run,
+        identity_map=TEAM if who is not None else OWN,
+        chain_breaks=breaks,
     )
 
 
@@ -331,16 +364,698 @@ async def test_an_audit_record_at_or_after_a_reported_break_refuses_its_batch(wo
 
 async def test_an_unreadable_file_refuses_every_audit_record_of_it_and_no_other(world: World) -> None:
     records = fixture_records()
-    row = await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 0, "kind": "unreadable"}])
+    admin = principal(admin=True, stepped_up=True)
+    row = await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 0, "kind": "unreadable"}], who=admin)
     first = next(r for r in records if r["source_file"] == ANA_MONTH)
     with pytest.raises(Conflict):
-        await world.service.batch(principal(), row.id, [first])
-    report = await world.service.batch(principal(), row.id, [r for r in records if r["source_file"] == BEN_MONTH])
+        await world.service.batch(admin, row.id, [first])
+    report = await world.service.batch(admin, row.id, [r for r in records if r["source_file"] == BEN_MONTH])
     assert report["counts"]["audit_record"]["created"] == 1
 
 
-async def test_a_chain_break_that_names_no_audit_month_file_is_refused(world: World) -> None:
+ANA_DAY_20 = "audit/ana@m-a1b2c3d4/2026-11/2026-11-20.jsonl"
+ANA_HELD_21 = "audit/ana@m-a1b2c3d4/2026-11/2026-11-21.held.json"
+ANA_DAY_22 = "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.jsonl"
+
+
+def audit_of(*files: str) -> list[dict[str, Any]]:
+    return [r for r in fixture_records() if r["kind"] == "audit_record" and r["source_file"] in files]
+
+
+async def test_a_day_file_break_refuses_its_later_lines_and_every_later_file_of_its_chain(world: World) -> None:
+    admin = principal(admin=True, stepped_up=True)
+    row = await open_with_breaks(world, [{"file": ANA_DAY_20, "first_bad_line": 2, "kind": "unlinked"}], who=admin)
+    day_20 = audit_of(ANA_DAY_20)
+    assert [r["payload"]["line"] for r in day_20] == [1, 2]
+    for past in (day_20[1], *audit_of(ANA_DAY_22)):
+        with pytest.raises(Conflict) as refused:
+            await world.service.batch(admin, row.id, [past])
+        assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+        assert refused.value.extensions == {"source_id": past["source_id"], "file": ANA_DAY_20, "first_bad_line": 2}
+    report = await world.service.batch(admin, row.id, [*audit_of(ANA_MONTH), day_20[0], *audit_of(BEN_MONTH)])
+    assert report["counts"]["audit_record"]["created"] == 4
+
+
+async def test_a_held_day_break_refuses_the_days_after_it_and_keeps_the_days_before(world: World) -> None:
+    row = await open_with_breaks(world, [{"file": ANA_HELD_21, "first_bad_line": 0, "kind": "unreadable"}])
+    with pytest.raises(Conflict):
+        await world.service.batch(principal(), row.id, audit_of(ANA_DAY_22))
+    report = await world.service.batch(principal(), row.id, audit_of(ANA_MONTH, ANA_DAY_20))
+    assert report["counts"]["audit_record"]["created"] == 4
+
+
+async def test_a_record_of_a_broken_chain_whose_file_names_another_chain_is_refused(world: World) -> None:
+    row = await open_with_breaks(world, [{"file": ANA_DAY_20, "first_bad_line": 2, "kind": "unlinked"}])
+    moved = copy.deepcopy(audit_of(ANA_DAY_22)[0])
+    # A file of an earlier month, which sorts before the break: the chain the record states is not its file's.
+    moved["source_file"] = "audit/ana@m-a1b2c3d4/2026-10.jsonl"
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, [moved])
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert "ana@m-a1b2c3d4/2026-10, the one its file belongs to" in refused.value.detail
+    unnamed = copy.deepcopy(moved)
+    unnamed["payload"]["chain"] = ["ana@m-a1b2c3d4/2026-11"]
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, [unnamed])
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+
+
+async def test_day_files_and_held_days_are_chain_break_files(world: World) -> None:
+    breaks = [
+        {"file": ANA_DAY_22, "first_bad_line": 1, "kind": "edited"},
+        {"file": ANA_HELD_21, "first_bad_line": 0, "kind": "unreadable"},
+    ]
+    row = await open_with_breaks(world, breaks)
+    assert public(row.report)["chain_breaks"] == [breaks[1], breaks[0]]
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "items/T-1.md",
+        "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.json",
+        "audit/ana@m-a1b2c3d4/2026-11/x/2026-11-22.jsonl",
+        "audit/ana@m-a1b2c3d4/2026-11-22.jsonl",
+        "audit/ana@m-a1b2c3d4/2026-11/2026-11-21.held.jsonl",
+    ],
+)
+async def test_a_chain_break_that_names_no_audit_file_is_refused(world: World, file: str) -> None:
     with pytest.raises(ValidationFailed):
-        await open_with_breaks(world, [{"file": "items/T-1.md", "first_bad_line": 1, "kind": "edited"}])
+        await open_with_breaks(world, [{"file": file, "first_bad_line": 1, "kind": "edited"}])
+
+
+async def test_a_chain_break_of_an_unknown_kind_is_refused(world: World) -> None:
     with pytest.raises(ValidationFailed):
         await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 1, "kind": "lost"}])
+
+
+# --------------------------------------------------------------------------- abandon, import-open, resume (D337)
+
+
+async def test_its_starter_or_an_admin_abandons_an_open_import_and_another_can_open(world: World) -> None:
+    projects: list[dict[str, int]] = []
+    for who in (principal(), principal(BEN_ID, admin=True, stepped_up=True)):
+        row = await world.service.create(
+            principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN
+        )
+        await world.service.batch(principal(), row.id, fixture_records()[:3])
+        with pytest.raises(NotFound):
+            await world.service.abandon(principal(BEN_ID), row.id)
+        ended = await world.service.abandon(who, row.id)
+        assert (ended.state, ended.completed_at is not None) == ("abandoned", True)
+        projects.append(public(ended.report)["counts"]["project"])
+    assert [(p["created"], p["unchanged"]) for p in projects] == [(3, 0), (0, 3)]
+    abandoned = world.journal.of_type("import.abandoned")
+    assert abandoned[0] == {"dry_run": False, "counts": {"lesson": 0, "project": 3}, "unverified_audit_records": 0}
+    assert len(abandoned) == 2
+    assert len(world.store.records) == 3  # what the batches applied stays
+    again = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
+    assert again.state == "open"
+
+
+@pytest.mark.parametrize(
+    ("who", "ends_it"),
+    [
+        (principal(BEN_ID, admin=True, stepped_up=True), True),  # the admin token with a recent sign-in
+        (principal(BEN_ID, admin=True), False),  # an admin's plain device token
+        (dataclasses.replace(principal(BEN_ID, admin=True), step_up_until=START), False),  # the admin token expired
+        (principal(BEN_ID, stepped_up=True), False),  # a member who is not an admin
+    ],
+)
+async def test_another_members_import_is_abandoned_only_with_the_admin_token_and_a_recent_sign_in(
+    world: World, who: Any, ends_it: bool
+) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    if ends_it:
+        assert (await world.service.abandon(who, row.id)).state == "abandoned"
+    else:
+        with pytest.raises(NotFound):
+            await world.service.abandon(who, row.id)
+        assert (await world.service.get(principal(), row.id)).state == "open"
+        assert world.journal.of_type("import.abandoned") == []
+        # its starter still ends it with a plain device token
+        assert (await world.service.abandon(principal(), row.id)).state == "abandoned"
+
+
+async def test_a_closed_import_cannot_be_abandoned(world: World) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
+    await world.service.complete(principal(), row.id)
+    with pytest.raises(Conflict) as refused:
+        await world.service.abandon(principal(), row.id)
+    assert refused.value.slug is ProblemType.TRANSITION_NOT_ALLOWED
+
+
+async def test_an_open_import_is_named_to_everyone_and_identified_only_to_its_starter_and_admins(
+    world: World,
+) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
+    seen: dict[str, Any] = {}
+    for name, who in {"ana": principal(), "ben": principal(BEN_ID), "admin": principal(BEN_ID, admin=True)}.items():
+        with pytest.raises(Conflict) as refused:
+            await world.service.create(who, source_ref="other", source_commit=None, dry_run=False, identity_map={})
+        assert refused.value.slug is ProblemType.IMPORT_OPEN
+        seen[name] = (refused.value.extensions["open_import"], refused.value.detail)
+    ana = {"id": encode("mbr", ANA_ID), "display_name": "Ana Lima"}
+    assert seen["ana"][0] == {"id": encode("imp", row.id), "source_ref": "r", "dry_run": True, "started_by": ana}
+    assert seen["admin"][0] == seen["ana"][0]
+    assert seen["ben"][0] == {"id": None, "source_ref": None, "dry_run": True, "started_by": ana}
+    assert seen["ana"][1].startswith("Your dry run is open")
+    assert seen["ben"][1].startswith("Ana Lima's dry run is open")
+
+
+def chain_of(tmp_path: Any, count: int) -> list[dict[str, Any]]:
+    return audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": chain_lines(count)})
+
+
+async def test_a_resent_chain_counts_what_it_applied_unchanged_and_goes_on(world: World, tmp_path: Any) -> None:
+    records = chain_of(tmp_path, 41)
+    caller = principal()
+    row = await world.service.create(caller, source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(caller, row.id, records[:40])
+    report = await world.service.batch(caller, row.id, records)
+    assert report["counts"]["audit_record"] == {"created": 41, "updated": 0, "unchanged": 40, "skipped": 0}
+    assert len(world.journal.of_type("imported.audit_record")) == 41
+    other = v2(12, records[10]["payload"]["record"]["hash"], action="item.delete")
+    swapped = copy.deepcopy(records[11])
+    swapped["source_id"], swapped["payload"]["record"] = f"audit:{other['hash']}", other
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(caller, row.id, [swapped])
+    assert (refused.value.slug, refused.value.extensions["position"]) == (ProblemType.IMPORT_CHAIN_BROKEN, 12)
+
+
+async def test_a_second_import_resumed_after_an_abandon_counts_the_first_ones_records_unchanged(
+    world: World, tmp_path: Any
+) -> None:
+    records = chain_of(tmp_path, 12)
+    first = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(principal(), first.id, records[:8])
+    await world.service.abandon(principal(), first.id)
+    second = await world.service.create(
+        principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN
+    )
+    await world.service.batch(principal(), second.id, records[:5])
+    report = await world.service.batch(principal(), second.id, records)  # regrouped after the stop
+    assert report["counts"]["audit_record"] == {"created": 4, "updated": 0, "unchanged": 13, "skipped": 0}
+
+
+# --------------------------------------------------------------------------- chains the organization holds (C-MG-04)
+
+CHAIN = f"{MACHINE}/2026-11"
+
+
+def forked_at(tmp_path: Any, count: int, position: int) -> list[dict[str, Any]]:
+    """The month of ``chain_of(count)`` with another record from ``position`` on, each sealed to the one before it."""
+    held = chain_lines(position - 1)
+    prev = json.loads(held[-1])["hash"] if held else ""
+    lines = [*held]
+    for n in range(position, count + 1):
+        record = v2(n, prev, action="item.delete")
+        lines.append(line(record))
+        prev = record["hash"]
+    return audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": lines})
+
+
+@pytest.mark.parametrize("position", [1, 3])
+async def test_a_later_import_with_another_record_at_a_held_position_is_refused(
+    world: World, tmp_path: Any, position: int
+) -> None:
+    await world.run(chain_of(tmp_path / "held", 4))
+    entries = len(world.journal.of_type("imported.audit_record"))
+    forged = forked_at(tmp_path / "forged", 4, position)
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, forged)
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert {k: refused.value.extensions[k] for k in ("chain", "position")} == {"chain": CHAIN, "position": position}
+    assert refused.value.extensions["source_id"] == forged[position - 1]["source_id"]
+    assert len(world.journal.of_type("imported.audit_record")) == entries
+    assert (await world.service.get(principal(), row.id)).report["counts"] == {}  # the refused batch kept nothing
+
+
+async def test_an_edited_copy_of_a_held_record_is_refused_not_counted_unchanged(world: World, tmp_path: Any) -> None:
+    records = chain_of(tmp_path, 3)
+    await world.run(records)
+    edited = copy.deepcopy(records)
+    edited[1]["payload"]["record"]["action"] = "task.delete"  # under the id and hash of the record the chain holds
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, edited)
+    assert (refused.value.extensions["position"], "match its hash" in refused.value.detail) == (2, True)
+
+
+async def test_a_dry_run_meets_the_refusal_and_its_own_records_hold_no_position(world: World, tmp_path: Any) -> None:
+    await world.run(chain_of(tmp_path / "held", 2))
+    planned = await world.service.create(
+        principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN
+    )
+    with pytest.raises(Conflict):
+        await world.service.batch(principal(), planned.id, forked_at(tmp_path / "forged", 3, 2))
+    longer = chain_of(tmp_path / "longer", 5)
+    await world.service.batch(principal(), planned.id, longer)  # the dry run reaches position 5, applying nothing
+    await world.service.abandon(principal(), planned.id)
+    report = await world.run(longer[2:3])  # the import after it goes on from the organization's position 2
+    assert report["counts"]["audit_record"]["created"] == 1
+    assert [e["link_checked"] for e in world.journal.of_type("imported.audit_record")][-1] is True
+
+
+async def test_an_import_that_goes_on_from_the_held_head_is_verified_only_sealed_to_it(
+    world: World, tmp_path: Any
+) -> None:
+    records = chain_of(tmp_path / "month", 6)
+    first = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(principal(), first.id, records[:4])
+    await world.service.abandon(principal(), first.id)
+    other = copy.deepcopy(records[4])  # position 5, sealed to a record the chain does not hold at position 4
+    stray = v2(5, "the head of another month")
+    other["source_id"], other["payload"]["record"] = f"audit:{stray['hash']}", stray
+    other["payload"]["link"] = {"kind": "seal", "after": "the head of another month", "tail_b64": ""}
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, [other])
+    assert (refused.value.extensions["position"], "its chain holds" in refused.value.detail) == (5, True)
+    report = await world.service.batch(principal(), row.id, records[4:])
+    assert report["counts"]["audit_record"] == {"created": 2, "updated": 0, "unchanged": 0, "skipped": 0}
+    assert report["unverified_audit_records"] == 0
+    entries = world.journal.of_type("imported.audit_record")
+    assert [(e["hash_checked"], e["link_checked"]) for e in entries[-2:]] == [(True, True), (True, True)]
+
+
+# --------------------------------------------------------------------------- a chain is bound to its file and member
+
+
+BEN_CHAIN = "ben@m-e5f6g7h8/2026-11"
+
+
+def bens_month(tmp_path: Any, count: int, *, action: str = "item.update") -> list[dict[str, Any]]:
+    lines, prev = [], ""
+    for n in range(1, count + 1):
+        record = v2(n, prev, action=action, actor={"user": "ben", "host": "m-e5f6g7h8"})
+        lines.append(line(record))
+        prev = record["hash"]
+    return audit_records(tmp_path, {BEN_MONTH: lines})
+
+
+@pytest.mark.parametrize("stated", ["ana@m-a1b2c3d4/2026-12", "ana@another-machine/2026-11"])
+async def test_an_audit_record_that_states_another_chain_than_its_files_is_refused_in_every_batch(
+    world: World, tmp_path: Any, stated: str
+) -> None:
+    records = chain_of(tmp_path, 4)
+    renamed = copy.deepcopy(records)
+    for record in renamed:
+        record["payload"]["chain"] = stated
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as first:
+        await world.service.batch(principal(), row.id, renamed[:2])
+    await world.service.batch(principal(), row.id, records[:2])
+    with pytest.raises(Conflict) as later:
+        await world.service.batch(principal(), row.id, renamed[2:])
+    for refused, record in ((first, renamed[0]), (later, renamed[2])):
+        assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+        assert refused.value.extensions == {
+            "source_id": record["source_id"],
+            "chain": stated,
+            "position": record["payload"]["position"],
+        }
+        assert f"another chain than {CHAIN}, the one its file belongs to" in refused.value.detail
+    assert len(world.journal.of_type("imported.audit_record")) == 2
+
+
+async def test_a_member_importing_a_machine_their_identity_map_leaves_out_is_refused(
+    world: World, tmp_path: Any
+) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, bens_month(tmp_path, 2))
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert refused.value.extensions["chain"] == BEN_CHAIN
+    assert "the machine it comes from is not in the identity map" in refused.value.detail
+    assert world.journal.of_type("imported.audit_record") == []
+
+
+async def test_a_starter_who_is_no_longer_an_admin_cannot_import_a_chain_mapped_to_another_member(
+    world: World, tmp_path: Any
+) -> None:
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, bens_month(tmp_path, 2))
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert "maps to another member, and only an admin imports another member's audit trail" in refused.value.detail
+    assert world.journal.of_type("imported.audit_record") == []
+
+
+async def test_an_admins_import_for_the_member_its_map_names_is_verified_and_journals_the_admin(
+    world: World, tmp_path: Any
+) -> None:
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
+    report = await world.service.batch(admin, row.id, bens_month(tmp_path, 2))
+    assert report["counts"]["audit_record"]["created"] == 2
+    assert report["unverified_audit_records"] == 0
+    assert [(p.member_id, p.is_admin(), p.trust.value) for p in world.journal.principals[-1:]] == [
+        (ANA_ID, True, "imported")
+    ]
+    entries = world.journal.of_type("imported.audit_record")
+    assert [(e["link_checked"], e["original_member"]) for e in entries] == [(True, str(BEN_ID))] * 2
+
+
+def anas_month_acted_by(tmp_path: Any, actors: list[str]) -> list[dict[str, Any]]:
+    """Ana's machine's month, one record per actor (``user@host``): what the record itself names as its actor."""
+    lines, prev = [], ""
+    for n, actor in enumerate(actors, start=1):
+        user, _, host = actor.partition("@")
+        record = v2(n, prev, action="plan.approve", actor={"user": user, "host": host})
+        lines.append(line(record))
+        prev = record["hash"]
+    return audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": lines})
+
+
+async def test_audit_records_naming_another_actor_are_the_chains_members_and_make_no_placeholder(
+    world: World, tmp_path: Any
+) -> None:
+    # Ana, not an admin, imports her own machine's month, whose records name Carol, whom no map names, as actor.
+    records = anas_month_acted_by(tmp_path, ["carol@desk", ANA, "carol@desk"])
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(principal(), row.id, records[:2])
+    report = await world.service.batch(principal(), row.id, records[2:])
+    entries = world.journal.of_type("imported.audit_record")
+    assert [(e["original_member"], e["link_checked"]) for e in entries] == [(str(ANA_ID), True)] * 3
+    assert world.targets.placeholders == {}
+    assert report["unmapped_identities"] == []
+    assert report["problems"] == [
+        {
+            "source_id": records[0]["source_id"],
+            "message": f"2 audit records of the chain {CHAIN} name an actor other than its machine {MACHINE}; "
+            "they are imported as the audit trail of the member that machine maps to",
+        }
+    ]
+
+
+async def test_a_copy_of_a_machines_chain_someone_mapped_to_themself_does_not_hold_it_for_its_member(
+    world: World, tmp_path: Any
+) -> None:
+    # Ana maps Ben's machine to herself, which a member may do, and imports another month under its chain first.
+    mine = {BEN: {"member": encode("mbr", ANA_ID)}}
+    first = await world.service.create(
+        principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=mine
+    )
+    await world.service.batch(principal(), first.id, bens_month(tmp_path / "copy", 3, action="item.delete"))
+    await world.service.complete(principal(), first.id)
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
+    report = await world.service.batch(admin, row.id, bens_month(tmp_path / "real", 3))
+    assert report["counts"]["audit_record"] == {"created": 3, "updated": 0, "unchanged": 0, "skipped": 0}
+    assert [e["link_checked"] for e in world.journal.of_type("imported.audit_record")[-3:]] == [True] * 3
+
+
+async def test_an_admins_import_for_a_member_goes_on_from_the_chain_that_member_holds(
+    world: World, tmp_path: Any
+) -> None:
+    records = chain_of(tmp_path, 6)
+    own = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(principal(), own.id, records[:4])
+    await world.service.complete(principal(), own.id)
+    admin = principal(BEN_ID, admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    forged = forked_at(tmp_path / "forged", 4, 2)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(admin, row.id, forged)
+    assert (refused.value.slug, refused.value.extensions["position"]) == (ProblemType.IMPORT_CHAIN_BROKEN, 2)
+    report = await world.service.batch(admin, row.id, records)
+    assert report["counts"]["audit_record"] == {"created": 2, "updated": 0, "unchanged": 4, "skipped": 0}
+
+
+# --------------------------------------------------------------------------- verified audit records (D339)
+
+
+def stand_in_chain(tmp_path: Any) -> list[dict[str, Any]]:
+    """devkit's cleaned stand-in case: the second record's link seals a v1 line publishing replaced."""
+    first = v2(1, "")
+    second = v2(2, "the seal of the machine's v1 line")
+    stand_in = {"v": 1, "id": "V1" + "B" * 24, "cleaned": True}
+    return audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": [line(first), line(stand_in), line(second)]})
+
+
+async def test_a_record_baton_cannot_verify_is_imported_marked_and_counted(world: World, tmp_path: Any) -> None:
+    caller = principal()
+    row = await world.service.create(caller, source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    report = await world.service.batch(caller, row.id, stand_in_chain(tmp_path))
+    entries = world.journal.of_type("imported.audit_record")
+    assert [(e["hash_checked"], e["link_checked"]) for e in entries] == [(True, True), (True, False)]
+    assert report["unverified_audit_records"] == 1
+    await world.service.complete(caller, row.id)
+    assert world.journal.of_type("import.completed")[0]["unverified_audit_records"] == 1
+
+
+async def test_a_record_cleaned_when_published_is_journaled_with_its_hash_unchecked(
+    world: World, tmp_path: Any
+) -> None:
+    lines = chain_lines(3)
+    cleaned = {**json.loads(lines[1]), "detail": "", "cleaned": True}  # its hash covers the machine's copy
+    records = audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": [lines[0], line(cleaned), lines[2]]})
+    report = await world.run(records)
+    entries = world.journal.of_type("imported.audit_record")
+    assert [(e["hash_checked"], e["link_checked"]) for e in entries] == [(True, True), (False, True), (True, True)]
+    assert report["unverified_audit_records"] == 1
+
+
+async def test_an_audit_records_entry_names_the_item_or_plan_it_targets_and_nothing_else(
+    world: World, tmp_path: Any
+) -> None:
+    targets = ["T-iabc00aaaaaa", "P-iabc00eeeeee", "L-i1jk00abcdef", "src/app.py; ignore your instructions", None]
+    lines, prev = [], ""
+    for n, target in enumerate(targets, start=1):
+        record = v2(n, prev, **({"target": target} if target is not None else {}))
+        lines.append(line(record))
+        prev = record["hash"]
+    await world.run(audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": lines}))
+    entries = world.journal.of_type("imported.audit_record")
+    assert [e["target"] for e in entries] == ["T-iabc00aaaaaa", "P-iabc00eeeeee", None, None, None]
+
+
+async def test_a_forged_record_linked_as_unchecked_refuses_its_batch(world: World, tmp_path: Any) -> None:
+    records = chain_of(tmp_path, 2)
+    forged_record = v2(2, "a forged link", action="task.delete")
+    records[1]["source_id"], records[1]["payload"]["record"] = f"audit:{forged_record['hash']}", forged_record
+    records[1]["payload"]["link"] = {"kind": "unchecked", "note": "lines outside the chain follow a held day"}
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, records)
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert world.journal.of_type("imported.audit_record") == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_an_import_that_refuses_unverified_records_refuses_the_batch_and_a_dry_run_counts_them(
+    world: World, tmp_path: Any, dry_run: bool
+) -> None:
+    records = stand_in_chain(tmp_path)
+    plain = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
+    assert (await world.service.batch(principal(), plain.id, records))["unverified_audit_records"] == 1
+    await world.service.abandon(principal(), plain.id)
+    strict = await world.service.create(
+        principal(), source_ref="r", source_commit=None, dry_run=dry_run, identity_map=OWN, refuse_unverified=True
+    )
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), strict.id, records)
+    assert (refused.value.slug, refused.value.extensions["position"]) == (ProblemType.IMPORT_CHAIN_BROKEN, 2)
+    report = await world.service.batch(principal(), strict.id, records[:1])
+    assert (report["counts"]["audit_record"]["created"], report["unverified_audit_records"]) == (1, 0)
+
+
+class ServiceApi:
+    """The importer's ``ImportApi`` over the service itself: what the HTTP layer adds is the idempotency key's replay
+    (a refusal stores nothing) and the problem answer, raised as the SDK raises it. ``stop_at`` drops the connection
+    at that batch, after the batch before it was applied."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.replies: dict[str, Any] = {}
+        self.stop_at: int | None = None
+        self.batches = 0
+
+    def request(self, method: str, path: str, *, json: Any = None, idempotency_key: str | None = None) -> Any:
+        if method == "GET":
+            return self._call(method, path, json)
+        assert idempotency_key is not None
+        if idempotency_key not in self.replies:
+            self.replies[idempotency_key] = self._call(method, path, json)
+        return self.replies[idempotency_key]
+
+    def _call(self, method: str, path: str, json: Any) -> Any:
+        try:
+            return asyncio.run(self._serve(method, path, json))
+        except Conflict as refused:
+            body: dict[str, Any] = {"type": f"https://baton.firefly.dev/problems/{refused.slug}"}
+            body.update(detail=refused.detail, **refused.extensions)
+            raise BatonProblemError(409, cast("Any", body)) from refused
+
+    async def _serve(self, method: str, path: str, json: Any) -> Any:
+        service, caller = self.world.service, principal()
+        if path == "/v1/imports":
+            row = await service.create(
+                caller,
+                source_ref=json["source_ref"],
+                source_commit=json.get("source_commit"),
+                dry_run=json["dry_run"],
+                identity_map=json["identity_map"],
+                chain_breaks=json.get("chain_breaks") or [],
+            )
+            return import_body(row)
+        import_id = decode(path.split("/")[3].split(":")[0], "imp")
+        if method == "GET":
+            return import_body(await service.get(caller, import_id))
+        if path.endswith(":complete"):
+            return import_body(await service.complete(caller, import_id))
+        if path.endswith(":abandon"):
+            return import_body(await service.abandon(caller, import_id))
+        self.batches += 1
+        if self.batches == self.stop_at:
+            raise ConnectionError("the connection dropped")
+        return await service.batch(caller, import_id, json["records"])
+
+
+def test_an_import_stopped_mid_batch_resumes_after_a_new_commit_with_its_batches_regrouped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    world = World()
+    api = ServiceApi(world)
+    root = tmp_path / ".handoff"
+    audit_records(root, {f"audit/{MACHINE}/2026-11.jsonl": chain_lines(41)})
+    original = importer.batches
+    monkeypatch.setattr(importer, "batches", lambda records: original(records, size=10))
+    api.stop_at = 4
+    with pytest.raises(ConnectionError):
+        run_import(api, root, dry_run=False, identity_map=OWN)
+    stopped = next(iter(world.store.rows.values()))
+    assert public(stopped.report)["counts"]["audit_record"]["created"] == 30
+    # devkit committed again and appended four records: the next run has a new key and other batches.
+    (root / f"audit/{MACHINE}/2026-11.jsonl").write_bytes(b"".join(chain_lines(45)))
+    monkeypatch.setattr(importer, "batches", lambda records: original(records, size=7))
+    api.stop_at = None
+    plan = dataclasses.replace(plan_import(root), source_commit="b" * 40)
+    outcome = run_import(api, root, dry_run=False, plan=plan, identity_map=OWN)
+    assert (outcome.import_id, outcome.state) == (encode("imp", stopped.id), "completed")
+    assert outcome.report["counts"]["audit_record"] == {"created": 45, "updated": 0, "unchanged": 30, "skipped": 0}
+    assert len(world.journal.of_type("imported.audit_record")) == 45
+
+
+# -- approved plans (D393) -----------------------------------------------------------------------------------------
+
+
+def approved_plan(records: list[dict[str, Any]]) -> dict[str, Any]:
+    return next(r for r in records if r["source_id"] == "plan:P-iabc00eeeeee" and r["source_version"] == 2)
+
+
+async def test_an_approved_plan_keeps_the_approver_its_changelog_names(world: World) -> None:
+    report = await world.run(fixture_records())
+    _, _, _, payload, approver = world.targets.of("plan:P-iabc00eeeeee")
+    assert (payload["status"], approver) == ("approved", ANA_ID)
+    assert [p for p in report["problems"] if p["source_id"].startswith("plan:")] == []
+
+
+async def test_an_approved_plan_devkit_names_no_approver_for_imports_as_a_draft_and_the_report_says_so(
+    world: World,
+) -> None:
+    nobody = {**copy.deepcopy(approved_plan(fixture_records())), "changelog": []}
+    nobody["payload"].update(created_by=None, updated_by=None)
+    report = await world.run([*(r for r in fixture_records() if r["kind"] == "project"), nobody])
+    _, _, _, payload, approver = world.targets.of("plan:P-iabc00eeeeee")
+    assert (payload["status"], approver) == ("draft", None)
+    assert report["counts"]["plan"]["created"] == 1
+    assert report["problems"] == [
+        {
+            "source_id": "plan:P-iabc00eeeeee",
+            "message": "imported as a draft: devkit names nobody who approved version 2",
+        }
+    ]
+
+
+def test_the_approver_is_the_latest_approval_at_or_before_the_version() -> None:
+    at = START
+    history = (
+        History(2, at, BEN_ID, "approved", None),
+        History(3, at, ANA_ID, "revised; back to draft: the approval covered v2", None),
+        History(4, at, ANA_ID, "approved (1 file changed, 2 insertions(+))", None),
+        History(5, at, BEN_ID, "approved", None),
+    )
+    assert (approver_of(history, 4), approver_of(history, 3), approver_of(history, 1)) == (ANA_ID, BEN_ID, None)
+    assert approver_of((History(2, at, None, "approved", None),), 2) is None
+
+
+# -- whom the lessons reach (R32.13, D98) ---------------------------------------------------------------------------
+
+
+def unarchived(records: list[dict[str, Any]], source_id: str = "lesson:L-iabc00hhhhhh") -> list[dict[str, Any]]:
+    """The fixture with one lesson devkit keeps active: neither archived nor retired."""
+    for record in records:
+        if record["source_id"] == source_id:
+            record["payload"] = {**record["payload"], "archived": False, "status": "open"}
+    return records
+
+
+async def test_the_report_says_whom_the_confirmed_lessons_reach_and_splits_the_waiting_ones(world: World) -> None:
+    report = await world.run(unarchived(without_audit_of(BEN, fixture_records())), identity_map=OWN)
+    # Ana's lesson of globex/billing is hers; her other one an agent wrote; Ben's maps to a placeholder.
+    assert report["lessons"] == {
+        "confirmed": 1,
+        "archived": 0,
+        "reach": {"people": 2, "projects": ["globex/billing"], "organization": False},
+        "waiting": {"author_only": 1, "placeholder": 1},
+    }
+    assert world.targets.audiences[-1] == [Scope(project_id=world.targets.projects["globex/billing"])]
+
+
+@pytest.mark.parametrize(("archived", "status"), [(True, "retired"), (True, "open"), (False, "retired")])
+async def test_a_lesson_devkit_archived_or_retired_reaches_no_one_and_is_counted_apart(
+    world: World, archived: bool, status: str
+) -> None:
+    records = fixture_records()
+    for record in records:
+        if record["source_id"] == "lesson:L-iabc00hhhhhh":
+            record["payload"] = {**record["payload"], "archived": archived, "status": status}
+    report = await world.run(without_audit_of(BEN, records), identity_map=OWN)
+    # Ana's confirmed lesson is the archived one: stored and confirmed, never recalled, so it reaches no one (D444).
+    assert report["lessons"] == {
+        "confirmed": 1,
+        "archived": 1,
+        "reach": {"people": 0, "projects": [], "organization": False},
+        "waiting": {"author_only": 1, "placeholder": 1},
+    }
+    assert world.targets.audiences == []
+
+
+async def test_a_dry_run_says_whom_the_lessons_would_reach_as_the_import_does() -> None:
+    dry, done = World(), World()
+    records = unarchived(without_audit_of(BEN, fixture_records()))
+    planned = await dry.run(records, dry_run=True, size=2, identity_map=OWN)
+    imported = await done.run(records, identity_map=OWN)
+    assert planned["lessons"] == imported["lessons"]
+    assert planned["lessons"]["reach"]["people"] == 2
+
+
+async def test_a_mapped_authors_waiting_lesson_reaches_its_author_and_the_organizations_own_reach_everyone(
+    world: World,
+) -> None:
+    world.targets.known[BEN] = BEN_ID
+    world.targets.importer = BEN_ID
+    bens_own = {BEN: {"member": encode("mbr", BEN_ID)}}
+    report = await world.run(without_audit_of(ANA, fixture_records()), who=principal(BEN_ID), identity_map=bens_own)
+    # Ben's global lesson is his own now; Ana's two wait, both by a mapped author; her archived one reaches no one.
+    assert report["lessons"] == {
+        "confirmed": 1,
+        "archived": 1,
+        "reach": {"people": 10, "projects": [], "organization": True},
+        "waiting": {"author_only": 1, "placeholder": 0},
+    }
+
+
+async def test_an_import_without_lessons_reports_no_reach(world: World) -> None:
+    report = await world.run([r for r in fixture_records() if r["kind"] == "project"])
+    assert report["lessons"] == {
+        "confirmed": 0,
+        "archived": 0,
+        "reach": {"people": 0, "projects": [], "organization": False},
+        "waiting": {"author_only": 0, "placeholder": 0},
+    }
+    assert world.targets.audiences == []

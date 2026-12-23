@@ -15,13 +15,23 @@ from pyfly.context import ApplicationContext
 
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.coordination.adapters.persistence.claims_map import SqlTouchedPaths
-from baton_server.coordination.application.ports import ClaimCounts, ClaimFilter, ClaimHistory, TouchedPaths
+from baton_server.coordination.application.ports import (
+    ClaimCounts,
+    ClaimFilter,
+    ClaimHistory,
+    SessionHolder,
+    TouchedPaths,
+)
 from baton_server.coordination.domain.claims import ClaimState
 from baton_server.execution.adapters.persistence.execution import SqlSessions
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence import positions
 from baton_server.shared.persistence.statements import unit_session
+from packages.server.tests.integration.test_parked_claims_and_review_schema import (
+    accepted_handoff,
+    insert_parked_claim,
+)
 from packages.server.tests.integration.units import in_unit, slice_of
 
 claims = ClaimRepository()
@@ -127,8 +137,11 @@ async def test_a_scopes_claims_are_read_without_its_lock_and_only_for_that_scope
     await named_claim(baton, organization, session_id, "migrate")
     found = await in_unit(settings(organization), lambda: claims.scope_claims(organization.id, "named:deploy"))
     assert sorted(claim.id for claim in found) == sorted([granted, waiting])
-    async with baton.connect() as observer:  # no advisory lock was taken for the read
-        held = await observer.fetchval("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+    async with baton.connect() as observer:  # no advisory lock was taken for the read, in this database
+        held = await observer.fetchval(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+        )
     assert held == 0
 
 
@@ -155,6 +168,25 @@ async def test_claims_ending_in_a_window_are_the_granted_holds_in_it_earliest_fi
     assert [claim.id for claim in found] == [sooner, leased, later]  # a connector claim by its own lease
 
 
+async def test_a_parked_claim_ending_in_the_window_is_warned_by_its_lease(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    """R35.15, AC-194: a parked claim has no session and ends at its lease, the maximum hold set at the acceptance;
+    the warnings query finds it 10 minutes ahead beside a session-bound hold, earliest end first."""
+    session_id = await session_in(baton, organization)
+    hold = await named_claim(baton, organization, session_id, "a", hold=dt.timedelta(minutes=8))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        handoff = await accepted_handoff(connection, organization)
+        parked = await insert_parked_claim(connection, organization, handoff, lease_end="now() + interval '4 minutes'")
+        await insert_parked_claim(connection, organization, handoff, lease_end="now() + interval '2 hours'")
+    now = dt.datetime.now(dt.UTC)
+    found = await in_unit(
+        settings(organization),
+        lambda: claims.ending_between(organization.id, now, now + dt.timedelta(minutes=10)),
+    )
+    assert [claim.id for claim in found] == [parked, hold], "the parked claim by its own lease, the later one not yet"
+
+
 async def test_the_sweeper_visits_organizations_with_something_due_and_the_warnings_job_every_one(
     baton: Any, coordination: Any, organization: Any, other_organization: Any
 ) -> None:
@@ -178,14 +210,14 @@ async def test_a_sessions_member_and_the_sessions_on_a_branch_leave_out_ended_on
 
     async def reads() -> tuple[Any, ...]:
         return (
-            await sessions.member_of(organization.id, on_branch),
-            await sessions.member_of(organization.id, ended),
-            await sessions.member_of(organization.id, uuid.uuid4()),
+            await sessions.holder_of(organization.id, on_branch),
+            await sessions.holder_of(organization.id, ended),
+            await sessions.holder_of(organization.id, uuid.uuid4()),
             await sessions.on_branch(organization.id, organization.source_id, "feat/x"),
         )
 
     assert await in_unit(settings(organization), reads) == (
-        organization.member_id,
+        SessionHolder(member_id=organization.member_id, service_account_id=None),
         None,
         None,
         ({on_branch}, {organization.member_id}),

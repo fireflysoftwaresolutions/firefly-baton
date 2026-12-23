@@ -8,6 +8,7 @@ import datetime as dt
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from baton_server.handoffs.application.ports import (
@@ -19,6 +20,7 @@ from baton_server.handoffs.application.ports import (
 from baton_server.handoffs.domain.handoffs import Handoff
 from baton_server.identity.application.api import HistoryOperation, HistoryRead
 from baton_server.identity.domain.history import permit_history_read
+from baton_server.inbox.domain.inbox import SUMMARY_LIMIT
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import StaleVersion
@@ -165,6 +167,7 @@ class MemoryPeople:
         """(team, member) pairs where the member is the team's viewer."""
         self.agents: dict[uuid.UUID, uuid.UUID] = {}
         self.history_reads: list[HistoryRead] = []
+        self.device_names: dict[uuid.UUID, str] = {}
 
     async def permit_history_read(
         self,
@@ -190,6 +193,13 @@ class MemoryPeople:
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
         return {member: member for member in member_ids if member in self.member_ids}
+
+    async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
+        return {
+            device: SimpleNamespace(name=self.device_names[device])
+            for device in device_ids
+            if device in self.device_names
+        }
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
         return {
@@ -348,11 +358,13 @@ class Delivered:
     ref_id: str
     summary: str
     group_key: str | None
+    ends_at: dt.datetime | None = None
 
 
 @dataclass
 class MemoryInbox:
-    """The inbox's notify and close: one open item per delivery until its reference closes."""
+    """The inbox's notify and close: one open item per delivery until its reference closes, keeping the first
+    ``SUMMARY_LIMIT`` characters of a summary as ``InboxService.notify`` stores them."""
 
     items: list[Delivered] = field(default_factory=list[Delivered])
     closed: dict[str, uuid.UUID | None] = field(default_factory=dict[str, uuid.UUID | None])
@@ -383,9 +395,10 @@ class MemoryInbox:
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
+        ends_at: dt.datetime | None = None,
     ) -> Sequence[Any]:
         added = [
-            Delivered(member, kind, ref_id, summary, group_key)
+            Delivered(member, kind, ref_id, summary[:SUMMARY_LIMIT], group_key, ends_at)
             for member in dict.fromkeys(member_ids)
             if member != exclude
         ]

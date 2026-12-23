@@ -45,6 +45,7 @@ MODEL_MODULES = [
             "inbox",
             "knowledge",
             "registry",
+            "privacy",
         )
     ),
     "baton_server.shared.persistence.models",

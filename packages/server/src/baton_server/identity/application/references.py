@@ -56,14 +56,18 @@ def member_ref(member: Member) -> Body:
     return {"id": encode("mbr", member.id), "display_name": member.display_name, "former": member.former}
 
 
-def agent_ref(agent: Agent, *, member: Body | None = None, service_account: Body | None = None) -> Body:
-    """The agent with its person first (R46.5) or the integrating system it works for (R46.6)."""
+def agent_ref(
+    agent: Agent, *, member: Body | None = None, service_account: Body | None = None, device: Body | None = None
+) -> Body:
+    """The agent with its person first (R46.5) or the integrating system it works for (R46.6), and the device or
+    connector it runs on (R46.9), null for an agent on none."""
     return {
         "id": encode("agt", agent.id),
         "host_kind": agent.host_kind,
         "label": agent.label,
         "member": member,
         "service_account": service_account,
+        "device": device,
     }
 
 
@@ -95,7 +99,12 @@ class References:
         member = self.member(found.member_id)
         if member is None and found.member_id is not None:
             member = {"id": encode("mbr", found.member_id), "display_name": FORMER_MEMBER, "former": True}
-        return agent_ref(found, member=member, service_account=self.service_account(found.service_account_id))
+        return agent_ref(
+            found,
+            member=member,
+            service_account=self.service_account(found.service_account_id),
+            device=self.device(found.device_id),
+        )
 
     def device(self, device_id: uuid.UUID | None) -> Body | None:
         found = self.devices.get(device_id) if device_id is not None else None

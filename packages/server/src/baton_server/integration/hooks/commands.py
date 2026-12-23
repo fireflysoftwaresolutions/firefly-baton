@@ -116,11 +116,28 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
     async def _started(self, principal: Principal, started: StartedSession) -> Body:
         session = started.session
         now = await self._clock.now()
-        briefing = dict(await self._knowledge.briefing_body(principal, session.id))
+        # The session handle and the line on what baton checks are never cut: the briefing gets 2,000 characters
+        # minus their length, and only the briefing is ever shortened (contracts/hooks.md, D330).
+        fixed = [
+            f"baton session: {encode('ses', session.id)}",
+            SHELL_NOTE if session.hooks_state == "active" else HOOKLESS,
+        ]
+        reserve = sum(len(line) + 1 for line in fixed)
+        # The claims this start adopted are named on the briefing's first line (R35.14, claims.md P16).
+        adoption = started.adoption
+        briefing = dict(
+            await self._knowledge.briefing_body(
+                principal,
+                session.id,
+                reserve=reserve,
+                adopted=[claim.id for claim in adoption.claims] if adoption is not None else (),
+                adopting=adoption.remaining if adoption is not None else 0,
+                recall=True,
+            )
+        )
         answer = HookAnswer(coordinated=session.project_id is not None)
-        lines = [str(briefing.get("text") or "")] if session.project_id is not None else [UNCOORDINATED]
-        lines.append(f"baton session: {encode('ses', session.id)}")
-        lines.append(SHELL_NOTE if session.hooks_state == "active" else HOOKLESS)
+        head = str(briefing.get("text") or "") if session.project_id is not None else UNCOORDINATED
+        lines = [_within(head, BRIEFING_TEXT_LIMIT - reserve), *fixed]
         notices = await self._sessions.take_notices(principal.org_id, session.id)
         answer.notices = [NoticeView(n.kind, n.summary, n.created_at, n.id, n.ref) for n in notices]
         answer.lessons = [lesson for lesson in briefing.get("lessons") or [] if isinstance(lesson, Mapping)][:3]
@@ -128,7 +145,7 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
         if session.project_id is not None:
             answer.policy = policy_subset(await self._coordination.policy_for(principal.org_id, session.project_id))
         wire = answer.wire()
-        wire["text"] = cut("\n".join(line for line in lines if line), BRIEFING_TEXT_LIMIT)
+        wire["text"] = "\n".join(line for line in lines if line)
         return {
             "session": await self._views.session(principal.org_id, session, now),
             "session_token": token_body(started.token) if started.token is not None else None,
@@ -137,6 +154,15 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
             "resumed": started.resumed,
             "lost_claims": [],
         }
+
+
+def _within(text: str, limit: int) -> str:
+    """The briefing within ``limit``: whole lines go from its end, so no frame loses its closing mark; the composer
+    already fits it, so this holds only for a briefing composed without the reserve."""
+    lines = text.split("\n")
+    while len(lines) > 1 and len("\n".join(lines)) > limit:
+        lines.pop()
+    return cut("\n".join(lines), limit)
 
 
 @command_handler

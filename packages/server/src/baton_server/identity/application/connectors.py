@@ -4,7 +4,8 @@
 The MCP authentication filter verifies the JWT (signature, issuer, audience, times, type, client) and hands over a
 ``ConnectorSignIn``. This service then:
 
-1. finds the organization (a deployment serves one) and the active member whose issuer and subject the token names;
+1. finds the active member the token's ``baton_member`` names (the member id baton's broker put in its ID token,
+   ADR 0049 decision 13), in that member's organization, and refuses one the suspension window stopped;
 2. refuses a sign-in older than the revocation watermark of (member, client), so a revoked connector stays revoked
    even while the vendor still refreshes its tokens (TM-13, AB-23);
 3. finds the member's ``connector`` device of that client, or registers it at the first call: its host comes from
@@ -35,16 +36,25 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
 )
+from baton_server.identity.application.sign_in_window import SignInWindow
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.events import DeviceRegistered
+from baton_server.identity.domain.organization import MemberKind, Organization
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Unauthorized
+from baton_server.shared.kernel.errors import Forbidden, Unauthorized
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.kernel.principal import (
+    Principal,
+    PrincipalKind,
+    RefusedCaller,
+    Scope,
+    Surface,
+    with_refused_caller,
+)
 from baton_server.shared.kernel.transactions import TransactionSettings
 
 # The pre-registered public clients of the realm (deploy/keycloak/realm-baton.json) and the host each one is.
@@ -77,11 +87,11 @@ TOUCH_INTERVAL = dt.timedelta(minutes=1)
 
 @dataclass(frozen=True, slots=True)
 class ConnectorSignIn:
-    """What a verified connector access token says: who signed in, where, through which client, when, and the baton
-    scopes its OAuth scopes grant."""
+    """What a verified connector access token says: which member signed in (``baton_member``), at which
+    authorization server, through which client, when, and the baton scopes its OAuth scopes grant."""
 
     issuer: str
-    subject: str
+    member_id: uuid.UUID
     client_id: str
     auth_time: dt.datetime
     scopes: frozenset[Scope]
@@ -89,7 +99,7 @@ class ConnectorSignIn:
     def cache_key(self) -> tuple[str, str, str, str, tuple[str, ...]]:
         return (
             self.issuer,
-            self.subject,
+            str(self.member_id),
             self.client_id,
             self.auth_time.isoformat(),
             tuple(sorted(scope.value for scope in self.scopes)),
@@ -124,7 +134,10 @@ class ConnectorTokenAuthenticator:
         facts: FactPublisher,
         clock: DatabaseClock,
         cache: PrincipalCache,
+        window: SignInWindow | None = None,
     ) -> None:
+        """``window`` is the application's (always registered); a slice without it applies no suspension window."""
+        self._window = window
         self._organizations = organizations
         self._members = members
         self._devices = devices
@@ -141,12 +154,7 @@ class ConnectorTokenAuthenticator:
         cached = self._cache.get_connector(key)
         if cached is not None:
             return cached
-        organizations = await _in_unit(
-            TransactionSettings.resolver(request_id), self._organizations.list_ids, read_only=True
-        )
-        if len(organizations) != 1:
-            raise Unauthorized("This deployment has no single organization to connect to.")
-        org_id = organizations[0]
+        org_id = await self._organization_of(sign_in.member_id, request_id)
 
         async def resolve() -> Principal:
             return await self._principal(org_id, sign_in, network)
@@ -155,12 +163,30 @@ class ConnectorTokenAuthenticator:
         self._cache.put_connector(key, principal)
         return principal
 
+    async def _organization_of(self, member_id: uuid.UUID, request_id: str) -> uuid.UUID:
+        """The organization of the member: each organization is asked in a read-only unit bound to it, so row-level
+        security answers for it; a member id is a UUIDv7 and belongs to one organization."""
+        organizations = await _in_unit(
+            TransactionSettings.resolver(request_id), self._organizations.list_ids, read_only=True
+        )
+        for org_id in organizations:
+
+            async def holds(org_id: uuid.UUID = org_id) -> bool:
+                return await self._members.get(org_id, member_id) is not None
+
+            if await _in_unit(TransactionSettings.system(org_id, request_id), holds, read_only=True):
+                return org_id
+        raise Unauthorized("No member of this deployment signed in with this account.")
+
     async def _principal(self, org_id: uuid.UUID, sign_in: ConnectorSignIn, network: str | None) -> Principal:
-        member = await self._members.find_by_oidc(org_id, sign_in.issuer, sign_in.subject)
-        if member is None:
-            raise Unauthorized("No member of this organization signed in with this account.")
+        member = await self._members.get(org_id, sign_in.member_id)
+        if member is None or member.kind is not MemberKind.PERSON:
+            raise Unauthorized("No member of this deployment signed in with this account.")
         if not member.active:
             raise Unauthorized("The membership is not active.", slug=ProblemType.MEMBERSHIP_INACTIVE)
+        if self._window is not None:
+            # An MCP access token stops with its member's window, like their baton tokens (D303, D336).
+            await self._window.refuse_if_suspended(org_id, member.id)
         organization = await self._organizations.get(org_id)
         if organization is None:
             raise Unauthorized("Unknown organization.")
@@ -178,7 +204,7 @@ class ConnectorTokenAuthenticator:
             vendor = await self._host_of(sign_in.client_id)
             if vendor is None:
                 raise Unauthorized("The connector's client is not one baton knows.")
-            organization.require_surface(SURFACE_OF_HOST[vendor])
+            _require_surface(organization, SURFACE_OF_HOST[vendor], RefusedCaller(org_id, member.id, None))
             device = await self._register(org_id, member.id, sign_in.client_id, vendor, now, attribution, network)
         elif device.last_seen_at is None or now - device.last_seen_at >= TOUCH_INTERVAL:
             await self._devices.touch(org_id, device.id, now)
@@ -186,7 +212,7 @@ class ConnectorTokenAuthenticator:
         surface = SURFACE_OF_HOST.get(device_host)
         if surface is None:
             raise Unauthorized("The connector's client is not one baton knows.")
-        organization.require_surface(surface)
+        _require_surface(organization, surface, RefusedCaller(org_id, member.id, device.id))
         agent = await self._agent(org_id, member.id, device_host, now, attribution, device.id)
         return Principal(
             org_id=org_id,
@@ -247,16 +273,25 @@ class ConnectorTokenAuthenticator:
         attribution: Attribution,
         device_id: uuid.UUID,
     ) -> Agent:
+        """The member's agent of this host on this connector (R46.9): found by its connector, never by its label."""
         host_kind = f"mcp:{host}"
         agent = await self._agents.find(
-            org_id, member_id=member_id, service_account_id=None, host_kind=host_kind, label=""
+            org_id, member_id=member_id, service_account_id=None, host_kind=host_kind, device_id=device_id
         )
         if agent is not None:
             return agent
         agent, events = Agent.register(
-            org_id=org_id, agent_id=uuid7(), host_kind=host_kind, label="", now=now, member_id=member_id
+            org_id=org_id,
+            agent_id=uuid7(),
+            host_kind=host_kind,
+            label="",
+            now=now,
+            member_id=member_id,
+            device_id=device_id,
         )
-        await self._agents.add(agent)
+        stored = await self._agents.add(agent)
+        if stored.id != agent.id:
+            return stored  # a concurrent first call through the same connector registered it
         await self._journal.record(org_id, ChainRef.organization(org_id), events, _with_device(attribution, device_id))
         return agent
 
@@ -271,6 +306,15 @@ def _with_device(attribution: Attribution, device_id: uuid.UUID) -> Attribution:
         member_id=attribution.member_id,
         device_id=device_id,
     )
+
+
+def _require_surface(organization: Organization, surface: Surface, caller: RefusedCaller) -> None:
+    """``surface-disabled`` names the active member it refuses, so ``/mcp`` can say whom of the organization to ask
+    (``IdentityApi.surface_contacts``); the caller is carried on the refusal and never rendered."""
+    try:
+        organization.require_surface(surface)
+    except Forbidden as refused:
+        raise with_refused_caller(refused, caller) from None
 
 
 __all__ = [

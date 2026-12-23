@@ -1,8 +1,9 @@
-"""Who does what (contracts/mcp.md: ``baton_plan_work``, ``baton_take``, ``baton_take_answer``, ``baton_assign``,
-``baton_distribute``, ``baton_distribute_apply``), on the work and inbox contexts' commands and queries
-(``getPlanWork``, ``takeItem``, ``answerRequest`` and ``declineRequest`` of a take request, ``assignItem`` and
-``assignStep``, ``previewDistribution``, ``applyDistribution``). Every change goes through the assignment rule in
-the handlers (ADR 0044); this module only decides which channel a call speaks for:
+"""Who does what (contracts/mcp.md: ``baton_plan_work``, ``baton_assignments``, ``baton_take``,
+``baton_take_answer``, ``baton_assign``, ``baton_distribute``, ``baton_distribute_apply``), on the work, execution
+and inbox contexts' commands and queries (``getPlanWork``, ``listAssignments``, ``takeItem`` and ``takeStep``,
+``answerRequest`` and ``declineRequest`` of a take request, ``assignItem`` and ``assignStep``,
+``previewDistribution``, ``applyDistribution``). Every change goes through the assignment rule in the handlers
+(ADR 0044); this module only decides which channel a call speaks for:
 
 - ``baton_take_answer`` is always the person's answer: host-confirmed (``confirmed_tool``), it counts only from the
   person's own chat or Cowork session (``own_chat_session``); from any other session the handler answers 409
@@ -27,7 +28,7 @@ from pyfly.container import component
 from baton_protocol.problems import ProblemType
 from baton_server.execution.adapters.web.controller import role_change as step_role_change
 from baton_server.execution.adapters.web.models import AssignmentChangeBody
-from baton_server.execution.application.commands import AssignStep, ListRuns
+from baton_server.execution.application.commands import AssignStep, ListRuns, TakeStep
 from baton_server.inbox.application.commands import AnswerRequest, DeclineRequest, GetRequest
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
@@ -41,10 +42,12 @@ from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.web.representation import body_id
 from baton_server.work.adapters.web.controller import holder_spec, role_change
 from baton_server.work.adapters.web.models import AssigneeWrite, AssignmentChange
+from baton_server.work.application.board import AssignmentFilters, parse_holder, parse_role
 from baton_server.work.application.commands import (
     ApplyDistribution,
     AssignItem,
     GetPlanWork,
+    ListAssignments,
     PreviewDistribution,
     TakeItem,
 )
@@ -58,9 +61,6 @@ NOT_ELIGIBLE = (
     "Another person's work changes only as that person's own answer, from their chat or Cowork session where the "
     "host asks them to confirm; nothing changed."
 )
-STEP_TAKE_WAITS = (
-    "A run step is not taken through baton_take yet; ask the step's accountable with baton_ask, or take its item."
-)
 
 
 def unit_of(call: ToolCall) -> tuple[str, str]:
@@ -72,6 +72,11 @@ def unit_of(call: ToolCall) -> tuple[str, str]:
     return "step", unit.removeprefix(STEP)
 
 
+def counted(count: int, noun: str) -> str:
+    """``count`` of ``noun`` in plain English: "1 unit", "3 units"."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def unit_line(unit: Mapping[str, Any]) -> str:
     accountable = unit.get("accountable")
     line = (
@@ -80,7 +85,7 @@ def unit_line(unit: Mapping[str, Any]) -> str:
         + (f"; accountable {member_name(accountable)}" if accountable else "")
         + (f"; due {name(unit.get('due_date'), 20)}" if unit.get("due_date") else "")
         + ("; overdue" if unit.get("overdue") else "")
-        + (f"; {unit['take_requests_open']} take requests" if unit.get("take_requests_open") else "")
+        + (f"; {counted(unit['take_requests_open'], 'take request')}" if unit.get("take_requests_open") else "")
         + ")"
     )
     return line
@@ -102,9 +107,9 @@ def plan_work_text(work: Mapping[str, Any], budget: int) -> str:
     units = cast("list[Mapping[str, Any]]", work.get("units") or [])
     owner = plan.get("owner")
     lines = Lines(budget).add(
-        f"Who does what in {name(plan.get('id'))} {name(plan.get('title'), 160)}: {len(units)} units, "
+        f"Who does what in {name(plan.get('id'))} {name(plan.get('title'), 160)}: {counted(len(units), 'unit')}, "
         f"{totals.get('unassigned', 0)} unassigned, {totals.get('overdue', 0)} overdue, {totals.get('blocked', 0)} "
-        f"blocked, {totals.get('take_requests_waiting', 0)} take requests waiting."
+        f"blocked, {counted(totals.get('take_requests_waiting', 0), 'take request')} waiting."
     )
     lines.add(
         (f"Owner {member_name(owner)}" if owner else "No owner")
@@ -116,6 +121,22 @@ def plan_work_text(work: Mapping[str, Any], budget: int) -> str:
     lines.extend(unit_line(unit) for unit in units)
     if work.get("next_cursor"):
         lines.add(f"More: call baton_plan_work again with cursor {name(work['next_cursor'], 200)}.")
+    return lines.text()
+
+
+def assignments_text(page: Mapping[str, Any], budget: int, *, open_only: bool = True) -> str:
+    """My work as one line per unit, in the server's order (items and steps together by due date, undated ones last,
+    items before steps at one date), each title framed inline; an empty page says whether it looked at open work
+    only."""
+    units = cast("list[Mapping[str, Any]]", page.get("items") or [])
+    lines = Lines(budget)
+    if not units:
+        which = "no open item or step" if open_only else "no item or step, open or done,"
+        return lines.add(f"Nothing here: {which} holds this role for this holder.").text()
+    lines.add(f"{counted(len(units), 'unit')}, by due date, undated last; items before steps at one date:")
+    lines.extend(unit_line(unit) for unit in units)
+    if page.get("next_cursor"):
+        lines.add(f"More: call baton_assignments again with cursor {name(page['next_cursor'], 200)}.")
     return lines.text()
 
 
@@ -214,6 +235,7 @@ class AssignmentTools(ToolSet):
     def tools(self) -> Mapping[str, ToolFunction]:
         return {
             "baton_plan_work": self.plan_work,
+            "baton_assignments": self.assignments,
             "baton_take": self.take,
             "baton_take_answer": self.take_answer,
             "baton_assign": self.assign,
@@ -230,12 +252,32 @@ class AssignmentTools(ToolSet):
         work = await self._kit.ask(query)
         return ToolAnswer(work, plan_work_text(work, call.spec.text_budget), position_meta())
 
+    async def assignments(self, call: ToolCall) -> ToolAnswer:
+        """My work: ``holder`` me is the calling agent, or the person and their agents (``listAssignments``)."""
+        filters = AssignmentFilters(
+            holder=parse_holder(call.text("holder"), "/holder"),
+            role=parse_role(call.text("role"), "/role"),
+            project_id=call.id("project", "prj"),
+            plan=call.text("plan"),
+            open=call.get("open") is not False,
+        )
+        query = ListAssignments(call.principal, filters, limit=call.get("limit"), cursor=call.text("cursor"))
+        page = await self._kit.ask(query)
+        text = assignments_text(page, call.spec.text_budget, open_only=filters.open)
+        return ToolAnswer(page, text, position_meta())
+
     async def take(self, call: ToolCall) -> ToolAnswer:
         kind, ref = unit_of(call)
-        if kind == "step":
-            raise ValidationFailed(STEP_TAKE_WAITS, errors=[("/unit", "a step is not taken here yet")])
         await self._kit.optional_session(call)
-        command = TakeItem(call.principal, ref, for_person=call.get("for") == PERSON, note=call.text("note"))
+        for_person, note = call.get("for") == PERSON, call.text("note")
+        command: Any
+        if kind == "item":
+            command = TakeItem(call.principal, ref, for_person=for_person, note=note)
+        else:
+            step_id = body_id(ref, "stp", "/unit")
+            assert step_id is not None  # noqa: S101 - the input schema's pattern requires the id
+            run_id = await self._run_of(call, step_id)
+            command = TakeStep(call.principal, run_id, step_id, for_person=for_person, note=note)
         result = await self._kit.send(call, command)
         return ToolAnswer(result, take_text(result), position_meta())
 
@@ -251,7 +293,13 @@ class AssignmentTools(ToolSet):
             )
         if call.get("accept") is True:
             command: Any = AnswerRequest(
-                call.principal, request_id, None, accept=True, confirmed_tool=True, session_is_own_chat=own_chat
+                call.principal,
+                request_id,
+                None,
+                accept=True,
+                confirmed_tool=True,
+                session_is_own_chat=own_chat,
+                session_id=session,
             )
         else:
             reason = call.text("reason")

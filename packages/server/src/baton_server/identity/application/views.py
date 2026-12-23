@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass, field
 
 from baton_server.identity.domain.console import ConsoleSession
@@ -45,6 +46,17 @@ class SignedInView:
     csrf: str = field(repr=False)
     return_to: str
     expires_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TestedView:
+    """A provider test's callback (D346): it signed nobody in; the console shows the test, or the problem when the
+    test it named was no longer waiting."""
+
+    __test__ = False  # not a pytest class
+
+    test_id: uuid.UUID | None
+    problem: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

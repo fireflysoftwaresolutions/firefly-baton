@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -17,20 +19,92 @@ from baton_server.identity.domain.teams import TeamRole
 from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.principal import OrgRole, Surface
+from baton_server.shared.kernel.text import is_hidden, sanitize_inline, sanitize_slot
 
 __all__ = [
+    "SURFACE_ADMINS",
     "Member",
     "MemberKind",
     "MemberStatus",
     "Organization",
+    "SurfaceContact",
     "TeamRole",
+    "contact_text",
     "require_bootstrap_allowed",
     "require_reason",
     "valid_time_zone",
+    "with_final_period",
 ]
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 REASON_MIN = 10
+
+
+class SurfaceContact(StrEnum):
+    """Whom a ``surface-disabled`` refusal names to an active member's agent (R38.25, D521)."""
+
+    NOBODY = "nobody"
+    ADMINS = "admins"
+    TEXT = "text"
+
+
+SURFACE_ADMINS = 3
+"""The admins the setting ``admins`` names at most (EC-157)."""
+CONTACT_TEXT_LIMIT = 200
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+"""``SurfaceContact.text`` of the contract refuses anywhere a control, a format character (bidirectional controls,
+zero-width characters, the byte order mark, soft hyphen, invisible operators, tags), a surrogate, a private-use or
+unassigned code point, a line or paragraph separator, and every other code point ``is_hidden`` names (variation
+selectors, fillers); markup such as ``<b>`` is plain text in its slot and stays (D604)."""
+
+
+def _refused_in_text(character: str) -> bool:
+    return unicodedata.category(character) in _REFUSED_CATEGORIES or is_hidden(character)
+
+
+FINAL_MARKS = frozenset(".!?…")
+"""A contact text that ends in one of these gets no period of its own (D572); only the last character counts (D576)."""
+SURFACE_NAMES = {
+    Surface.CHATGPT_APP: "ChatGPT is",
+    Surface.CLAUDE_CONNECTORS: "Claude connectors are",
+    Surface.API_TOKENS: "API and SDK tokens are",
+}
+"""The first sentence of a ``surface-disabled`` refusal names the surface as people do (AC-169, D555)."""
+
+
+def contact_text(sent: str) -> str:
+    """The whom-to-ask text an admin sent, as stored: the spaces (U+0020) at either end removed and nothing else,
+    then 1 to 200 characters that keep ``SurfaceContact.text``'s rules, with no white space (``str.isspace``) at either
+    end; 422 ``validation`` otherwise (AC-445, EC-164, EC-165)."""
+    text = sent.strip(" ")
+    if (
+        not 1 <= len(text) <= CONTACT_TEXT_LIMIT
+        or text[0].isspace()
+        or text[-1].isspace()
+        or any(_refused_in_text(character) for character in text)
+    ):
+        raise ValidationFailed(
+            "The contact text is 1 to 200 characters on one line, with no control, hidden or bidirectional character.",
+            errors=[("/surface_contact/text", "format")],
+        )
+    return text
+
+
+def with_final_period(text: str) -> str:
+    """``text`` ending a sentence: a period added unless its last character already ends one (D572, D576)."""
+    return text if text[-1:] in FINAL_MARKS else f"{text}."
+
+
+def _contact(setting: SurfaceContact, text: str | None) -> tuple[SurfaceContact, str | None]:
+    if setting is SurfaceContact.TEXT:
+        if text is None:
+            raise ValidationFailed("The setting text needs a text.", errors=[("/surface_contact/text", "missing")])
+        return setting, contact_text(text)
+    if text is not None:
+        raise ValidationFailed(
+            "Only the setting text takes a text.", errors=[("/surface_contact/text", "only with setting text")]
+        )
+    return setting, None
 
 
 def require_reason(reason: str | None, *, minimum: int = REASON_MIN, maximum: int = 2000) -> str:
@@ -71,6 +145,9 @@ class Organization(AggregateRoot[uuid.UUID]):
     take_requests_per_person: int = 10
     take_requests_per_agent: int = 3
     distribution_units: int = 500
+    surface_contact: SurfaceContact = SurfaceContact.NOBODY
+    surface_contact_text: str | None = None
+    """Set exactly when ``surface_contact`` is ``text``: trimmed, as the admin wrote it otherwise (D572)."""
 
     @classmethod
     def found(
@@ -93,10 +170,34 @@ class Organization(AggregateRoot[uuid.UUID]):
     def require_surface(self, surface: Surface) -> None:
         if not self.surface_enabled(surface):
             raise Forbidden(
-                f"The {surface.value} surface is switched off for organization {self.slug}.",
+                f"{SURFACE_NAMES[surface]} turned off for {sanitize_inline(self.name)}.",
                 slug=ProblemType.SURFACE_DISABLED,
                 extensions={"surface": surface.value},
             )
+
+    def shown_contact(self) -> tuple[SurfaceContact, str | None]:
+        """The setting and text a ``surface-disabled`` refusal shows (``Problem.contact``): the text plain in its slot
+        (``sanitize_slot``), as the sentence shows it; a text with nothing left to show is shown as nobody's setting,
+        as the sentence is (EC-158)."""
+        if self.surface_contact is not SurfaceContact.TEXT:
+            return self.surface_contact, None
+        text = sanitize_slot(self.surface_contact_text or "", CONTACT_TEXT_LIMIT)
+        if not text.strip():
+            return SurfaceContact.NOBODY, None
+        return SurfaceContact.TEXT, text
+
+    def whom_to_ask(self, admin_names: Sequence[str]) -> str:
+        """The sentence that ends a ``surface-disabled`` refusal to an active member (R38.25), each part plain text
+        in its slot (ADR 0026). ``admin_names`` are the active admins read at this refusal (D577), first by display
+        name; with none, or with a text that has nothing left to show, the sentence is nobody's (EC-158)."""
+        name = sanitize_inline(self.name)
+        setting, text = self.shown_contact()
+        if text is not None:
+            return f"{name} says whom to ask: {with_final_period(text)}"
+        if setting is SurfaceContact.ADMINS and admin_names:
+            names = ", ".join(sanitize_inline(admin) for admin in admin_names[:SURFACE_ADMINS])
+            return f"Ask an admin of {name} to switch it on: {names}."
+        return f"Ask an admin of {name}; the console lists them."
 
     def change(
         self,
@@ -111,12 +212,16 @@ class Organization(AggregateRoot[uuid.UUID]):
         legal_hold: bool | None = None,
         legal_hold_reason: str | None = None,
         privacy_notice: dict[str, str] | None = None,
+        surface_contact: tuple[SurfaceContact, str | None] | None = None,
         author_member_id: uuid.UUID | None = None,
     ) -> list[EntryDraft]:
-        """Apply an update; one entry for the settings, one per surface switch, one for a legal hold change."""
+        """Apply an update; one entry for the settings, one per surface switch, one for a legal hold change.
+        ``surface_contact`` is the setting and its text as sent; it is checked before anything changes."""
         require_reason(reason)
+        contact = _contact(*surface_contact) if surface_contact is not None else None
         changed: list[str] = []
         settings: dict[str, int | None] = {}
+        texts: list[TextField] = []
         if name is not None and name != self.name:
             title = " ".join(name.split())
             if not 1 <= len(title) <= 200:
@@ -142,6 +247,13 @@ class Organization(AggregateRoot[uuid.UUID]):
         if privacy_notice is not None and privacy_notice != self.privacy_notice:
             self.privacy_notice = dict(privacy_notice)
             changed.append("privacy_notice")
+        contact_payload: dict[str, str] = {}
+        if contact is not None and contact != (self.surface_contact, self.surface_contact_text):
+            self.surface_contact, self.surface_contact_text = contact
+            changed.append("surface_contact")
+            contact_payload["surface_contact"] = self.surface_contact.value
+            if self.surface_contact_text is not None:
+                texts.append(TextField("surface_contact_text", self.surface_contact_text, author_member_id))
         events: list[EntryDraft] = []
         reason_text = TextField("reason", reason, author_member_id)
         if changed:
@@ -156,8 +268,9 @@ class Organization(AggregateRoot[uuid.UUID]):
                         "retention_months": settings.get("retention_months"),
                         "stale_end_minutes": settings.get("stale_end_minutes"),
                         "idle_after_minutes": settings.get("idle_after_minutes"),
+                        **contact_payload,
                     },
-                    (reason_text,),
+                    (reason_text, *texts),
                 )
             )
         for surface, enabled in sorted((surfaces or {}).items()):

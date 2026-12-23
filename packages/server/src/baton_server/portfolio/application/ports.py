@@ -27,7 +27,7 @@ from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
-from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.notes import InitiativeSection, NoteSection, SectionName
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
 from baton_server.portfolio.domain.sources import Binding, Source, SourceKind
@@ -230,6 +230,19 @@ class InitiativeRepository(Protocol):
     async def risk(self, org_id: uuid.UUID, risk_id: uuid.UUID) -> Risk | None: ...
     async def add_risk(self, risk: Risk) -> None: ...
     async def save_risk(self, risk: Risk, *, based_on: int) -> None: ...
+    async def lock(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> None:
+        """The initiative row ``FOR UPDATE`` until the unit ends, so a count of its sections taken under it holds."""
+        ...
+
+    async def sections(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeSection]:
+        """The sections written so far: decisions and gotchas, links, then those of kind other by first write."""
+        ...
+
+    async def add_section(self, section: InitiativeSection) -> None:
+        """Raises ``StaleVersion`` with the stored version when the section was written meanwhile."""
+        ...
+
+    async def save_section(self, section: InitiativeSection, *, based_on: int) -> None: ...
 
 
 class PolicyRepository(Protocol):
@@ -353,7 +366,11 @@ class Mentions(Protocol):
         text: str,
         project_id: uuid.UUID | None,
         ref: str,
-    ) -> None: ...
+        written: str | None = None,
+    ) -> None:
+        """``text`` is the source's whole text, whose mentions are stored; ``written`` the part just saved, whose
+        people are told (the whole text when ``None``)."""
+        ...
 
 
 class MilestoneRepository(Protocol):

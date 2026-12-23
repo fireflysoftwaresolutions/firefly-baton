@@ -7,9 +7,15 @@
 - ``ReadHeads`` reads the organization's journal head and the database time in one read-only unit before a read
   tool runs, so a read's ``_meta`` carries the position its answer includes at least (ADR 0036); a handler that
   publishes its own position (a write's commit position, a past moment's) replaces it.
+- ``SessionBinding`` is the dispatcher's ``SessionBinder``: a call that names its session acts in it (execution's
+  ``SessionService.act_in``, the rule a hook event of the session follows), in a read-only unit of its own, so the
+  journal names the session and its agent for every entry the call writes.
 - ``session`` resolves the ``session`` argument as contracts/mcp.md "Sessions" says (execution's
   ``ResolveSession``: only the caller's own sessions; omitted, the only live one in the project and branch, else
-  ``session-required``) and renews it once per call (``TouchSession``, R38.7).
+  ``session-required``), binds the call to it as a named session is bound (``SessionBinding``), so the journal names
+  the session and its agent on that path too, and renews it once per call (``TouchSession``, R38.7). A session the
+  call left out and the binding refuses (a session of the caller's member on a device that is not the caller's)
+  answers ``session-required``: it is not a session the caller can act in.
 """
 
 from __future__ import annotations
@@ -26,12 +32,13 @@ from pyfly.cqrs.exceptions import QueryProcessingException
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
+from baton_server.execution.application.api import SessionService
 from baton_server.execution.application.commands import ResolveSession, TakeNotices, TouchSession
 from baton_server.integration.mcp.answers import AS_OF_META, POSITION_META, RefusedError
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import DomainError
+from baton_server.shared.kernel.errors import DomainError, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.problems import unwrap
@@ -65,10 +72,25 @@ class ReadHeads:
 
 
 @component
+class SessionBinding:
+    """The caller acting in the session a call names, read in one read-only unit before the tool runs."""
+
+    def __init__(self, sessions: SessionService) -> None:
+        self._sessions = sessions
+
+    async def act_in(self, principal: Principal, session_id: uuid.UUID) -> Principal:
+        async def bind() -> Principal:
+            return await self._sessions.act_in(principal, session_id)
+
+        return await TransactionTemplate(read_only=True).execute(bind)
+
+
+@component
 class ToolKit:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, binding: SessionBinding) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._binding = binding
 
     async def ask[R](self, query: Query[R]) -> R:
         try:
@@ -96,8 +118,22 @@ class ToolKit:
     ) -> uuid.UUID:
         named = call.id("session", "ses")
         session_id = await self.ask(ResolveSession(call.principal, named, project_id=project_id, branch=branch))
+        if call.principal.session_id != session_id:  # a call the dispatcher bound, or a session token, already is
+            call.act_in(await self._bound(call.principal, session_id, named=named is not None))
         await self._gateway.run(TouchSession(call.principal, session_id), lambda body: Answer(body), call=None)
         return session_id
+
+    async def _bound(self, principal: Principal, session_id: uuid.UUID, *, named: bool) -> Principal:
+        try:
+            return await self._binding.act_in(principal, session_id)
+        except NotFound:
+            if named:
+                raise
+            raise ValidationFailed(
+                "Name the session: the caller has no live session of its own in that project and branch.",
+                errors=[("/session", "required")],
+                slug=ProblemType.SESSION_REQUIRED,
+            ) from None
 
     async def take_notices(self, call: ToolCall, session_id: uuid.UUID) -> list[dict[str, Any]]:
         """The session's pending notices, each taken once (execution's ``TakeNotices``, never under an idempotency

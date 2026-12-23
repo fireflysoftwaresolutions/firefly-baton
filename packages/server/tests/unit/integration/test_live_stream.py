@@ -10,8 +10,10 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.integration.live.components import LiveFanOut
 from baton_server.integration.live.controller import events
 from baton_server.integration.live.stream import (
+    RELOAD_FRAME,
     RIGHTS_TTL_SECONDS,
     StreamFilter,
     StreamHub,
@@ -22,7 +24,7 @@ from baton_server.integration.live.stream import (
 )
 from baton_server.journal.domain.entries import ChainHead, Entry, seal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import RateLimited
+from baton_server.shared.kernel.errors import RateLimited, Unavailable
 from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.persistence.live import LiveRow
@@ -89,6 +91,11 @@ class Source:
 
     async def oldest_id(self, org_id: uuid.UUID) -> int | None:
         return min((row.id for row in self.rows if row.org_id == org_id), default=None)
+
+    def down_for(self) -> float | None:
+        return self.down
+
+    down: float | None = None
 
 
 def row(
@@ -220,6 +227,17 @@ async def test_stream_limits_per_member_and_console_session() -> None:
         streams.open(reader(), StreamFilter())
 
 
+async def test_a_revoked_stream_ends_without_asking_its_reader_to_reconnect() -> None:
+    streams = hub()
+    token = uuid.uuid4()
+    subscriber = streams.open(reader(token=token), StreamFilter())
+    frames = events(streams, subscriber, None, keep_alive=3600)
+    await anext(frames)
+    await streams.revoked("baton_token_revoked", f"{ORG}:{token}")
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(anext(frames), timeout=1)
+
+
 async def test_revocations_close_the_streams_they_name() -> None:
     streams = hub()
     token, console = uuid.uuid4(), uuid.uuid4()
@@ -231,6 +249,21 @@ async def test_revocations_close_the_streams_they_name() -> None:
     assert (by_token.closed, by_console.closed, other.closed) == (True, True, False)
     assert streams.close_member(ORG, BEN) == 1
     assert other.closed
+
+
+async def test_a_stopping_replica_ends_every_open_stream_and_opens_no_new_one() -> None:
+    streams = hub()
+    ana, ben = streams.open(reader(), StreamFilter()), streams.open(reader(BEN), StreamFilter())
+    frames = events(streams, ana, None, keep_alive=3600)
+    assert await asyncio.wait_for(anext(frames), timeout=1) == ": keep-alive\n\n"
+    assert streams.stop() == 2
+    # the open stream ends at once, telling its reader to reconnect elsewhere (ADR 0037), without a keep-alive first
+    assert await asyncio.wait_for(anext(frames), timeout=1) == RELOAD_FRAME
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(anext(frames), timeout=1)
+    assert (ana.closed, ben.closed, streams.subscribers) == (True, True, ())
+    with pytest.raises(Unavailable):  # a reader reconnecting while the server stops goes to another replica
+        streams.open(reader(), StreamFilter())
 
 
 async def test_a_full_queue_closes_its_stream() -> None:
@@ -264,6 +297,76 @@ async def test_a_wake_reads_everything_after_the_last_seen_id_of_that_organizati
     assert await streams.wake("not-an-org:3") == 0
     assert drained(subscriber) == [1, 2]
     assert streams.last_id(ORG) == 2
+
+
+async def test_while_listen_is_down_each_poll_delivers_the_new_events_in_order_and_none_twice() -> None:
+    source = Source([row(1, f"project:{PROJECT}"), row(2, f"project:{PROJECT}")])
+    source.down = 6.0
+    streams = StreamHub(source, Rights(), resolved, clock=Clock())
+    subscriber = streams.open(reader(), StreamFilter())
+    assert await streams.poll_once() == 2
+    source.rows.append(row(3, f"project:{PROJECT}"))
+    assert await streams.poll_once() == 1
+    assert await streams.poll_once() == 0
+    assert drained(subscriber) == [1, 2, 3]
+
+
+async def test_while_listen_listens_a_poll_reads_nothing() -> None:
+    source = Source([row(1, f"project:{PROJECT}")])
+    streams = StreamHub(source, Rights(), resolved, clock=Clock())
+    subscriber = streams.open(reader(), StreamFilter())
+    assert await streams.poll_once() == 0
+    assert (source.reads, drained(subscriber)) == (0, [])
+
+
+class SlowSource(Source):
+    """Each read gives way to the other tasks before it answers, as a database round trip does."""
+
+    async def events_after(self, org_id: uuid.UUID, last_id: int, limit: int = 500) -> list[LiveRow]:
+        found = await super().events_after(org_id, last_id, limit)
+        await asyncio.sleep(0)
+        return found
+
+
+async def test_a_poll_and_a_wake_at_the_same_moment_deliver_each_event_once() -> None:
+    source = SlowSource([row(1, f"project:{PROJECT}"), row(2, f"project:{PROJECT}")])
+    source.down = 1.0
+    streams = StreamHub(source, Rights(), resolved, clock=Clock())
+    subscriber = streams.open(reader(), StreamFilter())
+    delivered = await asyncio.gather(streams.poll_once(), streams.wake(f"{ORG}:2"))
+    assert sum(delivered) == 2
+    assert drained(subscriber) == [1, 2]
+
+
+async def test_an_organizations_read_lock_lives_only_while_its_reads_run_or_wait() -> None:
+    other = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000f2")
+    source = SlowSource([row(1, f"project:{PROJECT}"), row(2, f"project:{PROJECT}")])
+    source.down = 1.0
+    streams = StreamHub(source, Rights(), resolved, clock=Clock())
+    subscriber = streams.open(reader(), StreamFilter())
+    reads = [
+        asyncio.create_task(streams.poll_once()),
+        asyncio.create_task(streams.wake(f"{ORG}:2")),
+        asyncio.create_task(streams.wake(f"{ORG}:2")),
+        asyncio.create_task(streams.wake(f"{other}:1")),
+    ]
+    await asyncio.sleep(0)
+    waiting = set(streams._reading)  # the poll reads ORG, two wakes wait on it, and the other organization reads
+    delivered = await asyncio.gather(*reads)
+    assert waiting == {ORG, other}
+    assert (sum(delivered), drained(subscriber)) == (2, [1, 2])  # one read at a time: each event once
+    assert streams._reading == {}  # a replica that served many organizations keeps none of their locks
+
+
+async def test_the_fan_out_polls_its_hub_every_second() -> None:
+    source = Source([row(1, f"project:{PROJECT}")])
+    source.down = 2.0
+    fan_out = LiveFanOut(source, None, None)  # pyright: ignore[reportArgumentType] - the hub below reads neither
+    fan_out.hub = StreamHub(source, Rights(), resolved, clock=Clock())
+    subscriber = fan_out.hub.open(reader(), StreamFilter())
+    assert await fan_out.poll() == 1
+    assert drained(subscriber) == [1]
+    assert LiveFanOut.poll.__pyfly_scheduled_fixed_delay__ == dt.timedelta(seconds=1)  # pyright: ignore[reportFunctionMemberAccess]
 
 
 async def test_reconnect_replays_later_events_in_order_and_reloads_when_too_old() -> None:

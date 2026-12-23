@@ -22,7 +22,7 @@ from pyfly.data import Mapper
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import insert_if_absent, upsert
 from sqlalchemy import Select, Table, and_, column, delete, func, insert, or_, select, table, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from baton_server.identity.adapters.persistence.models import (
     AgentCapabilityModel,
@@ -39,11 +39,13 @@ from baton_server.identity.adapters.persistence.models import (
     MemberCapabilityModel,
     MemberModel,
     OrganizationModel,
+    RunnerMemberSubjectModel,
     ServiceAccountModel,
     TeamMemberModel,
     TeamModel,
     TokenModel,
 )
+from baton_server.identity.application.people import invitation_open
 from baton_server.identity.application.ports import (
     AgentRepository,
     AwayPeriodRepository,
@@ -56,12 +58,14 @@ from baton_server.identity.application.ports import (
     Invitation,
     InvitationRepository,
     LoginAttemptStore,
+    MappedMemberships,
     MemberRepository,
     MergeCounts,
     OrganizationRepository,
     PendingSignInStore,
     PlaceholderReferences,
     ResolvedToken,
+    RunnerSubjectStore,
     ServiceAccount,
     ServiceAccountRepository,
     SignInMembership,
@@ -72,11 +76,33 @@ from baton_server.identity.application.ports import (
     TokenStore,
 )
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
+from baton_server.identity.domain.broker import BrokerRequest
+from baton_server.identity.domain.console import (
+    ConsoleSession,
+    LoginAttempt,
+    LoginPurpose,
+    PendingSignIn,
+    SessionPurpose,
+)
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind, DeviceStatus
-from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization, TeamRole
-from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
+from baton_server.identity.domain.group_sync import CurrentMembership, MembershipSource
+from baton_server.identity.domain.joining import email_key
+from baton_server.identity.domain.organization import (
+    Member,
+    MemberKind,
+    MemberStatus,
+    Organization,
+    SurfaceContact,
+    TeamRole,
+)
+from baton_server.identity.domain.tokens import (
+    RevocationReason,
+    Token,
+    TokenKind,
+    TokenReuseDetected,
+    TokenRevokedMeanwhile,
+)
 from baton_server.shared.kernel.errors import Unavailable
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
@@ -120,7 +146,11 @@ _mapper = Mapper()
 _mapper.register_projection(
     OrganizationModel,
     Organization,
-    transforms={"surfaces": lambda row: {surface: bool(getattr(row, column)) for surface, column in _SURFACES.items()}},
+    transforms={
+        "surfaces": lambda row: {surface: bool(getattr(row, column)) for surface, column in _SURFACES.items()},
+        # A version ended before revision 0055 has no setting: it named nobody.
+        "surface_contact": lambda row: SurfaceContact(row.surface_contact or SurfaceContact.NOBODY.value),
+    },
 )
 _mapper.register_projection(
     MemberModel,
@@ -178,6 +208,13 @@ _mapper.register_projection(
 
 
 # -- organizations --------------------------------------------------------------------------------------------------
+_BIND_UNBOUND_UNIT = text(
+    "SELECT set_config('baton.org_id', :org, true) "
+    "WHERE coalesce(current_setting('baton.org_id', true), '') IN ('', :org)"
+)
+"""Bind a resolver unit to one organization for the rest of the unit; a unit bound to another one is left alone."""
+
+
 def _organization_values(organization: Organization) -> dict[str, Any]:
     return {
         "id": organization.id,
@@ -195,6 +232,8 @@ def _organization_values(organization: Organization) -> dict[str, Any]:
         "take_requests_per_person": organization.take_requests_per_person,
         "take_requests_per_agent": organization.take_requests_per_agent,
         "distribution_units": organization.distribution_units,
+        "surface_contact": organization.surface_contact.value,
+        "surface_contact_text": organization.surface_contact_text,
         **{column: organization.surfaces.get(surface, False) for surface, column in _SURFACES.items()},
     }
 
@@ -209,11 +248,15 @@ class SqlOrganizations(Repository[OrganizationModel, uuid.UUID], OrganizationRep
         return _mapper.project(row, Organization) if row is not None else None
 
     async def get_by_slug(self, slug: str) -> Organization | None:
-        """``baton_organization_by_slug``, then the row: it reads in a unit bound to that organization."""
-        org_id = await self._require_session().scalar(
-            text("SELECT baton.baton_organization_by_slug(:slug)"), {"slug": slug}
-        )
-        return await self.get(org_id) if org_id is not None else None
+        """``baton_organization_by_slug``, then the row. A resolver unit (no organization yet) is bound to the
+        organization the slug names first, since the tenant policy hides every row from it; a unit bound to another
+        organization stays bound and reads nothing."""
+        session = self._require_session()
+        org_id = await session.scalar(text("SELECT baton.baton_organization_by_slug(:slug)"), {"slug": slug})
+        if org_id is None:
+            return None
+        await session.execute(_BIND_UNBOUND_UNIT, {"org": str(org_id)})
+        return await self.get(org_id)
 
     async def count(self) -> int:
         """Every organization of the database (``baton_organizations``), not only the visible one: the bootstrap
@@ -262,7 +305,7 @@ def _membership(row: TeamMemberModel) -> TeamMembership:
 
 
 @repository
-class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepository):
+class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepository, MappedMemberships):
     async def get(self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: Moment | None = None) -> Team | None:
         if moment is not None:
             past = await AsOfReader(self._require_session()).one(
@@ -353,6 +396,58 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
             .execution_options(populate_existing=True)
         )
         return _mapper.project(row, Team) if row is not None else None
+
+    async def sourced_memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[CurrentMembership]:
+        rows = await self._require_session().execute(
+            select(TeamMemberModel.team_id, TeamMemberModel.role, TeamMemberModel.source)
+            .where(TeamMemberModel.org_id == org_id, TeamMemberModel.member_id == member_id)
+            .order_by(TeamMemberModel.team_id)
+        )
+        return [CurrentMembership(row.team_id, TeamRole(row.role), MembershipSource(row.source)) for row in rows]
+
+    async def put_mapped_member(self, org_id: uuid.UUID, membership: TeamMembership, mapping_id: uuid.UUID) -> bool:
+        """Insert the membership as a mapping's; else change its role and mapping only while its source is
+        ``mapping``, so a membership set by hand stays as it is."""
+        session = self._require_session()
+        values: dict[str, Any] = {
+            "org_id": org_id,
+            "team_id": membership.team_id,
+            "member_id": membership.member_id,
+            "role": membership.role.value,
+            "source": MembershipSource.MAPPING.value,
+            "mapping_id": mapping_id,
+        }
+        if membership.added_at is not None:
+            values["added_at"] = membership.added_at
+        if await insert_if_absent(session, _table(TeamMemberModel), values, key=("org_id", "team_id", "member_id")):
+            return True
+        result = await session.execute(
+            update(TeamMemberModel)
+            .where(
+                TeamMemberModel.org_id == org_id,
+                TeamMemberModel.team_id == membership.team_id,
+                TeamMemberModel.member_id == membership.member_id,
+                TeamMemberModel.source == MembershipSource.MAPPING.value,
+            )
+            .values(role=membership.role.value, mapping_id=mapping_id)
+            .execution_options(synchronize_session=False)
+        )
+        return result.rowcount == 1  # type: ignore[attr-defined]
+
+    async def lead_counts(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        wanted = sorted(set(team_ids))
+        if not wanted:
+            return {}
+        rows = await self._require_session().execute(
+            select(TeamMemberModel.team_id, func.count().label("leads"))
+            .where(
+                TeamMemberModel.org_id == org_id,
+                TeamMemberModel.team_id.in_(wanted),
+                TeamMemberModel.role == TeamRole.LEAD.value,
+            )
+            .group_by(TeamMemberModel.team_id)
+        )
+        return {row.team_id: int(row.leads) for row in rows}
 
     async def members_of_teams(
         self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
@@ -464,6 +559,28 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
         """Email compared case-insensitively, as ``members_email_uq`` keys it."""
         return await self._one(MemberModel.org_id == org_id, func.lower(MemberModel.email) == email.lower())
 
+    async def holding_email(self, org_id: uuid.UUID, email: str) -> Sequence[Member]:
+        """The members whose whole address has ``email``'s key. SQL narrows them to the addresses whose lowercase
+        form equals the key (exact for ASCII, where case folding is lowercasing) and every address with a character
+        beyond ASCII (where case folding reaches further, ``ß`` and ``ss``); the domain's ``email_key`` then decides."""
+        key = email_key(email)
+        if key is None:
+            return []
+        trimmed = func.btrim(MemberModel.email)
+        rows = (
+            await self._require_session().scalars(
+                select(MemberModel)
+                .where(
+                    MemberModel.org_id == org_id,
+                    MemberModel.status.in_([MemberStatus.ACTIVE.value, MemberStatus.DEACTIVATED.value]),
+                    MemberModel.email.is_not(None),
+                    or_(func.lower(trimmed) == key, func.octet_length(trimmed) != func.char_length(trimmed)),
+                )
+                .order_by(MemberModel.id)
+            )
+        ).all()
+        return [_mapper.project(row, Member) for row in rows if email_key(row.email) == key]
+
     async def find_by_email_sha256(self, org_id: uuid.UUID, digest: bytes) -> Member | None:
         """The active member whose email, trimmed and lowercased, has this SHA-256 (PostgreSQL's ``sha256``): the
         digest is compared in the query, over the organization's members, and never stored or indexed."""
@@ -503,17 +620,35 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
             or 0
         )
 
-    async def count_active_admins(self, org_id: uuid.UUID) -> int:
-        return int(
-            await self._require_session().scalar(
-                select(func.count()).where(
-                    MemberModel.org_id == org_id,
-                    MemberModel.status == MemberStatus.ACTIVE.value,
-                    MemberModel.org_role == OrgRole.ADMIN.value,
-                )
+    async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        rows = await self._require_session().scalars(
+            select(MemberModel.id)
+            .where(
+                MemberModel.org_id == org_id,
+                MemberModel.status == MemberStatus.ACTIVE.value,
+                MemberModel.org_role == OrgRole.ADMIN.value,
             )
-            or 0
+            .order_by(MemberModel.id)
         )
+        return list(rows)
+
+    async def count_active_admins(self, org_id: uuid.UUID) -> int:
+        """The organization's active admins, counted with their rows locked (``FOR NO KEY UPDATE``, in id order)
+        until the unit ends: a demotion or deactivation decides whether an admin would remain under the lock, so two
+        admins changing each other at once queue, and the second recounts without the first's changed row (a row
+        that changed while waited on is read again and drops out when it is no longer an active admin). The weaker
+        lock leaves inserts whose foreign key names an admin free."""
+        rows = await self._require_session().scalars(
+            select(MemberModel.id)
+            .where(
+                MemberModel.org_id == org_id,
+                MemberModel.status == MemberStatus.ACTIVE.value,
+                MemberModel.org_role == OrgRole.ADMIN.value,
+            )
+            .order_by(MemberModel.id)
+            .with_for_update(key_share=True)
+        )
+        return len(list(rows))
 
     async def list(
         self,
@@ -653,8 +788,27 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
 
     async def erase_history(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """``baton_erase_member_history`` in the open unit: older versions take the erased row's pseudonyms, the
-        notes of the member's away periods are erased and their past versions removed (revision 0028)."""
-        found = await self._require_session().scalar(
+        notes of the member's away periods are erased and their past versions removed (revision 0028).
+
+        First the erased row's subject hash becomes the SHA-256 of two random UUIDs (D382, as ``member_identities``
+        gets at erasure), so the copy the history function makes into every version holds no hash a sign-in
+        identity could be matched with."""
+        session = self._require_session()
+        await session.execute(
+            update(MemberModel)
+            .where(
+                MemberModel.org_id == org_id,
+                MemberModel.id == member_id,
+                MemberModel.status == MemberStatus.ERASED.value,
+            )
+            .values(
+                subject_hash=func.sha256(
+                    func.uuid_send(func.gen_random_uuid()).op("||")(func.uuid_send(func.gen_random_uuid()))
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
+        found = await session.scalar(
             text("SELECT baton.baton_erase_member_history(:member_id)"), {"member_id": member_id}
         )
         return int(found or 0)
@@ -671,6 +825,12 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
 
 
 # -- invitations ------------------------------------------------------------------------------------------------------
+def _open_invitation_taken(error: IntegrityError) -> bool:
+    cause = getattr(error.orig, "__cause__", None)
+    names = (getattr(cause, "constraint_name", None), getattr(error.orig, "constraint_name", None))
+    return sqlstate(error) == "23505" and "invitations_open_uq" in names
+
+
 @repository
 class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], InvitationRepository):
     async def get(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> Invitation | None:
@@ -680,11 +840,21 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
     async def find_open_for(
         self, org_id: uuid.UUID, *, email: str | None, issuer: str, subject: str
     ) -> Invitation | None:
-        """The open, unexpired invitation for this email or this issuer and subject, oldest first."""
+        """The open, unexpired invitation for this email or this issuer and subject, oldest first. Emails compare as
+        ``joining.email_key`` compares them (trimmed, NFC, case-folded; D342), the one comparison of invitations,
+        joins and the member check: SQL narrows to the lowercase match and to addresses beyond ASCII, and the key
+        decides."""
         matches = [and_(InvitationModel.oidc_issuer == issuer, InvitationModel.oidc_subject == subject)]
-        if email is not None:
-            matches.append(func.lower(InvitationModel.email) == email.lower())
-        row = await self._require_session().scalar(
+        key = email_key(email)
+        if key is not None:
+            trimmed = func.btrim(InvitationModel.email)
+            matches.append(
+                and_(
+                    InvitationModel.email.is_not(None),
+                    or_(func.lower(trimmed) == key, func.octet_length(trimmed) != func.char_length(trimmed)),
+                )
+            )
+        rows = await self._require_session().scalars(
             select(InvitationModel)
             .where(
                 InvitationModel.org_id == org_id,
@@ -693,28 +863,75 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
                 or_(*matches),
             )
             .order_by(InvitationModel.created_at, InvitationModel.id)
-            .limit(1)
         )
-        return _mapper.project(row, Invitation) if row is not None else None
+        for row in rows:
+            by_identity = (row.oidc_issuer, row.oidc_subject) == (issuer, subject)
+            if by_identity or (key is not None and email_key(row.email) == key):
+                return _mapper.project(row, Invitation)
+        return None
+
+    async def unaccepted_for(self, org_id: uuid.UUID, email: str) -> Invitation | None:
+        """The unaccepted invitation of this email, expired or not, an open one first (D437). Emails compare as
+        ``find_open_for`` compares them: SQL narrows, ``joining.email_key`` decides."""
+        key = email_key(email)
+        if key is None:
+            return None
+        trimmed = func.btrim(InvitationModel.email)
+        rows = await self._require_session().scalars(
+            select(InvitationModel)
+            .where(
+                InvitationModel.org_id == org_id,
+                InvitationModel.accepted_at.is_(None),
+                InvitationModel.email.is_not(None),
+                or_(func.lower(trimmed) == key, func.octet_length(trimmed) != func.char_length(trimmed)),
+            )
+            .order_by((InvitationModel.expires_at > func.now()).desc(), InvitationModel.created_at, InvitationModel.id)
+        )
+        for row in rows:
+            if email_key(row.email) == key:
+                return _mapper.project(row, Invitation)
+        return None
 
     async def add(self, invitation: Invitation) -> None:
-        await self._require_session().execute(
-            insert(InvitationModel).values(
-                org_id=invitation.org_id,
-                id=invitation.id,
-                email=invitation.email,
-                oidc_issuer=invitation.oidc_issuer,
-                oidc_subject=invitation.oidc_subject,
-                org_role=invitation.org_role.value,
-                team_id=invitation.team_id,
-                team_role=invitation.team_role.value if invitation.team_role is not None else None,
-                invited_by=invitation.invited_by,
-                expires_at=invitation.expires_at,
-                accepted_at=invitation.accepted_at,
-                member_id=invitation.member_id,
-                created_at=invitation.created_at,
+        """Insert in a savepoint; a unique violation of ``invitations_open_uq`` (another admin's invitation of that
+        email committed first) answers ``invitation-open`` naming the one that won, re-read in this unit, as
+        ``imports_open_uq`` answers ``import-open``."""
+        session = self._require_session()
+        try:
+            async with session.begin_nested():
+                await session.execute(
+                    insert(InvitationModel).values(
+                        org_id=invitation.org_id,
+                        id=invitation.id,
+                        email=invitation.email,
+                        oidc_issuer=invitation.oidc_issuer,
+                        oidc_subject=invitation.oidc_subject,
+                        org_role=invitation.org_role.value,
+                        team_id=invitation.team_id,
+                        team_role=invitation.team_role.value if invitation.team_role is not None else None,
+                        invited_by=invitation.invited_by,
+                        expires_at=invitation.expires_at,
+                        accepted_at=invitation.accepted_at,
+                        member_id=invitation.member_id,
+                        created_at=invitation.created_at,
+                    )
+                )
+        except IntegrityError as error:
+            if not _open_invitation_taken(error) or invitation.email is None:
+                raise
+            winner = await session.scalar(
+                select(InvitationModel.id)
+                .where(
+                    InvitationModel.org_id == invitation.org_id,
+                    InvitationModel.accepted_at.is_(None),
+                    func.lower(InvitationModel.email) == func.lower(invitation.email),
+                )
+                .order_by(InvitationModel.created_at, InvitationModel.id)
+                .limit(1)
             )
-        )
+            if winner is None:
+                raise
+            raise invitation_open(winner) from error
 
     async def accept(self, org_id: uuid.UUID, invitation_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime) -> bool:
         """Mark it accepted once (a guarded update); False when another sign-in took it first."""
@@ -742,11 +959,25 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
         return page_of(window, lambda row: _mapper.project(row, Invitation), sort_property="created_at")
 
     async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID, email: str | None) -> int:
-        """Erasure: the invitations the member accepted, and those that name their email in any case."""
+        """Erasure: the invitations the member accepted, and those whose email is theirs as ``joining.email_key``
+        compares them (trimmed, NFC, case-folded; D342), as ``find_open_for`` does: SQL narrows to the lowercase match
+        and to addresses beyond ASCII, the key decides, and the invitations it chose go by id."""
+        session = self._require_session()
         named = [InvitationModel.member_id == member_id]
-        if email is not None:
-            named.append(func.lower(InvitationModel.email) == email.lower())
-        result = await self._require_session().execute(
+        key = email_key(email)
+        if key is not None:
+            trimmed = func.btrim(InvitationModel.email)
+            candidates = await session.execute(
+                select(InvitationModel.id, InvitationModel.email).where(
+                    InvitationModel.org_id == org_id,
+                    InvitationModel.email.is_not(None),
+                    or_(func.lower(trimmed) == key, func.octet_length(trimmed) != func.char_length(trimmed)),
+                )
+            )
+            theirs = [row.id for row in candidates if email_key(row.email) == key]
+            if theirs:
+                named.append(InvitationModel.id.in_(theirs))
+        result = await session.execute(
             delete(InvitationModel)
             .where(InvitationModel.org_id == org_id, or_(*named))
             .execution_options(synchronize_session=False)
@@ -765,6 +996,25 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
 
 
 # -- agents -----------------------------------------------------------------------------------------------------------
+def _holding(org_id: uuid.UUID, owner: uuid.UUID | None, host_kind: str, device_id: uuid.UUID | None) -> Select[Any]:
+    """The agent of a member or service account, host kind and device, or of no device. The device is an equality or
+    ``IS NULL``, an index condition of the full key (``IS NOT DISTINCT FROM`` is none: it read every agent of the host
+    kind in the organization), so a device's agent is one entry; under row-level security ``coalesce`` stays a filter,
+    so the agent on no device reads the organization's agents of the host kind on none."""
+    device = AgentModel.device_id.is_(None) if device_id is None else AgentModel.device_id == device_id
+    return (
+        select(AgentModel)
+        .where(
+            AgentModel.org_id == org_id,
+            func.coalesce(AgentModel.member_id, AgentModel.service_account_id) == owner,
+            AgentModel.host_kind == host_kind,
+            device,
+        )
+        .order_by(AgentModel.created_at, AgentModel.id)
+        .limit(1)
+    )
+
+
 @repository
 class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentRepository):
     """``agents`` with the surfaces its member declares, and ``agent_capabilities`` (R46.1): an agent is read with its
@@ -836,31 +1086,29 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         member_id: uuid.UUID | None,
         service_account_id: uuid.UUID | None,
         host_kind: str,
-        label: str,
+        device_id: uuid.UUID | None,
     ) -> Agent | None:
-        """The agent of one identity (``agents_identity_uq``)."""
+        """The agent of one member or service account, host kind and device or connector (R46.9, the full key
+        ``agents_owner_device_uq``; a null device, the agent that runs on none); never by its label."""
         owner = member_id if member_id is not None else service_account_id
-        row = await self._require_session().scalar(
-            select(AgentModel).where(
-                AgentModel.org_id == org_id,
-                func.coalesce(AgentModel.member_id, AgentModel.service_account_id) == owner,
-                AgentModel.host_kind == host_kind,
-                AgentModel.label == label,
-            )
-        )
+        row = await self._require_session().scalar(_holding(org_id, owner, host_kind, device_id))
         found = await self._agents(org_id, [row] if row is not None else [])
         return found[0] if found else None
 
-    async def add(self, agent: Agent) -> None:
-        """Insert with its surfaces and capabilities; when a concurrent first session inserted the same identity, do
-        nothing (``agents_identity_uq``)."""
-        inserted = await self._require_session().execute(
+    async def add(self, agent: Agent) -> Agent:
+        """Insert with its device, surfaces and capabilities, and answer the stored agent: ``agent``, or the one that
+        already holds its member or service account, host kind and device (a concurrent first session). The insert
+        names the full key as its conflict target; its ``WHERE device_id IS NOT NULL`` also infers 0056's
+        ``agents_device_uq`` in the moments after revision 0063 commits and before the full key is built, and the
+        full key, once valid, holds the agent on no device too (``NULLS NOT DISTINCT``)."""
+        session = self._require_session()
+        inserted = await session.execute(
             text(
-                "INSERT INTO baton.agents (org_id, id, member_id, service_account_id, host_kind, label, created_at, "
-                "version, capacity, surfaces) VALUES (:org_id, :id, :member_id, :service_account_id, :host_kind, "
-                ":label, :created_at, :version, :capacity, CAST(:surfaces AS text[])) "
-                "ON CONFLICT (org_id, coalesce(member_id, service_account_id), host_kind, label) DO NOTHING "
-                "RETURNING id"
+                "INSERT INTO baton.agents (org_id, id, member_id, service_account_id, host_kind, label, device_id, "
+                "created_at, version, capacity, surfaces) VALUES (:org_id, :id, :member_id, :service_account_id, "
+                ":host_kind, :label, :device_id, :created_at, :version, :capacity, CAST(:surfaces AS text[])) "
+                "ON CONFLICT (org_id, coalesce(member_id, service_account_id), host_kind, device_id) "
+                "WHERE device_id IS NOT NULL DO NOTHING RETURNING id"
             ),
             {
                 "org_id": agent.org_id,
@@ -869,14 +1117,22 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 "service_account_id": agent.service_account_id,
                 "host_kind": agent.host_kind,
                 "label": agent.label,
+                "device_id": agent.device_id,
                 "created_at": agent.created_at,
                 "version": agent.version,
                 "capacity": agent.capacity,
                 "surfaces": list(agent.surfaces),
             },
         )
-        if inserted.first() is not None and agent.capabilities:
-            await self._write_capabilities(agent)
+        if inserted.first() is not None:
+            if agent.capabilities:
+                await self._write_capabilities(agent)
+            return agent
+        owner = agent.member_id if agent.member_id is not None else agent.service_account_id
+        row = await session.scalar(_holding(agent.org_id, owner, agent.host_kind, agent.device_id))
+        if row is None:
+            raise Unavailable("The agent could not be registered; try again.")
+        return (await self._agents(agent.org_id, [row]))[0]
 
     async def save(self, agent: Agent, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
         """The agent's label, host kind, capacity and surfaces at ``based_on`` (``StaleVersion`` otherwise), then its
@@ -899,7 +1155,7 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
     async def ids_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, list[uuid.UUID]]:
-        """Each member's agent ids, by id, in one read (``agents_identity_uq`` leads with the agent's member);
+        """Each member's agent ids, by id, in one read (the agent key leads with the agent's member);
         members without an agent are absent."""
         wanted = sorted(set(member_ids))
         if not wanted:
@@ -957,6 +1213,15 @@ def _device_values(device: Device) -> dict[str, Any]:
 class SqlDevices(Repository[DeviceModel, tuple[uuid.UUID, uuid.UUID]], DeviceRepository):
     async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
         row = await self._require_session().get(DeviceModel, (org_id, device_id), populate_existing=True)
+        return _mapper.project(row, Device) if row is not None else None
+
+    async def lock(self, org_id: uuid.UUID, device_id: uuid.UUID, *, shared: bool = False) -> Device | None:
+        row = await self._require_session().scalar(
+            select(DeviceModel)
+            .where(DeviceModel.org_id == org_id, DeviceModel.id == device_id)
+            .with_for_update(read=shared)
+            .execution_options(populate_existing=True)
+        )
         return _mapper.project(row, Device) if row is not None else None
 
     async def get_many(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]:
@@ -1090,6 +1355,14 @@ def _token_values(token: Token) -> dict[str, Any]:
     }
 
 
+_LOCK_WORK_SESSION_SHARED = text(
+    "SELECT ended_at IS NULL FROM baton.sessions WHERE org_id = :org AND id = :session FOR SHARE"
+)
+_LOCK_WORK_SESSION = text(
+    "SELECT ended_at IS NULL FROM baton.sessions WHERE org_id = :org AND id = :session FOR NO KEY UPDATE"
+)
+
+
 @repository
 class SqlTokens(Repository[TokenModel, tuple[uuid.UUID, uuid.UUID]], TokenStore, TokenRevocationNotifier):
     async def resolve(self, token_hash: bytes) -> ResolvedToken | None:
@@ -1109,24 +1382,74 @@ class SqlTokens(Repository[TokenModel, tuple[uuid.UUID, uuid.UUID]], TokenStore,
         await self._require_session().execute(insert(TokenModel).values(_token_values(token)))
 
     async def save(self, token: Token) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Write the token. A token that names a successor is written only while its stored row names none or that
+        same one, so two rotations of one token racing each other write one successor: the later write waits for
+        the earlier's row lock, finds the successor set, and raises ``TokenReuseDetected``, which the caller answers
+        as a second rotation in sequence (the family is revoked, C-BE-11)."""
         values = _changes(_token_values(token), "org_id", "id", "kind", "token_hash", "created_at")
-        await self._require_session().execute(
-            update(TokenModel)
-            .where(TokenModel.org_id == token.org_id, TokenModel.id == token.id)
-            .values(values)
-            .execution_options(synchronize_session=False)
+        criteria: list[Any] = [TokenModel.org_id == token.org_id, TokenModel.id == token.id]
+        if token.successor_token_id is not None:
+            criteria.append(
+                or_(
+                    TokenModel.successor_token_id.is_(None),
+                    TokenModel.successor_token_id == token.successor_token_id,
+                )
+            )
+            # Only a live token, or one in a rotation's grace, gets a successor: a revocation that committed while
+            # this write waited for the row (a revoked delegation, an ended session) keeps its reason and wins.
+            criteria.append(
+                or_(
+                    TokenModel.revoked_at.is_(None),
+                    TokenModel.revoked_reason.in_([RevocationReason.ROTATED.value, RevocationReason.REISSUED.value]),
+                )
+            )
+        result = await self._require_session().execute(
+            update(TokenModel).where(*criteria).values(values).execution_options(synchronize_session=False)
         )
+        if token.successor_token_id is not None and result.rowcount != 1:  # type: ignore[attr-defined]
+            stored = await self.get(token.org_id, token.id)
+            if (
+                stored is not None
+                and stored.revoked_at is not None
+                and stored.revoked_reason
+                not in (
+                    RevocationReason.ROTATED,
+                    RevocationReason.REISSUED,
+                )
+            ):
+                raise TokenRevokedMeanwhile(token.id)
+            raise TokenReuseDetected(token.family)
 
     async def _revoke(self, criteria: Sequence[Any], at: dt.datetime, reason: RevocationReason) -> Sequence[Token]:
+        """Revoke the live tokens matching ``criteria``, and end the grace of the rotated ones still in it: a
+        rotated parent keeps working for ten minutes after its rotation, so a revocation that left it would leave
+        a copied parent working after its family, device or member was revoked (AB-13). Its ``revoked_at`` stays
+        the rotation's; its reason becomes this revocation's."""
+        in_grace = and_(
+            TokenModel.revoked_reason == RevocationReason.ROTATED.value,
+            TokenModel.grace_until.is_not(None),
+            TokenModel.grace_until > at,
+        )
         rows = await self._require_session().scalars(
             update(TokenModel)
-            .where(*criteria, TokenModel.revoked_at.is_(None))
-            .values(revoked_at=at, revoked_reason=reason.value)
+            .where(*criteria, or_(TokenModel.revoked_at.is_(None), in_grace))
+            .values(
+                revoked_at=func.coalesce(TokenModel.revoked_at, at),
+                revoked_reason=reason.value,
+                grace_until=None,
+            )
             .returning(TokenModel)
             .execution_options(synchronize_session=False)
         )
         tokens = sorted((_mapper.project(row, Token) for row in rows), key=lambda token: token.id)
         return tokens
+
+    async def lock_work_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, shared: bool) -> bool:
+        """The work session's row ``FOR SHARE`` or ``FOR NO KEY UPDATE`` (the lock a session's end takes when it
+        writes the row); ``True`` while the session has not ended. A missing session counts as ended."""
+        statement = _LOCK_WORK_SESSION_SHARED if shared else _LOCK_WORK_SESSION
+        live = await self._require_session().scalar(statement, {"org": org_id, "session": session_id})
+        return bool(live)
 
     async def revoke_family(
         self, org_id: uuid.UUID, family_id: uuid.UUID, at: dt.datetime, reason: RevocationReason
@@ -1212,6 +1535,15 @@ class SqlTokens(Repository[TokenModel, tuple[uuid.UUID, uuid.UUID]], TokenStore,
 class SqlDelegations(Repository[DelegationModel, tuple[uuid.UUID, uuid.UUID]], DelegationRepository):
     async def get(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
         row = await self._require_session().get(DelegationModel, (org_id, delegation_id), populate_existing=True)
+        return _mapper.project(row, Delegation) if row is not None else None
+
+    async def lock_shared(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
+        row = await self._require_session().scalar(
+            select(DelegationModel)
+            .where(DelegationModel.org_id == org_id, DelegationModel.id == delegation_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
         return _mapper.project(row, Delegation) if row is not None else None
 
     async def add(self, delegation: Delegation) -> None:
@@ -1430,7 +1762,25 @@ class SqlConsoleSessions(Repository[ConsoleSessionModel, tuple[uuid.UUID, uuid.U
 
     async def get(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ConsoleSession | None:
         row = await self._require_session().get(ConsoleSessionModel, (org_id, session_id), populate_existing=True)
-        return _mapper.project(row, ConsoleSession) if row is not None else None
+        if row is None:
+            return None
+        return ConsoleSession(
+            org_id=row.org_id,
+            id=row.id,
+            session_hash=bytes(row.session_hash),
+            csrf_hash=bytes(row.csrf_hash),
+            member_id=row.member_id,
+            baton_session_id=row.baton_session_id,
+            created_at=row.created_at,
+            last_seen_at=row.last_seen_at,
+            expires_at=row.expires_at,
+            idle_expires_at=row.idle_expires_at,
+            auth_time=row.auth_time,
+            ended_at=row.ended_at,
+            provider_id=row.provider_id,
+            purpose=SessionPurpose(row.purpose),
+            identity_id=row.identity_id,
+        )
 
     async def add(self, session: ConsoleSession) -> None:
         await self._require_session().execute(
@@ -1447,6 +1797,9 @@ class SqlConsoleSessions(Repository[ConsoleSessionModel, tuple[uuid.UUID, uuid.U
                 idle_expires_at=session.idle_expires_at,
                 auth_time=session.auth_time,
                 ended_at=session.ended_at,
+                provider_id=session.provider_id,
+                purpose=session.purpose.value,
+                identity_id=session.identity_id,
             )
         )
 
@@ -1492,7 +1845,8 @@ def _state_hash(state: str) -> bytes:
 
 @repository
 class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttemptStore):
-    """Sign-ins in flight, keyed by the SHA-256 of their OIDC state (the state itself is never stored)."""
+    """Sign-ins in flight, keyed by the SHA-256 of their OIDC state, with the SHA-256 of the browser secret that binds
+    the callback to the browser that started them (neither secret is stored)."""
 
     async def put(self, attempt: LoginAttempt) -> None:
         await self._require_session().execute(
@@ -1504,6 +1858,14 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
                 max_age_seconds=attempt.max_age_seconds,
                 created_at=attempt.created_at,
                 organization_slug=attempt.organization,
+                purpose=attempt.purpose.value,
+                org_id=attempt.org_id,
+                provider_id=attempt.provider_id,
+                member_id=attempt.member_id,
+                target_id=attempt.target_id,
+                login_hint=attempt.login_hint,
+                broker_request=attempt.broker_request.record() if attempt.broker_request is not None else None,
+                browser_hash=attempt.browser_hash,
             )
         )
 
@@ -1520,6 +1882,14 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
                     ConsoleLoginAttemptModel.created_at,
                     ConsoleLoginAttemptModel.max_age_seconds,
                     ConsoleLoginAttemptModel.organization_slug,
+                    ConsoleLoginAttemptModel.purpose,
+                    ConsoleLoginAttemptModel.org_id,
+                    ConsoleLoginAttemptModel.provider_id,
+                    ConsoleLoginAttemptModel.member_id,
+                    ConsoleLoginAttemptModel.target_id,
+                    ConsoleLoginAttemptModel.login_hint,
+                    ConsoleLoginAttemptModel.broker_request,
+                    ConsoleLoginAttemptModel.browser_hash,
                 )
             )
         ).first()
@@ -1533,6 +1903,14 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
             created_at=row.created_at,
             max_age_seconds=row.max_age_seconds,
             organization=row.organization_slug,
+            purpose=LoginPurpose(row.purpose),
+            org_id=row.org_id,
+            provider_id=row.provider_id,
+            member_id=row.member_id,
+            target_id=row.target_id,
+            login_hint=row.login_hint,
+            broker_request=BrokerRequest.from_record(row.broker_request) if row.broker_request is not None else None,
+            browser_hash=row.browser_hash,
         )
 
 
@@ -1650,6 +2028,29 @@ class SqlConnectorRevocations(
                 ConnectorRevocationModel.mcp_client_id == mcp_client_id,
             )
         )
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: one range of the key, which leads with the organization and the member."""
+        result = await self._require_session().execute(
+            delete(ConnectorRevocationModel)
+            .where(ConnectorRevocationModel.org_id == org_id, ConnectorRevocationModel.member_id == member_id)
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+@repository
+class SqlRunnerSubjects(Repository[RunnerMemberSubjectModel, tuple[uuid.UUID, uuid.UUID, str]], RunnerSubjectStore):
+    """``runner_member_subjects``: a handful per runner environment an admin mapped, so the erasure reads the
+    organization's few rows on the key's leading column rather than an index of its own."""
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        result = await self._require_session().execute(
+            delete(RunnerMemberSubjectModel)
+            .where(RunnerMemberSubjectModel.org_id == org_id, RunnerMemberSubjectModel.member_id == member_id)
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
 
 
 # The member references of other contexts' tables that a merge re-points (R32.3); the merge is their only writer

@@ -17,6 +17,7 @@ from pyfly.cqrs import Command, Query
 from baton_server.ledger.application.bodies import Body
 from baton_server.ledger.domain.findings import NewCitation
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
+from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 
@@ -36,6 +37,9 @@ class RecordResult(Command[Body]):
     supersedes: uuid.UUID | None = None
     kind_ref: str | None = None
     """The result kind's registry version; None: the newest version of ``kind``."""
+    paths: tuple[PathMention, ...] = ()
+    """A commit's files (role ``committed``), as the git hook saw them; indexed with ``result.recorded`` so a
+    journal query by path finds the commit. Only a commit names them."""
 
 
 @dataclass(frozen=True)

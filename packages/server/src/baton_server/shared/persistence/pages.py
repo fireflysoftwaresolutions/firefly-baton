@@ -10,18 +10,23 @@ Every scroll orders by its sort property in the contract's direction and then by
 pyfly's keyset predicate is an ``OR`` of prefix equalities, which PostgreSQL does not turn into an index range on
 its own: :func:`bound` adds the redundant ``<sort> <= :last`` (or ``>=``) that starts the index scan at the cursor,
 so a deep page costs what the first one does.
+
+pyfly's scroll compares keys that are never null. A list whose ``x-baton-sort`` has nullable keys (``nulls: last``,
+as ``listInbox``) names them: its cursor carries their nulls (``nullable`` on :func:`position` and :func:`page_of`;
+every other list still refuses a null key), and :func:`after_nulls_last` writes the predicate after such a cursor,
+which the repository passes as the scroll's specification with no pyfly position.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from pyfly.data import KeysetPosition, Order, Sort, Window
 from pyfly.data.relational.sqlalchemy import Specification
-from sqlalchemy import Select
+from sqlalchemy import ColumnElement, Select, and_, or_
 
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
@@ -47,7 +52,10 @@ def sort(property_name: str | None, *, descending: bool = True) -> Sort:
     return Sort(((Order.desc if descending else Order.asc)(property_name), Order.asc("id")))
 
 
-def _decode(model: type[Any], property_name: str, value: str | int | None) -> SortKey:
+def _decode(model: type[Any], property_name: str, value: str | int | None, *, nullable: bool = False) -> SortKey:
+    """A cursor's key as the column's type; null only for a key its list declares nullable."""
+    if value is None and nullable:
+        return None
     column_type = getattr(model, property_name).type
     python_type = getattr(column_type, "python_type", None)
     try:
@@ -98,10 +106,16 @@ def _invalid() -> ValidationFailed:
 
 
 def position(
-    page: PageRequest, model: type[Any], *, org_id: uuid.UUID, sort_property: str | Sequence[str] | None
+    page: PageRequest,
+    model: type[Any],
+    *,
+    org_id: uuid.UUID,
+    sort_property: str | Sequence[str] | None,
+    nullable: Collection[str] = (),
 ) -> KeysetPosition | None:
     """The pyfly position after the cursor's row, or None for the first page; ``sort_property`` names the keys
-    the cursor carries, in order (one name, or several for a multi-key list)."""
+    the cursor carries, in order (one name, or several for a multi-key list), and ``nullable`` those of them that
+    may be null."""
     if page.after is None:
         return None
     names = _names(sort_property)
@@ -109,18 +123,29 @@ def position(
         raise _invalid()
     keys: dict[str, Any] = {"org_id": org_id, "id": page.after.id}
     for name, value in zip(names, page.after.keys, strict=False):
-        keys[name] = _decode(model, name, value)
+        keys[name] = _decode(model, name, value, nullable=name in nullable)
     return KeysetPosition(keys)
 
 
-def page_of[M, T](window: Window[M], item: Callable[[M], T], *, sort_property: str | Sequence[str] | None) -> Page[T]:
-    """The page of ``window``'s rows as ``item`` maps them; ``next_cursor`` when more rows follow."""
+def page_of[M, T](
+    window: Window[M],
+    item: Callable[[M], T],
+    *,
+    sort_property: str | Sequence[str] | None,
+    nullable: Collection[str] = (),
+) -> Page[T]:
+    """The page of ``window``'s rows as ``item`` maps them; ``next_cursor`` when more rows follow. A key named in
+    ``nullable`` may be null in the cursor; any other null key is a bug of the list (TypeError)."""
     items: Sequence[T] = [item(row) for row in window.items]
     if not window.has_next or window.next_position is None:
         return Page(items, None)
     keys = window.next_position.keys
     names = _names(sort_property)
-    sort_keys = tuple(_encode(keys[name]) for name in names) if names else (None,)
+    sort_keys = (
+        tuple(None if keys[name] is None and name in nullable else _encode(keys[name]) for name in names)
+        if names
+        else (None,)
+    )
     return Page(items, Cursor(sort_keys, keys["id"]).encode())
 
 
@@ -142,5 +167,51 @@ def bound[M](spec: Specification[M] | None, position_: KeysetPosition | None, so
             return narrowed
         column = getattr(root, first.property)
         return narrowed.where(column <= value if first.direction == "desc" else column >= value)
+
+    return Specification(narrow)
+
+
+def after_nulls_last(position_: KeysetPosition | None, sort_: Sort, nullable: Collection[str]) -> Specification[Any]:
+    """The rows after ``position_`` in ``sort_`` (its id last), where each key in ``nullable`` is ascending with its
+    nulls last, as PostgreSQL orders an ascending column natively; every row when there is no position (the first
+    page).
+
+    Per key, after a value ``v``: ``k > v OR k IS NULL OR (k = v AND <rest>)`` for a nullable key, ``k > v OR (k = v
+    AND <rest>)`` (``<`` descending) for another; after a null: ``k IS NULL AND <rest>``, which bounds the index scan
+    to the null group. When every nullable key before the first other key is null, the redundant ``<first other key>
+    <= v`` (``>=`` ascending) starts the index range at the cursor, as :func:`bound` does.
+    """
+    orders = list(sort_.orders)
+    for order in orders:
+        if order.property in nullable and order.direction != "asc":
+            raise ValueError(f"a nullable key sorts ascending with its nulls last: {order.property!r}")
+
+    def narrow(root: Any, statement: Select[Any]) -> Select[Any]:
+        if position_ is None:
+            return statement
+        values = [position_.keys[order.property] for order in orders]
+        columns = [getattr(root, order.property) for order in orders]
+
+        def beyond(index: int) -> ColumnElement[bool]:
+            column, value = columns[index], values[index]
+            return column < value if orders[index].direction == "desc" else column > value
+
+        def after(index: int) -> ColumnElement[bool]:
+            column, value = columns[index], values[index]
+            if index == len(orders) - 1:
+                return beyond(index)
+            rest = after(index + 1)
+            if orders[index].property in nullable:
+                if value is None:
+                    return and_(column.is_(None), rest)
+                return or_(beyond(index), column.is_(None), and_(column == value, rest))
+            return or_(beyond(index), and_(column == value, rest))
+
+        criteria = [after(0)]
+        first_other = next((i for i, order in enumerate(orders) if order.property not in nullable), None)
+        if first_other is not None and first_other > 0 and all(value is None for value in values[:first_other]):
+            column, value = columns[first_other], values[first_other]
+            criteria.insert(0, column <= value if orders[first_other].direction == "desc" else column >= value)
+        return statement.where(*criteria)
 
     return Specification(narrow)

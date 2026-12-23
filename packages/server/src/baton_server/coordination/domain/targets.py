@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.domain.claims import Claim
+from baton_server.coordination.domain.claims import Claim, LeaseClass
 from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 
 _RECEIVING_STATES = frozenset({"active", "idle"})
@@ -51,6 +51,8 @@ class SessionTarget:
     state: str
     last_activity_at: dt.datetime
     started_at: dt.datetime
+    source_id: uuid.UUID | None = None
+    """The source the session works in (its ``place.source``): where documents of that source go first (D384)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,13 +67,34 @@ def _not_eligible() -> Conflict:
     return Conflict(ProblemType.SESSION_NOT_ELIGIBLE, "That session cannot receive this handoff's claims.")
 
 
+def documents_source(claims: Sequence[Claim]) -> uuid.UUID | None:
+    """The one source that the carried session-bound claims name, when none of them is a git path: documents,
+    sections, datasets and folder paths of a single source, with the questions beside them, which name none (D384).
+    None when a claim is a git path, when they name several sources, or none. A work item lock follows its member and
+    does not count."""
+    bound = [claim for claim in claims if claim.lease_class is not LeaseClass.MEMBER]
+    if any(claim.is_git_path for claim in bound):
+        return None
+    sources = {claim.source_id for claim in bound if claim.source_id is not None}
+    return next(iter(sources)) if len(sources) == 1 else None
+
+
 def resolve_targets(
-    eligible: Sequence[SessionTarget], *, calling: uuid.UUID | None, named: uuid.UUID | None, park: bool = False
+    eligible: Sequence[SessionTarget],
+    *,
+    calling: uuid.UUID | None,
+    named: uuid.UUID | None,
+    park: bool = False,
+    documents_source: uuid.UUID | None = None,
 ) -> Targets:
     """P10 step 3. ``eligible`` is in the repository's order (latest activity first). A named session receives
     everything, or the accept answers ``session-not-eligible`` with one answer for every reason. A receiver who parks
     on purpose (``HandoffAccept.park``) keeps every claim for a later session, whatever sessions they have now; park
-    and a named session exclude each other (ADR 0046)."""
+    and a named session exclude each other (ADR 0046).
+
+    With no session named, claims that are no git path and name one source (``documents_source``) go to the
+    receiver's latest active or idle chat or Cowork session working in that source, before any coding session and
+    the calling one (D384); with no such chat, R35.12's default below applies unchanged."""
     if park:
         if named is not None:
             raise ValidationFailed(
@@ -86,6 +109,7 @@ def resolve_targets(
     receiving = [session for session in eligible if session.state in _RECEIVING_STATES]
     coding = [session for session in receiving if session_class(session.host_kind) is SessionClass.CODING]
     chats = [session for session in receiving if session_class(session.host_kind) is SessionClass.CHAT]
+    working = next((chat for chat in chats if documents_source and chat.source_id == documents_source), None)
     caller = next((session for session in receiving if session.id == calling), None)
     caller_class = session_class(caller.host_kind) if caller is not None else SessionClass.NONE
     git = caller.id if caller is not None and caller_class is SessionClass.CODING else None
@@ -94,7 +118,7 @@ def resolve_targets(
     other = caller.id if caller is not None and caller_class is not SessionClass.NONE else None
     if other is None:
         other = coding[0].id if coding else (chats[0].id if chats else None)
-    return Targets(git, other)
+    return Targets(git, working.id if working is not None else other)
 
 
 def adoptable(claims: Sequence[Claim], *, host_kind: str, source_id: uuid.UUID | None) -> list[Claim]:

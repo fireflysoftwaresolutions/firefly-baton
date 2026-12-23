@@ -54,7 +54,13 @@ from baton_server.identity.domain.teams import TeamMembership, TeamRole
 from baton_server.journal.application.api import AsOf, Journal, TextView
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, TransitionNotAllowed
+from baton_server.shared.kernel.errors import (
+    Forbidden,
+    NotFound,
+    PersonRequired,
+    PreconditionRequired,
+    TransitionNotAllowed,
+)
 from baton_server.shared.kernel.events import EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -232,11 +238,15 @@ class WorkProfileService:
         capacity: int | None,
         capabilities: Sequence[str] | None,
     ) -> MemberProfile:
-        """setMemberWork (R59.5, D158): journaled ``member.capacity_changed`` and ``member.capabilities_changed``."""
+        """setMemberWork (R59.5, D158): journaled ``member.capacity_changed`` and ``member.capabilities_changed``.
+        Every change names the version it is based on (428 without ``If-Match`` or ``base_version``, D178), so a
+        lead and the person never overwrite each other's capacity unseen."""
+        if based_on is None:
+            raise PreconditionRequired
         if _by_agent(principal):
             raise PersonRequired(
                 "Set capacity and capabilities yourself, in the console or with baton me capacity.",
-                console_path="/me",
+                console_path="/org/teams",
                 command="baton me capacity",
             )
         member = await self._members.lock(principal.org_id, member_id)
@@ -251,8 +261,7 @@ class WorkProfileService:
         if not member.active or member.kind is not MemberKind.PERSON:
             raise TransitionNotAllowed("member", member.status.value, "setMemberWork", [])
         previous = member.version
-        if based_on is not None:  # optional here: the contract answers no 428 for setMemberWork
-            require_version(previous, based_on)
+        require_version(previous, based_on)
         events: list[EntryDraft] = []
         if capacity is not None:
             require_capacity_rights(rights)
@@ -364,7 +373,7 @@ class WorkProfileService:
         if _by_agent(principal):
             raise PersonRequired(
                 "Mark away periods yourself, in the console or with baton me away.",
-                console_path="/me",
+                console_path="/org/teams",
                 command="baton me away",
             )
         if principal.member_id != member_id and principal.org_role is not OrgRole.ADMIN:

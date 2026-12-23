@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
@@ -36,6 +36,7 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
     ProjectDirectory,
+    TeamHandover,
     TeamRepository,
 )
 from baton_server.identity.domain.events import TeamMemberLowered, TeamMemberRemoved
@@ -77,7 +78,17 @@ class TeamView:
 
 
 def _console_path(team_id: uuid.UUID) -> str:
-    return f"/teams/{encode('team', team_id)}"
+    """The team's page in the console (``org/teams/:team``)."""
+    return f"/org/teams/{encode('team', team_id)}"
+
+
+def _person_moves_work(team_id: uuid.UUID) -> None:
+    """A team change that can move a member's open work (a removal, a lowering to viewer) is never made through a
+    token an agent holds (ADR 0048 decision 4): 403 ``person-required`` before anything is read."""
+    raise PersonRequired(
+        "Only a person moves a member's work out of a team; your person makes this change in the console.",
+        console_path=_console_path(team_id),
+    )
 
 
 def _by_agent(principal: Principal) -> bool:
@@ -97,6 +108,7 @@ class TeamService:
         journal: Journal,
         facts: FactPublisher,
         clock: DatabaseClock,
+        handover: TeamHandover | None = None,
     ) -> None:
         self._teams = teams
         self._members = members
@@ -106,6 +118,28 @@ class TeamService:
         self._journal = journal
         self._facts = facts
         self._clock = clock
+        self._handover = handover
+
+    async def removal_preview(
+        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID
+    ) -> Mapping[str, object]:
+        """previewTeamMemberRemoval (R59.4, D200): the member's open work that moves if they leave the team or become
+        one of its viewers, in the team's projects where no grant of their own keeps them working (the projects the
+        handover moves). An admin, or a lead of the team, reads it; anyone else 403, an unknown team or a member
+        outside it 404."""
+        if self._handover is None:
+            raise LookupError("TeamService was built without the portfolio's work to hand over")
+        team = await self._teams.get(principal.org_id, team_id)
+        if team is None:
+            raise NotFound("team")
+        if principal.org_role is not OrgRole.ADMIN and not await self._leads(principal, team.id):
+            raise Forbidden("An admin, or a lead of this team, previews what a member hands over.")
+        if await self._teams.membership(principal.org_id, team.id, member_id) is None:
+            raise NotFound("team member")
+        projects = [project.id for project in await self._projects.team_projects(principal.org_id, team.id)]
+        kept = await self._handover.projects_kept_by_grant(principal.org_id, member_id, projects)
+        moving = [project for project in projects if project not in kept]
+        return await self._handover.work_to_hand_over(principal.org_id, [member_id], moving)
 
     async def list(self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None) -> Page[Team]:
         return await self._teams.list(principal.org_id, page, moment=moment)
@@ -191,6 +225,8 @@ class TeamService:
         ``work_to`` (the caller by default) as one handoff, as a removal does; ``reason`` is required when any work
         moves."""
         text = lowering_reason(reason)
+        if _by_agent(principal) and role is TeamRole.VIEWER:
+            _person_moves_work(team_id)
         team = await self._authorized_team(principal, team_id)
         current = await self._teams.members(principal.org_id, team.id)
         before = next((m for m in current if m.member_id == member_id), None)
@@ -237,6 +273,8 @@ class TeamService:
         """removeTeamMember: the reason, the last lead, and who takes the member's open work (the caller by default);
         answers the handoff's id. The work in the team's projects moves as that one handoff (D146)."""
         text = removal_reason(reason)
+        if _by_agent(principal):
+            _person_moves_work(team_id)
         team = await self._authorized_team(principal, team_id)
         current = await self._teams.members(principal.org_id, team.id)
         before = next((m for m in current if m.member_id == member_id), None)

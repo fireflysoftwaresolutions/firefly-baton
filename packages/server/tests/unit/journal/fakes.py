@@ -5,7 +5,8 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from typing import Any
 
 from baton_server.identity.domain.history import HistoryOperation, permit_history_read
 from baton_server.journal.application.ports import (
@@ -15,6 +16,7 @@ from baton_server.journal.application.ports import (
     SessionSubject,
     TextView,
 )
+from baton_server.journal.application.services import JournalService
 from baton_server.journal.domain.entries import ChainHead, Entry, StoredText
 from baton_server.journal.domain.verification import Checkpoint, StoredEntryForVerification
 from baton_server.shared.kernel.events import ChainRef
@@ -35,7 +37,10 @@ class MemoryJournal:
         self.checkpoints: list[Checkpoint] = []
         self.sink_refs: dict[uuid.UUID, str] = {}
         self.lock_order: list[uuid.UUID] = []
+        self.checkpoint_locks: list[uuid.UUID] = []
         self.hold = False
+        self.retention = 13
+        self.organization_ids: list[uuid.UUID] = []
         self.created_at = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
 
     # JournalPort
@@ -161,6 +166,26 @@ class MemoryJournal:
     async def add_checkpoint(self, checkpoint: Checkpoint) -> None:
         self.checkpoints.append(checkpoint)
 
+    async def lock_chain(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead:
+        """One writer at a time, as the repository's lock: the memory journal has no concurrent units."""
+        self.checkpoint_locks.append(chain_id)
+        return self.heads[chain_id]
+
+    async def stale_chains(self, org_id: uuid.UUID, *, before: dt.datetime) -> Sequence[uuid.UUID]:
+        """As the repository's statement: the first entry past the newest checkpoint with a sink reference."""
+        stale: list[uuid.UUID] = []
+        for chain_id in sorted(self.entries_by_chain):
+            written = [
+                checkpoint.last_seq
+                for checkpoint in self.checkpoints
+                if checkpoint.chain_id == chain_id and checkpoint.id in self.sink_refs
+            ]
+            covered = max(written, default=0)
+            waiting = next((entry for entry in self.entries_by_chain[chain_id] if entry.seq > covered), None)
+            if waiting is not None and waiting.recorded_at < before:
+                stale.append(chain_id)
+        return stale
+
     # RetentionGateway
     async def apply_retention(
         self, org_id: uuid.UUID, chain_id: uuid.UUID, *, before: dt.datetime, checkpoint: Checkpoint
@@ -185,6 +210,12 @@ class MemoryJournal:
     async def legal_hold(self, org_id: uuid.UUID) -> bool:
         return self.hold
 
+    async def retention_months(self, org_id: uuid.UUID) -> int:
+        return self.retention
+
+    async def organizations(self) -> list[uuid.UUID]:
+        return list(self.organization_ids)
+
 
 class CheckpointStoreView:
     """The CheckpointStore face of MemoryJournal (``add`` is taken by the TextWriter face)."""
@@ -205,6 +236,12 @@ class CheckpointStoreView:
 
     async def record_sink(self, org_id: uuid.UUID, checkpoint_id: uuid.UUID, sink_ref: str) -> None:
         await self._journal.record_sink(org_id, checkpoint_id, sink_ref)
+
+    async def lock_chain(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead:
+        return await self._journal.lock_chain(org_id, chain_id)
+
+    async def stale_chains(self, org_id: uuid.UUID, *, before: dt.datetime) -> Sequence[uuid.UUID]:
+        return await self._journal.stale_chains(org_id, before=before)
 
 
 class MemorySink:
@@ -230,17 +267,21 @@ class MemorySink:
 
 
 class MemoryReaders:
-    """``Readers``: the projects each member may see, and work items by human id."""
+    """``Readers``: the projects each member may see, the case-sensitive ones, and work items by human id."""
 
     def __init__(self) -> None:
         self.projects: dict[uuid.UUID | None, frozenset[uuid.UUID]] = {}
         self.items: dict[str, uuid.UUID] = {}
+        self.case_sensitive_projects: set[uuid.UUID] = set()
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return self.projects.get(principal.member_id, frozenset())
 
     async def item_id(self, org_id: uuid.UUID, human_id: str) -> uuid.UUID | None:
         return self.items.get(human_id)
+
+    async def case_sensitive(self, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        return project_id in self.case_sensitive_projects
 
 
 class MemorySubjects:
@@ -275,3 +316,15 @@ class MemorySubjects:
         )
         reader = principal.member_id or uuid.UUID(int=0)
         self.permitted.append((reader, read.subject_member_id, read.filters, read.reason))
+
+
+async def exported(
+    service: JournalService,
+    principal: Principal,
+    chain_id: uuid.UUID,
+    from_seq: int | None = None,
+    to_seq: int | None = None,
+) -> list[Mapping[str, Any]]:
+    """An export's lines: its checkpoint, then its lines, as ``ExportJournalHandler`` runs them in two units."""
+    checkpoint = await service.export_checkpoint(principal, chain_id)
+    return [line async for line in await service.export_lines(principal, checkpoint, from_seq, to_seq)]

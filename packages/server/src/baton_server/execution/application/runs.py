@@ -23,17 +23,19 @@ from baton_server.execution.application.ports import (
     ItemDirectory,
     LedgerGateway,
     MessageRepository,
+    ProjectResolver,
     RunRepository,
     samples_of,
 )
 from baton_server.execution.application.procedures import Procedures
-from baton_server.execution.application.sessions import SessionService, sees
+from baton_server.execution.application.sessions import SessionService, sees, sees_run
 from baton_server.execution.domain.calibration import Calibration, calibrate
 from baton_server.execution.domain.procedures import (
     StepDefinition,
     entry_needs,
     exit_needs,
     first_criterion,
+    past_skipped,
 )
 from baton_server.execution.domain.work import (
     DONE_OUTCOME,
@@ -45,6 +47,7 @@ from baton_server.execution.domain.work import (
     ProgressRun,
     RunMessage,
     RunMode,
+    RunState,
     Step,
     StepState,
 )
@@ -53,9 +56,11 @@ from baton_server.shared.kernel.assignment import (
     REASON_MAXIMUM,
     Actor,
     Assignment,
+    Channel,
     Holder,
     HolderKind,
     Via,
+    channel_of,
     may_work_on,
 )
 from baton_server.shared.kernel.attribution import Attribution
@@ -64,7 +69,7 @@ from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Per
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole
 from baton_server.shared.kernel.versions import require_version
 
 NOTE_LIMIT = 2000
@@ -74,6 +79,7 @@ HANDS_CHANGED = "baton: a run step you follow changed hands"
 NOT_REACHED = "Not reached: the run followed its end."
 STEP_LEFT_RUNNING = "step_left_running"
 STEP_APPROVED = "step_approved"
+RUN_ENDED = "run_ended"
 # Need types that name what is missing in exit-criteria-unmet's ``missing``.
 MISSING_TYPES = frozenset({"result", "check", "approval"})
 
@@ -108,6 +114,11 @@ class StepChanges:
         return None
 
 
+RUNS_THE_STEP = frozenset({"start", "unblock", "reopen", "close", "unverify"})
+"""The step events that run a step (a transition to running) or close it with evidence: a session of another project
+than the run's makes none of them (R54.12, D537)."""
+
+
 @service
 class RunService:
     def __init__(
@@ -123,9 +134,11 @@ class RunService:
         journal: Journal,
         clock: DatabaseClock,
         assignments: StepAssignments,
+        projects: ProjectResolver,
         procedures: Procedures | None = None,
     ) -> None:
         self._procedures = procedures
+        self._projects = projects
         self._assignments = assignments
         self._sessions = sessions
         self._activities = activities
@@ -155,8 +168,10 @@ class RunService:
         )
 
     async def _session_id(self, principal: Principal, given: uuid.UUID | None) -> uuid.UUID:
+        """The session an activity or a run starts in: the one named, when the caller may act in it (D613), else the
+        session token's own."""
         if given is not None:
-            return (await self._sessions.own(principal, given)).id
+            return (await self._sessions.acting(principal, given)).id
         if principal.session_id is None:
             raise ValidationFailed(
                 "Name the session, or call with its session token.", slug=ProblemType.SESSION_REQUIRED
@@ -184,6 +199,13 @@ class RunService:
     ) -> Activity:
         owner = await self._sessions.own(principal, await self._session_id(principal, session_id))
         item_id = await self.item_id(principal, item)
+        item_project = (await self._items.item_projects(principal.org_id, [item_id])).get(item_id)
+        if item_project is not None and (
+            item_project not in await self._sessions.visible_projects(principal)
+            or not principal.can_see_project(item_project)
+        ):
+            raise NotFound("item")  # work of a project the caller cannot see is unknown, as in every read
+        await self._sessions.refuse_marked_viewer(principal, owner.project_id, item_project)
         activity, event = Activity.start(
             org_id=principal.org_id,
             activity_id=uuid7(),
@@ -198,6 +220,18 @@ class RunService:
         await self._record(principal, owner.project_id, [event])
         return activity
 
+    async def refuse_viewer_of_activity(
+        self, principal: Principal, activity: Activity, session_project: uuid.UUID | None
+    ) -> None:
+        """A write of an activity refuses a viewer of its session's project and of its item's project, as its start
+        does: an activity on work of a project the member now only views changes no more."""
+        item_project = (
+            (await self._items.item_projects(principal.org_id, [activity.item_id])).get(activity.item_id)
+            if activity.item_id is not None
+            else None
+        )
+        await self._sessions.refuse_marked_viewer(principal, session_project, item_project)
+
     async def activity(self, principal: Principal, activity_id: uuid.UUID) -> Activity:
         activity = await self._activities.get(principal.org_id, activity_id)
         if activity is None:
@@ -211,11 +245,12 @@ class RunService:
         if activity is None:
             raise NotFound("activity")
         try:
-            session = await self._sessions.own(principal, activity.session_id)
+            session = await self._sessions.acting(principal, activity.session_id)
         except NotFound:
             if not (event == "abandon" and principal.org_role is OrgRole.ADMIN):
                 raise NotFound("activity") from None
             session = await self._sessions.visible(principal, activity.session_id)
+        await self.refuse_viewer_of_activity(principal, activity, session.project_id)
         fact = activity.transition(event, await self._clock.now())
         await self._activities.save(activity)
         await self._record(principal, session.project_id, [fact])
@@ -271,7 +306,9 @@ class RunService:
         steps: Sequence[Step] = (),
     ) -> ProgressRun:
         """At most one live run per session (the database index enforces it too); ``run.started`` names the
-        calibration shown for the run's kind of work."""
+        calibration shown for the run's kind of work. From a session of another project than the run's, 409
+        ``run-in-another-project`` before anything is stored, since no step of that run could start from its own
+        session (D646); the console starts a run in any project it may see."""
         owner = await self._sessions.own(principal, await self._session_id(principal, session_id))
         if principal.member_id is None:
             raise Forbidden("A run belongs to a member.")
@@ -284,6 +321,7 @@ class RunService:
         project = project_id or owner.project_id
         await self._require_visible(principal, project)
         await self._sessions.refuse_viewer(principal, project, "start runs")
+        await self._sessions.require_run_project_id(principal, project, owner)
         calibration = await self.calibration(
             principal, project_id=project, kind_of_work=kind_of_work, estimate=estimate_minutes
         )
@@ -309,12 +347,20 @@ class RunService:
         run = await self._runs.get(principal.org_id, run_id)
         if run is None:
             raise NotFound("run")
-        if not sees(principal, run.project_id, run.owner_member_id, await self._sessions.visible_projects(principal)):
+        if not sees_run(principal, run, await self._sessions.visible_projects(principal)):
             raise NotFound("run")
         return run
 
-    async def _owned_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
+    async def writable_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
+        """The run a write changes, as ``run`` reads it; 403 to a viewer of its project when the operation refuses
+        viewers (``Principal.viewer_refused``, ADR 0048, D425), so a member lowered to viewer changes none of their
+        runs, steps or messages."""
         run = await self.run(principal, run_id)
+        await self._sessions.refuse_marked_viewer(principal, run.project_id)
+        return run
+
+    async def _owned_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
+        run = await self.writable_run(principal, run_id)
         if run.owner_member_id != principal.member_id and principal.session_id != run.session_id:
             raise Forbidden("Only the run's owner changes it.")
         return run
@@ -322,7 +368,7 @@ class RunService:
     async def add_steps(self, principal: Principal, run_id: uuid.UUID, steps: Sequence[Step]) -> list[Step]:
         run = await self._owned_run(principal, run_id)
         await self._initial_assignees(principal, run, steps)
-        based_on = run.version
+        based_on = run.revision
         events = run.add_steps(steps)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -340,7 +386,7 @@ class RunService:
     ) -> tuple[ProgressRun, Step]:
         """The run's owner changes a step's plan; the deprecated assignee fields change its responsible under the
         assignment rule, as ``assignStep`` does (``why`` is its reason, R54.4, OQ-91)."""
-        run = await self.run(principal, run_id)
+        run = await self.writable_run(principal, run_id)
         step = run.step(step_id)
         require_version(step.version, base_version)
         responsible = changes.responsible()
@@ -353,7 +399,7 @@ class RunService:
         if not isinstance(responsible, Keep):
             change = RoleChange(responsible=responsible, reason=why, via=Via.UPDATE)
             assignment = await self._assignments.decide(principal, run, step, change)
-        based_on = run.version
+        based_on = run.revision
         events = run.update_step(
             step_id,
             name=changes.name,
@@ -386,8 +432,9 @@ class RunService:
         with ``via: distribution`` and the apply's reason (a held step changes hands only with one), and
         ``step.assigned`` naming the distribution; ``reason`` is already stored. ``confirmed_tool`` and
         ``session_is_own_chat`` are the apply's, as ``assignStep`` takes them (ADR 0044 decision 7); ``tell`` False
-        leaves the people to the distribution's one notice each (R55.5)."""
-        run = await self.run(principal, run_id)
+        leaves the people to the distribution's one notice each (R55.5). The run is read as a write, so a viewer of
+        its project assigns none of its steps (D425)."""
+        run = await self.writable_run(principal, run_id)
         step = run.step(step_id)
         change = RoleChange(
             responsible=_assignee(responsible),
@@ -399,7 +446,7 @@ class RunService:
         )
         if not assignment.changed:
             return assignment
-        based_on = run.version
+        based_on = run.revision
         events = run.assign_step(step_id, assignment, reason=reason, distribution=distribution_id)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -429,7 +476,7 @@ class RunService:
         assignment = await self._assignments.decide_as(org_id, actor, run, step, change)
         if not assignment.changed:
             return assignment
-        based_on = run.version
+        based_on = run.revision
         events = run.assign_step(step_id, assignment, handoff=handoff_id)
         await self._runs.save(run, based_on)
         if events:
@@ -450,7 +497,7 @@ class RunService:
         session_is_own_chat: bool = False,
     ) -> tuple[ProgressRun, Step, Assignment]:
         """``assignStep``: any RACI role of one step under the assignment rule (R54.4, R28.12, R46.7)."""
-        run = await self.run(principal, run_id)
+        run = await self.writable_run(principal, run_id)
         step = run.step(step_id)
         if base_version is not None:
             require_version(step.version, base_version)
@@ -459,7 +506,7 @@ class RunService:
         )
         if not assignment.changed:
             return run, step, assignment
-        based_on = run.version
+        based_on = run.revision
         events = run.assign_step(step_id, assignment, reason=await self._reason(principal, assignment))
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -486,7 +533,7 @@ class RunService:
         names the accepted ``request``, journaled as ``principal``, and the people concerned are told."""
         if not assignment.changed:
             return
-        based_on = run.version
+        based_on = run.revision
         events = run.assign_step(step.id, assignment, reason=await self._reason(principal, assignment), request=request)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -565,8 +612,12 @@ class RunService:
         (409 ``entry-criteria-unmet``) and closes with its forward outcome only once its exit criteria hold (409
         ``exit-criteria-unmet``); when only its approvals are missing it keeps the evidence, stays running and its
         approval requests are opened (ADR 0034 decision 4, ADR 0043 decision 9). A close follows the outcome's
-        transition: an earlier step reopens, ``end`` ends the run once nothing runs."""
-        run = await self.run(principal, run_id)
+        transition: an earlier step reopens, ``end`` ends the run once nothing runs. From a session of another
+        project than the run's, an event that runs the step or closes it with evidence answers 409
+        ``run-in-another-project`` before anything is stored (R54.12)."""
+        run = await self.writable_run(principal, run_id)
+        if event in RUNS_THE_STEP:
+            await self._sessions.require_run_project(principal, run)
         step = run.step(step_id)
         assignee = principal.member_id is not None and step.assignee_member_id == principal.member_id
         lane = principal.lane_id is not None and step.assignee_lane_id == principal.lane_id
@@ -603,7 +654,7 @@ class RunService:
             waits = await self._require_exit(principal, run, step, definition)
         now = await self._clock.now()
         evidence = await self._text(principal, "evidence", text, NOTE_LIMIT) if text else None
-        based_on = run.version
+        based_on = run.revision
         before = step.state
         if waits:
             events = run.hold_for_approvals(step_id, glyph=glyph, text=evidence, results=results)
@@ -623,7 +674,15 @@ class RunService:
                 or (run.session_id if principal.member_id == run.owner_member_id else None),
             )
             if definition is not None and event == "close" and step.outcome is not None:
-                events += await self._follow(principal.org_id, run, definition.target(step.outcome), now)
+                events += await self._follow(
+                    principal.org_id, run, definition.target(step.outcome), now, by=principal.member_id
+                )
+            if definition is not None and event == "skip":
+                # a skip moves the work on as a close with the forward outcome does: an approval sent back in an
+                # earlier pass is pending again when the proof before it is skipped on the next one
+                events += await self._follow(
+                    principal.org_id, run, definition.target(definition.forward), now, by=principal.member_id
+                )
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
         left_running = before is StepState.RUNNING and step.state is not StepState.RUNNING
@@ -669,12 +728,16 @@ class RunService:
         return bool(needs)
 
     async def _follow(
-        self, org_id: uuid.UUID, run: ProgressRun, target: str | None, now: dt.datetime
+        self, org_id: uuid.UUID, run: ProgressRun, target: str | None, now: dt.datetime, *, by: uuid.UUID | None
     ) -> list[EntryDraft]:
         """The transition a closed step's outcome takes: the step it names is next (reopened when closed); ``end``
-        ends the run once nothing runs or waits, skipping the steps it never reached (ADR 0034 decision 5)."""
+        ends the run once nothing runs or waits, skipping the steps it never reached (ADR 0034 decision 5), ended by
+        ``by``, the member whose close or approval took it there."""
         if target is None:
             return []
+        procedure = await self._procedures.of(run) if self._procedures is not None else None
+        if procedure is not None:
+            target = past_skipped(procedure, run, target)
         if target != END:
             return run.follow(target)
         waiting = await self._decisions.waiting_of_run(org_id, run.id)
@@ -687,7 +750,7 @@ class RunService:
             if unreached
             else TextField("reason", NOT_REACHED)
         )
-        return run.end_by_transition(now=now, waiting_decisions=waiting, not_reached=reason)
+        return run.end_by_transition(now=now, waiting_decisions=waiting, not_reached=reason, by=by)
 
     async def approve_step(
         self,
@@ -703,7 +766,7 @@ class RunService:
         """The ledger applies its approval rules and records the approval; the step counts as approved (R28.4). A
         playbook step whose approvals its definition names is approved while it waits for them, and the last
         approval it needs closes it with its approved outcome in this unit (ADR 0043 decision 9)."""
-        run = await self.run(principal, run_id)
+        run = await self.writable_run(principal, run_id)
         step = run.step(step_id)
         definition = await self._definition(run, step)
         waits_for_approvals = definition is not None and bool(definition.approvals)
@@ -720,7 +783,7 @@ class RunService:
                 extensions={"allowed_transitions": ["close"]},
             )
         acting = (
-            (await self._sessions.own(principal, session_id)).id if session_id is not None else principal.session_id
+            (await self._sessions.acting(principal, session_id)).id if session_id is not None else principal.session_id
         )
         approval = await self._ledger.approve_step(
             principal,
@@ -753,7 +816,7 @@ class RunService:
         held = step.evidence
         assert held is not None  # noqa: S101 - a step that waits for approvals holds its evidence
         now = await self._clock.now()
-        based_on = run.version
+        based_on = run.revision
         outcome = definition.approved if approved else definition.rejected
         if approved and (await self._procedures.facts(run, step, definition)).approvals < definition.approvals_needed:
             return
@@ -771,7 +834,7 @@ class RunService:
                 outcomes=definition.outcomes,
                 transition_to=definition.target(outcome),
             )
-            events += await self._follow(run.org_id, run, definition.target(outcome), now)
+            events += await self._follow(run.org_id, run, definition.target(outcome), now, by=attribution.member_id)
         await self._runs.save(run, based_on)
         await self._record_as(run.org_id, attribution, run.project_id, events)
         reason = STEP_APPROVED if approved else STEP_LEFT_RUNNING
@@ -792,29 +855,70 @@ class RunService:
     async def end_run(
         self, principal: Principal, run_id: uuid.UUID, *, reason: str | None, base_version: int | None
     ) -> ProgressRun:
-        run = await self._owned_run(principal, run_id)
+        """R28.4: the run ends done, or ended with a reason while something is open (D423); it names the caller as
+        who ended it. The approval requests its steps still wait on are withdrawn in the same unit
+        (``run_ended``): nobody approves a step of a run that ended."""
+        run = await self._ending_run(principal, run_id)
         if base_version is not None:
             require_version(run.version, base_version)
-        based_on = run.version
+        based_on = run.revision
         waiting = await self._decisions.waiting_of_run(principal.org_id, run.id)
         events = run.end(
             now=await self._clock.now(),
             waiting_decisions=waiting,
             reason=await self._text(principal, "reason", reason, NOTE_LIMIT) if reason and reason.strip() else None,
+            by=principal.member_id,
         )
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
+        for step in run.steps:
+            if step.awaiting_approvals:
+                await self._inbox.withdraw_step_approval_requests(run.org_id, step.id, RUN_ENDED)
+        return run
+
+    async def _ending_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
+        """The run's owner (or its own session) ends it, and so does a maintainer of its project (D453); an
+        organization admin counts as one only through a role in the project, its team's or a grant's (D476, D164).
+        A maintainer ending someone else's run changes that person's work: a token an agent holds needs its person
+        (ADR 0044, R46.7)."""
+        run = await self.writable_run(principal, run_id)
+        if run.owner_member_id == principal.member_id or principal.session_id == run.session_id:
+            return run
+        member = principal.member_id
+        maintainer = (
+            member is not None
+            and run.project_id is not None
+            and member
+            in await self._projects.members_with_role(
+                principal.org_id, run.project_id, ProjectRole.MAINTAINER, among=[member]
+            )
+        )
+        if not maintainer:
+            raise Forbidden("Only the run's owner or a maintainer of its project ends it.")
+        if not may_work_on(Actor.of(principal), Holder.person(run.owner_member_id)):
+            run_ref = encode("run", run.id)
+            raise PersonRequired(
+                "Ending someone else's run changes their work: your person ends it.",
+                console_path=f"/runs/{run_ref}",
+                command=f'baton run end {run_ref} --reason "…"',
+            )
         return run
 
     async def carry_run(self, principal: Principal, run_id: uuid.UUID, to_session: uuid.UUID) -> ProgressRun:
-        """Another session of the owner carries the run (an orphaned run included)."""
-        run = await self.run(principal, run_id)
+        """Another session of the owner carries the run (an orphaned run included), in the run's own project only
+        (409 ``run-in-another-project``, D542). A delegated token carries only an orphaned run or a run of a session
+        it acts in (D625): a run live in another session of its member's answers 404 like an unknown session, and
+        stays where it is; the member's console carries from any session of hers (D615)."""
+        run = await self.writable_run(principal, run_id)
         if run.owner_member_id != principal.member_id:
             raise Forbidden("Only the run's owner carries it.")
-        target = await self._sessions.own(principal, to_session)
+        if principal.service_account_id is not None and run.state is not RunState.ORPHANED:
+            await self._sessions.member_scoped(principal, run.session_id)
+        target = await self._sessions.member_scoped(principal, to_session)
         if not target.live:
             raise NotFound("session")
-        based_on = run.version
+        await self._sessions.require_run_project(principal, run, target)
+        based_on = run.revision
         events = run.carry(to_session=target.id, via="session")
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -822,9 +926,9 @@ class RunService:
 
     async def post_note(self, principal: Principal, run_id: uuid.UUID, text: str, next_step: str | None) -> None:
         """A progress note of the run's session or lanes (journal ``run.note_posted``, the text in ``texts``)."""
-        run = await self.run(principal, run_id)
+        run = await self.writable_run(principal, run_id)
         try:
-            await self._sessions.own(principal, run.session_id)
+            await self._sessions.acting(principal, run.session_id)
         except NotFound:
             raise Forbidden("Notes come from the run's session or its lanes.") from None
         if not 1 <= len(text) <= NOTE_LIMIT:
@@ -845,15 +949,17 @@ class RunService:
         state: str | None,
         owner_member_id: uuid.UUID | None,
         step_id: uuid.UUID | None = None,
+        item_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]:
         """``step``: the one run that holds the step, when it passes the other filters and the reader may see it;
-        an empty page otherwise, the same for an unknown step (D191, R1.5)."""
+        an empty page otherwise, the same for an unknown step (D191, R1.5). ``item``: the runs of that item only, and
+        the same empty page, with no cursor, when the reader may see none of a page of them (R1.5)."""
         visible = await self._require_visible(principal, project_id)
         if step_id is not None:
             site = (await self._runs.step_sites(principal.org_id, [step_id])).get(step_id)
             run = await self._runs.get(principal.org_id, site[0]) if site is not None else None
-            kept = run is not None and sees(principal, run.project_id, run.owner_member_id, visible)
-            if run is None or not kept or not _passes(run, project_id, session_id, state, owner_member_id):
+            kept = run is not None and sees_run(principal, run, visible)
+            if run is None or not kept or not _passes(run, project_id, session_id, state, owner_member_id, item_id):
                 return Page([], None)
             return Page([run], None)
         found = await self._runs.list(
@@ -863,11 +969,13 @@ class RunService:
             project_id=project_id,
             states=(state,) if state else None,
             owner_member_id=owner_member_id,
+            item_id=item_id,
         )
-        return Page(
-            [run for run in found.items if sees(principal, run.project_id, run.owner_member_id, visible)],
-            found.next_cursor,
-        )
+        kept = [run for run in found.items if sees_run(principal, run, visible)]
+        if item_id is not None and not kept:
+            # an item whose runs the reader may not see reads as an unknown one, no further page either (R1.5)
+            return Page([], None)
+        return Page(kept, found.next_cursor)
 
     async def _require_visible(self, principal: Principal, project_id: uuid.UUID | None) -> frozenset[uuid.UUID]:
         """The projects the caller may see; 404 when ``project_id`` is not one of them."""
@@ -896,8 +1004,13 @@ class RunService:
         run = await self.run(principal, run_id) if run_id is not None else None
         if run is None and approves_step_ids:
             raise ValidationFailed("Only a decision of a run approves steps.", errors=[("/approves_steps", "no run")])
-        project = project_id or (run.project_id if run else None)
+        if run is not None and project_id is not None and project_id != run.project_id:
+            raise ValidationFailed(
+                "A decision of a run is asked in the run's project.", errors=[("/project", "another project")]
+            )
+        project = run.project_id if run is not None else project_id
         await self._require_visible(principal, project)
+        await self._sessions.refuse_marked_viewer(principal, project)
         chosen_mode = mode or (run.mode if run is not None else RunMode.AUTO)
         decision, events = Decision.open(
             org_id=principal.org_id,
@@ -917,7 +1030,7 @@ class RunService:
             asked_by_lane_id=principal.lane_id,
         )
         if run is not None and approves_step_ids:
-            based_on = run.version
+            based_on = run.revision
             run.require_approvals(approves_step_ids)
             await self._runs.save(run, based_on)
         await self._decisions.add(decision)
@@ -946,9 +1059,12 @@ class RunService:
         decision = await self.decision(principal, decision_id)
         if principal.member_id is None:
             raise Forbidden("A member decides.")
+        await self._sessions.refuse_marked_viewer(principal, decision.project_id)
         require_version(decision.version, base_version)
         based_on = decision.version
-        events = decision.decide(letter=letter, by=principal.member_id, now=await self._clock.now())
+        as_person = channel_of(principal) is not Channel.AGENT
+        now = await self._clock.now()
+        events = decision.decide(letter=letter, by=principal.member_id, as_person=as_person, now=now)
         await self._decisions.save(decision, based_on)
         await self._record(principal, decision.project_id, events)
         return decision
@@ -956,6 +1072,7 @@ class RunService:
     async def withdraw_decision(self, principal: Principal, decision_id: uuid.UUID, reason: str) -> Decision:
         """The asking session, the run's owner or an admin withdraws an open decision, with a reason."""
         decision = await self.decision(principal, decision_id)
+        await self._sessions.refuse_marked_viewer(principal, decision.project_id)
         owner = None
         if decision.run_id is not None:
             run = await self._runs.get(principal.org_id, decision.run_id)
@@ -1007,7 +1124,7 @@ class RunService:
     ) -> RunMessage:
         """R28.8: shown to the receiver until acknowledged; the run's session gets a notice when it is not the
         sender."""
-        run = await self.run(principal, run_id)
+        run = await self.writable_run(principal, run_id)
         message, event = RunMessage.send(
             org_id=principal.org_id,
             message_id=uuid7(),
@@ -1052,7 +1169,7 @@ class RunService:
         message = await self._messages.get(principal.org_id, message_id)
         if message is None:
             raise NotFound("message")
-        run = await self.run(principal, message.run_id)
+        run = await self.writable_run(principal, message.run_id)
         addressed = (
             message.to_member_id == principal.member_id
             or (message.to_lane_id is not None and message.to_lane_id == principal.lane_id)
@@ -1089,10 +1206,12 @@ def _passes(
     session_id: uuid.UUID | None,
     state: str | None,
     owner_member_id: uuid.UUID | None,
+    item_id: uuid.UUID | None = None,
 ) -> bool:
     """``listRuns``' other filters on one run, as the run list applies them."""
     return (
-        (project_id is None or run.project_id == project_id)
+        (item_id is None or run.item_id == item_id)
+        and (project_id is None or run.project_id == project_id)
         and (session_id is None or run.session_id == session_id)
         and (state is None or run.state.value == state)
         and (owner_member_id is None or run.owner_member_id == owner_member_id)

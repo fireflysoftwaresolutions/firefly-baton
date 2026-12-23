@@ -16,6 +16,7 @@ from pyfly.context import ApplicationContext
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.work.adapters.persistence.board import Board, BoardScope, Load, SqlBoard
 from baton_server.work.adapters.persistence.work import SqlWatchers
+from baton_server.work.application.ports import Seen
 from packages.server.tests.integration.units import in_unit, slice_of
 
 board = SqlBoard()
@@ -238,14 +239,12 @@ async def test_load_counts_a_persons_open_items_and_steps_and_their_agents_steps
                 by_agent,
                 '{"glyph": "✓"}' if state == "done" else None,
             )
-    visible = {organization.project_id}
+    seen = Seen(frozenset({organization.project_id}))
     found = await in_unit(
-        settings(organization), lambda: board.load(organization.id, [ana, bea, uuid.uuid4()], visible_projects=visible)
+        settings(organization), lambda: board.load(organization.id, [ana, bea, uuid.uuid4()], seen=seen)
     )
     assert found == {ana: Load(items=3, steps=2), bea: Load(items=0, steps=1)}
-    assert (
-        await in_unit(settings(organization), lambda: board.load(organization.id, [], visible_projects=visible)) == {}
-    )
+    assert await in_unit(settings(organization), lambda: board.load(organization.id, [], seen=seen)) == {}
 
 
 async def test_a_lock_renewal_cause_is_recorded_and_an_unknown_one_refused(

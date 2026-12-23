@@ -3,6 +3,11 @@
 
 The observer and the fan-out resolve identity, the portfolio and the journal lazily: the journal calls the observer
 from inside every context's transaction, so resolving them at construction would be a cycle.
+
+A stream ends when the process is asked to stop (Ctrl+C, SIGTERM; ``GracefulShutdown`` runs the hub's stop), not
+when the application shuts down: the server waits for every open answer before it shuts the application down, and a
+stream never ends on its own, so a reader's open stream would hold the stop for the whole graceful-shutdown timeout.
+The LISTEN connection's readiness (``ListenReadiness``) fails while it has been down for more than 5 seconds.
 """
 
 from __future__ import annotations
@@ -12,8 +17,9 @@ import contextlib
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any, Final, cast
 
+from pyfly.actuator import HealthStatus, ProbeGroup
 from pyfly.container import Provider, bean, component, configuration, service
 from pyfly.context import post_construct, pre_destroy
 from pyfly.context.events import app_event_listener
@@ -45,9 +51,14 @@ from baton_server.shared.kernel.text import frame
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.live import LiveEvent, LiveEventRepository, LiveEventWriter, LiveRow
 from baton_server.shared.persistence.live_source import RECONNECTED, PostgresLiveSource
+from baton_server.shared.web.shutdown import GracefulShutdown
 
 FAN_OUT = "live-fan-out"
 CHANNELS = ("baton_live", "baton_token_revoked", "baton_console_session_ended")
+LISTEN_GRACE_SECONDS: Final = 5.0
+"""ADR 0037: readiness fails while the LISTEN connection has been down for more than 5 seconds."""
+POLL_SECONDS: Final = 1.0
+"""How often the hub reads ``live_events`` while the LISTEN connection is down."""
 TEXT_LIMIT = 2000
 _log = get_logger(__name__)
 
@@ -206,11 +217,19 @@ class LiveResolver:
 class LiveFanOut:
     """The replica's hub and its LISTEN loop, started with the application and stopped before it closes."""
 
-    def __init__(self, source: LiveSource, projects: Provider[ProjectResolver], resolver: LiveResolver) -> None:
+    def __init__(
+        self,
+        source: LiveSource,
+        projects: Provider[ProjectResolver],
+        resolver: LiveResolver,
+        shutdown: GracefulShutdown | None = None,
+    ) -> None:
         self._source = source
         self._projects = projects
         self.hub = StreamHub(source, self._visible, resolver)
         self._task: asyncio.Task[None] | None = None
+        if shutdown is not None:
+            shutdown.on_stop(self.hub.stop)
 
     async def _visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         with bind_transaction_settings(TransactionSettings.for_principal(principal, FAN_OUT)):
@@ -228,10 +247,7 @@ class LiveFanOut:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
-        for subscriber in self.hub.subscribers:
-            self.hub.close(subscriber)
-            with contextlib.suppress(asyncio.QueueFull):
-                subscriber.queue.put_nowait(None)
+        self.hub.stop()
 
     async def _run(self) -> None:
         async for channel, payload in self._source.listen(CHANNELS):
@@ -239,6 +255,16 @@ class LiveFanOut:
                 await self.handle(channel, payload)
             except Exception:
                 _log.exception("live fan-out failed", channel=channel)
+
+    @scheduled(fixed_delay=timedelta(seconds=POLL_SECONDS))
+    async def poll(self) -> int:
+        """While the LISTEN connection is down, the readers still get every event in order, a second late at most
+        (ADR 0037); it reads nothing while the connection listens."""
+        try:
+            return await self.hub.poll_once()
+        except Exception:
+            _log.exception("live poll failed")
+            return 0
 
     async def handle(self, channel: str, payload: str) -> int:
         if (channel, payload) == RECONNECTED:
@@ -250,6 +276,23 @@ class LiveFanOut:
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
         self.hub.close_member(fact.org_id, fact.member_id)
+
+
+@component
+class ListenReadiness:
+    """Readiness of the replica's LISTEN connection (ADR 0037): DOWN while it has been down for more than 5 seconds,
+    with how long; a connection that comes back within them leaves readiness up."""
+
+    probe_groups = frozenset({ProbeGroup.READINESS})
+
+    def __init__(self, source: LiveSource) -> None:
+        self._source = source
+
+    async def health(self) -> HealthStatus:
+        down = self._source.down_for()
+        if down is not None and down > LISTEN_GRACE_SECONDS:
+            return HealthStatus("DOWN", {"reason": "the LISTEN connection is down", "down_seconds": round(down, 1)})
+        return HealthStatus("UP")
 
 
 @service

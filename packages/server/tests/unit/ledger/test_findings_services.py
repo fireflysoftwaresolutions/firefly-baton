@@ -504,6 +504,32 @@ async def test_a_steps_marks_are_those_of_the_results_it_produced_as_the_contrac
     assert await harness.api.step_marks(principal(CARA).org_id, uuid.UUID(int=5), harness.project) == []
 
 
+async def test_the_marks_of_many_steps_read_at_once_are_each_steps_own(harness: Harness) -> None:
+    other_step = uuid.UUID(int=6)
+    harness.execution.sites[other_step] = harness.execution.sites[STEP]
+    gone = await record_finding(harness, step_id=STEP)
+    changed = await record_finding(harness, step_id=other_step)
+    for view, outcome in ((gone, (0, "gone", {"http_status": 410})), (changed, (0, "changed", {}))):
+        await harness.service.record_check(
+            RecordCheck(
+                principal(BEN, session=BENS_SESSION),
+                view.finding.id,
+                None,
+                "failed",
+                kind="fact_check",
+                evidence=fact_check_of(view, outcome, (1, "unchanged", {})),
+            )
+        )
+    org = principal(CARA).org_id
+    quiet = uuid.UUID(int=7)
+    batch = await harness.api.steps_marks(org, {STEP: harness.project, other_step: harness.project, quiet: None})
+    assert [mark["mark"] for mark in batch[STEP]] == ["source_missing"]
+    assert [mark["mark"] for mark in batch[other_step]] == ["source_changed"]
+    assert batch[STEP] == await harness.api.step_marks(org, STEP, harness.project)
+    assert batch[other_step] == await harness.api.step_marks(org, other_step, harness.project)
+    assert batch[quiet] == []
+
+
 async def test_a_steps_evidence_holds_its_results_their_checks_approvals_and_uncited_findings(
     harness: Harness,
 ) -> None:

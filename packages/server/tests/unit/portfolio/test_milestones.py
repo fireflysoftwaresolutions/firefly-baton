@@ -132,8 +132,13 @@ async def test_only_maintainers_as_people_write_milestones(
     setup: tuple[Harness, MilestoneService, Progress, uuid.UUID],
 ) -> None:
     _, service, _, project = setup
-    with pytest.raises(PersonRequired):
+    with pytest.raises(PersonRequired) as refused:
         await service.create(agent(ANA), project, name="Q1 close", due_date=None, description=None)
+    # the console's milestones page of the project (console/projects/console/src/app/app.routes.ts)
+    assert refused.value.extensions["how"] == {
+        "console_path": "/projects/acme/payments/work/milestones",
+        "command": "baton milestone",
+    }
     with pytest.raises(Forbidden):
         await service.create(principal(BEN), project, name="Q1 close", due_date=None, description=None)
     view = await service.create(principal(ANA), project, name="Q1 close", due_date=None, description=None)

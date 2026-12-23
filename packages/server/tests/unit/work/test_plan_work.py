@@ -5,12 +5,13 @@ its approval alone, and the open work a superseded plan hands to its successor."
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf
+from baton_server.portfolio.application.services import ProjectRegistration
 from baton_server.portfolio.domain.projects import ProjectChanges
 from baton_server.shared.kernel.assignment import Assignment, Holder
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
@@ -20,8 +21,18 @@ from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.services import ItemUpdate
+from baton_server.work.domain.plans import PlanState
 from packages.server.tests.unit.work.fakes import RecordingPlanApprovals
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, CARL_IN_PROJECT, ORG, Harness, principal
+from packages.server.tests.unit.work.test_work_services import (
+    ANA,
+    BEN,
+    CARL,
+    CARL_IN_PROJECT,
+    ORG,
+    OTHER_TEAM,
+    Harness,
+    principal,
+)
 from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
 DANA = CARL_IN_PROJECT
@@ -145,10 +156,17 @@ async def test_a_viewer_of_the_project_is_neither_a_plans_owner_nor_its_default_
     await harness.portfolio.put_grant(principal(ANA), harness.project, CARL, role="viewer", reason=WHY)
     with pytest.raises(ValidationFailed) as accountable:
         await plans.work.update_settings(principal(ANA), plan_ref, default_accountable=CARL, based_on=1)
-    assert accountable.value.extensions["errors"][0]["pointer"] == "/default_accountable"
+    # The 422 names the person, as the assignment rule does for an item's or a step's accountable (ADR 0048).
+    assert accountable.value.extensions["errors"] == [
+        {"pointer": "/default_accountable", "message": "may not work here"}
+    ]
+    assert accountable.value.extensions["person"]["display_name"] == "Carl"
     with pytest.raises(ValidationFailed) as owner:
         await plans.work.update_settings(principal(ANA), plan_ref, owner=CARL, reason=WHY, based_on=1)
     assert owner.value.extensions["errors"][0]["pointer"] == "/owner"
+    assert owner.value.extensions["person"]["display_name"] == "Carl"
+    view = await plans.service.plan(principal(ANA), plan_ref)
+    assert (view.plan.default_accountable_member_id, view.plan.owner_member_id) == (None, ANA)
 
 
 async def test_a_superseded_plan_hands_its_open_items_to_its_successor(plans: Plans) -> None:
@@ -165,6 +183,26 @@ async def test_a_superseded_plan_hands_its_open_items_to_its_successor(plans: Pl
     [superseded] = plans.harness.entries("plan.superseded")
     item_id = (await plans.harness.service.item(principal(ANA), open_item)).item.id
     assert superseded.payload["moved_items"] == [str(item_id)]
+
+
+async def test_superseding_needs_write_on_the_successor_and_moves_nothing_for_its_viewer(plans: Plans) -> None:
+    harness = plans.harness
+    old = await plans.plan(title="Old close")
+    open_item = await harness.new("Interview five distributors", by=ANA)
+    await plans.work.add_work(principal(ANA), old, items=[open_item], runs=[], reason=WHY)
+    web = await harness.portfolio.register_project(
+        principal(CARL), ProjectRegistration(key="acme/web", name="Web", team_id=OTHER_TEAM, visibility="organization")
+    )
+    viewed = await plans.service.create_plan(
+        principal(CARL), kind="plan", title="Checkout copy", body=BODY, project_id=web.project.id
+    )
+    with pytest.raises(Forbidden) as refused:
+        await plans.work.supersede(principal(ANA), old, by=viewed.plan.human_id, reason="the web team takes it over")
+    assert refused.value.extensions["role"] == "viewer"
+    stored = await harness.plans.get_by_human_id(ORG, old)
+    assert stored is not None
+    assert (await harness.service.item(principal(ANA), open_item)).item.plan_id == stored.id
+    assert (stored.state, harness.entries("plan.superseded")) == (PlanState.DRAFT, [])
 
 
 async def test_a_new_plan_starts_open_to_take_when_its_project_says_so(plans: Plans) -> None:
@@ -232,7 +270,14 @@ class _PlanRuns:
         return self.found
 
     async def move_runs_to_plan(
-        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+        self,
+        principal: Principal,
+        run_ids: Sequence[uuid.UUID],
+        plan_id: uuid.UUID | None,
+        *,
+        reason: TextField,
+        within: Collection[uuid.UUID] | None,
+        leaving: uuid.UUID | None,
     ) -> Sequence[uuid.UUID]:
         raise AssertionError("reading who does what never moves a run")
 

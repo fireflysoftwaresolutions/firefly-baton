@@ -99,6 +99,7 @@ class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
                 evidence_kind=command.evidence_kind,
                 confirmed_tool=command.confirmed_tool,
                 session_is_own_chat=command.session_is_own_chat,
+                session_id=command.session_id,
             )
             return await self._bodies.request(view, command.principal)
         if command.approve is not None or command.evidence:

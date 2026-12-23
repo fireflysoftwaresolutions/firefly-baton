@@ -47,6 +47,10 @@ class LiveSource(Protocol):
     """The reading side: the replica's LISTEN connection and reads of ``live_events`` for one organization."""
 
     def listen(self, channels: Sequence[str]) -> AsyncIterator[tuple[str, str]]: ...
+    def down_for(self) -> float | None:
+        """Seconds the LISTEN connection has been down, or None while it listens."""
+        ...
+
     async def events_after(self, org_id: uuid.UUID, last_id: int, limit: int = 500) -> Sequence[LiveRow]: ...
     async def oldest_id(self, org_id: uuid.UUID) -> int | None: ...
 
@@ -87,7 +91,8 @@ def _canonical(value: Any) -> Any:
 
 
 def cloud_event(entry: Entry, *, source: str) -> dict[str, Any]:
-    """The CloudEvent of a journal entry (ADR 0013): TypeIDs at the edge, ids only, the texts by id."""
+    """The CloudEvent of a journal entry (ADR 0013): TypeIDs at the edge, ids only, the texts by id; its
+    ``batonposition``, the position of the entry's transaction, is set when the live writer writes it at commit."""
     attribution = {
         key: typeid_of(_ATTRIBUTION_KINDS.get(key, ""), value) if isinstance(value, str) else value
         for key, value in entry.attribution.canonical().items()
@@ -104,6 +109,7 @@ def cloud_event(entry: Entry, *, source: str) -> dict[str, Any]:
         "batonchain": encode("chn", entry.chain_id),
         "batonseq": entry.seq,
         "batontrust": entry.attribution.trust.value,
+        "batonposition": None,
         "data": {
             "payload": typeids(_canonical(entry.payload)),
             "attribution": attribution,
@@ -140,6 +146,7 @@ def lease_warning_event(
         "batonchain": None,
         "batonseq": None,
         "batontrust": None,
+        "batonposition": None,
         "data": {
             "claim": encode("clm", claim_id),
             "warning": warning,
@@ -174,6 +181,8 @@ class Subscriber:
         default_factory=lambda: asyncio.Queue[tuple[LiveRow, Mapping[str, Any]] | None](QUEUE_SIZE)
     )
     closed: bool = False
+    reconnect_elsewhere: bool = False
+    """The replica stopped the stream: its last frame tells the reader to reconnect to another one (ADR 0037)."""
     visible: frozenset[uuid.UUID] = frozenset()
     rights_at: float = float("-inf")
 
@@ -233,6 +242,14 @@ def for_reader(principal: Principal, row: LiveRow, event: Mapping[str, Any]) -> 
     return {**event, "data": {**data, "payload": payload}}
 
 
+@dataclass
+class _ReadTurn:
+    """An organization's one-read-at-a-time lock and the reads that hold or wait for it."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    reads: int = 0
+
+
 class StreamHub:
     """Per-replica fan-out with the stream limits of C-BE-18."""
 
@@ -245,6 +262,8 @@ class StreamHub:
         self._clock = clock
         self._subscribers: list[Subscriber] = []
         self._last_id: dict[uuid.UUID, int] = {}
+        self._reading: dict[uuid.UUID, _ReadTurn] = {}
+        self._stopping = False
 
     @property
     def subscribers(self) -> Sequence[Subscriber]:
@@ -255,6 +274,8 @@ class StreamHub:
         return frozenset(s.principal.org_id for s in self._subscribers)
 
     def open(self, principal: Principal, stream_filter: StreamFilter) -> Subscriber:
+        if self._stopping:
+            raise Unavailable("This replica is stopping; reconnect to another one.", retry_after_seconds=5)
         if len(self._subscribers) >= STREAMS_PER_REPLICA:
             raise Unavailable("This replica serves 500 streams; retry on another one.", retry_after_seconds=5)
         mine = [
@@ -284,6 +305,15 @@ class StreamHub:
             with contextlib.suppress(asyncio.QueueFull):
                 subscriber.queue.put_nowait(None)
         return len(closing)
+
+    def stop(self) -> int:
+        """The replica stops serving streams: every open stream ends as a complete answer after a ``stream.reload``
+        event, so its reader reconnects elsewhere (ADR 0037), and a new one answers 503, so the server's graceful
+        shutdown never waits on a reader who keeps a stream open."""
+        self._stopping = True
+        for subscriber in self._subscribers:
+            subscriber.reconnect_elsewhere = True
+        return self._close_where(lambda _: True)
 
     def close_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """Member deactivation closes the member's streams (C-BE-17)."""
@@ -340,11 +370,27 @@ class StreamHub:
         except ValueError:
             return 0
         delivered = 0
-        while True:
-            rows = await self._source.events_after(org_id, self._last_id.get(org_id, 0), REPLAY_BATCH)
-            delivered += await self.deliver(org_id, rows) if rows else 0
-            if len(rows) < REPLAY_BATCH:
-                return delivered
+        async with self._one_read(org_id):
+            while True:
+                rows = await self._source.events_after(org_id, self._last_id.get(org_id, 0), REPLAY_BATCH)
+                delivered += await self.deliver(org_id, rows) if rows else 0
+                if len(rows) < REPLAY_BATCH:
+                    return delivered
+
+    @contextlib.asynccontextmanager
+    async def _one_read(self, org_id: uuid.UUID) -> AsyncIterator[None]:
+        """One read and delivery of an organization at a time: a wake, a catch-up and a poll never read from the same
+        last seen id, so none delivers a row another already did. The organization's lock goes with the last read
+        that holds or waits for it, so a replica keeps no lock of an organization it no longer reads."""
+        turn = self._reading.setdefault(org_id, _ReadTurn())
+        turn.reads += 1
+        try:
+            async with turn.lock:
+                yield
+        finally:
+            turn.reads -= 1
+            if not turn.reads:
+                del self._reading[org_id]
 
     async def revoked(self, channel: str, payload: str) -> int:
         """``baton_token_revoked`` and ``baton_console_session_ended`` close the streams they name."""
@@ -364,6 +410,13 @@ class StreamHub:
         for org_id in sorted(self.organizations()):
             delivered += await self.wake(f"{org_id}:0")
         return delivered
+
+    async def poll_once(self) -> int:
+        """While the LISTEN connection is down nothing wakes the hub: each poll (once a second) reads every
+        organization with an open stream from its last seen id, as ``catch_up`` does; while it listens, nothing."""
+        if self._source.down_for() is None:
+            return 0
+        return await self.catch_up()
 
     async def replay(
         self, subscriber: Subscriber, last_event_id: int

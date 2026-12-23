@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import Provider, service
@@ -52,19 +52,21 @@ from baton_server.execution.domain.sessions import (
     StatusBlock,
     WorkPlace,
 )
-from baton_server.execution.domain.work import ActivityState, Notice, StepState
+from baton_server.execution.domain.work import ActivityState, Notice, ProgressRun, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
+from baton_server.shared.kernel.text import sanitize_inline
 
 NOTICES_PER_ANSWER = 10
 TOKEN_KIND_SESSION = "session"  # noqa: S105 (a token kind, not a secret)
+TOKEN_KIND_ADMIN = "admin"  # noqa: S105 (a token kind, not a secret)
 VISIBLE_AFTER_END = dt.timedelta(hours=24)
 CONSOLE_LEASE = dt.timedelta(hours=8)
 
@@ -88,6 +90,21 @@ class SessionStartRequest:
     project_id: uuid.UUID | None = None
     """The project the session is started for: one the member may see; its place and its repository are sources of
     it."""
+    outage_from: dt.datetime | None = None
+    """An outage replay's only: the start its device buffered for a session born offline, which the session keeps
+    when this start creates it (D456); a start that resumes a live session leaves the session's as it is."""
+
+
+@dataclass(frozen=True, slots=True)
+class SessionWork:
+    """What a live session works on, read in its heartbeat's unit, for the work item locks P4 renews after it
+    commits: ``worked`` maps an item to the work that renews its lock (an activity, a step), ``activity_items`` the
+    session's open activities to their items."""
+
+    project_id: uuid.UUID
+    branch: str | None
+    worked: Mapping[uuid.UUID, LockCause]
+    activity_items: Mapping[uuid.UUID, uuid.UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +117,15 @@ class StartedSession:
     resumed: bool
     project: SessionProject | None
     adoption: Adoption | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RevokedSessions:
+    """What a revocation's session ends ended (ADR 0052 decision 1): the live sessions it ended and the claims they
+    released, carried ones included; ``device.revoked`` counts both."""
+
+    sessions_ended: int
+    claims_released: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,8 +215,15 @@ class SessionService(ConsoleSessionStarter):
         issued under its key and issues a new one, ADR 0024)."""
         if principal.session_id is not None and principal.token_kind == TOKEN_KIND_SESSION:
             raise Forbidden("A session token cannot start another session; use the device token.")
+        if principal.member_id is None:
+            raise Forbidden("A baton session belongs to a person: a service token acting for nobody opens none.")
         if not principal.has_scope(Scope.CLAIMS):
             raise Forbidden("The claims scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
+        if principal.device_id is not None and not await self._identity.device_active(
+            principal.org_id, principal.device_id
+        ):
+            # A revocation that locked the device first has revoked the token this start authenticated with.
+            raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
         now = await self._clock.now()
         project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
         if request.project_id is not None:
@@ -239,6 +272,7 @@ class SessionService(ConsoleSessionStarter):
             branch=request.branch,
             forked_from=request.forked_from,
             place=place,
+            outage_from=request.outage_from,
         )
 
         async def write() -> None:
@@ -357,7 +391,7 @@ class SessionService(ConsoleSessionStarter):
 
         async def told(batch: Adoption) -> None:
             if batch.claims:
-                summary = f"baton: this session took over {len(batch.claims)} claims reserved for you after a handoff"
+                summary = f"baton: this session took over {len(batch.claims)} claims parked for you after a handoff"
                 await self.add_notice(session.org_id, session.id, "handoff", summary, encode("clm", batch.claims[0].id))
 
         async def adopt() -> None:
@@ -408,12 +442,33 @@ class SessionService(ConsoleSessionStarter):
         if project_id is not None and await self._projects.role_of(principal, project_id) is ProjectRole.VIEWER:
             raise Forbidden(f"You view this project, so you cannot {what} in it.")
 
-    async def own(self, principal: Principal, session_id: uuid.UUID) -> Session:
-        """C-BE-12: a handle belongs to the caller: the session token's own session, a session of the device
-        token's device, or (no device) a session of the caller's member; anything else answers 404 like an unknown
-        id."""
-        session = await self._sessions.get(principal.org_id, session_id)
+    async def refuse_marked_viewer(self, principal: Principal, *project_ids: uuid.UUID | None) -> None:
+        """A write whose operation refuses viewers (``Principal.viewer_refused``, which the REST filter and the
+        ``/mcp`` dispatcher set from the contract, ADR 0048) answers 403 to a viewer of a project it writes in, and to
+        their agents, as ``ProjectAccess.require`` does; the role is read now, so a member lowered to viewer is
+        refused at once."""
+        if not principal.viewer_refused:
+            return
+        for project_id in dict.fromkeys(project for project in project_ids if project is not None):
+            if await self._projects.role_of(principal, project_id) is ProjectRole.VIEWER:
+                raise Forbidden(
+                    "You view this project, so you cannot change it.", extensions={"role": ProjectRole.VIEWER.value}
+                )
+
+    async def own(self, principal: Principal, session_id: uuid.UUID, *, lock: bool = False) -> Session:
+        """C-BE-12, the member-scoped read: for the console, any session of its member's (D615: the console's
+        principal also names its sign-in's own session, which reaches no further); the session token's own session;
+        a session of the device token's device; or (no session, no device) any session of the caller's member;
+        anything else answers 404 like an unknown id. For reads of the member's own sessions and the end of one the
+        person asks for; a write that acts in or for a session reads it with ``acting``, and ``binds`` keeps the
+        console to its own sign-in's session there. ``lock`` reads it with its row locked until the unit ends."""
+        read = self._sessions.locked if lock else self._sessions.get
+        session = await read(principal.org_id, session_id)
         if session is None:
+            raise NotFound("session")
+        if principal.console_session_id is not None:
+            if principal.member_id is not None and session.member_id == principal.member_id:
+                return session
             raise NotFound("session")
         if principal.session_id is not None:
             if principal.session_id == session.id:
@@ -426,6 +481,61 @@ class SessionService(ConsoleSessionStarter):
         if principal.member_id is not None and session.member_id == principal.member_id:
             return session
         raise NotFound("session")
+
+    @staticmethod
+    def acting_in(principal: Principal, session: Session) -> Principal:
+        """The caller acting as one of its own sessions (C-BE-13): the session and its agent join the principal, so
+        the session's claims count as its own and every entry the call journals names both. A token already bound
+        to that session, and its lane, stay as they are."""
+        if principal.session_id == session.id:
+            return principal
+        return dataclasses.replace(principal, session_id=session.id, agent_id=session.agent_id)
+
+    async def acting(self, principal: Principal, session_id: uuid.UUID, *, lock: bool = False) -> Session:
+        """The session a write acts in or for (D613): one the caller may act in (``binds``); any other, a session of
+        the member's on another device included, answers 404 like an unknown id."""
+        session = await self.own(principal, session_id, lock=lock)
+        if not self.binds(principal, session):
+            raise NotFound("session")
+        return session
+
+    async def member_scoped(self, principal: Principal, session_id: uuid.UUID) -> Session:
+        """The session a caller ends or carries its run into (D615, D617): ``own``'s member-scoped read, so the
+        person in the console reaches any session of hers; a service account acting for the member (a delegated
+        token) also needs ``binds``, so it never names the member's laptop session. Any other session answers 404
+        like an unknown id."""
+        session = await self.own(principal, session_id)
+        if principal.service_account_id is not None and not self.binds(principal, session):
+            raise NotFound("session")
+        return session
+
+    @staticmethod
+    def binds(principal: Principal, session: Session) -> bool:
+        """Whether the caller may act in ``session``, one of its member's (contracts/mcp.md "Sessions"): the session
+        token's own session; a session of the device token's device (a connector's sessions run on its connector
+        device); or, for a caller with no session and no device, a deviceless session its own service account
+        started (a delegated token's ``baton_session``, which issues no session token; a service token acting for
+        nobody opens no session, D614). ``own``'s
+        fallback to any session of the caller's member does not bind: a delegated token or a console without a baton
+        session would take on another device's session and its agent, and the journal would name that agent for
+        what it did."""
+        if principal.session_id is not None:
+            return principal.session_id == session.id
+        if principal.device_id is not None:
+            return session.device_id == principal.device_id
+        return (
+            session.device_id is None
+            and principal.service_account_id is not None
+            and session.service_account_id == principal.service_account_id
+        )
+
+    async def act_in(self, principal: Principal, session_id: uuid.UUID) -> Principal:
+        """The caller acting in the live session it names, when ``binds`` says it may. Anything else, and a session
+        that has ended, answers 404 like an unknown id, and the caller stays as it was."""
+        session = await self.own(principal, session_id)
+        if not self.binds(principal, session) or not session.live:
+            raise NotFound("session")
+        return self.acting_in(principal, session)
 
     async def visible(
         self, principal: Principal, session_id: uuid.UUID, *, access_reason: str | None = None
@@ -502,6 +612,46 @@ class SessionService(ConsoleSessionStarter):
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._projects.visible(principal)
 
+    async def require_run_project(self, principal: Principal, run: ProgressRun, session: Session | None = None) -> None:
+        """A session runs only its own project's runs (R54.12, D537, D542): ``session`` (else the one the token names)
+        working in another project than the run's answers 409 ``run-in-another-project`` naming the run's project by
+        name and key, also when its person and agent are the step's responsible or its person owns the run. The
+        caller has read the run past its 404 (M3228), so the name reaches only one who may see the run. A call in no
+        session, a run in no project, and the console's own sign-in session pass: that session works in no project,
+        so the person in the console runs, resumes and carries the runs of any project she may see from it (D654); a
+        session of hers in another project that the console names, as a carry's target, answers the 409 (D655)."""
+        await self.require_run_project_id(principal, run.project_id, session)
+
+    async def require_run_project_id(
+        self, principal: Principal, project_id: uuid.UUID | None, session: Session | None = None
+    ) -> None:
+        """``require_run_project`` for a run of ``project_id`` that is not stored yet (``startRun`` and
+        ``startPlaybookRun``, D646): the same 409 ``run-in-another-project`` naming the project, which the caller has
+        read past its 404."""
+        if project_id is None:
+            return
+        if session is None and principal.session_id is not None:
+            session = await self._sessions.get(principal.org_id, principal.session_id)
+        if session is None or session.project_id == project_id or _console_sign_in(principal, session):
+            return
+        project = (await self._projects.project_names(principal.org_id, [project_id])).get(project_id)
+        key, name = (project.key, project.name) if project is not None else ("", "")
+        raise Conflict(
+            ProblemType.RUN_IN_ANOTHER_PROJECT,
+            f"This run belongs to {sanitize_inline(name)} ({sanitize_inline(key)}): start, close, resume or carry its "
+            "steps from a session in that project.",
+            extensions={"run_project": {"id": encode("prj", project_id), "key": key, "name": name}},
+        )
+
+    async def _require_step_project(self, principal: Principal, session: Session, step_id: uuid.UUID) -> None:
+        """The run step a lane takes: 404 when it is unknown or its run is one the caller may not see (R1.5), then
+        the run's project rule (``require_run_project``)."""
+        site = (await self._runs.step_sites(principal.org_id, [step_id])).get(step_id)
+        run = await self._runs.get(principal.org_id, site[0]) if site is not None else None
+        if run is None or not sees_run(principal, run, await self.visible_projects(principal)):
+            raise NotFound("step")
+        await self.require_run_project(principal, run, session)
+
     async def resolve_project(self, principal: Principal, remote: str) -> SessionProject | None:
         """The project a repository remote is bound to, or None when it is not coordinated (R2.2)."""
         return await self._projects.resolve(principal, remote, None)
@@ -519,8 +669,10 @@ class SessionService(ConsoleSessionStarter):
         place: WorkPlace | None = None,
     ) -> Session:
         """P4: one update of the session row; no scope lock, no claim row, no journal entry for the beat itself
-        (a state change it causes is journaled)."""
-        session = await self.own(principal, session_id)
+        (a state change it causes is journaled). The row is read locked: the beat writes the state it decided on,
+        so it decides on the state a concurrent unit (the sweeper turning the session idle or stale) committed,
+        never on the one before it, which it would write back without a journal entry."""
+        session = await self.acting(principal, session_id, lock=True)
         if not session.live:
             raise NotFound("session")
         was_stale = session.state is SessionState.STALE
@@ -538,13 +690,13 @@ class SessionService(ConsoleSessionStarter):
             await self._adopt_after_commit(session, tell=True)
         return session
 
-    async def renew_locks(self, principal: Principal, session: Session) -> int:
-        """After the heartbeat or call commits (P4, R24.2): the member's work item locks of the items this session
-        works on, whatever kind of work they are: an activity it runs in the item, a step it runs of the item's run,
-        a claim it holds on one of the item's activities, and for code the branch its place names. One lock per
-        transaction, in coordination."""
+    async def work_of(self, session: Session) -> SessionWork | None:
+        """In the heartbeat's or call's unit (P4, R24.2): what this session works on, whatever kind of work it is:
+        the items it runs an activity in, the item whose run has a step it runs, the items of its activities (a
+        claim it holds on one of them), and for code the branch its place names. None for a session with no member
+        or no project, whose heartbeat renews no lock."""
         if session.project_id is None or session.member_id is None:
-            return 0
+            return None
         worked: dict[uuid.UUID, LockCause] = {}
         activities = await self._activities.open_of_session(session.org_id, session.id)
         for activity in activities:
@@ -553,16 +705,24 @@ class SessionService(ConsoleSessionStarter):
         run = await self._runs.live_of_session(session.org_id, session.id)
         if run is not None and run.item_id is not None and any(s.state is StepState.RUNNING for s in run.steps):
             worked.setdefault(run.item_id, LockCause.STEP)
+        items = {a.id: a.item_id for a in activities if a.item_id is not None}
+        return SessionWork(session.project_id, session.branch, worked, items)
+
+    async def renew_locks(self, principal: Principal, work: SessionWork | None) -> int:
+        """After the heartbeat or call commits, outside any unit (P4): the member's work item locks of the items
+        ``work`` names, each renewed in a unit of its own by coordination."""
+        if work is None:
+            return 0
         return await self._coordination.renew_locks_of_session(
             principal,
-            project_id=session.project_id,
-            branch=session.branch,
-            worked=worked,
-            activity_items={a.id: a.item_id for a in activities if a.item_id is not None},
+            project_id=work.project_id,
+            branch=work.branch,
+            worked=work.worked,
+            activity_items=work.activity_items,
         )
 
     async def change_hooks_state(self, principal: Principal, session_id: uuid.UUID, hooks_state: str) -> Session:
-        session = await self.own(principal, session_id)
+        session = await self.acting(principal, session_id)
         events = session.change_hooks_state(hooks_state)
         await self._sessions.save(session)
         await self._record(session, events, self.attribution_of(session))
@@ -579,7 +739,10 @@ class SessionService(ConsoleSessionStarter):
         admin_reason: str | None = None,
         outcome: str | None = None,
     ) -> Session:
-        """The host, the CLI, the session's member, or an admin with a reason (P13)."""
+        """The host, the CLI, the session's member, or an admin with a reason (P13). Only the person takes an
+        admin's forced stop of any session of the organization (D623): a token an agent holds for an admin (a
+        delegated token, a session or a device token) reads the session as any other end does (``member_scoped``),
+        so another session answers 404 like an unknown id."""
         if reason is EndReason.ADMIN:
             if principal.org_role is not OrgRole.ADMIN:
                 raise Forbidden("Only an admin ends another person's session.")
@@ -587,27 +750,68 @@ class SessionService(ConsoleSessionStarter):
                 raise ValidationFailed(
                     "An admin ends a session with a reason of 10 to 500 characters.", slug=ProblemType.REASON_REQUIRED
                 )
+        if reason is EndReason.ADMIN and self._the_person(principal):
             session = await self._sessions.get(principal.org_id, session_id)
             if session is None:
                 raise NotFound("session")
         else:
-            session = await self.own(principal, session_id)
+            session = await self.member_scoped(principal, session_id)
         if not session.live:
             return session
         return await self.end_session(session, reason=reason, attribution=principal.attribution(), outcome=outcome)
 
+    @staticmethod
+    def _the_person(principal: Principal) -> bool:
+        """The person herself (D623, D636), decided as ``channel_of`` decides it: a member with no service account,
+        signed in to the console or holding an admin token. The console's principal always names its sign-in's
+        session and an admin token its device, so neither the session nor the device tells; a session, device or
+        delegated token is an agent's."""
+        return (
+            principal.kind is PrincipalKind.MEMBER
+            and principal.service_account_id is None
+            and (principal.console_session_id is not None or principal.token_kind == TOKEN_KIND_ADMIN)
+        )
+
     async def end_session(
-        self, session: Session, *, reason: EndReason, attribution: Attribution, outcome: str | None = None
+        self,
+        session: Session,
+        *,
+        reason: EndReason,
+        attribution: Attribution,
+        outcome: str | None = None,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
     ) -> Session:
         """Claims first (their scopes locked before the session row), then activities, the run, lanes, the
-        session's tokens, and the session log line (R27.1)."""
+        session's tokens, and the session log line (R27.1). ``device_id`` or ``token_id`` names what a revocation
+        revoked, so coordination releases the claims a pending handoff carries too, naming it (claims.md P13)."""
+        return (await self._end(session, reason, attribution, outcome, device_id, token_id))[0]
+
+    async def _end(
+        self,
+        session: Session,
+        reason: EndReason,
+        attribution: Attribution,
+        outcome: str | None,
+        device_id: uuid.UUID | None,
+        token_id: uuid.UUID | None,
+    ) -> tuple[Session, int]:
+        """The end of :meth:`end_session`, with the count of the claims it released."""
 
         async def first_batch(at: dt.datetime) -> None:
             session.end(now=at, reason=reason)
             await self._sessions.save(session)
 
+        # read before coordination releases them: the steps the session stops name them in their checkpoints
+        held = await self._coordination.held_claim_ids(session.org_id, session.id) if self._step_stops else []
         released, waiting = await self._coordination.end_session(
-            session.org_id, session.id, reason=reason.value, attribution=attribution, first_batch=first_batch
+            session.org_id,
+            session.id,
+            reason=reason.value,
+            attribution=attribution,
+            first_batch=first_batch,
+            device_id=device_id,
+            token_id=token_id,
         )
         if session.live:
             await first_batch(await self._clock.now())
@@ -619,11 +823,11 @@ class SessionService(ConsoleSessionStarter):
             await self._activities.save(activity)
             abandoned += 1
         if self._step_stops is not None:
-            await self._step_stops.get().stop_steps_of_session(session, attribution=attribution)
+            await self._step_stops.get().stop_steps_of_session(session, attribution=attribution, claim_ids=held)
         orphaned: uuid.UUID | None = None
         run = await self._runs.live_of_session(session.org_id, session.id)
         if run is not None:
-            based_on = run.version
+            based_on = run.revision
             events.extend(run.orphan())
             await self._runs.save(run, based_on)
             orphaned = run.id
@@ -638,7 +842,7 @@ class SessionService(ConsoleSessionStarter):
         await self._identity.end_session_tokens(session.org_id, session.id)
         await self._record(session, events, attribution)
         await self._log_line_of(session, outcome, attribution, now)
-        return session
+        return session, released
 
     async def _log_line_of(
         self, session: Session, outcome: str | None, attribution: Attribution, now: dt.datetime
@@ -680,6 +884,39 @@ class SessionService(ConsoleSessionStarter):
     async def live_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
         return await self._sessions.live_of_member(org_id, member_id)
 
+    async def end_revoked(
+        self,
+        org_id: uuid.UUID,
+        session_ids: Sequence[uuid.UUID],
+        reason: EndReason,
+        *,
+        device_id: uuid.UUID | None = None,
+        token_id: uuid.UUID | None = None,
+    ) -> RevokedSessions:
+        """A revocation ends the live sessions of the revoked device (``device_id``, either reason) or token
+        (``token_id``; neither for a revoked family), in the revoking unit: each releases every claim it holds,
+        carried ones included, ``device_lost`` or ``token_revoked`` (claims.md P13, ADR 0052 decision 1).
+
+        The locks come in one order (D461, D513): the scopes of all the sessions' claims, sorted, then the session
+        rows ``FOR UPDATE`` in id order, the order a single session's end takes them. Under the row locks the scopes
+        are read again: a claim that committed in between, in a scope not locked yet, makes the unit start again, so
+        its retry locks that scope before the rows. Only the sessions still live once their rows are locked end, so a
+        session its host ended meanwhile is left as its host ended it."""
+        ids = sorted(set(session_ids))
+        if not ids:
+            return RevokedSessions(0, 0)
+        locked = await self._coordination.lock_scopes_of_sessions(org_id, ids)
+        rows = await self._sessions.locked_many(org_id, ids)
+        await self._coordination.confirm_scopes_of_sessions(org_id, ids, locked)
+        ended = released = 0
+        for session in rows:
+            if not session.live:
+                continue
+            _, claims = await self._end(session, reason, Attribution.system(org_id), None, device_id, token_id)
+            ended += 1
+            released += claims
+        return RevokedSessions(ended, released)
+
     async def end_sessions(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], reason: EndReason) -> int:
         ended = 0
         for session_id in session_ids:
@@ -690,14 +927,20 @@ class SessionService(ConsoleSessionStarter):
         return ended
 
     async def sweep(self, org_id: uuid.UUID, limit: int = 500) -> int:
-        """The session timers of one organization: idle, stale, then ended after the stale timeout (R27, D28)."""
+        """The session timers of one organization: idle, stale, then ended after the stale timeout (R27, D28).
+
+        Each project's timers are read once per pass, not once per session: a pass over hundreds of sessions of one
+        project otherwise reads the same policy hundreds of times inside the sweep's unit."""
         now = await self._clock.now()
         changed = 0
+        timers_of: dict[uuid.UUID | None, SessionTimers] = {}
         for session_id in await self._sessions.due(org_id, now, limit):
             session = await self._sessions.get(org_id, session_id)
             if session is None or not session.live:
                 continue
-            timers = await self.timers(org_id, session.project_id)
+            timers = timers_of.get(session.project_id)
+            if timers is None:
+                timers = timers_of[session.project_id] = await self.timers(org_id, session.project_id)
             if session.stale_timeout_reached(now=now, timers=timers):
                 await self.end_session(session, reason=EndReason.STALE_TIMEOUT, attribution=Attribution.system(org_id))
                 changed += 1
@@ -726,10 +969,12 @@ class SessionService(ConsoleSessionStarter):
         scope_patterns: tuple[str, ...] = (),
     ) -> Lane:
         """A sub-agent of the session (R28.6); the same live host agent id is the same lane."""
-        session = await self.own(principal, session_id)
+        session = await self.acting(principal, session_id)
         if not session.live:
             raise NotFound("session")
         await self.refuse_viewer(principal, session.project_id, "start lanes")
+        if step_id is not None:
+            await self._require_step_project(principal, session, step_id)
         if host_agent_id is not None:
             existing = await self._lanes.find_live(principal.org_id, session.id, host_agent_id)
             if existing is not None:
@@ -759,10 +1004,11 @@ class SessionService(ConsoleSessionStarter):
     async def end_lane(
         self, principal: Principal, session_id: uuid.UUID, lane_id: uuid.UUID, outcome: LaneOutcome
     ) -> Lane:
-        session = await self.own(principal, session_id)
+        session = await self.acting(principal, session_id)
         lane = await self._lanes.get(principal.org_id, lane_id)
         if lane is None or lane.session_id != session.id:
             raise NotFound("lane")
+        await self.refuse_marked_viewer(principal, session.project_id)
         event = lane.end(now=await self._clock.now(), outcome=outcome)
         await self._lanes.save(lane)
         await self._record(session, [event], self.attribution_of(session))
@@ -780,7 +1026,8 @@ class SessionService(ConsoleSessionStarter):
         return lane
 
     async def post_status(self, principal: Principal, session_id: uuid.UUID, text: str) -> StatusBlock:
-        session = await self.own(principal, session_id)
+        session = await self.acting(principal, session_id)
+        await self.refuse_marked_viewer(principal, session.project_id)
         block, event = StatusBlock.post(
             org_id=principal.org_id,
             status_id=uuid7(),
@@ -898,3 +1145,36 @@ def sees(
     if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
         return True
     return project_id is not None and project_id in visible and principal.can_see_project(project_id)
+
+
+def _console_sign_in(principal: Principal, session: Session) -> bool:
+    """Whether ``session`` is the execution session behind the caller's console sign-in (``start_console_session``),
+    which identity names in the console's principal: it works in no project (D654). A session, device or delegated
+    token never carries a console session, so it stays bound to its session's project."""
+    return principal.console_session_id is not None and session.id == principal.session_id
+
+
+_OPEN_STEPS = frozenset({StepState.PENDING, StepState.RUNNING, StepState.BLOCKED, StepState.UNVERIFIED})
+
+
+def sees_run(principal: Principal, run: ProgressRun, visible: frozenset[uuid.UUID]) -> bool:
+    """A run the caller may see (D525, D592), the rule My work's ``run_seen`` reads in SQL: admins and auditors see
+    every run; a run of a project, the readers of that project, its owner included only while they read it, so an
+    owner removed from the project loses the run; a run in no project, its owner and the people one of its open steps
+    names as its responsible person, themselves or beside one of their agents or lanes (an agent keeps its person
+    beside it, R54.1). That is worked out from the run as it is at each read, never kept, so the run is out of their
+    sight (404) once the step closes or moves. A token limited to some projects sees no other run in no project.
+    ``sees`` keeps deciding a member's own sessions and decisions, which stay theirs in a project they left."""
+    if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+        return True
+    if run.project_id is not None:
+        return sees(principal, run.project_id, None, visible)
+    member = principal.member_id
+    if member is not None and member == run.owner_member_id:
+        return True
+    if principal.project_ids is not None or member is None:
+        return False
+    return any(
+        step.state in _OPEN_STEPS and step.responsible is not None and step.responsible.of_person(member)
+        for step in run.steps
+    )

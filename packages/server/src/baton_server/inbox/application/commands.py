@@ -48,6 +48,9 @@ class AnswerRequest(Command[Body]):
     """The calling session is the approver's own chat or Cowork session."""
     accept: bool | None = None
     """A take request's answer: true accepts it (R56.4)."""
+    session_id: uuid.UUID | None = None
+    """The caller's own session the answer is made from, when its token names none (a chat at ``/mcp``): a step
+    approval records it as the approver's session."""
 
 
 @dataclass(frozen=True)

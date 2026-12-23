@@ -1,25 +1,37 @@
 """The session-start briefing (R29.4, R29.5, R2.4): structured lists for tools and a text form for agents.
 
-Order: pending handoffs for the member, the note's current state, the member's Now items, items locked by others,
-other live sessions in the project, claims of others overlapping the session's branch scope, the three most relevant
-lessons, then decisions of the last seven days and accepted handoffs. Each list shows five entries and counts the
-rest; the text form stays within 2,000 characters (about 500 tokens, inside the 1,500-token ceiling of agent text)
-and frames or sanitizes every person-written value (C-SN-01).
+Its first line names the claims parked for the member that the session's start adopted (R35.14). Order: pending
+handoffs for the member, the member's steps left unverified with their last checkpoint (R52.8), the note's current
+state, the member's Now items, the member's claims held by their other sessions or parked for them (R41.6), items
+locked by others, other live sessions in the project, claims of others overlapping the session's branch scope, the
+three most relevant lessons, then decisions of the last seven days and accepted handoffs. Each list shows five
+entries and counts the rest; the text form stays within 2,000 characters (about 500 tokens, inside the 1,500-token
+ceiling of agent text) and frames or sanitizes every person-written value (C-SN-01).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
+from urllib.parse import unquote, urlsplit
 
 from pyfly.container import service
 
+from baton_protocol.ids import encode
 from baton_server.knowledge.application.lessons import LessonService, Recalled
-from baton_server.knowledge.application.ports import BriefingSources, Directory, Listing, Sessions
-from baton_server.knowledge.domain.briefing import BriefingSection, Entry, compose_text
+from baton_server.knowledge.application.ports import (
+    BriefingSources,
+    Directory,
+    Listing,
+    Sessions,
+    StepsToResume,
+    StepToResume,
+)
+from baton_server.knowledge.domain.briefing import AdoptedClaims, BriefingSection, Entry, compose
 from baton_server.knowledge.domain.recall import PER_ANSWER, RecallQuery
 from baton_server.portfolio.application.api import NoteSection, PortfolioApi
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -27,7 +39,22 @@ from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.api import ItemList, WorkApi
 
 SHOWN: Final = 5
+LIVE_SHOWN: Final = 3
+"""The other live sessions a briefing lists (D649): a session is its largest entry, and the JSON stays within 16 KiB
+(NFR-6); ``reportWho`` and ``baton_who`` list them all."""
 DECISION_WINDOW: Final = dt.timedelta(days=7)
+_FOLDING: Final = {
+    "Other live sessions here": 0,
+    "Your Now items": 1,
+    "Decisions of the last 7 days": 2,
+    "Project note": 3,
+    "Lessons": 4,
+    "Items locked by others": 5,
+    "Handoffs you accepted": 6,
+    "Your other claims here": 7,
+}
+"""The order whole sections fold to their title and count when the text is too long (contracts/hooks.md); pending
+handoffs, the member's unverified steps and claims by others overlapping the session's place never fold."""
 TTL_MS: Final = 30_000
 NOTE_DIGEST: Final = 400
 
@@ -48,10 +75,15 @@ class Briefing:
     recent_decisions: Listing = field(default_factory=lambda: Listing((), 0))
     accepted_handoffs: Listing = field(default_factory=lambda: Listing((), 0))
     names: dict[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
+    adopted_claims: Listing = field(default_factory=lambda: Listing((), 0))
+    adopting: int = 0
+    """Claims parked for the member that are still being adopted after the start (claims.md P16)."""
+    own_claims: Listing = field(default_factory=lambda: Listing((), 0))
+    unverified_steps: StepsToResume = field(default_factory=lambda: StepsToResume((), 0))
 
     @property
     def counts(self) -> dict[str, int]:
-        """Entries beyond the five shown, per list."""
+        """Entries beyond those shown, per list: beyond five, and beyond three for the live sessions (D649)."""
         lists: dict[str, int] = {
             "pending_handoffs": self.pending_handoffs.total,
             "now_items": self.now_items.total,
@@ -60,8 +92,12 @@ class Briefing:
             "claims_by_others": self.claims_by_others.total,
             "recent_decisions": self.recent_decisions.total,
             "accepted_handoffs": self.accepted_handoffs.total,
+            "adopted_claims": self.adopted_claims.total,
         }
-        return {name: max(0, total - SHOWN) for name, total in lists.items()}
+        counts = {
+            name: max(0, total - (LIVE_SHOWN if name == "live_sessions" else SHOWN)) for name, total in lists.items()
+        }
+        return {**counts, "adopted_claims_pending": self.adopting}
 
 
 def _get(record: Mapping[str, Any], *path: str) -> Any:
@@ -75,6 +111,52 @@ def _get(record: Mapping[str, Any], *path: str) -> Any:
 
 def _str(value: Any, default: str = "") -> str:
     return value if isinstance(value, str) else default
+
+
+def _moment(at: dt.datetime, now: dt.datetime) -> str:
+    """A time of day in UTC, with its date when that is not today's."""
+    at, today = at.astimezone(dt.UTC), now.astimezone(dt.UTC)
+    return at.strftime("%H:%M UTC") if at.date() == today.date() else at.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _key(record: Mapping[str, Any]) -> str:
+    return _str(record.get("resource_key") or record.get("pattern"), "a resource")
+
+
+def _document(ref: Mapping[str, Any]) -> str:
+    """A document as people name it: a URL by its last path segment, decoded, else as the claim gives it."""
+    named = _str(ref.get("uri") or ref.get("document"), "a document")
+    if "://" not in named:
+        return named
+    segments = [segment for segment in urlsplit(named).path.split("/") if segment]
+    return unquote(segments[-1]) if segments else urlsplit(named).netloc or named
+
+
+def _what(record: Mapping[str, Any]) -> str:
+    """What a ``Claim`` body covers as people read it (D380, as ``Claim.resource_text`` writes it): a path claim's
+    first pattern, a document with its part, a dataset with its partition, a named resource by its name; else the
+    claim's key."""
+    resource = record.get("resource")
+    if not isinstance(resource, Mapping):
+        return _key(record)
+    ref = cast("Mapping[str, Any]", resource)
+    kind = ref.get("kind")
+    if kind == "path" and ref.get("patterns"):
+        return _str(cast("list[Any]", ref["patterns"])[0], _key(record))
+    if kind in ("doc", "doc_part"):
+        part = cast("Mapping[str, Any]", ref.get("part") or {}) if kind == "doc_part" else {}
+        path = "/".join(str(segment) for segment in cast("list[Any]", part.get("path") or []))
+        label = part.get("label") or path or part.get("sheet") or part.get("range") or part.get("id")
+        return f"{_document(ref)} §{label}" if label else _document(ref)
+    if kind == "dataset" and isinstance(ref.get("dataset"), Mapping):
+        dataset = cast("Mapping[str, Any]", ref["dataset"])
+        partition = cast("list[Mapping[str, Any]]", dataset.get("partition") or [])
+        pairs = ", ".join(f"{pair.get('key')}={pair.get('value')}" for pair in partition)
+        name = _str(dataset.get("name"), _key(record))
+        return f"{name} ({pairs})" if pairs else name
+    if kind == "named" and isinstance(ref.get("named"), str):
+        return str(ref["named"])
+    return _key(record)
 
 
 @service
@@ -98,7 +180,41 @@ class BriefingService:
         self._clock = clock
         self._directory = directory
 
-    async def compose(self, principal: Principal, session_id: uuid.UUID) -> Briefing:
+    async def compose(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int = 0,
+        adopted: Sequence[uuid.UUID] = (),
+        adopting: int = 0,
+        recall: bool = False,
+    ) -> Briefing:
+        """The briefing; its text leaves ``reserve`` characters for the fixed lines a hook answer adds after it, and
+        only the lessons the text shows are answered (contracts/hooks.md). With ``recall`` (the session's start, a
+        writing unit) those lessons are marked for the hour and journaled as recalled from the briefing (R29.3,
+        R29.6); without it (``getBriefing`` and ``baton_briefing``, reads at a journal position, R51) the briefing
+        still leaves out the lessons marked this hour and writes nothing (D628). ``adopted``: the
+        claims the session's start adopted, in adoption order, and ``adopting`` how many more it adopts after the
+        start commits (claims.md P16); the first line names them. Every list checks the caller's projects, so the
+        caller's project roles are read once for the whole briefing."""
+        # Nothing inside writes a team, grant or project or starts a task that outlives the block: the remembered
+        # roles would go stale or leak.
+        with self._portfolio.remembering_roles(principal):
+            return await self._compose(
+                principal, session_id, reserve=reserve, adopted=adopted, adopting=adopting, recall=recall
+            )
+
+    async def _compose(
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reserve: int,
+        adopted: Sequence[uuid.UUID],
+        adopting: int,
+        recall: bool,
+    ) -> Briefing:
         facts = await self._sessions.session_facts(principal, session_id)
         project_id = facts.project_id
         if project_id is None:
@@ -108,11 +224,14 @@ class BriefingService:
         info = (await self._portfolio.projects(principal.org_id, [project_id])).get(project_id)
         now = await self._clock.now()
         pending = await self._sources.pending_handoffs(principal, project_id, SHOWN)
+        adopted_claims = await self._sources.adopted_claims(principal, adopted, SHOWN) if adopted else Listing((), 0)
+        steps = await self._sources.unverified_steps(principal, project_id, SHOWN)
         note = await self._portfolio.note_section(principal, project_id, "current_state")
         now_items = await self._work.now_items(principal, [project_id], limit=SHOWN)
+        here = await self._sources.claims_here(principal, session_id, project_id, facts.branch, SHOWN)
+        own, claims = here.own, here.others
         locked = await self._work.locked_by_others(principal, project_id, limit=SHOWN)
-        live = await self._sources.live_sessions(principal, project_id, session_id, SHOWN)
-        claims = await self._sources.claims_by_others(principal, session_id, SHOWN)
+        live = await self._sources.live_sessions(principal, project_id, session_id, LIVE_SHOWN)
         lessons = await self._lessons.recall(
             principal,
             session_id=session_id,
@@ -120,6 +239,7 @@ class BriefingService:
             query=RecallQuery(),
             limit=PER_ANSWER,
             surface="briefing",
+            journal=False,
         )
         decisions = await self._sources.recent_decisions(principal, project_id, now - DECISION_WINDOW, SHOWN)
         accepted = await self._sources.accepted_handoffs(principal, project_id, SHOWN)
@@ -127,10 +247,20 @@ class BriefingService:
         found = await self._directory.members(principal.org_id, {a for a in authors if a is not None})
         names = {member.id: member.display_name for member in found.values()}
         header = f"baton briefing for {info.key if info else 'this project'}"
-        text = compose_text(
-            self._sections(pending, note, now_items, locked, live, claims, lessons, decisions, accepted, names),
-            header=header,
+        sections = self._sections(
+            pending, note, now_items, locked, live, claims, lessons, decisions, accepted, names, steps, own, now
         )
+        keys = [_what(record) for record in adopted_claims.items[:SHOWN]]
+        composed = compose(
+            [dataclasses.replace(section, fold=_FOLDING.get(section.title)) for section in sections],
+            header=header,
+            reserve=reserve,
+            adopted=AdoptedClaims(keys, adopted_claims.total, adopting),
+        )
+        text = composed.text
+        lessons = lessons[: composed.shown.get("Lessons", 0)]
+        if recall:
+            await self._lessons.mark_recalled(principal, session_id, lessons, surface="briefing", now=now)
         return Briefing(
             session_id,
             project_id,
@@ -146,7 +276,38 @@ class BriefingService:
             decisions,
             accepted,
             names,
+            adopted_claims=adopted_claims,
+            adopting=adopting,
+            own_claims=own,
+            unverified_steps=steps,
         )
+
+    @staticmethod
+    def _steps_section(steps: StepsToResume, now: dt.datetime) -> BriefingSection:
+        """The member's steps that the sessions running them left unverified, each by its number, name and handle
+        with its last checkpoint (R52.8)."""
+
+        def entry(step: StepToResume) -> Entry:
+            named = (str(step.number), step.name, encode("stp", step.step_id))
+            if step.checkpoint_at is None:
+                return ("step {} {} ({}), no checkpoint", named, None)
+            return ("step {} {} ({}), last checkpoint {}", (*named, _moment(step.checkpoint_at, now)), None)
+
+        entries = [entry(step) for step in steps.items[:SHOWN]]
+        return BriefingSection("Your unverified steps", entries, max(0, steps.total - len(entries)))
+
+    @staticmethod
+    def _own_section(own: Listing) -> BriefingSection:
+        """The member's claims held by their other sessions or parked for them, each by its key and mode (R41.6)."""
+
+        def entry(record: Mapping[str, Any]) -> Entry:
+            mode = _str(record.get("mode"), "exclusive")
+            if record.get("lease_class") == "parked":
+                return ("{} ({}, parked)", (_what(record), mode), None)
+            return ("{} ({})", (_what(record), mode), None)
+
+        entries = [entry(record) for record in own.items[:SHOWN]]
+        return BriefingSection("Your other claims here", entries, max(0, own.total - len(entries)))
 
     def _sections(
         self,
@@ -160,6 +321,9 @@ class BriefingService:
         decisions: Listing,
         accepted: Listing,
         names: Mapping[uuid.UUID, str],
+        steps: StepsToResume,
+        own: Listing,
+        now: dt.datetime,
     ) -> list[BriefingSection]:
         sections: list[BriefingSection] = []
 
@@ -168,12 +332,16 @@ class BriefingService:
             sections.append(BriefingSection(title, entries, max(0, listing.total - len(entries))))
 
         def handoff(record: Mapping[str, Any]) -> Entry:
+            """The sender and, framed, what the receiver does next (AC-128); the current state when it names none."""
             sender = _str(_get(record, "sender", "member", "display_name"), "a teammate")
-            context = _get(record, "context", "current_state", "text")
+            next_steps = _get(record, "context", "next_steps", "text")
+            context = next_steps if isinstance(next_steps, str) and next_steps else None
+            context = context or _get(record, "context", "current_state", "text")
             authored = (context, sender, None) if isinstance(context, str) and context else None
             return ("handoff from {}", (sender,), authored)
 
         listed("Pending handoffs for you", pending, handoff)
+        sections.append(self._steps_section(steps, now))
         if note is not None and note.text.text:
             author = names.get(note.updated_by_member_id) if note.updated_by_member_id else None
             entry: Entry = ("current state:", (), (note.text.text[:NOTE_DIGEST], author or "a teammate", None))
@@ -189,6 +357,7 @@ class BriefingService:
                 max(0, now_items.total - min(SHOWN, len(now_items.items))),
             )
         )
+        sections.append(self._own_section(own))
 
         def locked_entry(view: Any) -> Entry:
             holder = view.people.get(view.lock.holder_member_id) if view.lock else None

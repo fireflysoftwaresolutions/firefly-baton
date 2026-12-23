@@ -40,6 +40,7 @@ from typing import Any, Final
 
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.confirmations import needs_confirmation, person_confirmed
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
@@ -225,7 +226,9 @@ def channel_of(principal: Principal, *, confirmed_tool: bool = False, session_is
     any other session it answers 409 ``session-not-eligible`` (ADR 0043, ADR 0044 decision 7), and only through the
     chat connector's OAuth grant (token kind ``oauth``, a chat surface, trust ``mcp_connector``): a device, session
     or header connector token that a caller marks confirmed still answers 409 (C-BE-36). At ``/mcp`` a device
-    credential (trust ``mcp_device``) is one an agent holds: it never counts as the person (D169, ADR 0047)."""
+    credential (trust ``mcp_device``) is one an agent holds: it never counts as the person (D169, ADR 0047). On a
+    mutating REST request the device token is the person only while a person confirmation of that request is used
+    in the open unit (``shared.kernel.confirmations``); reads keep it as the person."""
     if confirmed_tool:
         chat_grant = (
             principal.token_kind == _OAUTH_TOKEN_KIND
@@ -239,6 +242,8 @@ def channel_of(principal: Principal, *, confirmed_tool: bool = False, session_is
             )
         return Channel.CONFIRMED_CHAT
     if principal.kind is PrincipalKind.SERVICE_ACCOUNT or principal.trust is TrustLevel.MCP_DEVICE:
+        return Channel.AGENT
+    if needs_confirmation(principal) and not person_confirmed(principal):
         return Channel.AGENT
     if principal.console_session_id is not None or principal.token_kind in _PERSON_TOKEN_KINDS:
         return Channel.PERSON
@@ -721,12 +726,7 @@ def _require_eligible(unit: Unit, change: Change, result: Assignment) -> None:
         holder = candidate.holder
         if holder.kind is HolderKind.TEAM:
             continue
-        if not candidate.may_work:
-            whose = "The agent's person" if holder.kind in (HolderKind.AGENT, HolderKind.LANE) else "This person"
-            error = ValidationFailed(f"{whose} may not work in this project.", errors=[(pointer, "may not work here")])
-            if candidate.person_ref is not None:
-                error.extensions["person"] = dict(candidate.person_ref)
-            raise error
+        require_may_work(pointer, candidate)
         missing = (
             holder.kind is HolderKind.AGENT
             and unit.capability is not None
@@ -741,6 +741,21 @@ def _require_eligible(unit: Unit, change: Change, result: Assignment) -> None:
             )
             lacking.extensions["capability"] = unit.capability
             raise lacking
+
+
+def require_may_work(pointer: str, candidate: Candidate) -> None:
+    """422 ``validation`` naming the person when the candidate may not work in the project: a former member, an
+    agent whose person may not, or a viewer of the project, who is never responsible nor accountable (ADR 0048).
+    ``decide`` checks every new responsible and accountable with it, and a plan's owner and default accountable,
+    who answer for the plan's work, are checked the same way."""
+    if candidate.may_work:
+        return
+    agent = candidate.holder.kind in (HolderKind.AGENT, HolderKind.LANE)
+    whose = "The agent's person" if agent else "This person"
+    error = ValidationFailed(f"{whose} may not work in this project.", errors=[(pointer, "may not work here")])
+    if candidate.person_ref is not None:
+        error.extensions["person"] = dict(candidate.person_ref)
+    raise error
 
 
 def _releases_lock(actor: Actor, unit: Unit, result: Assignment) -> bool:
@@ -808,5 +823,6 @@ __all__ = [
     "channel_of",
     "decide",
     "may_work_on",
+    "require_may_work",
     "require_take_limits",
 ]

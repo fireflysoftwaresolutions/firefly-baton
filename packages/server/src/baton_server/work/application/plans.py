@@ -17,16 +17,18 @@ from typing import Any, Protocol
 from pyfly.container import component, service
 
 from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
+from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.work.application.ports import Directory, Inbox, PlanQuery, PlanRepository, SearchIndex
-from baton_server.work.application.services import require_scope
+from baton_server.work.application.services import HIDING_KINDS, require_scope, seen_plans
 from baton_server.work.application.views import Person, PlanView, RevisionView
 from baton_server.work.domain.ids import is_plan_id, new_human_id
 from baton_server.work.domain.imports import ImportedChange, original
@@ -35,6 +37,16 @@ from baton_server.work.domain.search import plan_document
 from baton_server.work.domain.values import parse_enum
 
 REASON_LIMIT = 2_000
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedPlan:
+    """One devkit version of a plan, imported: the plan, and the human id of the plan its ``supersedes`` names when
+    that plan stays as it was because the importer does not maintain its project or initiative (None when it was
+    superseded, needed nothing, or is unknown or hidden to the importer, which the import never tells apart)."""
+
+    plan_id: uuid.UUID
+    not_superseded: str | None = None
 
 
 class PlanApprovals(Protocol):
@@ -77,6 +89,15 @@ class PlanService:
             principal.org_id, field_name, text, author_member_id=principal.member_id, limit=limit
         )
 
+    async def _imported_text(
+        self, principal: Principal, field_name: str, text: str, limit: int, author: uuid.UUID | None
+    ) -> TextField:
+        """A text of an imported plan: as its original member wrote it, or by nobody when devkit names none or
+        baton composed it; never by the importing member, whose journal entry records the import (D372)."""
+        return await self._d.journal.store_text(
+            principal.org_id, field_name, text, author_member_id=author, limit=limit
+        )
+
     async def resolve_plan(self, org_id: uuid.UUID, ref: str) -> Plan:
         plan: Plan | None = None
         if is_plan_id(ref):
@@ -109,7 +130,7 @@ class PlanService:
         if initiative_id is None:
             raise NotFound("plan")
         access = await self._d.portfolio.require_initiative(
-            principal, initiative_id, write=needed is not ProjectRole.VIEWER
+            principal, initiative_id, write=needed is not ProjectRole.VIEWER, scope=scope
         )
         roles = await self._d.portfolio.roles(principal)
         held = [roles[pid] for pid in access.project_ids if pid in roles]
@@ -118,16 +139,38 @@ class PlanService:
             raise Forbidden(f"This needs the {needed.value} role on a member project.")
         return best
 
+    async def _plan_role(
+        self, principal: Principal, plan: Plan, *, needed: ProjectRole, scope: Scope, writable: bool = False
+    ) -> ProjectRole:
+        """The caller's role on an existing plan's project or initiative. One the caller may not see answers as an
+        unknown plan does, so no operation that names the plan tells that it exists (R1.5)."""
+        try:
+            return await self._role(
+                principal,
+                project_id=plan.project_id,
+                initiative_id=plan.initiative_id,
+                needed=needed,
+                scope=scope,
+                writable=writable,
+            )
+        except NotFound as hidden:
+            if hidden.slug is not ProblemType.NOT_FOUND or hidden.kind not in HIDING_KINDS:
+                raise
+            raise NotFound("plan") from None
+
     async def role_on(self, principal: Principal, plan: Plan, *, needed: ProjectRole, scope: Scope) -> ProjectRole:
-        """The caller's role on the plan's project or initiative (404 invisible, 403 below ``needed``)."""
-        return await self._role(
-            principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
-            needed=needed,
-            scope=scope,
-            writable=needed is not ProjectRole.VIEWER,
+        """The caller's role on the plan's project or initiative (404 as an unknown plan when it may not see them,
+        403 below ``needed``)."""
+        return await self._plan_role(
+            principal, plan, needed=needed, scope=scope, writable=needed is not ProjectRole.VIEWER
         )
+
+    async def require_visible(self, principal: Principal, plan: Plan) -> None:
+        """404 as an unknown plan when the caller may not see the plan's project or initiative (R1.5). It reads no
+        role and no scope, so an operation that answers its own rights first (a person's own hand, the plan's owner)
+        decides before them that the plan exists for this caller."""
+        if plan.id not in await seen_plans(self._d.portfolio, principal, [plan]):
+            raise NotFound("plan")
 
     async def plan_by_id(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
         return await self._d.plans.get(org_id, plan_id)
@@ -269,12 +312,17 @@ class PlanService:
         supersedes: str | None = None,
         created_at: dt.datetime | None = None,
         original_member: uuid.UUID | None = None,
+        approved_by: uuid.UUID | None = None,
         history: Sequence[ImportedChange] = (),
-    ) -> uuid.UUID:
+    ) -> ImportedPlan:
         """One devkit version of a plan, spec or doc (R32.4), in order from v1: the first creates the plan with its
         human id (an unversioned file is found again by its path), a later one revises it when its body or title
-        changed, an approved status records the approval devkit gave, and ``supersedes`` marks the older plan.
-        Runs in the importer's batch unit; the principal carries trust ``imported``."""
+        changed, an approved status records the approval devkit gave, by ``approved_by``, and ``supersedes`` marks
+        the older plan when the importer maintains its project or initiative. Runs in the importer's batch unit; the
+        principal carries trust ``imported``. Its body is stored as its original member wrote it and a reason as its
+        changelog entry's member wrote it; a plan devkit names nobody for is created and revised by nobody, and the
+        importing member owns its work (D371). An approval needs its approver: an approved status without
+        ``approved_by`` leaves the plan a draft (D393)."""
         if human_id is not None and not is_plan_id(human_id):
             raise ValidationFailed("Not a devkit plan id.", errors=[("/human_id", "not a plan id")])
         chosen_status = parse_enum(PlanState, status, "/status")
@@ -293,13 +341,17 @@ class PlanService:
             if human_id is not None
             else await self._d.plans.get_imported_by_path(org_id, path)
         )
-        why_text = next((change.why for change in history if change.version == version and change.why), None)
-        why = await self._text(principal, "reason", why_text, REASON_LIMIT) if why_text else None
+        entry = next((change for change in history if change.version == version and change.why), None)
+        why = (
+            await self._imported_text(principal, "reason", entry.why, REASON_LIMIT, entry.original_member)
+            if entry is not None and entry.why
+            else None
+        )
         provenance = original(created_at, original_member)
         if found is None:
             # Version 1 needs no reason (plan_revisions_reason_ck, D233), but an imported plan still gets one: the
             # devkit version it came from, when its devkit history gives none.
-            why = why or await self._text(principal, "reason", f"devkit version {version}", REASON_LIMIT)
+            why = why or await self._imported_text(principal, "reason", f"devkit version {version}", REASON_LIMIT, None)
             plan, revision, events = Plan.create(
                 id=uuid7(),
                 org_id=org_id,
@@ -308,12 +360,13 @@ class PlanService:
                 project_id=project_id,
                 initiative_id=initiative_id,
                 title=title,
-                body=await self._text(principal, "body", body, BODY_LIMIT),
+                body=await self._imported_text(principal, "body", body, BODY_LIMIT, original_member),
                 reason=why,
-                member_id=original_member or principal.member_id,
+                member_id=original_member,
                 now=now,
                 path_hint=path,
                 imported=True,
+                owner_member_id=original_member or principal.member_id,
             )
             events = [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
             await self._d.plans.add(plan, dataclasses.replace(revision, attribution=principal.attribution()))
@@ -324,15 +377,19 @@ class PlanService:
             events = []
             if body != plan.body.text or title != plan.title:
                 stored_body = (
-                    plan.body if body == plan.body.text else await self._text(principal, "body", body, BODY_LIMIT)
+                    plan.body
+                    if body == plan.body.text
+                    else await self._imported_text(principal, "body", body, BODY_LIMIT, original_member)
                 )
-                reason = why or await self._text(principal, "reason", f"devkit version {version}", REASON_LIMIT)
+                reason = why or await self._imported_text(
+                    principal, "reason", f"devkit version {version}", REASON_LIMIT, None
+                )
                 revision, events = plan.revise(
                     body=stored_body,
                     reason=reason,
                     title=title,
                     based_on=stored,
-                    member_id=original_member or principal.member_id,
+                    member_id=original_member,
                     now=now,
                 )
                 events = [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
@@ -340,42 +397,62 @@ class PlanService:
                     plan, based_on=stored, revision=dataclasses.replace(revision, attribution=principal.attribution())
                 )
                 stored = plan.version
-        if chosen_status is PlanState.APPROVED and plan.state is PlanState.DRAFT and self._d.approvals is not None:
+        if (
+            chosen_status is PlanState.APPROVED
+            and approved_by is not None
+            and plan.state is PlanState.DRAFT
+            and self._d.approvals is not None
+        ):
             approval_id = await self._d.approvals.record_plan_approval(
                 principal, plan_id=plan.id, human_id=plan.human_id, version=plan.version, project_id=plan.project_id
             )
-            revision, approved = plan.record_imported_approval(
-                approver=original_member, approval_id=approval_id, now=now
-            )
-            events += [dataclasses.replace(approved[0], payload={**approved[0].payload, **provenance})]
+            revision, approved = plan.record_imported_approval(approver=approved_by, approval_id=approval_id, now=now)
+            approval = original(created_at, approved_by)
+            events += [dataclasses.replace(approved[0], payload={**approved[0].payload, **approval})]
             await self._d.plans.save(
                 plan, based_on=stored, revision=dataclasses.replace(revision, attribution=principal.attribution())
             )
         await self._d.search.upsert(org_id, plan_document(plan))
         await self._record(principal, plan, events)
-        if supersedes is not None:
-            await self._import_supersede(principal, supersedes, plan, provenance)
-        return plan.id
+        kept = await self._import_supersede(principal, supersedes, plan, provenance) if supersedes else None
+        return ImportedPlan(plan.id, kept)
 
     async def _import_supersede(
         self, principal: Principal, older_ref: str, by: Plan, provenance: dict[str, object]
-    ) -> None:
+    ) -> str | None:
+        """The older plan devkit names, superseded by ``by`` when the importer maintains its project or initiative,
+        as ``supersedePlan`` needs: one the importer may not see stays like an unknown id, and one they see but do not
+        maintain stays and its human id is answered, for the import's report."""
         older = await self._d.plans.get_by_human_id(principal.org_id, older_ref)
         if older is None or older.state is PlanState.SUPERSEDED or older.id == by.id or older.kind is PlanKind.DOC:
-            return
-        reason = await self._text(principal, "reason", f"Superseded by {by.human_id} in devkit", REASON_LIMIT)
+            return None
+        try:
+            await self._role(
+                principal,
+                project_id=older.project_id,
+                initiative_id=older.initiative_id,
+                needed=ProjectRole.MAINTAINER,
+                scope=Scope.IMPORT,
+            )
+        except NotFound:
+            return None
+        except Forbidden:
+            return older.human_id
+        reason = await self._imported_text(
+            principal, "reason", f"Superseded by {by.human_id} in devkit", REASON_LIMIT, None
+        )
         events = older.supersede(by_plan_id=by.id, reason=reason)
         await self._d.plans.save(older, based_on=older.version, revision=None)
         await self._record(
             principal, older, [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
         )
+        return None
 
     async def plan(self, principal: Principal, ref: str, *, version: int | None = None) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
+        await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
@@ -418,10 +495,9 @@ class PlanService:
         self, principal: Principal, ref: str, *, body: str, title: str | None, reason: str, based_on: int | None
     ) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
+        await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.CONTRIBUTOR,
             scope=Scope.PLANS,
             writable=True,
@@ -449,10 +525,9 @@ class PlanService:
         self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
     ) -> Page[RevisionView]:
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
+        await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
@@ -464,27 +539,33 @@ class PlanService:
         return Page([RevisionView(revision, people) for revision in page.items], page.next_cursor)
 
     async def _may_approve(self, principal: Principal, plan: Plan, role: ProjectRole) -> bool:
+        """Whether the caller's role lets them approve the project's plans; 403 ``person-required`` for a token an
+        agent holds (the device token without a used person confirmation included, ADR 0047) unless the policy
+        lets agents approve plans."""
         policy = (await self._d.portfolio.effective_policy(principal.org_id, plan.project_id)).values
         approvals: dict[str, Any] = dict(policy.get("approvals", {}))
         needed = (
             ProjectRole.CONTRIBUTOR if approvals.get("plan_approvers") == "contributors" else ProjectRole.MAINTAINER
         )
-        if principal.agent_id is not None and "plan" not in approvals.get("agent_approvals_for", []):
-            return False
+        if channel_of(principal) is Channel.AGENT and "plan" not in approvals.get("agent_approvals_for", []):
+            raise PersonRequired(
+                "The policy does not let agents approve plans; your person approves it.",
+                console_path=f"/plans/{plan.human_id}",
+            )
         return role.at_least(needed)
 
     async def approve_plan(self, principal: Principal, ref: str, *, version: int, reason: str | None) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)
-        role = await self._role(
+        role = await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.CONTRIBUTOR,
             scope=Scope.PLANS,
             writable=True,
         )
         if principal.member_id is None:
             raise Forbidden("A person approves a plan.")
+        may_approve = await self._may_approve(principal, plan, role)
         why = await self._text(principal, "reason", reason, REASON_LIMIT) if reason else None
         approval_id: uuid.UUID | None = None
         if self._d.approvals is not None:
@@ -495,7 +576,7 @@ class PlanService:
         revision, events = plan.approve(
             version=version,
             approver=principal.member_id,
-            approver_may_approve=await self._may_approve(principal, plan, role),
+            approver_may_approve=may_approve,
             reason=why,
             now=await self._d.clock.now(),
             approval_id=approval_id,
@@ -504,6 +585,17 @@ class PlanService:
         await self._d.plans.save(plan, based_on=stored, revision=revision)
         await self._record(principal, plan, events)
         return await self._view(principal, plan)
+
+    async def require_supersede(self, principal: Principal, plan: Plan, successor: Plan) -> None:
+        """``supersedePlan``'s rights: a maintainer of the superseded plan's project or initiative, and write (a
+        contributor or above) on the successor's, which takes its work (D494): 404 for a plan the caller may not see,
+        403 below either role, a viewer of the successor included, and 409 ``archived-project`` when either plan's
+        project is archived, since both are written. Whether each plan exists for the caller is decided before any
+        right on either, so a successor it may not see answers as an unknown one whatever its rights (R1.5)."""
+        await self.require_visible(principal, plan)
+        await self.require_visible(principal, successor)
+        await self.role_on(principal, plan, needed=ProjectRole.MAINTAINER, scope=Scope.PLANS)
+        await self.role_on(principal, successor, needed=ProjectRole.CONTRIBUTOR, scope=Scope.PLANS)
 
     async def supersede_plan(
         self,
@@ -516,22 +608,8 @@ class PlanService:
         moved_runs: tuple[uuid.UUID, ...] = (),
     ) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
-            principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
-            needed=ProjectRole.MAINTAINER,
-            scope=Scope.PLANS,
-            writable=True,
-        )
         successor = await self.resolve_plan(principal.org_id, by)
-        await self._role(
-            principal,
-            project_id=successor.project_id,
-            initiative_id=successor.initiative_id,
-            needed=ProjectRole.VIEWER,
-            scope=Scope.READ,
-        )
+        await self.require_supersede(principal, plan, successor)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         stored = plan.version
         events = plan.supersede(by_plan_id=successor.id, reason=why, moved_items=moved_items, moved_runs=moved_runs)
@@ -541,10 +619,9 @@ class PlanService:
 
     async def anchors(self, principal: Principal, ref: str) -> tuple[Plan, list[Anchor]]:
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
+        await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
@@ -553,10 +630,9 @@ class PlanService:
     async def verify_body(self, principal: Principal, ref: str, *, sha256: str) -> BodyCheck:
         """devkit's copy of the body against the recorded hash; drift is journaled (R26.6)."""
         plan = await self.resolve_plan(principal.org_id, ref)
-        await self._role(
+        await self._plan_role(
             principal,
-            project_id=plan.project_id,
-            initiative_id=plan.initiative_id,
+            plan,
             needed=ProjectRole.VIEWER,
             scope=Scope.PLANS,
         )

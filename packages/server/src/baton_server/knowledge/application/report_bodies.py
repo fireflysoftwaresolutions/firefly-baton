@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from pyfly.container import service
@@ -23,8 +24,11 @@ from baton_server.knowledge.application.reports import (
 )
 from baton_server.portfolio.application.api import PortfolioApi, risk_authors, risk_body
 from baton_server.shared.kernel.assignment import Holder
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.references import ReferenceBook, References
+from baton_server.shared.kernel.text import frame
+from baton_server.shared.kernel.work_units import RunItem, UnitRoles, step_work_unit
 
 type Body = dict[str, Any]
 
@@ -39,7 +43,12 @@ def who_body(report: WhoReport) -> Body:
     return {
         "generated_at": format_time(report.generated_at),
         "sessions": [
-            {"session": dict(row["session"]), "step": row.get("step"), "claims": list(row.get("claims", []))}
+            {
+                "session": dict(row["session"]),
+                "step": row.get("step"),
+                "run_step": dict(row["run_step"]) if row.get("run_step") is not None else None,
+                "claims": list(row.get("claims", [])),
+            }
             for row in report.rows
         ],
     }
@@ -118,6 +127,9 @@ class ReportBodies:
         """``TeamView``: each person in name order with role, capabilities, agents and their live sessions, the
         availability this reader may see, load and work now; never ordered by load, no measured time (R36.2)."""
         rows: list[Body] = []
+        book = await self._references.book(
+            principal.org_id, agents=[agent.id for row in report.rows for agent in row.roster.agents]
+        )
         for row in report.rows:
             member = row.roster.member
             rows.append(
@@ -127,7 +139,7 @@ class ReportBodies:
                     "capabilities": sorted(row.roster.capabilities),
                     "agents": [
                         {
-                            "agent": _agent(agent, member.id, member.display_name),
+                            "agent": _agent(agent, member.id, member.display_name, _device_of(book, agent.id)),
                             "live_sessions": [dict(s) for s in row.now.sessions_by_agent.get(agent.id, ())],
                         }
                         for agent in row.roster.agents
@@ -150,6 +162,7 @@ class ReportBodies:
         people = [p.member_id for p in report.open_by_person] + [
             s.accountable for s in report.steps_needing if s.accountable
         ]
+        people += [s.goal.author_member_id for s in report.steps_needing if s.goal and s.goal.author_member_id]
         book = await self._references.book(
             principal.org_id,
             members=people + [h.member_id for h in holders if h.member_id],
@@ -196,7 +209,7 @@ class ReportBodies:
             ],
             "runs_active": [encode("run", run) for run in report.runs_active],
             "needs_new_responsible": [dict(unit) for unit in report.needs_new_responsible]
-            + [_step_unit(step, book) for step in report.steps_needing],
+            + [_step_unit(step, book, report.step_items) for step in report.steps_needing],
             "live_sessions": report.live_sessions,
             "latest_status": dict(report.latest_status) if report.latest_status is not None else None,
         }
@@ -206,8 +219,16 @@ def _former(member_id: uuid.UUID) -> Body:
     return {"id": encode("mbr", member_id), "display_name": "former member", "former": True}
 
 
-def _agent(agent: Agent, person_id: uuid.UUID, person_name: str) -> Body:
-    """``Agent``: the agent with its person (R46.5) and its own capacity, counted inside its person's (H4)."""
+def _device_of(book: ReferenceBook, agent_id: uuid.UUID) -> Body | None:
+    """The ``DeviceRef`` of the device or connector the agent runs on, as its ``AgentRef`` names it (R46.9)."""
+    ref = book.agent(agent_id)
+    device = ref.get("device") if ref is not None else None
+    return dict(device) if isinstance(device, dict) else None
+
+
+def _agent(agent: Agent, person_id: uuid.UUID, person_name: str, device: Body | None) -> Body:
+    """``Agent``: the agent with its person (R46.5), the device or connector it runs on (R46.9) and its own capacity,
+    counted inside its person's (H4)."""
     return {
         "id": encode("agt", agent.id),
         "member": {"id": encode("mbr", person_id), "display_name": person_name, "former": False},
@@ -219,6 +240,7 @@ def _agent(agent: Agent, person_id: uuid.UUID, person_name: str) -> Body:
         "capabilities": sorted(agent.capabilities),
         "surfaces": sorted(agent.surfaces),
         "capacity": agent.capacity,
+        "device": device,
     }
 
 
@@ -246,28 +268,40 @@ def _holder(holder: Holder, book: ReferenceBook) -> Body:
     return body
 
 
-def _step_unit(step: OpenStep, book: ReferenceBook) -> Body:
-    """An open step as a ``WorkUnit``."""
-    step_id = encode("stp", step.step_id)
-    return {
-        "unit": f"step:{step_id}",
-        "kind": "step",
-        "id": step_id,
-        "number": step.number,
-        "title": step.name,
-        "run": encode("run", step.run_id),
-        "project": encode("prj", step.project_id) if step.project_id is not None else None,
-        "plan": None,
-        "state": step.state,
-        "responsible": _holder(step.responsible, book) if step.responsible is not None else None,
-        "accountable": book.member(step.accountable),
-        "consulted": [_holder(h, book) for h in sorted(step.consulted, key=lambda h: (h.kind.value, str(h.id)))],
-        "informed": [_holder(h, book) for h in sorted(step.informed, key=lambda h: (h.kind.value, str(h.id)))],
-        "due_date": None,
-        "overdue": False,
-        "milestone": None,
-        "capability": step.kind_of_work,
-        "estimate_minutes": step.estimate_minutes,
-        "take_requests_open": 0,
-        "version": step.version,
-    }
+GOAL_LIMIT = 2_000
+"""A run's goal, as a run takes it (``createRun``)."""
+
+
+def _authored(text: TextField, book: ReferenceBook) -> Body:
+    """``AuthoredText``: the text, its author's ``MemberRef``, and the frame agents read."""
+    author = book.member(text.author_member_id)
+    name = str(author["display_name"]) if author is not None else "unknown"
+    return {"text": text.text, "author": author, "framed": frame(text.text, name, None, GOAL_LIMIT)}
+
+
+def _step_unit(step: OpenStep, book: ReferenceBook, items: Mapping[uuid.UUID, RunItem]) -> Body:
+    """An open step as a ``WorkUnit``, with its run's item as the reader may see it, its run's goal and the step it
+    waits for (D580)."""
+    goal = step.goal
+    return step_work_unit(
+        step_id=step.step_id,
+        number=step.number,
+        name=step.name,
+        run_id=step.run_id,
+        project_id=step.project_id,
+        plan=None,
+        state=step.state,
+        roles=UnitRoles(
+            responsible=_holder(step.responsible, book) if step.responsible is not None else None,
+            accountable=book.member(step.accountable),
+            consulted=[_holder(h, book) for h in sorted(step.consulted, key=lambda h: (h.kind.value, str(h.id)))],
+            informed=[_holder(h, book) for h in sorted(step.informed, key=lambda h: (h.kind.value, str(h.id)))],
+        ),
+        capability=step.kind_of_work,
+        estimate_minutes=step.estimate_minutes,
+        take_requests_open=0,
+        version=step.version,
+        item=items.get(step.item_id) if step.item_id is not None else None,
+        run_goal=_authored(goal, book) if goal is not None else None,
+        waits_for=step.waits_for,
+    )

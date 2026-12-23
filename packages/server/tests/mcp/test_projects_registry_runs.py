@@ -121,9 +121,8 @@ async def test_the_delivery_policy_is_read_by_the_project_key(
     assert "- review: two readers sign off" in text_of(read)
 
 
-async def test_a_source_is_added_to_a_research_corpus(
-    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
-) -> None:
+async def research_corpus(baton: Any, organization: Organization) -> uuid.UUID:
+    """A research corpus bound to the organization's project, at its first version."""
     corpus = uuid.uuid4()
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute(
@@ -141,6 +140,13 @@ async def test_a_source_is_added_to_a_research_corpus(
             organization.project_id,
             corpus,
         )
+    return corpus
+
+
+async def test_a_source_is_added_to_a_research_corpus(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    corpus = await research_corpus(baton, organization)
     token = await issue(organization)
     async with connected(application.url, token, "2026-07-28") as client:
         handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
@@ -259,3 +265,34 @@ async def test_a_step_approval_is_not_answered_by_baton_answer_nor_from_a_coding
     assert "baton_step_approve" in text_of(answered)
     assert problem(approved)["slug"] == "session-not-eligible"
     assert [error["pointer"] for error in problem(rejected)["errors"]] == ["/text"]
+
+
+async def test_a_corpus_entry_takes_its_retrieval_time_with_any_offset_in_utc_and_refuses_one_without(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """``retrieved_at`` is a date-time: whole seconds and another offset are the same moment; a time without an
+    offset names no moment and answers ``validation``."""
+    corpus = await research_corpus(baton, organization)
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28") as client:
+        handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
+
+        async def add(number: int, retrieved_at: str) -> Any:
+            return await client.call_tool(
+                "baton_corpus_add",
+                {
+                    "session": handle,
+                    "source": encode("src", corpus),
+                    "uri": f"https://example.org/eu-retail-survey-{number}",
+                    "title": f"EU retail survey, part {number}",
+                    "retrieved_at": retrieved_at,
+                },
+            )
+
+        in_utc = await add(1, "2026-12-23T19:19:43Z")
+        elsewhere = await add(2, "2026-12-23T21:19:43+02:00")
+        naive = await add(3, "2026-12-23T19:19:43")
+    for added in (in_utc, elsewhere):
+        assert not added.is_error, text_of(added)
+        assert (added.structured_content or {})["retrieved_at"] == "2026-12-23T19:19:43.000000Z"
+    assert problem(naive)["slug"] == "validation"

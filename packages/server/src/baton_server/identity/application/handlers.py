@@ -10,8 +10,9 @@ never inside one.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from typing import Any
 
 from pyfly.container import service
@@ -21,7 +22,13 @@ from pyfly.data.transaction import TransactionTemplate
 
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.accounts import DelegationService, DelegationView, ServiceAccountService
-from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn, validate_callback
+from baton_server.identity.application.confirmations import ConfirmationView, PersonConfirmationService
+from baton_server.identity.application.console_login import (
+    ConsoleLoginService,
+    SignedIn,
+    deployment_refusal,
+    validate_callback,
+)
 from baton_server.identity.application.device_login import (
     DeviceCode,
     DeviceLoginService,
@@ -33,6 +40,7 @@ from baton_server.identity.application.messages import (
     AddAwayPeriod,
     AddTeamMember,
     ApproveDevice,
+    ApprovePersonConfirmation,
     ChooseSignInOrganization,
     CompleteConsoleLogin,
     CreateConnectorToken,
@@ -43,13 +51,16 @@ from baton_server.identity.application.messages import (
     CreateServiceAccountToken,
     CreateTeam,
     DeactivateMember,
+    DeclinePersonConfirmation,
     DeleteInvitation,
     EndConsoleSession,
+    FindMemberByEmail,
     GetDevice,
     GetDeviceApproval,
     GetMe,
     GetMember,
     GetOrganization,
+    GetPersonConfirmation,
     GetTeam,
     ListAgents,
     ListAwayPeriods,
@@ -64,6 +75,7 @@ from baton_server.identity.application.messages import (
     MergeMember,
     PollDeviceToken,
     PreviewMemberMerge,
+    PreviewTeamMemberRemoval,
     ReactivateMember,
     ReissueToken,
     RemoveAwayPeriod,
@@ -83,8 +95,20 @@ from baton_server.identity.application.messages import (
     UpdateServiceAccount,
     UpdateTeam,
 )
+from baton_server.identity.application.org_sign_in import ProviderSignIn, SignInRefused
 from baton_server.identity.application.organization import OrganizationService
-from baton_server.identity.application.people import InvitationService, MemberService, MergePreview
+from baton_server.identity.application.outbound import (
+    ProviderStep,
+    ProviderStepFailed,
+    RateLimiter,
+    RefusedBy,
+)
+from baton_server.identity.application.people import (
+    InvitationService,
+    MemberService,
+    MergePreview,
+    require_own_channel,
+)
 from baton_server.identity.application.ports import (
     AgentRepository,
     ConsoleSessionStore,
@@ -92,6 +116,7 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
 )
+from baton_server.identity.application.provider_tests import ProviderTestCallbacks, provider_error_code
 from baton_server.identity.application.teams import TeamService, TeamView
 from baton_server.identity.application.tokens import TokenSecret, TokenService
 from baton_server.identity.application.views import (
@@ -101,6 +126,7 @@ from baton_server.identity.application.views import (
     PendingSignInView,
     SignedInView,
     SignInChoicesView,
+    TestedView,
 )
 from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile, WorkProfileService
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
@@ -108,20 +134,30 @@ from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import (
     IdTokenClaims,
     LoginAttempt,
+    LoginPurpose,
+    LoginStart,
     pending_csrf_matches,
     secret_hash,
     secret_shaped,
 )
 from baton_server.identity.domain.device_login import PollAnswer, hash_device_code
 from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.joining import email_domain
 from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.providers import ProviderSettings, RefusalReason
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import Token
 from baton_server.journal.application.api import TextView
-from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized
+from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+
+_GONE_ATTEMPT = "The sign-in expired or was used already; start again."
+EMAIL_LOOKUPS_PER_MINUTE = 30
+"""``findMemberByEmail`` calls a member makes a minute, over all their console sessions and devices, before 429
+(D254)."""
+_MINUTE = dt.timedelta(minutes=1)
 
 
 async def _in_unit[T](
@@ -211,6 +247,7 @@ class UpdateOrganizationHandler(CommandHandler[UpdateOrganization, Organization]
             legal_hold=command.legal_hold,
             legal_hold_reason=command.legal_hold_reason,
             privacy_notice=command.privacy_notice,
+            surface_contact=command.surface_contact,
         )
 
 
@@ -239,6 +276,23 @@ class GetTeamHandler(QueryHandler[GetTeam, TeamView]):
     @transactional(read_only=True)
     async def do_handle(self, query: GetTeam) -> TeamView:
         return await self._teams.get(query.principal, query.team_id, moment=query.moment)
+
+
+@query_handler
+@service
+class PreviewTeamMemberRemovalHandler(QueryHandler[PreviewTeamMemberRemoval, Mapping[str, object]]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: PreviewTeamMemberRemoval) -> Mapping[str, object]:
+        if query.moment is not None:
+            raise ValidationFailed(
+                "A removal is previewed at the present; as_of is not kept for it.",
+                errors=[("/query/as_of", "not kept for this read")],
+            )
+        return await self._teams.removal_preview(query.principal, query.team_id, query.member_id)
 
 
 @command_handler
@@ -301,6 +355,32 @@ class RemoveTeamMemberHandler(CommandHandler[RemoveTeamMember, uuid.UUID]):
 
 
 # -- members and invitations -----------------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class FindMemberByEmailHandler(QueryHandler[FindMemberByEmail, Page[MemberProfile]]):
+    """``findMemberByEmail`` (D254): the person's own channels only, then the member's read limit, then the lookup,
+    so a refused or limited call reads nothing and answers the same whether the address exists or not. The limit is
+    the member's, never a console session's: a new sign-in must not open another 30 lookups a minute."""
+
+    def __init__(self, members: MemberService, profiles: WorkProfileService, limiter: RateLimiter) -> None:
+        super().__init__()
+        self._members = members
+        self._profiles = profiles
+        self._limiter = limiter
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: FindMemberByEmail) -> Page[MemberProfile]:
+        principal = query.principal
+        require_own_channel(principal)
+        retry = await self._limiter.allow(
+            f"member-by-email:{principal.org_id}:{principal.member_id}", limit=EMAIL_LOOKUPS_PER_MINUTE, per=_MINUTE
+        )
+        if retry is not None:
+            raise RateLimited(retry)
+        found = await self._members.find_by_email(principal, query.email)
+        return Page(await self._profiles.profiles(principal, found), None)
 
 
 @query_handler
@@ -895,16 +975,99 @@ class ApproveDeviceHandler(CommandHandler[ApproveDevice, None]):
 
 @command_handler
 @service
-class StartConsoleLoginHandler(CommandHandler[StartConsoleLogin, str]):
-    def __init__(self, logins: ConsoleLoginService) -> None:
+class StartConsoleLoginHandler(CommandHandler[StartConsoleLogin, LoginStart]):
+    """``consoleLogin`` chooses the provider (ADR 0049 decision 4): a step-up goes to the provider its session came
+    through; ``provider=deployment`` to the deployment provider; ``organization`` to that organization's provider
+    while it is on (an unknown slug behaves as none); ``login_hint`` to the provider of the organization that
+    verified its domain, while that provider is on; anything else to the deployment provider. Each read runs in the
+    unit it needs (a resolver unit before the organization is known, then the organization's read-only unit), and the
+    provider's discovery and key set are read outside any unit."""
+
+    def __init__(self, logins: ConsoleLoginService, provider_sign_in: ProviderSignIn | None = None) -> None:
         super().__init__()
         self._logins = logins
+        self._provider_sign_in = provider_sign_in
 
-    async def do_handle(self, command: StartConsoleLogin) -> str:
+    async def do_handle(self, command: StartConsoleLogin) -> LoginStart:
+        resolver = TransactionSettings.resolver(command.request_id)
+        org_id, provider = await self._route(command)
+        signs = self._provider_sign_in
+        if provider is not None and signs is not None and org_id is not None:
+            provider_id, settings = provider
+            await signs.prepare(provider_id, settings)
+            bound = org_id
+            return await _in_unit(
+                resolver,
+                lambda: signs.start(
+                    org_id=bound,
+                    provider_id=provider_id,
+                    settings=settings,
+                    return_to=command.return_to,
+                    step_up=command.step_up,
+                    login_hint=command.login_hint,
+                ),
+            )
+        # An unknown slug behaves as none, so a slug cannot be probed (decision 4).
+        named = command.organization if signs is None or org_id is not None else None
         return await _in_unit(
-            TransactionSettings.resolver(command.request_id),
-            lambda: self._logins.start(command.return_to, step_up=command.step_up, organization=command.organization),
+            resolver,
+            lambda: self._logins.start(
+                command.return_to,
+                step_up=command.step_up,
+                organization=named,
+                org_id=org_id,
+                login_hint=command.login_hint,
+            ),
         )
+
+    async def _route(
+        self, command: StartConsoleLogin
+    ) -> tuple[uuid.UUID | None, tuple[uuid.UUID, ProviderSettings] | None]:
+        """The organization the attempt is bound to (None when none is known yet) and its provider when the
+        sign-in goes there."""
+        signs = self._provider_sign_in
+        resolver = TransactionSettings.resolver(command.request_id)
+        if signs is None:
+            return None, None
+
+        def org_unit(org_id: uuid.UUID) -> TransactionSettings:
+            return TransactionSettings.system(org_id, command.request_id)
+
+        if command.step_up and command.session_cookie and secret_shaped(command.session_cookie):
+            cookie_hash = secret_hash(command.session_cookie)
+            found = await _in_unit(resolver, lambda: self._logins.resolve_session(cookie_hash), read_only=True)
+            if found is not None:
+                org_id, session_id = found
+                provider_id = await _in_unit(
+                    org_unit(org_id), lambda: signs.session_provider(org_id, session_id), read_only=True
+                )
+                on = await _in_unit(org_unit(org_id), lambda: signs.provider_on(org_id), read_only=True)
+                if provider_id is not None and on is not None and on[0] == provider_id:
+                    return org_id, on
+                return org_id, None
+        slug = command.organization
+        org_id: uuid.UUID | None = None
+        if slug is not None:
+            named = await _in_unit(resolver, lambda: self._organizations_by_slug(slug), read_only=True)
+            org_id = named
+        if command.deployment:
+            return org_id, None
+        if org_id is not None:
+            bound = org_id
+            return org_id, await _in_unit(org_unit(bound), lambda: signs.provider_on(bound), read_only=True)
+        domain = email_domain(command.login_hint)
+        if domain is not None:
+            route = await _in_unit(resolver, lambda: signs.route_of(domain), read_only=True)
+            if route is not None:
+                routed = route.org_id
+                on = await _in_unit(org_unit(routed), lambda: signs.provider_on(routed), read_only=True)
+                if on is not None and on[0] == route.provider_id:
+                    return routed, on
+        return None, None
+
+    async def _organizations_by_slug(self, slug: str) -> uuid.UUID | None:
+        organization = await self._logins.organization_by_slug(slug)
+        return organization.id if organization is not None else None
 
 
 def _signed_in_view(signed: SignedIn) -> SignedInView:
@@ -913,29 +1076,66 @@ def _signed_in_view(signed: SignedIn) -> SignedInView:
 
 @command_handler
 @service
-class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInView | PendingSignInView]):
-    """The attempt is taken (single use) in a resolver unit that commits even when the sign-in fails later; the
-    provider's code exchange runs outside any unit, and its ID token is checked against the database clock in a
-    read-only resolver unit; the member and session are written in the organization's. A person who is an active
-    member of several organizations, with none named, gets a pending sign-in, written in a resolver unit (D160)."""
+class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInView | PendingSignInView | TestedView]):
+    """The attempt is taken (single use) in a resolver unit that commits before the attempt is checked, so it is used
+    up even when the callback is refused or the sign-in fails later; the provider's code exchange runs outside any
+    unit, and its ID token is checked against the database clock in a read-only resolver unit; the member and session
+    are written in the organization's. A person who is an active member of several organizations, with none named,
+    gets a pending sign-in, written in a resolver unit (D160)."""
 
     def __init__(
         self,
         logins: ConsoleLoginService,
         organizations: OrganizationRepository,
         console_sessions: ConsoleSessionStore,
+        provider_tests: ProviderTestCallbacks | None = None,
+        provider_sign_in: ProviderSignIn | None = None,
     ) -> None:
+        """``provider_tests`` and ``provider_sign_in`` are the application's (always registered); a slice without
+        them refuses a test's or an organization provider's callback instead of signing anyone in."""
         super().__init__()
         self._logins = logins
         self._organizations = organizations
         self._console_sessions = console_sessions
+        self._provider_tests = provider_tests
+        self._provider_sign_in = provider_sign_in
 
-    async def do_handle(self, command: CompleteConsoleLogin) -> SignedInView | PendingSignInView:
-        code, state = validate_callback(command.code, command.state, None)
+    async def do_handle(self, command: CompleteConsoleLogin) -> SignedInView | PendingSignInView | TestedView:
         resolver = TransactionSettings.resolver(command.request_id)
-        attempt = await _in_unit(resolver, lambda: self._logins.take_attempt(state))
-        exchanged = await self._logins.exchange(attempt, code)
-        claims = await _in_unit(resolver, lambda: self._logins.verify(attempt, exchanged), read_only=True)
+        if command.error is not None:
+            # The provider refused: the attempt is used up; only a test records it (its sign-in step failed). Only the
+            # browser that started the attempt may end it so: without its login cookie nothing is taken.
+            if not secret_shaped(command.browser):
+                raise Unauthorized(_GONE_ATTEMPT)
+            attempt = await self._taken(command.request_id, command.state, command.browser)
+            if attempt.purpose is LoginPurpose.TEST:
+                failure = ProviderStepFailed(
+                    ProviderStep.SIGN_IN,
+                    "The identity provider refused the sign-in.",
+                    refused_by=RefusedBy.PROVIDER_ERROR,
+                    provider_code=provider_error_code(command.error),
+                )
+                return await self._tested(attempt, None, None, failure, command)
+            refused = SignInRefused(
+                "The identity provider refused the sign-in.",
+                slug=ProblemType.ACCESS_DENIED,
+                reason=RefusalReason.PROVIDER_ERROR,
+            )
+            await self._refused(attempt, refused, command.request_id)
+            raise refused
+        code, state = validate_callback(command.code, command.state, None)
+        attempt = await self._taken(command.request_id, state, command.browser)
+        if attempt.purpose is LoginPurpose.TEST:
+            return await self._tested(attempt, code, command.iss, None, command)
+        if attempt.provider_id is not None:
+            return await self._through_provider(attempt, code, command)
+        try:
+            exchanged = await self._logins.exchange(attempt, code)
+            claims = await _in_unit(resolver, lambda: self._logins.verify(attempt, exchanged), read_only=True)
+        except (Unauthorized, ValidationFailed) as failed:
+            # A deployment provider sign-in bound to an organization (its slug named) is journaled there too.
+            await self._refused(attempt, deployment_refusal(failed), command.request_id)
+            raise
         replaced = None
         if command.replaces_cookie and command.replaces_cookie.isascii() and 20 <= len(command.replaces_cookie) <= 200:
             cookie_hash = secret_hash(command.replaces_cookie)
@@ -948,7 +1148,118 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         async def sign_in() -> SignedInView:
             return _signed_in_view(await self._logins.sign_in(org_id, attempt, claims, replaces=replaces))
 
-        return await _in_unit(TransactionSettings.system(org_id, command.request_id), sign_in)
+        try:
+            return await _in_unit(TransactionSettings.system(org_id, command.request_id), sign_in)
+        except SignInRefused as refused:
+            # A deployment provider refusal goes to the organization whose rule refused it (ADR 0051 decision 1).
+            await self._refused(attempt, refused, command.request_id, org_id=org_id)
+            raise
+
+    async def _taken(self, request_id: str, state: str, browser: str | None) -> LoginAttempt:
+        """The attempt ``state`` names, taken in a resolver unit that commits before it is checked, so a refused
+        callback (no or another login cookie, an expired attempt, a broker handle) uses the attempt up: a refusal inside
+        the taking unit would roll the removal back."""
+        resolver = TransactionSettings.resolver(request_id)
+        taken = await _in_unit(resolver, lambda: self._logins.take_attempt(state))
+        return await _in_unit(resolver, lambda: self._logins.accept_attempt(taken, browser), read_only=True)
+
+    async def _through_provider(self, attempt: LoginAttempt, code: str, command: CompleteConsoleLogin) -> SignedInView:
+        """A sign-in, step-up or link through the organization's provider: settings read in the organization's unit, the
+        exchange outside any unit, the member and session written in the organization's unit; a refusal is journaled
+        in a unit of its own after the rollback (ADR 0051 decision 1)."""
+        signs = self._provider_sign_in
+        if (
+            signs is None
+            or attempt.org_id is None
+            or attempt.purpose not in (LoginPurpose.SIGN_IN, LoginPurpose.STEP_UP, LoginPurpose.LINK)
+        ):
+            raise Unauthorized("The sign-in expired or was used already; start again.")
+        unit = TransactionSettings.system(attempt.org_id, command.request_id)
+        replaces = await self._replaced_session(attempt.org_id, command)
+        if attempt.purpose is LoginPurpose.LINK:
+            # A link records the identity on its member: only that member's own console session (link-only or full)
+            # completes it, so a provider URL sent to someone else links nobody (identity-link CSRF).
+            await self._require_attempt_member(attempt, replaces, command.request_id)
+        complete = signs.complete_link if attempt.purpose is LoginPurpose.LINK else signs.complete
+        try:
+            under_way = await _in_unit(unit, lambda: signs.under_way(attempt), read_only=True)
+            claims = await signs.exchange(under_way, code, command.iss)
+            signed = await _in_unit(unit, lambda: complete(under_way, claims, replaces=replaces))
+        except SignInRefused as refused:
+            await self._refused(attempt, refused, command.request_id)
+            raise
+        return SignedInView(signed.cookie, signed.csrf, signed.return_to, signed.session.expires_at)
+
+    async def _require_attempt_member(
+        self, attempt: LoginAttempt, session_id: uuid.UUID | None, request_id: str
+    ) -> None:
+        """The browser's live console session in the attempt's organization belongs to the attempt's member (a link's
+        member, a test's admin); ``Unauthorized`` otherwise, before any code is exchanged."""
+        org_id, member_id = attempt.org_id, attempt.member_id
+        if org_id is None or member_id is None or session_id is None:
+            raise Unauthorized(_GONE_ATTEMPT)
+        found = session_id
+        unit = TransactionSettings.system(org_id, request_id)
+        member = await _in_unit(unit, lambda: self._logins.browser_member(org_id, found), read_only=True)
+        if member != member_id:
+            raise Unauthorized(_GONE_ATTEMPT)
+
+    async def _replaced_session(self, org_id: uuid.UUID, command: CompleteConsoleLogin) -> uuid.UUID | None:
+        """The live console session of the browser, in ``org_id``, that a step-up renews."""
+        cookie = command.replaces_cookie
+        if not (cookie and cookie.isascii() and 20 <= len(cookie) <= 200):
+            return None
+        cookie_hash = secret_hash(cookie)
+        resolver = TransactionSettings.resolver(command.request_id)
+        found = await _in_unit(resolver, lambda: self._console_sessions.resolve(cookie_hash), read_only=True)
+        return found[1] if found is not None and found[0] == org_id else None
+
+    async def _refused(
+        self, attempt: LoginAttempt, refused: SignInRefused, request_id: str, *, org_id: uuid.UUID | None = None
+    ) -> None:
+        """``sign_in.refused`` in the organization the refusal concerns (the attempt's, or the one whose rule refused a
+        deployment provider sign-in), in a unit of its own; a slice without the service, or a refusal bound to no
+        organization, journals nothing but the log line."""
+        signs = self._provider_sign_in
+        target = org_id if org_id is not None else attempt.org_id
+        if signs is None:
+            return
+        if target is None:
+            await signs.record_refusal(attempt, refused, None)
+            return
+        await _in_unit(
+            TransactionSettings.system(target, request_id), lambda: signs.record_refusal(attempt, refused, target)
+        )
+
+    async def _tested(
+        self,
+        attempt: LoginAttempt,
+        code: str | None,
+        iss: str | None,
+        failure: ProviderStepFailed | None,
+        command: CompleteConsoleLogin,
+    ) -> TestedView:
+        """A test's callback: the settings under test read in the organization's unit, the exchange outside any
+        unit, the result recorded in the organization's unit; nobody is signed in (D320, D346). Only the admin who
+        started the test, in their own console session, completes it: the claims it keeps are that person's."""
+        if attempt.org_id is None or self._provider_tests is None:
+            raise Unauthorized("The sign-in expired or was used already; start again.")
+        request_id = command.request_id
+        await self._require_attempt_member(attempt, await self._replaced_session(attempt.org_id, command), request_id)
+        tests = self._provider_tests
+        unit = TransactionSettings.system(attempt.org_id, request_id)
+        under_way = await _in_unit(unit, lambda: tests.under_way(attempt), read_only=True)
+        if under_way is None:
+            return TestedView(None, ProblemType.EXPIRED_TOKEN.value)
+        claims = None
+        if failure is None and code is not None:
+            try:
+                claims = await tests.exchange(under_way, code, iss)
+            except ProviderStepFailed as failed:
+                failure = failed
+        found_claims, found_failure = claims, failure
+        test_id = await _in_unit(unit, lambda: tests.record(under_way, found_claims, found_failure))
+        return TestedView(test_id)
 
     async def _organization_for(
         self,
@@ -962,6 +1273,8 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         several active memberships, the chooser. Without any, the one organization that admits the person through an
         open invitation or its auto-join group, each asked in a read-only unit bound to it."""
         resolver = TransactionSettings.resolver(request_id)
+        if attempt.org_id is not None:
+            return attempt.org_id
         slug = attempt.organization
         if slug is not None:
             named = await _in_unit(resolver, lambda: self._organizations.get_by_slug(slug), read_only=True)
@@ -1068,3 +1381,48 @@ class EndConsoleSessionHandler(CommandHandler[EndConsoleSession, None]):
         session = await self._console_sessions.get(principal.org_id, principal.console_session_id)
         if session is not None:
             await self._logins.logout(session)
+
+
+# -- person confirmations of the device CLI (ADR 0047) ---------------------------------------------------------------
+
+
+@query_handler
+@service
+class GetPersonConfirmationHandler(QueryHandler[GetPersonConfirmation, ConfirmationView]):
+    def __init__(self, confirmations: PersonConfirmationService) -> None:
+        super().__init__()
+        self._confirmations = confirmations
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetPersonConfirmation) -> ConfirmationView:
+        return await self._confirmations.view(query.principal, query.confirmation_id)
+
+
+@command_handler
+@service
+class ApprovePersonConfirmationHandler(CommandHandler[ApprovePersonConfirmation, ConfirmationView]):
+    def __init__(self, confirmations: PersonConfirmationService, console_sessions: ConsoleSessionStore) -> None:
+        super().__init__()
+        self._confirmations = confirmations
+        self._console_sessions = console_sessions
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ApprovePersonConfirmation) -> ConfirmationView:
+        principal = command.principal
+        if principal.console_session_id is None:
+            raise Forbidden("A person confirmation is approved in the console.")
+        if await self._console_sessions.get(principal.org_id, principal.console_session_id) is None:
+            raise Unauthorized("The console session ended; sign in again.")
+        return await self._confirmations.approve(principal, command.confirmation_id)
+
+
+@command_handler
+@service
+class DeclinePersonConfirmationHandler(CommandHandler[DeclinePersonConfirmation, ConfirmationView]):
+    def __init__(self, confirmations: PersonConfirmationService) -> None:
+        super().__init__()
+        self._confirmations = confirmations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: DeclinePersonConfirmation) -> ConfirmationView:
+        return await self._confirmations.decline(command.principal, command.confirmation_id)

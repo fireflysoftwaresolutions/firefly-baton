@@ -43,6 +43,7 @@ from baton_server.execution.application.commands import (
     ListSessionLog,
     ListSessions,
     ListStepCheckpoints,
+    PostActivityCheckpoint,
     PostCheckpoint,
     PostRunNote,
     PostStatusBlock,
@@ -63,9 +64,14 @@ from baton_server.execution.application.commands import (
     WriteSessionLogLine,
 )
 from baton_server.execution.application.playbooks import PlaybookRuns
-from baton_server.execution.application.ports import DecisionRepository, KnowledgeGateway
+from baton_server.execution.application.ports import (
+    DecisionRepository,
+    ItemDirectory,
+    KnowledgeGateway,
+    SessionRepository,
+)
 from baton_server.execution.application.runs import RunService
-from baton_server.execution.application.sessions import SessionService
+from baton_server.execution.application.sessions import SessionService, SessionWork
 from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import (
     Representations,
@@ -137,14 +143,24 @@ class RunViews:
 @query_handler
 @service
 class GetSessionHandler(QueryHandler[GetSession, Body]):
-    def __init__(self, sessions: SessionService, views: Representations, clock: DatabaseClock) -> None:
+    def __init__(
+        self, sessions: SessionService, views: Representations, clock: DatabaseClock, rows: SessionRepository
+    ) -> None:
         super().__init__()
-        self._sessions, self._views, self._clock = sessions, views, clock
+        self._sessions, self._views, self._clock, self._rows = sessions, views, clock, rows
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetSession) -> Body:
+        """Who may read the session is decided as it is now (D51); as of a moment, the body is the session as it
+        stood then, its liveness at that moment (404 ``did_not_exist_as_of`` when it did not exist yet)."""
         session = await self._sessions.visible(query.principal, query.session_id, access_reason=query.access_reason)
-        return await self._views.session(query.principal.org_id, session, await self._clock.now())
+        moment = query.moment
+        if moment is None:
+            return await self._views.session(query.principal.org_id, session, await self._clock.now())
+        past = await self._rows.get(query.principal.org_id, session.id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("session", moment.committed_at)
+        return await self._views.session(query.principal.org_id, past, moment.committed_at, moment=moment)
 
 
 @query_handler
@@ -171,8 +187,8 @@ class ResolveSessionHandler(QueryHandler[ResolveSession, uuid.UUID]):
     @transactional(read_only=True)
     async def do_handle(self, query: ResolveSession) -> uuid.UUID:
         principal = query.principal
-        if query.session_id is not None:
-            session = await self._sessions.own(principal, query.session_id)
+        if query.session_id is not None:  # resume, status, the briefing resource, the work prompt: one rule (D613)
+            session = await self._sessions.acting(principal, query.session_id)
             if not session.live:
                 raise NotFound("session")
             return session.id
@@ -192,11 +208,13 @@ class ResolveSessionHandler(QueryHandler[ResolveSession, uuid.UUID]):
     async def _candidates(
         self, principal: Principal, project_id: uuid.UUID | None, branch: str | None
     ) -> list[Session]:
+        """The member's live sessions the caller may act in (``SessionService.binds``): a deviceless caller counts
+        only the sessions its own service account started, never every device's."""
         found = await self._sessions.presence(principal, project_id=project_id, member_id=principal.member_id)
         return [
             session
             for session in found
-            if (principal.device_id is None or session.device_id == principal.device_id)
+            if self._sessions.binds(principal, session)
             and (branch is None or session.branch == branch)
             and session.member_id == principal.member_id
         ]
@@ -205,20 +223,21 @@ class ResolveSessionHandler(QueryHandler[ResolveSession, uuid.UUID]):
 @command_handler
 @service
 class HeartbeatSessionHandler(CommandHandler[HeartbeatSession, Body]):
-    """P4: the beat is one update in its own unit; the work item locks on the session's branch are renewed after
-    it commits, one per unit."""
+    """P4: the beat is one update in its own unit, which also reads what the session works on; once it commits, the
+    work item locks of that work are renewed by coordination, each in a unit of its own inside its ``item:`` scope
+    lock, never in one transaction over several scope locks."""
 
     def __init__(self, sessions: SessionService, clock: DatabaseClock) -> None:
         super().__init__()
         self._sessions, self._clock = sessions, clock
 
     async def do_handle(self, command: HeartbeatSession) -> Body:
-        body, session = await self._beat(command)
-        await self._sessions.renew_locks(command.principal, session)
+        body, work = await self._beat(command)
+        await self._sessions.renew_locks(command.principal, work)
         return body
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def _beat(self, command: HeartbeatSession) -> tuple[Body, Session]:
+    async def _beat(self, command: HeartbeatSession) -> tuple[Body, SessionWork | None]:
         session = await self._sessions.heartbeat(
             command.principal,
             command.session_id,
@@ -228,7 +247,8 @@ class HeartbeatSessionHandler(CommandHandler[HeartbeatSession, Body]):
             place=command.place,
         )
         pending = await self._sessions.pending_notices(command.principal.org_id, session.id)
-        return heartbeat_body(session, pending, await self._clock.now()), session
+        work = await self._sessions.work_of(session)
+        return heartbeat_body(session, pending, await self._clock.now()), work
 
 
 @command_handler
@@ -274,7 +294,7 @@ class TakeNoticesHandler(CommandHandler[TakeNotices, list[Body]]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: TakeNotices) -> list[Body]:
-        session = await self._sessions.own(command.principal, command.session_id)
+        session = await self._sessions.acting(command.principal, command.session_id)
         notices = await self._sessions.take_notices(command.principal.org_id, session.id)
         return [notice_body(notice) for notice in notices]
 
@@ -498,12 +518,18 @@ class GetRunHandler(QueryHandler[GetRun, Body]):
 @query_handler
 @service
 class ListRunsHandler(QueryHandler[ListRuns, Body]):
-    def __init__(self, runs: RunService, views: RunViews) -> None:
+    def __init__(self, runs: RunService, views: RunViews, items: ItemDirectory) -> None:
         super().__init__()
-        self._runs, self._views = runs, views
+        self._runs, self._views, self._items = runs, views, items
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListRuns) -> Body:
+        """``item``: an unknown human id reads the same empty page as an item of runs the reader may not see (R1.5)."""
+        item_id = None
+        if query.item is not None:
+            item_id = (await self._items.item_ids(query.principal.org_id, [query.item])).get(query.item)
+            if item_id is None:
+                return page([], None)
         found = await self._runs.list_runs(
             query.principal,
             query.page,
@@ -512,6 +538,7 @@ class ListRunsHandler(QueryHandler[ListRuns, Body]):
             state=query.state,
             owner_member_id=query.owner_member_id,
             step_id=query.step_id,
+            item_id=item_id,
         )
         return page(await self._views.bodies(query.principal, list(found.items)), found.next_cursor)
 
@@ -602,6 +629,7 @@ class TakeStepHandler(CommandHandler[TakeStep, Body]):
             outcome.step,
             plan=outcome.plan.human_id if outcome.plan is not None else None,
             take_requests_open=outcome.take_requests_open,
+            item=await self._views.run_item(command.principal, outcome.run),
         )
         if outcome.request is None:
             return {
@@ -711,6 +739,21 @@ class PostCheckpointHandler(CommandHandler[PostCheckpoint, Body]):
     async def do_handle(self, command: PostCheckpoint) -> Body:
         checkpoint = await self._playbooks.post_checkpoint(
             command.principal, command.run_id, command.step_id, note=command.note, session_id=command.session_id
+        )
+        return (await self._views.checkpoints(command.principal.org_id, [checkpoint]))[0]
+
+
+@command_handler
+@service
+class PostActivityCheckpointHandler(CommandHandler[PostActivityCheckpoint, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: Representations) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: PostActivityCheckpoint) -> Body:
+        checkpoint = await self._playbooks.post_activity_checkpoint(
+            command.principal, command.activity_id, note=command.note, session_id=command.session_id
         )
         return (await self._views.checkpoints(command.principal.org_id, [checkpoint]))[0]
 

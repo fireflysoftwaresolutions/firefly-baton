@@ -2,6 +2,8 @@
 their steps, messages, calibration and decisions. Every answer is checked against contracts/openapi.yaml; versioned
 writes need their version; scopes and ownership answer as the contract's problems."""
 
+import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -10,25 +12,36 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import decode, encode
-from baton_server.execution.application.ports import SourceRef
+from baton_server.execution.application.ports import ProjectName, SourceRef
+from baton_server.execution.domain.sessions import Liveness, Session
+from baton_server.identity.domain.tokens import TokenKind
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import OrgRole, Scope
-from packages.server.tests.unit.coordination.builders import PROJECT
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
     HOOK_BEANS,
     Slice,
     console_caller,
+    device,
     device_caller,
     member,
 )
+from packages.server.tests.unit.shared.clock import START
 from packages.server.tests.web.support import answer, bearer, web_client
 
 CALLERS = {
     "ana": device_caller("ana"),
+    "ana-console": console_caller("ana", OrgRole.MEMBER),
     "ben": device_caller("ben"),
+    "ben-console": console_caller("ben", OrgRole.MEMBER),
     "reader": device_caller("ana", Scope.READ),
     "auditor": console_caller("carl", OrgRole.AUDITOR),
+    "lea": device_caller("lea"),
+    "lea-console": console_caller("lea", OrgRole.MEMBER),
+    "ben-admin-console": console_caller("ben", OrgRole.ADMIN),
 }
+MOVED = "The readout moved to Q1; the study stops here"
 
 
 @pytest.fixture
@@ -63,6 +76,35 @@ def run_of(client: PyFlyTestClient, session: str, *steps: dict[str, Any], mode: 
     return answer(client.post("/v1/runs", json=body, headers=bearer("ana")), "startRun", 201)
 
 
+def test_a_lane_on_a_step_of_another_projects_run_answers_409_naming_that_project(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    """R54.12, EC-152: Ana's session in Fee pricing study starts a lane on the step of her run in Payments; the
+    problem names Payments by name and key, and no lane is bound."""
+    fees = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000fee01")
+    world.projects.named[fees] = ProjectName("acme/fee-pricing", "Fee pricing study")
+    world.projects.also_visible.add(fees)
+    run = run_of(client, session_of(client), {"name": "Fact check"})
+    start = {"host_kind": "claude-code", "host_session_id": "ana-fees", "project": encode("prj", fees)}
+    elsewhere = answer(client.post("/v1/sessions", json=start, headers=bearer("ana")), "startSession", 201)
+    lanes = f"/v1/sessions/{elsewhere['session']['id']}/lanes"
+
+    refused = answer(
+        client.post(lanes, json={"label": "fact check", "step": run["steps"][0]["id"]}, headers=bearer("ana")),
+        "startLane",
+        409,
+    )
+
+    assert (refused["slug"], refused["run_project"]) == (
+        "run-in-another-project",
+        {"id": encode("prj", PROJECT), "key": "acme/payments", "name": "Payments"},
+    )
+    assert (
+        answer(client.get(f"/v1/sessions/{elsewhere['session']['id']}", headers=bearer("ana")), "getSession")["lanes"]
+        == []
+    )
+
+
 def test_a_session_reads_with_its_lanes_status_run_and_claims(client: PyFlyTestClient) -> None:
     session = session_of(client)
     lane = answer(
@@ -93,6 +135,45 @@ def test_a_session_reads_with_its_lanes_status_run_and_claims(client: PyFlyTestC
     assert ended["outcome"] == "done"
 
 
+def test_a_session_read_answers_the_journal_position_it_reflects(client: PyFlyTestClient) -> None:
+    """ADR 0036: getSession answers ``Baton-Journal-Position``, the head its read saw, as every read of state does;
+    ``as_of`` a position, that position and its commit time (Baton-As-Of), and a malformed moment is refused."""
+    session = session_of(client)
+    read = client.get(f"/v1/sessions/{session}", headers=bearer("ana"))
+    assert answer(read, "getSession", 200)["id"] == session
+    assert (read.headers["baton-journal-position"], read.headers.get("baton-as-of")) == ("9", None)
+    past = client.get(f"/v1/sessions/{session}?as_of=4", headers=bearer("ana"))
+    assert answer(past, "getSession", 200)["id"] == session
+    assert (past.headers["baton-journal-position"], past.headers["baton-as-of"]) == ("4", "2026-12-21T10:04:00.000000Z")
+    refused = client.get(f"/v1/sessions/{session}?as_of=yesterday", headers=bearer("ana"))
+    assert [error["pointer"] for error in answer(refused, "getSession", 422)["errors"]] == ["/query/as_of"]
+
+
+def test_the_briefing_answers_the_position_it_reflects_as_the_session_read_does(client: PyFlyTestClient) -> None:
+    """getBriefing reads at a journal position (ADR 0036): it answers ``Baton-Journal-Position``, the head its read
+    saw, as getSession does, and a client's ``Baton-Min-Position`` (its own write) is read at or after it."""
+    session = session_of(client)
+    session_read = client.get(f"/v1/sessions/{session}", headers=bearer("ana"))
+    position = session_read.headers["baton-journal-position"]
+    read = client.get(f"/v1/sessions/{session}/briefing", headers=bearer("ana", **{"Baton-Min-Position": position}))
+    assert answer(read, "getBriefing", 200)["text"].startswith("baton briefing for ")
+    assert (read.headers["baton-journal-position"], read.headers.get("baton-as-of")) == (position, None)
+
+
+@pytest.mark.parametrize("as_of", ["4", "2026-12-21T10:04:00Z", "yesterday"])
+def test_the_briefing_refuses_a_past_moment_rather_than_answer_the_present(client: PyFlyTestClient, as_of: str) -> None:
+    """The briefing is a digest of the work now (Now items, live sessions, this hour's lessons), whose sources keep
+    no history to compose it as of a past moment: ``as_of`` answers 422 on ``/query/as_of``, as ``baton_briefing``
+    does at ``/mcp``, never the present under a past position."""
+    session = session_of(client)
+    refused = client.get(f"/v1/sessions/{session}/briefing?as_of={as_of}", headers=bearer("ana"))
+    problem = answer(refused, "getBriefing", 422)
+    assert ([error["pointer"] for error in problem["errors"]], refused.headers.get("baton-as-of")) == (
+        ["/query/as_of"],
+        None,
+    )
+
+
 def test_another_members_session_history_needs_the_access_reason(client: PyFlyTestClient, world: Slice) -> None:
     session_of(client)
     ana = encode("mbr", member("ana"))
@@ -121,6 +202,26 @@ def test_a_session_ends_with_202_once_per_key(client: PyFlyTestClient, world: Sl
     replay = client.post(f"/v1/sessions/{session}:end", json={"reason": "cli"}, headers=headers)
     assert replay.status_code == 202
     assert replay.headers["idempotency-replayed"] == "true"
+    assert world.types().count("session.ended") == 1
+
+
+def test_the_console_ends_one_of_its_members_sessions(client: PyFlyTestClient, world: Slice) -> None:
+    """D615: the console's principal names its own sign-in's session, and still ends the member's laptop session."""
+    session = session_of(client)
+    ended = client.post(f"/v1/sessions/{session}:end", json={"reason": "cli"}, headers=bearer("ana-console"))
+    assert ended.status_code == 202
+    assert world.types().count("session.ended") == 1
+
+
+def test_an_admin_in_the_console_ends_another_members_session_with_a_reason(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    """The session sheet's "End (admin)": the admin signed in to the console is the person (D623, D636), so Ana's
+    laptop session ends although the console's principal names a session of its own."""
+    session = session_of(client)
+    body = {"reason": "admin", "admin_reason": "left the laptop running overnight"}
+    ended = client.post(f"/v1/sessions/{session}:end", json=body, headers=bearer("ben-admin-console"))
+    assert ended.status_code == 202
     assert world.types().count("session.ended") == 1
 
 
@@ -199,6 +300,64 @@ def test_an_activity_moves_through_its_states_and_refuses_a_wrong_event(client: 
     )
 
 
+def test_a_running_activity_records_a_checkpoint_with_a_resume_note_of_its_own_session_only(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    session = session_of(client)
+    item = "T-ihu5cyodam75"
+    world.items.add(item)
+    activity = answer(
+        client.post(
+            "/v1/activities", json={"item": item, "title": "survey", "session": session}, headers=bearer("ana")
+        ),
+        "startActivity",
+        201,
+    )
+    path = f"/v1/activities/{activity['id']}/checkpoints"
+    note = {"note": "Three of eight operators answered; resume with the Nordic ones."}
+    checkpoint = answer(client.post(path, json=note, headers=bearer("ana")), "postActivityCheckpoint", 201)
+    assert (checkpoint["activity"], checkpoint["step"], checkpoint["cause"]) == (activity["id"], None, "resume_note")
+    assert (checkpoint["session"], checkpoint["note"]["text"]) == (session, note["note"])
+    assert answer(client.post(path, json=note, headers=bearer("ben")), "postActivityCheckpoint", 404)
+    client.post(f"/v1/activities/{activity['id']}/transitions", json={"event": "pause"}, headers=bearer("ana"))
+    paused = answer(client.post(path, json=note, headers=bearer("ana")), "postActivityCheckpoint", 409)
+    assert paused["allowed_transitions"] == ["resume"]
+
+
+async def test_every_call_with_a_session_token_is_its_sessions_heartbeat_and_a_device_tokens_is_not(
+    world: Slice,
+) -> None:
+    session = Session.start(
+        org_id=ORG,
+        session_id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        host_kind="claude-code",
+        liveness=Liveness.HEARTBEAT,
+        trust=TrustLevel.DEVICE_HOOK,
+        now=world.clock.current,
+        lease_time=dt.timedelta(minutes=10),
+        member_id=member("ana"),
+        device_id=device("ana"),
+    )[0]
+    world.state.sessions[session.id] = session
+    token = dataclasses.replace(
+        device_caller("ana"), session_id=session.id, token_kind=TokenKind.SESSION.value, token_id=uuid.uuid4()
+    )
+    callers = {**CALLERS, "ana-session": token}
+    handle = encode("ses", session.id)
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=callers, overrides=world.overrides()) as client:
+        world.clock.advance(minutes=4)
+        answer(client.get("/v1/runs", headers=bearer("ana-session")), "listRuns", 200)
+        touched = (world.state.heartbeats, world.state.sessions[session.id].last_activity_at)
+        answer(client.get("/v1/runs", headers=bearer("ana")), "listRuns", 200)
+        by_device = world.state.heartbeats
+        beat = client.post(f"/v1/sessions/{handle}/heartbeat", json={"activity": False}, headers=bearer("ana-session"))
+        answer(beat, "heartbeatSession", 200)
+    assert touched == (1, START + dt.timedelta(minutes=4))  # a call is activity: the lease and the last activity move
+    assert by_device == 1
+    assert world.state.heartbeats == 2  # the heartbeat itself beats once
+
+
 def test_a_run_reads_with_its_etag_and_a_step_closes_only_with_evidence(client: PyFlyTestClient) -> None:
     session = session_of(client)
     run = run_of(client, session, {"name": "design", "estimate_minutes": 30}, {"name": "api", "depends_on": [1]})
@@ -260,13 +419,96 @@ def test_a_run_with_a_waiting_decision_ends_only_with_a_reason(client: PyFlyTest
     assert (decision["state"], decision["addressee"]["display_name"]) == ("open", "Ana")
     refused = client.post(f"/v1/runs/{run['id']}:end", json={}, headers=bearer("ana"))
     assert answer(refused, "endRun", 409)["slug"] == "reason-required"
-    decided = client.post(
+    by_agent = client.post(
         f"/v1/decisions/{decision['id']}:decide", json={"chosen": "B"}, headers=bearer("ana", **{"If-Match": '"1"'})
+    )
+    assert answer(by_agent, "decide", 403)["slug"] == "person-required"  # her device token is not Ana (AC-134)
+    decided = client.post(
+        f"/v1/decisions/{decision['id']}:decide",
+        json={"chosen": "B"},
+        headers=bearer("ana-console", **{"If-Match": '"1"'}),
     )
     assert answer(decided, "decide", 200)["chosen"] == "B"
     assert decided.headers["etag"] == '"2"'
     ended = answer(client.post(f"/v1/runs/{run['id']}:end", json={}, headers=bearer("ana")), "endRun", 200)
     assert ended["state"] == "done"
+
+
+def readout(client: PyFlyTestClient, session: str, *steps: dict[str, Any]) -> dict[str, Any]:
+    body = {
+        "goal": "EU pricing readout",
+        "mode": "auto",
+        "kind_of_work": "market-research",
+        "estimate_minutes": 60,
+        "session": session,
+        "steps": list(steps),
+    }
+    return answer(client.post("/v1/runs", json=body, headers=bearer("ana")), "startRun", 201)
+
+
+def end(client: PyFlyTestClient, run: dict[str, Any], who: str = "ana", **body: Any) -> Any:
+    return client.post(f"/v1/runs/{run['id']}:end", json=body, headers=bearer(who))
+
+
+def test_a_run_ended_with_a_step_open_is_ended_names_who_and_why_and_lists_by_its_state(
+    client: PyFlyTestClient,
+) -> None:
+    """R28.4, D423: a run ended with a reason while a step is open is ended, not done; it answers who ended it and
+    why, and listRuns finds it by that state."""
+    session = session_of(client)
+    stopped = readout(client, session, {"name": "write the readout"})
+    ended = answer(end(client, stopped, reason=MOVED), "endRun", 200)
+    assert (ended["state"], ended["ended_by"]["id"]) == ("ended", encode("mbr", member("ana")))
+    assert (ended["end_reason"]["text"], ended["end_reason"]["author"]["display_name"]) == (MOVED, "Ana")
+    assert ended["end_reason"]["framed"].startswith("[baton: text by Ana,")
+
+    finished = readout(client, session)
+    done = answer(end(client, finished), "endRun", 200)
+    assert (done["state"], done["ended_by"]["display_name"], done["end_reason"]) == ("done", "Ana", None)
+
+    listed = answer(client.get("/v1/runs?state=ended", headers=bearer("ben")), "listRuns", 200)
+    assert [found["id"] for found in listed["items"]] == [stopped["id"]]
+    listed = answer(client.get("/v1/runs?state=done", headers=bearer("ben")), "listRuns", 200)
+    assert [found["id"] for found in listed["items"]] == [finished["id"]]
+    read = answer(client.get(f"/v1/runs/{stopped['id']}", headers=bearer("ben")), "getRun", 200)
+    assert (read["state"], read["ended_by"]["display_name"], read["end_reason"]["text"]) == ("ended", "Ana", MOVED)
+    live = answer(client.get(f"/v1/runs/{readout(client, session)['id']}", headers=bearer("ana")), "getRun", 200)
+    assert (live["ended_by"], live["end_reason"]) == (None, None)
+
+
+def test_a_run_names_who_started_it_and_keeps_them_when_a_handoff_moves_its_owner(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    """``Run.started_by`` is the run.started entry's attribution ("started by Ana"): her device's token started it,
+    with no session of its own; an accepted handoff gives the run to Ben, and the run still names Ana."""
+    run = readout(client, session_of(client), {"name": "write the readout"})
+    started = run["started_by"]
+    assert (started["member"]["display_name"], started["session"], started["trust"], started["at"]) == (
+        "Ana",
+        None,
+        "device_hook",
+        run["started_at"],
+    )
+    stored = next(found for found in world.state.runs.values() if encode("run", found.id) == run["id"])
+    stored.hand_over(to_member=member("ben"), to_session=None)
+    read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
+    assert (read["owner"]["display_name"], read["started_by"]) == ("Ben", started)
+
+
+def test_a_maintainer_ends_another_members_run_and_a_contributor_may_not(client: PyFlyTestClient, world: Slice) -> None:
+    """AC-423 (D453): Lea maintains the project and ends Ana's run with a reason; Ben, a contributor, is refused
+    with 403 naming who may; Lea's agent on her device token needs Lea herself (ADR 0044)."""
+    world.identity.names[member("lea")] = "Lea"
+    world.projects.maintainers.add(member("lea"))
+    run = readout(client, session_of(client), {"name": "write the readout"})
+    refused = answer(end(client, run, "ben-console", reason="Not mine to stop"), "endRun", 403)
+    assert refused["slug"] == "forbidden"
+    assert "the run's owner or a maintainer of its project" in refused["detail"]
+    by_agent = answer(end(client, run, "lea", reason=MOVED), "endRun", 403)
+    assert by_agent["slug"] == "person-required"
+    ended = answer(end(client, run, "lea-console", reason=MOVED), "endRun", 200)
+    assert (ended["state"], ended["ended_by"]["display_name"]) == ("ended", "Lea")
+    assert ended["end_reason"]["author"]["display_name"] == "Lea"
 
 
 def test_an_auto_decision_is_taken_at_once_and_a_short_withdraw_reason_is_refused(client: PyFlyTestClient) -> None:
@@ -280,6 +522,9 @@ def test_an_auto_decision_is_taken_at_once_and_a_short_withdraw_reason_is_refuse
     }
     decision = answer(client.post("/v1/decisions", json=body, headers=bearer("ana")), "createDecision", 201)
     assert (decision["state"], decision["chosen"], decision["automatic"]) == ("taken", "A", True)
+    first = decision["options"][0]  # each option is the question author's text, framed as theirs
+    assert (first["letter"], first["text"], first["author"]["display_name"]) == ("A", "Yes", "Ana")
+    assert first["framed"].startswith("[baton: text by Ana,")
     short = client.post(f"/v1/decisions/{decision['id']}:withdraw", json={"reason": "no"}, headers=bearer("ana"))
     assert answer(short, "withdrawDecision", 422)["slug"] == "validation"
     listed = answer(
@@ -376,7 +621,9 @@ def test_a_step_changes_hands_through_assign_step_with_its_roles(client: PyFlyTe
     ben = encode("mbr", member("ben"))
     result = answer(
         client.post(
-            path, json={"responsible": {"member": ben}, "informed_add": [{"member": ben}]}, headers=bearer("ana")
+            path,
+            json={"responsible": {"member": ben}, "informed_add": [{"member": ben}]},
+            headers=bearer("ana-console"),
         ),
         "assignStep",
         200,
@@ -388,11 +635,13 @@ def test_a_step_changes_hands_through_assign_step_with_its_roles(client: PyFlyTe
     assert assigned["assignee"]["member"]["id"] == ben
     assert assigned["accountable"]["display_name"] == "Ana"
     assert [holder["member"]["id"] for holder in assigned["informed"]] == [ben]
-    no_reason = client.post(path, json={"responsible": None}, headers=bearer("ana"))
+    no_reason = client.post(path, json={"responsible": None}, headers=bearer("ana-console"))
     assert answer(no_reason, "assignStep", 422)["slug"] == "reason-required"
-    responsible_only = client.post(path, json={"accountable": ben, "reason": "x" * 12}, headers=bearer("ben"))
+    responsible_only = client.post(path, json={"accountable": ben, "reason": "x" * 12}, headers=bearer("ben-console"))
     assert answer(responsible_only, "assignStep", 403)["slug"] == "forbidden"
-    lane = client.post(path, json={"informed_add": [{"lane": encode("lan", member("x"))}]}, headers=bearer("ana"))
+    lane = client.post(
+        path, json={"informed_add": [{"lane": encode("lan", member("x"))}]}, headers=bearer("ana-console")
+    )
     assert answer(lane, "assignStep", 422)["slug"] == "validation"
 
 
@@ -476,3 +725,30 @@ def test_list_runs_finds_the_run_that_holds_a_step_and_nothing_for_an_unknown_st
     world.projects.outsiders.add(CALLERS["ben"].member_id)  # type: ignore[arg-type]
     hidden = answer(client.get("/v1/runs", params={"step": step}, headers=bearer("ben")), "listRuns")
     assert hidden["items"] == []
+
+
+@pytest.mark.parametrize(
+    "sent",
+    ["2026-12-23T19:19:43Z", "2026-12-23T21:19:43+02:00"],
+    ids=["whole-seconds-in-utc", "another-offset"],
+)
+def test_a_heartbeat_takes_its_turn_start_in_any_rfc_3339_form_with_an_offset_and_keeps_it_in_utc(
+    client: PyFlyTestClient, sent: str
+) -> None:
+    """The contract types ``turn_started_at`` as a date-time: whole seconds and another offset are the same moment."""
+    session = session_of(client)
+    beat = client.post(f"/v1/sessions/{session}/heartbeat", json={"turn_started_at": sent}, headers=bearer("ana"))
+    answer(beat, "heartbeatSession", 200)
+    read = answer(client.get(f"/v1/sessions/{session}", headers=bearer("ana")), "getSession", 200)
+    assert read["turn_started_at"] == "2026-12-23T19:19:43.000000Z"
+
+
+@pytest.mark.parametrize(
+    "sent", ["2026-12-23T19:19:43", "9999-12-31T23:59:59-23:59"], ids=["without-an-offset", "past-the-last-moment"]
+)
+def test_a_heartbeat_refuses_a_turn_start_that_names_no_moment(client: PyFlyTestClient, sent: str) -> None:
+    session = session_of(client)
+    beat = client.post(f"/v1/sessions/{session}/heartbeat", json={"turn_started_at": sent}, headers=bearer("ana"))
+    problem = answer(beat, "heartbeatSession", 422)
+    assert (problem["slug"], problem["detail"]) == ("validation", "Not an RFC 3339 time.")
+    assert [error["pointer"] for error in problem["errors"]] == ["/turn_started_at"]

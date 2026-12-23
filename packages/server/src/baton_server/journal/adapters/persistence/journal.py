@@ -42,6 +42,7 @@ from sqlalchemy import (
     false,
     func,
     insert,
+    literal,
     not_,
     or_,
     select,
@@ -86,6 +87,26 @@ from baton_server.shared.persistence.positions import journaled
 
 WALK_PAGE = 1000
 """Entries read per round trip when a verification or an export walks a chain."""
+
+_STALE_CHAINS = text(
+    """
+    SELECT h.chain_id
+      FROM baton.journal_heads h
+      LEFT JOIN LATERAL (
+            SELECT c.last_seq FROM baton.journal_checkpoints c
+             WHERE c.org_id = h.org_id AND c.chain_id = h.chain_id AND c.sink_ref IS NOT NULL
+             ORDER BY c.last_seq DESC
+             LIMIT 1) covered ON true
+      JOIN LATERAL (
+            SELECT e.recorded_at FROM baton.journal_entries e
+             WHERE e.org_id = h.org_id AND e.chain_id = h.chain_id
+               AND e.seq = greatest(coalesce(covered.last_seq, 0) + 1, h.first_retained_seq)) waiting ON true
+     WHERE h.org_id = :org_id AND h.seq > coalesce(covered.last_seq, 0) AND waiting.recorded_at < :before
+     ORDER BY h.chain_id
+    """
+)
+"""The chains whose first entry past their newest checkpoint written to the sink was recorded before ``:before``:
+one row per head, the newest written checkpoint through the chain index (newest first), the waiting entry by its key."""
 
 LOOK_BACK: tuple[dt.timedelta | None, ...] = (
     dt.timedelta(hours=1),
@@ -260,16 +281,13 @@ class JournalRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID
         found = await session.scalar(find)
         if found is not None:
             return found
+        # The conflict target names a partial unique index: its predicate is written into the statement, never bound,
+        # since a generic plan (after five runs of one prepared statement on a connection) cannot match a predicate
+        # whose value is a parameter, and the insert would then fail with "no unique or exclusion constraint".
         partial = {
-            ChainKind.ORGANIZATION: ([JournalChainModel.org_id], JournalChainModel.kind == "organization"),
-            ChainKind.PROJECT: (
-                [JournalChainModel.org_id, JournalChainModel.project_id],
-                JournalChainModel.kind == "project",
-            ),
-            ChainKind.INITIATIVE: (
-                [JournalChainModel.org_id, JournalChainModel.initiative_id],
-                JournalChainModel.kind == "initiative",
-            ),
+            ChainKind.ORGANIZATION: ([JournalChainModel.org_id], _kind_is("organization")),
+            ChainKind.PROJECT: ([JournalChainModel.org_id, JournalChainModel.project_id], _kind_is("project")),
+            ChainKind.INITIATIVE: ([JournalChainModel.org_id, JournalChainModel.initiative_id], _kind_is("initiative")),
         }[chain.kind]
         await session.execute(
             pg_insert(JournalChainModel)
@@ -334,6 +352,11 @@ class JournalRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID
                         for path in entry.paths
                     ],
                 )
+
+
+def _kind_is(kind: str) -> ColumnElement[bool]:
+    """``kind = '<kind>'`` with the value in the SQL: a partial index's predicate (``JournalRepository.chain_id``)."""
+    return JournalChainModel.kind == literal(kind, literal_execute=True)
 
 
 def _with_head(statement: Select[*tuple[Any, ...]]) -> Select[*tuple[Any, ...]]:
@@ -638,17 +661,30 @@ def _entry_criteria(root: Any, org_id: uuid.UUID, query: EntryQuery) -> list[Col
     if query.until is not None:
         criteria.append(root.recorded_at < query.until)
     if query.path_key is not None:
+        keys = [query.path_key] if query.exact_path_key is None else [query.path_key, query.exact_path_key]
         path = [
             JournalPathModel.org_id == root.org_id,
             JournalPathModel.chain_id == root.chain_id,
             JournalPathModel.seq == root.seq,
             JournalPathModel.recorded_at == root.recorded_at,
-            JournalPathModel.path_key == query.path_key,
+            or_(*(_overlapping(key) for key in keys)),
         ]
         if query.source_id is not None:
             path.append(JournalPathModel.source_id == query.source_id)
         criteria.append(exists().where(*path))
     return criteria
+
+
+def _overlapping(key: str) -> ColumnElement[bool]:
+    """A named path that overlaps the path ``key`` (AC-48): the path itself or one of its folders, or a path under
+    it. ``path_key`` is ``COLLATE "C"``, so the range ``[key/, key0)`` holds exactly the keys that start with
+    ``key/`` (``0`` follows ``/``), and every branch reads ``journal_paths_key_ix``."""
+    segments = key.split("/")
+    ancestors = ["/".join(segments[: count + 1]) for count in range(len(segments))]
+    return or_(
+        JournalPathModel.path_key.in_(ancestors),
+        and_(JournalPathModel.path_key >= key + "/", JournalPathModel.path_key < key + "0"),
+    )
 
 
 def _entry_cursor(page: PageRequest) -> tuple[int, uuid.UUID, int] | None:
@@ -856,6 +892,33 @@ class CheckpointRepository(Repository[JournalCheckpointModel, tuple[uuid.UUID, u
             text("SELECT baton.baton_journal_record_sink(:id, :sink_ref)"), {"id": checkpoint_id, "sink_ref": sink_ref}
         )
 
+    async def stale_chains(self, org_id: uuid.UUID, *, before: dt.datetime) -> Sequence[uuid.UUID]:
+        rows = await self._require_session().scalars(_STALE_CHAINS, {"org_id": org_id, "before": before})
+        return list(rows)
+
+    async def lock_chain(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead:
+        """A transaction-level advisory lock per chain: it serializes checkpoint writers and never blocks an append
+        (the head row's lock would, for the length of a sink write). The head is read after the lock, in the same
+        statement as the unit's isolation: a snapshot taken before the lock would miss the previous holder's
+        checkpoint, so anything but ``READ COMMITTED`` is refused."""
+        session = self._require_session()
+        await session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(f"baton:journal-checkpoints:{chain_id}", 0)))
+        )
+        found = (
+            await session.execute(
+                select(JournalHeadModel, func.current_setting("transaction_isolation")).where(
+                    JournalHeadModel.org_id == org_id, JournalHeadModel.chain_id == chain_id
+                )
+            )
+        ).first()
+        if found is None:
+            raise LookupError(f"journal chain {chain_id} has no head in this organization")
+        head, isolation = found
+        if isolation != "read committed":
+            raise RuntimeError(f"a checkpoint is written in a READ COMMITTED unit, not {isolation}")
+        return _head(head)
+
 
 @repository
 class RetentionRepository(Repository[JournalHeadModel, tuple[uuid.UUID, uuid.UUID]], RetentionGateway):
@@ -917,3 +980,17 @@ class RetentionRepository(Repository[JournalHeadModel, tuple[uuid.UUID, uuid.UUI
             text("SELECT legal_hold FROM baton.organizations WHERE id = :org_id"), {"org_id": org_id}
         )
         return bool(held)
+
+    async def retention_months(self, org_id: uuid.UUID) -> int:
+        months = await self._require_session().scalar(
+            text("SELECT retention_months FROM baton.organizations WHERE id = :org_id"), {"org_id": org_id}
+        )
+        if months is None:
+            raise LookupError(f"organization {org_id} is not visible in this unit")
+        return int(months)
+
+    async def organizations(self) -> list[uuid.UUID]:
+        rows = await self._require_session().scalars(
+            text("SELECT id FROM baton.baton_organizations() AS o (id) ORDER BY id")
+        )
+        return list(rows)

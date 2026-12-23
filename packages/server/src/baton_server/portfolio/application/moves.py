@@ -20,7 +20,7 @@ from pyfly.container import service
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.portfolio.application.access import require_scope
+from baton_server.portfolio.application.access import require_person, require_scope
 from baton_server.portfolio.application.ports import HandOverSources
 from baton_server.portfolio.application.services import PortfolioService
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound
@@ -119,10 +119,12 @@ class ProjectMoves:
         project answers 409 ``work-in-flight`` with that work in ``blocking`` and changes nothing (D201): their items,
         item locks, claims (parked ones too), the runs they own and the steps they hold in other people's runs;
         ``revokeProjectGrant`` hands it over instead. Their open take requests do not block: a handover withdraws
-        them."""
+        them. A grant change is the person's (D306), so a token an agent holds answers 403 ``person-required``
+        before any work is looked at."""
         project, _ = await self._portfolio.access.require(
             principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK
         )
+        require_person(principal, console_path=f"/projects/{project.key}/settings/members")
         grant = await self._portfolio.deps.grants.get(principal.org_id, project_id, member_id)
         if grant is None:
             raise NotFound("grant")

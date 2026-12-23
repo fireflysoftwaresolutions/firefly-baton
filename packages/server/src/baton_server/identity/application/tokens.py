@@ -24,6 +24,7 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
+from baton_server.identity.domain.accounts import Delegation
 from baton_server.identity.domain.devices import Device
 from baton_server.identity.domain.events import SessionTokensRevoked
 from baton_server.identity.domain.organization import require_reason
@@ -34,6 +35,7 @@ from baton_server.identity.domain.tokens import (
     Token,
     TokenKind,
     TokenReuseDetected,
+    TokenRevokedMeanwhile,
     TokenState,
     generate_token,
     new_token,
@@ -132,15 +134,33 @@ class TokenService:
         return await self._store(principal, token, secret)
 
     async def reissue(self, principal: Principal, issued_token_id: uuid.UUID) -> TokenSecret:
-        """D54: a replay revokes the token issued under the key and issues a successor in the same shape."""
+        """D54: a replay revokes the token issued under the key and issues a successor in the same shape.
+
+        The stored first answer always names the first token issued under the key, so each replacement is linked
+        from the one it replaced (``successor_token_id``): a replay follows those links to the newest one, revokes
+        it and issues the next one from it, and only one token issued under the key is ever live."""
         now = await self._clock.now()
-        previous = await self._tokens.get(principal.org_id, issued_token_id)
-        if previous is None:
+        issued = await self._tokens.get(principal.org_id, issued_token_id)
+        if issued is None:
             raise NotFound("token")
-        if previous.kind is TokenKind.DEVICE and previous.rotated_from_token_id is not None:
-            parent = await self._tokens.get(principal.org_id, previous.rotated_from_token_id)
+        if issued.kind is TokenKind.DEVICE and issued.rotated_from_token_id is not None:
+            parent = await self._tokens.get(principal.org_id, issued.rotated_from_token_id)
             if parent is None or parent.usable_at(now) is not TokenState.IN_GRACE:
-                raise self._family_revoked(previous, now)
+                raise self._family_revoked(issued, now)
+        delegation = (
+            await self._delegations.lock_shared(issued.org_id, issued.delegation_id)
+            if issued.delegation_id is not None
+            else None
+        )
+        # A session token's work session is locked before its tokens, as its end locks it: an end that committed
+        # first is seen here, and an end that waits for this replay sees the successor it committed.
+        if issued.session_id is not None and not await self._tokens.lock_work_session(
+            issued.org_id, issued.session_id, shared=True
+        ):
+            raise Unauthorized("The work session ended; nothing is issued again.", slug=ProblemType.TOKEN_REVOKED)
+        line = await self._replacements(principal.org_id, issued)
+        previous = line[-1]
+        self._require_reissuable(previous, delegation, now)
         secret = generate_token(previous.kind)
         successor_id = uuid7()
         successor = Token(
@@ -163,14 +183,26 @@ class TokenService:
             family_id=previous.family,
             rotated_from_token_id=previous.id,
         )
+        revoked: list[uuid.UUID] = []
+        events: list[EntryDraft] = []
+        for replaced in line[:-1]:
+            # Already reissued, unless the first one was rotated since and is still in its grace: that ends too.
+            ended = replaced.revoke(now, RevocationReason.REISSUED)
+            if ended:
+                await self._save_replaced(replaced, now)
+                revoked.append(replaced.id)
+                events += ended
         previous.revoke(now, RevocationReason.REISSUED)
-        previous.grace_until = None
-        await self._tokens.save(previous)
+        previous.successor_token_id = successor_id
+        # Conditional on no other successor stored and on the token not revoked meanwhile: a replay racing this one
+        # finds this link and is a reuse; a revocation that committed first keeps its reason.
+        await self._save_replaced(previous, now)
         await self._tokens.add(successor)
-        await self._notifier.token_revoked(principal.org_id, [previous.id])
+        await self._notifier.token_revoked(principal.org_id, [*revoked, previous.id])
         await self._record(
             principal,
             [
+                *events,
                 EntryDraft(
                     "token.rotated",
                     "token",
@@ -181,6 +213,49 @@ class TokenService:
             ],
         )
         return TokenSecret(successor, secret.plaintext)
+
+    async def _save_replaced(self, token: Token, now: dt.datetime) -> None:
+        """Save a token that names its successor: 401 ``token-revoked`` when a revocation committed while the write
+        waited for its row, and the family's revocation when another successor was stored first."""
+        try:
+            await self._tokens.save(token)
+        except TokenRevokedMeanwhile:
+            raise Unauthorized(
+                "The token was revoked; nothing is issued again.", slug=ProblemType.TOKEN_REVOKED
+            ) from None
+        except TokenReuseDetected:
+            raise self._family_revoked(token, now) from None
+
+    @staticmethod
+    def _require_reissuable(newest: Token, delegation: Delegation | None, now: dt.datetime) -> None:
+        """A replay issues again only what the first call could still issue now: the newest token under the key was
+        not ended by anything but a reissue or a rotation (a revoked delegation, an ended work session, a logout, a
+        removed member or an admin's revocation each end it for good), and a delegated token's delegation is still
+        live. Otherwise 401 ``token-revoked`` and nothing is issued."""
+        if newest.revoked_at is not None and newest.revoked_reason not in (
+            RevocationReason.REISSUED,
+            RevocationReason.ROTATED,
+        ):
+            raise Unauthorized("The token was revoked; nothing is issued again.", slug=ProblemType.TOKEN_REVOKED)
+        # The delegation was read FOR SHARE before the line of tokens, so a racing revokeDelegation comes before
+        # or after this replay.
+        if newest.delegation_id is not None and (
+            delegation is None or delegation.revoked_at is not None or delegation.expires_at <= now
+        ):
+            raise Unauthorized("The delegation ended; nothing is issued again.", slug=ProblemType.TOKEN_REVOKED)
+
+    async def _replacements(self, org_id: uuid.UUID, issued: Token) -> list[Token]:
+        """``issued`` and the tokens that replaced it in turn, through their ``successor_token_id`` links; the last
+        one is the newest."""
+        line = [issued]
+        seen = {issued.id}
+        while line[-1].successor_token_id is not None and line[-1].successor_token_id not in seen:
+            replacement = await self._tokens.get(org_id, line[-1].successor_token_id)
+            if replacement is None:
+                break
+            line.append(replacement)
+            seen.add(replacement.id)
+        return line
 
     async def rotate_current(self, principal: Principal) -> TokenSecret:
         """``rotateToken``: the caller's device token; the old one stays valid for 10 minutes. A second rotation
@@ -196,7 +271,10 @@ class TokenService:
             successor, events = current.rotate(now, uuid7(), secret.token_hash)
         except TokenReuseDetected:
             raise self._family_revoked(current, now) from None
-        await self._tokens.save(current)
+        # The write is conditional on no successor stored yet and on the token not revoked meanwhile: of two
+        # rotations racing from one token, the later one finds the earlier's successor here and is a reuse, as in
+        # sequence; a logout or revocation that committed while this write waited keeps the token revoked (401).
+        await self._save_replaced(current, now)
         await self._tokens.add(successor)
         await self._record(principal, events)
         return TokenSecret(successor, secret.plaintext)
@@ -222,7 +300,17 @@ class TokenService:
         compromised: bool,
         usable_from: dt.datetime | None,
     ) -> Token:
-        """``revokeToken``: the token's member or an admin; ``compromised`` journals the usable period (EC-13)."""
+        """``revokeToken``: the token's member or an admin; ``compromised`` journals the usable period (EC-13).
+
+        For a device token, ``compromised`` revokes its whole rotation family, a rotated parent still in its grace
+        included. A logout or an admin revocation of a device token that was live does too: the rotated tokens it
+        came from would otherwise keep signing in until their grace ends. Revoking a rotated token still in its
+        grace revokes that token only, and its live successor keeps working.
+
+        The usable period runs from ``usable_from``, or from the token's issue when it names none or an earlier
+        moment, to now. Whoever holds a copy can report the token compromised first, with a period of its own: its
+        member, in a console sign-in under 15 minutes old, or an admin then reports it again, as one more
+        ``token.compromise_reported`` ending at the revocation, and nothing more is revoked."""
         text = require_reason(reason)
         token = await self._tokens.get(principal.org_id, token_id)
         if token is None or not self._may_manage(principal, token):
@@ -231,34 +319,87 @@ class TokenService:
         if not self._own(principal, token):
             require_step_up(principal, now)
         if token.revoked_at is not None and token.revoked_reason is not RevocationReason.ROTATED:
-            raise Conflict(ProblemType.TOKEN_REVOKED, "The token is already revoked.")
+            if not compromised:
+                raise Conflict(ProblemType.TOKEN_REVOKED, "The token is already revoked.")
+            return await self._report_again(principal, token, token.revoked_at, text, usable_from, now)
+        was_live = token.revoked_at is None
         revocation = (
             RevocationReason.COMPROMISED
             if compromised
             else (RevocationReason.LOGOUT if self._own(principal, token) else RevocationReason.ADMIN)
         )
+        period = self._usable_period(token, usable_from, now) if compromised else None
         reason_text = (TextField("reason", text, principal.member_id),)
         events = [
             EntryDraft(event.type, event.subject_type, event.subject_id, event.payload, reason_text)
             for event in token.revoke(now, revocation)
         ]
-        if compromised:
-            start = usable_from or token.created_at
-            events.append(
-                EntryDraft(
-                    "token.compromise_reported",
-                    "token",
-                    token.id,
-                    {"usable_from": start, "usable_until": now, "entries_marked": 0},
-                )
-            )
+        if period is not None:
+            events.append(period)
         await self._tokens.save(token)
-        await self._notifier.token_revoked(principal.org_id, [token.id])
+        revoked = [token.id]
+        if token.kind is TokenKind.DEVICE and (compromised or was_live):
+            # Whoever copied a device token may hold its rotated parent, still in its grace, or a successor: the
+            # whole family goes, as on a detected reuse (C-BE-11, AB-13). Ending the device's live token ends the
+            # grace of the tokens it was rotated from as well, so a logged-out device stops at once.
+            family = await self._tokens.revoke_family(principal.org_id, token.family, now, revocation)
+            others = [member.id for member in family if member.id != token.id]
+            revoked += others
+            events += [EntryDraft("token.revoked", "token", other, {"reason": revocation.value}) for other in others]
+        await self._notifier.token_revoked(principal.org_id, revoked)
         await self._record(principal, events)
         if token.session_id is not None:
             await self._facts.publish(
-                SessionTokensRevoked(org_id=principal.org_id, session_ids=(token.session_id,), reason=revocation.value)
+                SessionTokensRevoked(
+                    org_id=principal.org_id,
+                    session_ids=(token.session_id,),
+                    reason=revocation.value,
+                    token_id=token.id,
+                )
             )
+        return token
+
+    @staticmethod
+    def _usable_period(
+        token: Token, usable_from: dt.datetime | None, until: dt.datetime, texts: tuple[TextField, ...] = ()
+    ) -> EntryDraft:
+        """``token.compromise_reported`` for the period that ends at ``until``: it starts at ``usable_from``, or at
+        the token's issue when ``usable_from`` names none or an earlier moment. A ``usable_from`` after ``until``
+        answers 422, so a report never names a period that ends before it starts."""
+        if usable_from is not None and usable_from > until:
+            raise ValidationFailed(
+                "usable_from is a moment the token could be used: not after now, nor after its revocation.",
+                errors=[("/usable_from", "after the period the token was usable")],
+            )
+        start = token.created_at if usable_from is None else max(usable_from, token.created_at)
+        return EntryDraft(
+            "token.compromise_reported",
+            "token",
+            token.id,
+            {"usable_from": start, "usable_until": until, "entries_marked": 0},
+            texts,
+        )
+
+    async def _report_again(
+        self,
+        principal: Principal,
+        token: Token,
+        revoked_at: dt.datetime,
+        reason: str,
+        usable_from: dt.datetime | None,
+        now: dt.datetime,
+    ) -> Token:
+        """A compromise reported for a token already revoked: whoever held a copy may have reported it first, with a
+        period of its own choosing, so a person corrects it with one more ``token.compromise_reported`` whose
+        period ends at the revocation. The token's member needs a console sign-in under 15 minutes old (an admin
+        passed the same step-up before); a token an agent holds gets 403. Nothing more is revoked."""
+        if not principal.stepped_up(now):
+            raise Forbidden(
+                "Sign in again in the console, or use an admin token from baton login --admin.",
+                slug=ProblemType.RECENT_SIGN_IN_REQUIRED,
+            )
+        texts = (TextField("reason", reason, principal.member_id),)
+        await self._record(principal, [self._usable_period(token, usable_from, revoked_at, texts)])
         return token
 
     @staticmethod
@@ -289,6 +430,9 @@ class TokenService:
     async def revoke_for_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         """When a session ends its token ends with it (published to execution through the api)."""
         now = await self._clock.now()
+        # The session's row first, as a replay of its token locks it: a replay that committed while this end waited
+        # left a successor this statement now sees and revokes.
+        await self._tokens.lock_work_session(org_id, session_id, shared=False)
         revoked = await self._tokens.revoke_where(org_id, now, RevocationReason.SESSION_ENDED, session_id=session_id)
         if revoked:
             await self._notifier.token_revoked(org_id, [token.id for token in revoked])

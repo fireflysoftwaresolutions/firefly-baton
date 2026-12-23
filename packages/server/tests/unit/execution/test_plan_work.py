@@ -12,7 +12,7 @@ import pytest
 from baton_server.execution.domain.work import ProgressRun, RunState, Step, StepState
 from baton_server.shared.kernel.assignment import Holder, Via
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Surface
 from packages.server.tests.unit.execution.world import ANA, BEN, ORG, PROJECT, World, device_principal
@@ -23,6 +23,7 @@ CARLA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000ca1a")
 ITEM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000017e0")
 
 PLAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000091a0")
+OTHER_PLAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000091a1")
 OTHER_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
 DISTRIBUTION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d150")
 
@@ -93,13 +94,48 @@ async def test_runs_move_into_a_plan_and_out_and_an_unknown_run_answers_404() ->
     loose = run_in(world, step(1), plan=None)
     reason = TextField("reason", "Part of the EU fee launch plan")
 
-    moved = await world.api.move_runs_to_plan(device_principal(), [loose.id], PLAN, reason=reason)
+    ours = {PROJECT.project_id}
+
+    moved = await world.api.move_runs_to_plan(
+        device_principal(), [loose.id], PLAN, reason=reason, within=ours, leaving=None
+    )
 
     assert list(moved) == [loose.id]
     assert world.state.runs[loose.id].plan_id == PLAN
-    assert list(await world.api.move_runs_to_plan(device_principal(), [loose.id], PLAN, reason=reason)) == []
+    again = await world.api.move_runs_to_plan(
+        device_principal(), [loose.id], PLAN, reason=reason, within=ours, leaving=None
+    )
+    assert list(again) == []
+    out = await world.api.move_runs_to_plan(
+        device_principal(), [loose.id], None, reason=reason, within=None, leaving=PLAN
+    )
+    assert (list(out), world.state.runs[loose.id].plan_id) == ([loose.id], None)
     with pytest.raises(NotFound):
-        await world.api.move_runs_to_plan(device_principal(), [uuid.uuid4()], None, reason=reason)
+        await world.api.move_runs_to_plan(
+            device_principal(), [uuid.uuid4()], None, reason=reason, within=None, leaving=PLAN
+        )
+
+
+async def test_a_run_joins_only_a_plan_of_its_projects_and_leaves_only_the_plan_it_is_in() -> None:
+    world = World()
+    world.projects.also_visible.add(OTHER_PROJECT)
+    ours = run_in(world, step(1), plan=None)
+    theirs = run_in(world, step(1), project=OTHER_PROJECT, plan=None)
+    elsewhere = run_in(world, step(1), plan=OTHER_PLAN)
+    reason = TextField("reason", "Part of the EU fee launch plan")
+
+    with pytest.raises(ValidationFailed) as other_scope:
+        await world.api.move_runs_to_plan(
+            device_principal(), [ours.id, theirs.id], PLAN, reason=reason, within={PROJECT.project_id}, leaving=None
+        )
+    with pytest.raises(ValidationFailed) as not_in_the_plan:
+        await world.api.move_runs_to_plan(
+            device_principal(), [ours.id, elsewhere.id], None, reason=reason, within=None, leaving=PLAN
+        )
+
+    assert other_scope.value.extensions["errors"] == [{"pointer": "/runs/1", "message": "other scope"}]
+    assert not_in_the_plan.value.extensions["errors"] == [{"pointer": "/runs/0", "message": "not in the plan"}]
+    assert (ours.plan_id, theirs.plan_id, elsewhere.plan_id) == (None, None, OTHER_PLAN)
 
 
 async def test_the_runs_in_flight_of_a_project_are_its_running_and_blocked_runs() -> None:

@@ -138,7 +138,7 @@ def test_scopes_budgets_and_past_moments_come_from_the_contract(catalog: Catalog
 
 def test_the_read_only_tools_that_serve_the_present_take_no_as_of(catalog: Catalog) -> None:
     now_only = {tool.name for tool in catalog.tools if tool.read_only and not tool.takes_as_of}
-    assert now_only == {"baton_check", "baton_lessons_recall", "search", "fetch"}
+    assert now_only == {"baton_check", "baton_lessons_recall", "baton_briefing", "search", "fetch"}
 
 
 def test_resources_templates_and_prompts_are_the_contracts(catalog: Catalog) -> None:
@@ -179,3 +179,17 @@ def test_a_tool_without_a_scope_stops_the_load(tmp_path: Path) -> None:
     (tmp_path / "mcp-tools.json").write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(CatalogError, match="baton_briefing names no scope"):
         Catalog.load(tmp_path)
+
+
+def test_a_work_items_answer_carries_its_templates_own_sections(catalog: Catalog) -> None:
+    """A research item's ``sources_to_use`` section passes the output schema the server announces (the REST answer's
+    ``WorkItem.description``); a name outside the pattern, or more than twelve sections, does not."""
+    spec = catalog.tool("baton_task_add")
+    assert spec is not None
+    definitions = spec.output_schema["$defs"]
+    description = Draft202012Validator({**definitions["WorkItem"]["properties"]["description"], "$defs": definitions})
+    section = {"text": "Eurostat trade data", "author": {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4", "display_name": "Ana"}}
+    sample = next(iter(description.iter_errors({"sources_to_use": section})), None)
+    assert sample is None, sample.message if sample else None
+    assert not description.is_valid({"Sources To Use": section})
+    assert not description.is_valid({f"part_{index}": section for index in range(13)})

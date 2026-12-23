@@ -2,17 +2,20 @@
 calibration a run starts with, approvals through the ledger, guided decisions in the inbox, and execution's
 published reads for the ledger and knowledge."""
 
+import dataclasses
 import datetime as dt
 import uuid
+from typing import Any
 
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.domain.work import RunMode, RunState, Step, StepState
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PreconditionRequired, StaleVersion
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import OrgRole, Principal
 from packages.server.tests.unit.execution.world import (
     ANA,
     BEN,
@@ -70,6 +73,19 @@ async def test_a_run_of_a_project_the_caller_cannot_see_is_unknown() -> None:
     with pytest.raises(NotFound):
         await world.runs.run(reader, run_id)
     assert (await world.runs.run(principal, run_id)).id == run_id
+
+
+async def test_a_runs_owner_removed_from_its_project_loses_the_run_and_admins_and_auditors_keep_it() -> None:
+    """getRun follows ``sees_run``: owning a run of a project is no right to read it once the owner no longer reads
+    the project; an admin and an auditor keep their organization-wide reads."""
+    world = World()
+    owner, run_id = await started_run(world)
+    world.projects.outsiders.update({ANA, BEN})
+    with pytest.raises(NotFound):
+        await world.runs.run(owner, run_id)
+    for role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+        reader = dataclasses.replace(device_principal(BEN, uuid.uuid4()), org_role=role)
+        assert (await world.runs.run(reader, run_id)).id == run_id
 
 
 async def test_updating_a_step_needs_the_version_read() -> None:
@@ -154,6 +170,22 @@ async def test_steps_a_decision_names_wait_for_their_approval_through_the_ledger
     assert world.ledger.approvals == [(run_id, step_id, ())]
 
 
+async def test_the_run_view_shows_each_steps_approvals_as_the_ledger_answers_them_oldest_first() -> None:
+    """``Step.approvals`` (the console's Run view, D94) comes from the ledger, one read for every step shown."""
+    world = World()
+    principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "sources"), Step(uuid.uuid4(), 1, "draft"))
+    run = await world.runs.run(principal, run_id)
+    sources, draft = (step.id for step in run.steps)
+    older = {"id": encode("apr", uuid.UUID(int=1)), "target": encode("stp", sources), "verdict": "rejected"}
+    newer = {"id": encode("apr", uuid.UUID(int=2)), "target": encode("stp", sources), "verdict": "approved"}
+    world.ledger.answered[sources] = [older, newer]
+    (body,) = await world.views.runs(principal.org_id, [run], START, waiting={}, ratio={})
+    assert [step["approvals"] for step in body["steps"]] == [[older, newer], []]
+    steps = await world.views.steps(principal.org_id, run, run.steps, START)
+    assert [step["approvals"] for step in steps] == [[older, newer], []]
+    assert world.ledger.approval_reads == [[sources, draft], [sources, draft]]
+
+
 async def test_a_note_comes_from_the_runs_session_with_its_text_kept_apart() -> None:
     world = World()
     principal, run_id = await started_run(world)
@@ -224,9 +256,9 @@ async def test_the_ledger_reads_planned_work_finished_in_its_window() -> None:
         start=START,
         end=START + dt.timedelta(hours=1),
     )
-    assert [(work.kind, work.id, work.estimate_minutes) for work in window] == [
-        ("step", step_id, 30),
-        ("run", run_id, 60),
+    assert [(work.kind, work.id, work.estimate_minutes, work.calibrates) for work in window] == [
+        ("step", step_id, 30, True),
+        ("run", run_id, 60, True),
     ]
     later = await world.api.planned(
         principal,
@@ -238,6 +270,36 @@ async def test_the_ledger_reads_planned_work_finished_in_its_window() -> None:
     )
     assert later == []
     assert (await world.runs.run(principal, run_id)).state is RunState.DONE
+
+
+async def test_an_ended_runs_closed_steps_count_as_steps_and_stay_out_of_calibration() -> None:
+    """D534: a run ended with a reason while a step is open is ended, not done; the step it closed still counts
+    against its estimate, but neither the run nor that step calibrates estimates, which count done runs only."""
+    world = World()
+    written, left = (
+        Step(uuid.uuid4(), 0, "draft the readout", estimate_minutes=30, kind_of_work="writing"),
+        Step(uuid.uuid4(), 0, "present the readout", estimate_minutes=20, kind_of_work="writing"),
+    )
+    principal, run_id = await started_run(world, written, left)
+    run = await world.runs.run(principal, run_id)
+    closed = run.steps[0].id
+    await world.runs.transition_step(principal, run_id, closed, "start")
+    world.clock.advance(minutes=25)
+    await world.runs.transition_step(principal, run_id, closed, "close", glyph="✓", text="drafted")
+    await world.runs.end_run(principal, run_id, reason="The readout moved to Q1", base_version=None)
+    assert (await world.runs.run(principal, run_id)).state is RunState.ENDED
+
+    window = await world.api.planned(
+        principal,
+        project_ids=[PROJECT.project_id],
+        run_id=None,
+        kind_of_work=None,
+        start=START,
+        end=START + dt.timedelta(hours=1),
+    )
+    assert [(work.kind, work.id, work.estimate_minutes, work.calibrates) for work in window] == [
+        ("step", closed, 30, False)
+    ]
 
 
 async def test_the_ledger_sees_only_its_callers_own_session() -> None:
@@ -265,18 +327,34 @@ async def test_presence_lists_each_devices_sessions_with_its_members_work_item_l
 
 async def test_knowledge_reads_live_rows_with_the_running_step_and_each_projects_latest_status() -> None:
     world = World()
-    principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "api"))
+    principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "api", assignee_member_id=ANA))
     step_id = (await world.runs.run(principal, run_id)).steps[0].id
     await world.runs.transition_step(principal, run_id, step_id, "start")
     assert principal.session_id is not None
     await world.sessions.post_status(principal, principal.session_id, "- **Done:** design")
-    ((body, step, session_id),) = await world.api.live_session_rows(principal, [PROJECT.project_id])
-    assert (step, session_id) == ("1. api", principal.session_id)
+    ((body, step, run_step, session_id),) = await world.api.live_session_rows(principal, [PROJECT.project_id])
+    assert run_step is not None
+    assert (step, run_step["id"], session_id) == ("1. api", encode("stp", step_id), principal.session_id)
     assert body["run"]["headline"] == "0 of 1 steps · now 1. api"
     assert await world.api.live_session_rows(principal, [uuid.uuid4()]) == []
     latest = await world.api.latest_status(principal, [PROJECT.project_id])
     assert latest[PROJECT.project_id]["text"]["text"] == "- **Done:** design"
     assert await world.api.live_session_count(principal.org_id, PROJECT.project_id) == 1
+
+
+async def test_the_owners_idle_session_names_no_step_of_its_run_that_another_session_runs() -> None:
+    """R16.24, AC-430 (D587): the deprecated step words come from the step a session runs, as ``run_step`` does, so
+    the session that owns the run but runs none of its steps names neither; the session that runs it names both."""
+    world = World()
+    principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "fact check", assignee_member_id=ANA))
+    runner = (await world.start("host-2")).session
+    step_id = (await world.runs.run(principal, run_id)).steps[0].id
+    await world.runs.transition_step(session_principal(runner.id), run_id, step_id, "start")
+    rows = {
+        session_id: (step, run_step["id"] if run_step is not None else None)
+        for _, step, run_step, session_id in await world.api.live_session_rows(principal, [PROJECT.project_id])
+    }
+    assert rows == {principal.session_id: (None, None), runner.id: ("1. fact check", encode("stp", step_id))}
 
 
 async def test_knowledge_reads_session_lines_oldest_first_and_each_projects_last_one() -> None:
@@ -294,3 +372,60 @@ async def test_knowledge_reads_session_lines_oldest_first_and_each_projects_last
     assert [line["outcome"]["text"] for line in later] == ["second"]
     last = await world.api.last_session_line(principal, [PROJECT.project_id])
     assert last[PROJECT.project_id]["outcome"]["text"] == "second"
+
+
+# -- a playbook step's close that names a skipped step (ADR 0034 decision 5) --------------------------------------
+
+
+def brief_step(definition_key: str, transitions: dict[str, str], *, optional: bool = False) -> dict[str, Any]:
+    """A step of a small playbook of the test's own: its outcomes are its transitions' names, the first forward."""
+    return {
+        "key": definition_key,
+        "name": definition_key.title(),
+        "performer": {"role": "contributor"},
+        "optional": optional,
+        "checks": [],
+        "outcomes": list(transitions),
+        "transitions": [{"on": outcome, "to": to} for outcome, to in transitions.items()],
+    }
+
+
+BRIEF = {
+    "ref": "org:playbook/brief@1",
+    "title": "Brief the board",
+    "start": "write",
+    "steps": [
+        brief_step("write", {"done": "check"}),
+        brief_step("check", {"done": "publish"}, optional=True),
+        brief_step("publish", {"done": "end", "redo": "write"}),
+    ],
+}
+
+
+async def test_a_close_whose_transition_names_a_skipped_step_reopens_the_step_the_run_takes_after_it() -> None:
+    world = World()
+    world.identity.names.update({ANA: "Ana"})
+    world.playbooks_registry.documents[BRIEF["ref"]] = BRIEF
+    principal = session_principal((await world.start()).session.id)
+    start = PlaybookStart(
+        namespace="org", name="brief", project_id=PROJECT.project_id, skip=("check",), reason="A one-page brief"
+    )
+    run = await world.playbooks.start(principal, start)
+    write, check, publish = (next(s for s in run.steps if s.definition_key == key) for key in BRIEF_KEYS)
+
+    for step, outcome in ((write, None), (publish, "redo"), (write, None)):
+        await world.runs.transition_step(principal, run.id, step.id, "start")
+        await world.runs.transition_step(
+            principal, run.id, step.id, "close", glyph="✓", text="Written and read", outcome=outcome
+        )
+
+    after = await world.runs.run(principal, run.id)
+    assert [after.step(s.id).state for s in (write, check, publish)] == [
+        StepState.DONE,
+        StepState.SKIPPED,
+        StepState.PENDING,
+    ]
+    assert after.state is RunState.RUNNING
+
+
+BRIEF_KEYS = ("write", "check", "publish")

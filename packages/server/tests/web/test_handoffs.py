@@ -3,6 +3,7 @@ validates against contracts/openapi.yaml, an idempotency key replays the first a
 and the refusals carry the contract's problem slugs and members."""
 
 import datetime as dt
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 
@@ -54,6 +55,7 @@ BEANS = (
     ListHandoffsHandler,
 )
 READER = replace(BEN_CONSOLE, scopes=frozenset({Scope.READ}))
+FIELD_STUDY = uuid.uuid5(uuid.NAMESPACE_URL, "project:field-study")
 CALLERS = {"ana": ANA, "ben": BEN, "ben-console": BEN_CONSOLE, "cai": CAI, "dia": DIA, "reader": READER, "admin": ADMIN}
 
 
@@ -269,14 +271,57 @@ async def test_a_reader_without_the_handoffs_scope_may_list_but_not_propose(web:
     assert web.world.handoffs.rows == {}
 
 
-async def test_a_claim_of_someone_else_is_refused_with_claim_no_longer_held(web: Web) -> None:
+async def test_a_claim_of_someone_else_is_unknown_to_the_sender(web: Web) -> None:
+    """404 as for an id that names no claim (D699): no 409 tells Ana that Ben's claim exists."""
     web.world.live(BEN, "claude-code")
     bens = await web.world.claim(BEN, "docs/**")
     body = to_ben(claims=[{"claim": encode("clm", bens.claim.id), "fencing_token": bens.claim.fencing_token}])
     body["receiver"] = {"kind": "member", "member": encode("mbr", member(CAI))}
     refused = web.client.post("/v1/handoffs", json=body, headers=bearer("ana"))
-    assert answer(refused, "createHandoff", 409)["slug"] == "claim-no-longer-held"
+    assert answer(refused, "createHandoff", 404)["slug"] == "not-found"
     assert web.world.claims.store.rows[bens.claim.id].carried_by_handoff_id is None, "Ben's claim is not carried"
+
+
+def to_cai(held: dict[str, object], **extra: object) -> dict[str, object]:
+    return to_ben(claims=[held], **extra) | {"receiver": {"kind": "member", "member": encode("mbr", member(CAI))}}
+
+
+def refusal(problem: dict[str, object]) -> dict[str, object]:
+    """A problem without its ``instance``, the one member each request answers anew."""
+    return {key: value for key, value in problem.items() if key != "instance"}
+
+
+async def unknown_claim_problem(web: Web) -> dict[str, object]:
+    """The answer for an id that names no claim, which a claim the sender does not reach must not differ from."""
+    nothing = {"claim": encode("clm", uuid.uuid5(uuid.NAMESPACE_URL, "claim:none")), "fencing_token": 1}
+    unknown = web.client.post("/v1/handoffs", json=to_cai(nothing), headers=bearer("ana"))
+    return refusal(answer(unknown, "createHandoff", 404))
+
+
+async def test_a_wrong_token_on_someone_elses_claim_answers_404_and_never_the_claims_state(web: Web) -> None:
+    """Reach is checked before the token (D699): a 409 with ``claim_state`` would tell Ana that Ben's claim exists."""
+    web.world.live(BEN, "claude-code")
+    bens = await web.world.claim(BEN, "docs/**")
+    wrong = {"claim": encode("clm", bens.claim.id), "fencing_token": (bens.claim.fencing_token or 0) + 1}
+    refused = web.client.post("/v1/handoffs", json=to_cai(wrong), headers=bearer("ana"))
+    assert refusal(answer(refused, "createHandoff", 404)) == await unknown_claim_problem(web)
+    assert web.world.handoffs.rows == {}, "nothing is proposed"
+    assert web.world.claims.store.rows[bens.claim.id].carried_by_handoff_id is None
+
+
+async def test_someone_elses_claim_under_another_project_answers_404_and_never_the_project_mismatch(web: Web) -> None:
+    """Reach is checked before the project (D699): a 422 at ``/claims/0`` would tell Ana that Ben's claim exists and
+    lies in another project than the one she names."""
+    web.world.live(BEN, "claude-code")
+    bens = await web.world.claim(BEN, "docs/**")
+    web.world.projects.visible.add(FIELD_STUDY)
+    held = {"claim": encode("clm", bens.claim.id), "fencing_token": bens.claim.fencing_token}
+    refused = web.client.post(
+        "/v1/handoffs", json=to_cai(held, project=encode("prj", FIELD_STUDY)), headers=bearer("ana")
+    )
+    assert refusal(answer(refused, "createHandoff", 404)) == await unknown_claim_problem(web)
+    assert web.world.handoffs.rows == {}, "nothing is proposed"
+    assert web.world.claims.store.rows[bens.claim.id].carried_by_handoff_id is None
 
 
 async def test_a_party_who_lost_the_project_gets_no_hint_that_the_handoff_existed(web: Web) -> None:

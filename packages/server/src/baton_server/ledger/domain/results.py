@@ -40,7 +40,7 @@ from baton_server.ledger.domain.refs import NodeRef, NodeType
 from baton_server.ledger.domain.values import parse_enum
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
-from baton_server.shared.kernel.events import EntryDraft
+from baton_server.shared.kernel.events import EntryDraft, PathMention
 
 NATURAL_KEY_LIMIT: Final = 600
 _PLACEHOLDER: Final = re.compile(r"\{([a-z_]+)(?:\.([a-z_]+))?\}")
@@ -139,6 +139,9 @@ def pull_request_number(url: str) -> int | None:
 
 
 # Fields whose stored form is a UUID and whose wire form is a TypeID with this prefix.
+COMMITTED: Final = "committed"
+"""The path role of a commit's files in its ``result.recorded`` entry (``journal_paths.role``)."""
+
 _ID_FIELDS: Final = {"repository": "src", "author": "mbr", "decision": "dec"}
 _TIME_FIELDS: Final = frozenset({"deployed_at", "expires_hint"})
 _TUPLE_FIELDS: Final = frozenset({"parents", "options"})
@@ -355,11 +358,16 @@ class Result(AggregateRoot[uuid.UUID]):
         links: ResultLinks,
         now: dt.datetime,
         claim: HeldClaim | None = None,
+        committed: Sequence[PathMention] = (),
     ) -> tuple[Result, list[EntryDraft]]:
         """A new result of a kind whose registry version ``definition`` names (the registry validated its details),
-        observed when baton saw it itself (a git hook, a device hook), reported otherwise (R33.5)."""
+        observed when baton saw it itself (a git hook, a device hook), reported otherwise (R33.5). ``committed``: a
+        commit's files, each a ``committed`` path of its ``result.recorded`` entry, so the journal finds the commit
+        by any of them; no other kind names files."""
         chosen = parse_enum(ResultKind, kind, "/kind")
         details.validate()
+        if committed and (chosen is not ResultKind.COMMIT or any(m.role != COMMITTED for m in committed)):
+            raise ValueError("only a commit names files, each as a committed path")
         result = cls(
             id=id,
             org_id=org_id,
@@ -387,7 +395,7 @@ class Result(AggregateRoot[uuid.UUID]):
             "item": _uuid(links.item_id),
             "details": details.to_json(),
         }
-        return result, [EntryDraft("result.recorded", "result", id, payload)]
+        return result, [EntryDraft("result.recorded", "result", id, payload, paths=tuple(committed))]
 
     @property
     def session_id(self) -> uuid.UUID | None:

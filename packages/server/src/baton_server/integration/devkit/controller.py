@@ -1,7 +1,7 @@
-"""``/v1/imports`` (tag ``imports``, ADR 0015): open an import, send its batches, complete it, read it and list
-them. The mutating operations go through the command gateway (one unit with the idempotency key, retried whole on a
-transient database failure); authorization follows each operation's ``x-baton-authorization``, and the service
-checks who may map whom (C-MG-02)."""
+"""``/v1/imports`` (tag ``imports``, ADR 0015): open an import, send its batches, complete or abandon it, read it
+and list them. The mutating operations go through the command gateway (one unit with the idempotency key, retried
+whole on a transient database failure); authorization follows each operation's ``x-baton-authorization``, and the
+service checks who may map whom (C-MG-02)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,14 @@ from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mappin
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_server.integration.devkit.commands import CompleteImport, CreateImport, GetImport, ImportBatch, ListImports
+from baton_server.integration.devkit.commands import (
+    AbandonImport,
+    CompleteImport,
+    CreateImport,
+    GetImport,
+    ImportBatch,
+    ListImports,
+)
 from baton_server.integration.devkit.models import ImportBatchBody, ImportCreateBody
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
@@ -63,4 +70,10 @@ class ImportController:
     @pre_authorize(IMPORT)
     async def complete_import(self, request: Request, import_id: PathVar[str]) -> Response:
         command = CompleteImport(current_principal(), path_id(import_id, "imp", "import"))
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/imports/{import_id}:abandon")
+    @pre_authorize(IMPORT)
+    async def abandon_import(self, request: Request, import_id: PathVar[str]) -> Response:
+        command = AbandonImport(current_principal(), path_id(import_id, "imp", "import"))
         return await self._gateway.send(request, command, Answer)

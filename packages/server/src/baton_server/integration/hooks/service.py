@@ -7,16 +7,15 @@ per hook event; the caller's handler holds the unit of work.
 
 from __future__ import annotations
 
-import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from pyfly.container import component, service
 
-from baton_protocol.canonical import format_time, parse_time
+from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_protocol.paths import InvalidPathError, path_key, validate_wire_path
 from baton_protocol.problems import ProblemType
@@ -58,7 +57,7 @@ from baton_server.integration.hooks.answers import (
     lost_line,
     notices_line,
 )
-from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, HookLedger
 from baton_server.integration.hooks.refusals import replay_refusal
 from baton_server.journal.application.api import ClientInfo, Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
@@ -66,8 +65,17 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed, with_aftermath
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, PathMention
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.text import NAME_LIMIT, sanitize_inline
+from baton_server.shared.web.representation import rfc3339_moment
 
 MAX_PATHS = 10_000
+NAMED_PATHS = 3
+"""Edited paths a replay's inbox notice names; the rest are counted (OQ-121)."""
+NOTICE_LIMIT = 300
+"""The characters an inbox summary keeps (the inbox cuts longer ones)."""
+SHORTEST_PATH = 16
+"""The shortest a named path is cut to; three of them and the fixed words always fit the limit."""
+_REPLAY_NOTICE = "baton: a session edited {listed} inside your claim while it was offline"
 MAX_REPLAY_EVENTS = 500
 CLAIMED = ("granted", "renewed", "covered", "upgraded")
 REFUSED = ("warned", "denied")
@@ -116,16 +124,18 @@ def count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**53 else None
 
 
+def client_time(raw: object) -> dt.datetime | None:
+    """``client.time`` as the contract types it (``HookEvent``: an RFC 3339 date-time with its offset), in UTC, read
+    by ``rfc3339_moment`` as every client's time is. The CLI writes baton's six-digit form, but a time in whole
+    seconds, with any fraction, in lower case or with another offset is the same moment, and a session born offline
+    counts its outage from it; anything else, a time without an offset included, is no time, and so is one whose
+    moment in UTC falls outside the years 1 to 9999."""
+    return rfc3339_moment(raw) if isinstance(raw, str) else None
+
+
 def client_info(event: Mapping[str, Any], *, outage: bool = False) -> ClientInfo:
     client = event.get("client") or {}
-    when: dt.datetime | None = None
-    raw = client.get("time")
-    if isinstance(raw, str):
-        try:
-            when = parse_time(raw)
-        except ValueError:
-            when = None
-    return ClientInfo(seq=count(client.get("seq")), time=when, outage=outage)
+    return ClientInfo(seq=count(client.get("seq")), time=client_time(client.get("time")), outage=outage)
 
 
 def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
@@ -242,6 +252,13 @@ class ReplayOutcome:
     duplicates: int = 0
     sessions: list[tuple[str, uuid.UUID]] = field(default_factory=list[tuple[str, uuid.UUID]])
     conflicts: list[tuple[str, list[uuid.UUID]]] = field(default_factory=list[tuple[str, list[uuid.UUID]]])
+    told: dict[tuple[uuid.UUID, uuid.UUID], tuple[uuid.UUID | None, list[str]]] = field(
+        default_factory=dict[tuple[uuid.UUID, uuid.UUID], tuple[uuid.UUID | None, list[str]]]
+    )
+    """Not in the answer: per holder member and claim, the claim's project and the paths the call's replayed edits
+    touched inside it, told in one inbox notice when the call ends (D331, OQ-121)."""
+    noticed: set[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=set[tuple[uuid.UUID, uuid.UUID]])
+    """Not in the answer: the holder sessions and claims already given their session notice in this call."""
 
     def wire(self) -> dict[str, Any]:
         return {
@@ -268,6 +285,7 @@ class HookService:
         knowledge: KnowledgeGateway,
         ledger: HookLedger,
         authors: CommitAuthors,
+        inbox: HolderInbox,
         clock: DatabaseClock,
     ) -> None:
         self._sessions = sessions
@@ -279,6 +297,7 @@ class HookService:
         self._knowledge = knowledge
         self._ledger = ledger
         self._authors = authors
+        self._inbox = inbox
         self._clock = clock
 
     async def _record(
@@ -307,10 +326,13 @@ class HookService:
     # -- session events ------------------------------------------------------------------------------------------
 
     async def handle(self, principal: Principal, session_id: uuid.UUID, event: Mapping[str, Any]) -> HookAnswer:
-        """One canonical hook event of the caller's own session (C-BE-12); each client sequence counts once."""
+        """One canonical hook event of a session the caller acts in (C-BE-12, ``SessionService.binds``): the session
+        token's own, or a session of the device token's device. A delegated token or a console caller naming its
+        member's laptop session is refused like an unknown id, so the journal never names the laptop's agent for what
+        it posts. Each client sequence counts once."""
         name = str(event.get("event", ""))
         session = await self._sessions.own(principal, session_id)
-        if not session.live:
+        if not session.live or not self._sessions.binds(principal, session):
             raise NotFound("session")
         principal = self._session_principal(principal, session)
         answer = HookAnswer(coordinated=session.project_id is not None)
@@ -453,6 +475,7 @@ class HookService:
                     "session",
                     session.id,
                     {"path": view.path, "claims": [view.claim_id], "level": "enforce", "decision": "denied"},
+                    paths=_edited(session, view.path, policy),
                 )
                 for view in views
             ]
@@ -565,15 +588,16 @@ class HookService:
         return answer
 
     async def _git_session(self, principal: Principal, event: Mapping[str, Any]) -> tuple[Session | None, int]:
-        """R13.4: the hinted session when it is the caller's; else the only live session of this member on this
-        device whose branch matches; otherwise none, with the number of candidates."""
+        """R13.4: the hinted session when the caller acts in it (``SessionService.binds``); else the only live
+        session of this member on this device whose branch matches; otherwise none, with the number of candidates. A
+        caller with no device (a delegated token, the console) never takes on a device's session."""
         hint = (event.get("session_hint") or {}).get("session")
         if isinstance(hint, str):
             try:
                 session = await self._sessions.own(principal, decode(hint, "ses"))
             except (InvalidTypeIdError, NotFound):
                 session = None
-            if session is not None and session.live:
+            if session is not None and session.live and self._sessions.binds(principal, session):
                 return session, 1
         if principal.member_id is None:
             return None, 0
@@ -582,9 +606,7 @@ class HookService:
         candidates = [
             s
             for s in live
-            if (principal.device_id is None or s.device_id == principal.device_id)
-            and (branch is None or s.branch == branch)
-            and s.source_id is not None
+            if self._sessions.binds(principal, s) and (branch is None or s.branch == branch) and s.source_id is not None
         ]
         return (candidates[0], 1) if len(candidates) == 1 else (None, len(candidates))
 
@@ -601,9 +623,7 @@ class HookService:
     @staticmethod
     def _session_principal(principal: Principal, session: Session | None) -> Principal:
         """The check runs as the session, so its own claims count as its own (C-BE-13)."""
-        if session is None or principal.session_id == session.id:
-            return principal
-        return dataclasses.replace(principal, session_id=session.id, agent_id=session.agent_id)
+        return principal if session is None else SessionService.acting_in(principal, session)
 
     async def _commit_done(
         self,
@@ -620,6 +640,16 @@ class HookService:
             raise ValidationFailed("commit.done names its commit.", errors=[("/commit", "required")])
         digest = commit.get("author_email_sha256")
         author = await self._authors.member_of(principal.org_id, digest) if isinstance(digest, str) else None
+        entries: list[Any] = event.get("paths") or []
+        names = [str(entry.get("path", "")) for entry in entries if isinstance(entry, Mapping)]
+        policy = await self._coordination.policy_for(principal.org_id, project_id)
+        # One mention per path key, the first name kept: where case does not count, README.md and readme.md are one
+        # path, and the journal holds a path once per entry and role.
+        by_key: dict[str, str] = {}
+        for path in names:
+            if _is_wire_path(path):
+                by_key.setdefault("/".join(path_key(path, case_sensitive=policy.case_sensitive)), path)
+        committed = tuple(PathMention(source_id, path, key, "committed") for key, path in by_key.items())
         await self._ledger.record_commit(
             principal,
             session=session,
@@ -628,8 +658,9 @@ class HookService:
             branch=branch,
             sha=sha,
             parents=[str(parent) for parent in commit.get("parents") or []],
-            paths_changed=len(event.get("paths") or []),
+            paths_changed=len(entries),
             author_member_id=author,
+            committed=committed,
         )
 
     # -- outage replay -------------------------------------------------------------------------------------------
@@ -652,7 +683,15 @@ class HookService:
                 await self._gap(session, batch["gap"])
             for replayed in entry.get("events") or []:
                 await self._replay_event(principal, session, replayed, outage_from, outcome)
+        await self._tell_holders(principal.org_id, outcome)
         return outcome
+
+    async def _tell_holders(self, org_id: uuid.UUID, outcome: ReplayOutcome) -> None:
+        """One inbox notice per holder member and claim for the whole call, naming the edited paths in baton's fixed
+        words, the first three and how many more (D331, OQ-121): a long outage never floods the holder."""
+        for (member_id, claim_id), (project_id, paths) in outcome.told.items():
+            summary = replay_notice(paths)
+            await self._inbox.tell(org_id, member_id, claim_id=claim_id, project_id=project_id, summary=summary)
 
     async def _check_device(self, principal: Principal, install_id_hash: str) -> None:
         if principal.device_id is None:
@@ -677,21 +716,36 @@ class HookService:
 
     async def _replay_session(self, principal: Principal, entry: Mapping[str, Any]) -> tuple[Session, dt.datetime]:
         """The session a buffered local session's events belong to: the named one when it is the device's, else the
-        one its start creates or resumes now; and the time the outage started for it."""
+        one its start creates or resumes now; and the time the outage started for it. A session the start creates is
+        born offline and keeps the start its device buffered, between the outage buffer's 7 days before it and its own
+        start (``Session.start``), so the later calls of a replay split over several calls, which bring no start,
+        count from it too (D456)."""
         named = entry.get("server_session")
         if isinstance(named, str):
             try:
                 session = await self._sessions.own(principal, decode(named, "ses"))
             except (InvalidTypeIdError, NotFound):
                 raise NotFound("session") from None
-            return session, session.last_seen_at
+            return session, await self._last_contact(session, entry.get("events") or [])
         start = entry.get("start") or next(iter(entry.get("events") or []), None)
         if start is None:
             raise ValidationFailed("A local session replays its start or its events.", errors=[("/sessions", "empty")])
-        request = start_request({**start, "event": "session.start"})
+        request = replace(start_request({**start, "event": "session.start"}), outage_from=client_info(start).time)
         started = await self._sessions.start(principal, request)
-        outage_from = client_info(start).time or started.session.started_at
-        return started.session, min(outage_from, started.session.started_at)
+        return started.session, await self._last_contact(started.session, entry.get("events") or [])
+
+    async def _last_contact(self, session: Session, events: Sequence[Mapping[str, Any]]) -> dt.datetime:
+        """When the outage began for the session: the arrival of its last live event before the buffered ones, in
+        database time; else, for a session born offline, the outage start its replay's first call kept; else its
+        start. Never ``last_seen_at``: the call whose probe ended the outage reaches baton before the replay it
+        spawned and is itself a heartbeat (ADR 0037), so it would move the start past every claim granted
+        meanwhile."""
+        fallback = session.outage_from or session.started_at
+        sequences = [seq for event in events if (seq := count((event.get("client") or {}).get("seq"))) is not None]
+        if not sequences:
+            return fallback
+        received = await self._client_events.received_before(session.org_id, session.id, min(sequences))
+        return received or fallback
 
     async def _gap(self, session: Session, gap: Mapping[str, Any]) -> None:
         payload = {
@@ -713,7 +767,10 @@ class HookService:
     ) -> None:
         name = str(event.get("event", ""))
         seq = count((event.get("client") or {}).get("seq"))
-        if seq is not None and not await self._client_events.seen(principal.org_id, session.id, seq, name):
+        # Marked replayed, so a later call of the same replay does not take it for the session's last contact.
+        if seq is not None and not await self._client_events.seen(
+            principal.org_id, session.id, seq, name, replayed=True
+        ):
             outcome.duplicates += 1
             return
         outcome.accepted += 1
@@ -742,6 +799,7 @@ class HookService:
             self._session_principal(principal, session), source_id=session.source_id, branch=session.branch, paths=paths
         )
         now = result.checked_at or await self._clock.now()
+        policy = await self._coordination.policy_for(principal.org_id, session.project_id)
         for checked in result.paths:
             if checked.answer is not PathAnswer.CONFLICT:
                 continue
@@ -755,18 +813,63 @@ class HookService:
                 "outage_from": format_time(outage_from),
                 "outage_to": format_time(now),
             }
-            await self._record(
-                session, [EntryDraft("conflict.after_outage", "session", session.id, payload)], TrustLevel.REPLAYED
+            conflict = EntryDraft(
+                "conflict.after_outage", "session", session.id, payload, paths=_edited(session, checked.path, policy)
             )
+            await self._record(session, [conflict], TrustLevel.REPLAYED)
             for claim in fresh:
-                if claim.holder.session_id is not None:
+                holder_session = claim.holder.session_id
+                if holder_session is not None and (holder_session, claim.id) not in outcome.noticed:
+                    outcome.noticed.add((holder_session, claim.id))  # one notice per claim, not per path
                     await self._sessions.add_notice(
                         principal.org_id,
-                        claim.holder.session_id,
+                        holder_session,
                         "conflict_after_outage",
                         "baton: a session edited inside your claim while it was offline",
                         encode("clm", claim.id),
                     )
+                if claim.holder.member_id is not None:  # the person too: a quiet session never reads it (D331)
+                    _, edited = outcome.told.setdefault((claim.holder.member_id, claim.id), (claim.project_id, []))
+                    if checked.path not in edited:
+                        edited.append(checked.path)
+
+
+def replay_notice(paths: Sequence[str]) -> str:
+    """The holder's inbox notice of a replay's edits inside one claim: the first ``NAMED_PATHS`` paths cleaned inline
+    and how many more, in baton's fixed words, within the inbox's ``NOTICE_LIMIT`` characters. The named paths share
+    the room the words leave, each cut to the longest common length that fits (at most ``NAME_LIMIT``), so the count
+    and the sentence's end are never cut off."""
+    shown = list(paths[:NAMED_PATHS])
+    rest = f" and {len(paths) - len(shown)} more" if len(paths) > len(shown) else ""
+    room = NOTICE_LIMIT - len(_REPLAY_NOTICE.format(listed=""))
+    listed = ""
+    for limit in range(NAME_LIMIT, SHORTEST_PATH - 1, -1):
+        names = [sanitize_inline(path, limit) for path in shown]
+        last = rest if rest or len(names) == 1 else f" and {names.pop()}"
+        listed = ", ".join(names) + last
+        if len(listed) <= room:
+            break
+    return _REPLAY_NOTICE.format(listed=listed)
+
+
+def _is_wire_path(path: str) -> bool:
+    """Whether a name is a wire path the journal can index; an odd one is still recorded, only not by path (a
+    post-commit hook never blocks, hooks.md)."""
+    try:
+        validate_wire_path(path)
+    except InvalidPathError:
+        return False
+    return True
+
+
+def _edited(session: Session, path: str, policy: CoordinationPolicy) -> tuple[PathMention, ...]:
+    """The path an edit named, as ``journal_paths`` indexes it (role ``edited``, keyed by the project's case rule),
+    so ``listJournalEntries`` finds the entry by path; nothing for a session outside a source or a name that is not
+    a wire path (a refused claim's pattern)."""
+    if session.source_id is None or not _is_wire_path(path):
+        return ()
+    key = "/".join(path_key(path, case_sensitive=policy.case_sensitive))
+    return (PathMention(session.source_id, path, key, "edited"),)
 
 
 def _unique(conflicts: Sequence[tuple[str, Claim]]) -> list[tuple[str, Claim]]:

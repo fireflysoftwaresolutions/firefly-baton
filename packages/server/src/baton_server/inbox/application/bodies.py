@@ -15,9 +15,10 @@ from typing import Any
 from pyfly.container import service
 
 from baton_protocol.canonical import format_time
-from baton_protocol.ids import encode
-from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads
-from baton_server.inbox.application.services import InboxItemView, RequestView
+from baton_protocol.ids import decode, encode
+from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, RequestSubjects, StepMarks
+from baton_server.inbox.application.services import REASON_LIMIT, InboxItemView, RequestView
+from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import TEXT_LIMIT, DeciderBasis, Request, TakeFor
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
@@ -44,10 +45,19 @@ def authored(text: TextField, book: ReferenceBook, limit: int) -> Body:
 
 @service
 class InboxBodies:
-    def __init__(self, references: References, directory: Directory, loads: RequesterLoads | None = None) -> None:
+    def __init__(
+        self,
+        references: References,
+        directory: Directory,
+        loads: RequesterLoads | None = None,
+        marks: StepMarks | None = None,
+        subjects: RequestSubjects | None = None,
+    ) -> None:
         self._references = references
         self._directory = directory
         self._loads = loads
+        self._marks = marks
+        self._subjects = subjects
 
     async def request(self, view: RequestView, reader: Principal | None = None) -> Body:
         return (await self.requests(view.request.org_id, [view], reader))[0]
@@ -106,10 +116,11 @@ class InboxBodies:
         return {"items": await self.requests(org_id, page.items, reader), "next_cursor": page.next_cursor}
 
     async def inbox_items(self, org_id: uuid.UUID, views: Sequence[InboxItemView]) -> list[Body]:
-        book = await self._references.book(
-            org_id, members=[v.item.taken_by_member_id for v in views if v.item.taken_by_member_id is not None]
-        )
-        return [
+        takers = [v.item.taken_by_member_id for v in views if v.item.taken_by_member_id is not None]
+        authors = [v.item.reason.author_member_id for v in views if v.item.reason and v.item.reason.author_member_id]
+        book = await self._references.book(org_id, members=[*takers, *authors])
+        marks = await self._step_marks(org_id, views)
+        bodies = [
             {
                 "id": encode("inb", view.item.id),
                 "kind": view.item.kind.value,
@@ -118,19 +129,66 @@ class InboxBodies:
                 if view.item.project_id is not None and view.project_key is not None
                 else None,
                 "summary": view.item.summary,
+                "reason": authored(view.item.reason, book, REASON_LIMIT) if view.item.reason is not None else None,
                 "created_at": format_time(view.item.created_at),
+                "waiting_since": _time(view.item.waiting_since),
+                "ends_at": _time(view.item.ends_at),
                 "taken_by": book.member(view.item.taken_by_member_id),
                 "done_at": _time(view.item.done_at),
                 "actions": view.item.actions(),
             }
             for view in views
         ]
+        for body, view in zip(bodies, views, strict=True):
+            if view.item.id in marks:
+                body["marks"] = marks[view.item.id]
+        return bodies
+
+    async def _step_marks(self, org_id: uuid.UUID, views: Sequence[InboxItemView]) -> dict[uuid.UUID, list[Any]]:
+        """``InboxItem.marks`` of the approval items of run steps, by the item's id: one read of their requests'
+        subjects and one of the steps' marks for the whole page; no other item has the key."""
+        approvals = {
+            view.item.id: decode(view.item.ref_id, "req")
+            for view in views
+            if view.item.kind is InboxKind.APPROVAL
+            and view.item.ref_type == REQUEST
+            and view.item.ref_id.startswith(REQUEST_PREFIX)
+        }
+        if not approvals:
+            return {}
+        if self._marks is None or self._subjects is None:
+            raise RuntimeError("the inbox was built without the marks of run steps")
+        subjects = await self._subjects.subjects(org_id, set(approvals.values()))
+        steps: dict[uuid.UUID, uuid.UUID] = {}
+        projects: dict[uuid.UUID, uuid.UUID | None] = {}
+        for item, request in approvals.items():
+            found = subjects.get(request)
+            step = _step_of(found.subject_ref) if found is not None else None
+            if found is not None and step is not None:
+                steps[item] = step
+                projects[step] = found.project_id
+        if not steps:
+            return {}
+        marks = await self._marks.steps_marks(org_id, projects)
+        return {item: list(marks.get(step, [])) for item, step in steps.items()}
 
     async def inbox_item(self, view: InboxItemView) -> Body:
         return (await self.inbox_items(view.item.org_id, [view]))[0]
 
     async def inbox_page(self, org_id: uuid.UUID, page: Page[InboxItemView]) -> Body:
         return {"items": await self.inbox_items(org_id, page.items), "next_cursor": page.next_cursor}
+
+
+REQUEST = "request"
+REQUEST_PREFIX = "req_"
+STEP_SUBJECT = "step:"
+
+
+def _step_of(subject: str | None) -> uuid.UUID | None:
+    """The run step a request's subject names (``step:<stp_ id>``), else None."""
+    if subject is None or not subject.startswith(STEP_SUBJECT):
+        return None
+    return decode(subject.removeprefix(STEP_SUBJECT), "stp")
 
 
 def _take(request: Request, book: ReferenceBook, load: PersonLoad | None) -> Body:

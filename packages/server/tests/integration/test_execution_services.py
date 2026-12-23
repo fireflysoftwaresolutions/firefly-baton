@@ -135,6 +135,7 @@ def services_for(org: Any) -> Services:
         journal,
         clock,
         assignments,
+        projects,
     )
     return Services(org, identity, ledger, sessions, runs)
 

@@ -30,7 +30,7 @@ from baton_server.coordination.domain.claims import Mode
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, name, resource_label, until
+from baton_server.integration.mcp.text import Lines, name, resource_label, source_label, until
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.support import model, present
 
@@ -38,7 +38,7 @@ CREATED_VIA = "mcp"
 
 
 def claim_line(claim: Mapping[str, Any]) -> str:
-    return f"claim {name(claim.get('id'))} on {resource_label(claim)} ({name(claim.get('mode'))})"
+    return f"claim {name(claim.get('id'))} on {resource_label(claim)}{source_label(claim)} ({name(claim.get('mode'))})"
 
 
 def agent_text(body: Mapping[str, Any], budget: int) -> str:

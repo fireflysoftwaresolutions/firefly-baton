@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import dataclasses
+import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
@@ -13,14 +14,17 @@ from typing import Any, cast
 
 from pyfly.container import Provider
 
-from baton_import import plan_import
+from baton_import import audit, plan_import
+from baton_protocol.ids import decode
 from baton_protocol.problems import ProblemType
 from baton_server.integration.devkit.ports import (
     Applied,
     AppliedRecord,
+    Audience,
     Identity,
     ImportRow,
     NewImport,
+    Person,
     RecordVersion,
     Scope,
     Target,
@@ -55,6 +59,48 @@ def fixture_records(root: Path = FIXTURE) -> list[dict[str, Any]]:
     return [record.wire() for record in plan_import(root).records]
 
 
+MACHINE = "ana@m-a1b2c3d4"
+
+
+def v2(n: int, prev: str, **fields: Any) -> dict[str, Any]:
+    """A devkit v2 audit record under its own hash."""
+    record: dict[str, Any] = {
+        "v": 2,
+        "id": f"01AUD{n:021d}",
+        "action": "item.update",
+        "time": "2026-11-20T10:00:00Z",
+        "actor": {"user": "ana", "host": "m-a1b2c3d4"},
+        "prev": prev,
+        **fields,
+    }
+    record["hash"] = audit.digest(record)
+    return record
+
+
+def line(value: Mapping[str, Any]) -> bytes:
+    return json.dumps(value, separators=(",", ":")).encode() + b"\n"
+
+
+def chain_lines(count: int, prev: str = "", start: int = 1) -> list[bytes]:
+    """``count`` v2 records, each linked to the one before it, the first to ``prev``."""
+    lines: list[bytes] = []
+    for n in range(start, start + count):
+        record = v2(n, prev)
+        lines.append(line(record))
+        prev = record["hash"]
+    return lines
+
+
+def audit_records(root: Path, files: Mapping[str, Sequence[bytes]]) -> list[dict[str, Any]]:
+    """The audit records the importer sends for these files (repository paths under ``audit/``), written to
+    ``root``: the server is tested with exactly what devkit's files become."""
+    for rel, lines in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"".join(lines))
+    return [r for r in fixture_records(root) if r["kind"] == "audit_record"]
+
+
 class MemoryImports:
     """``savepoint`` undoes, as the database's does, what its block wrote here and in the ``undo_with`` fakes (the
     targets and the journal share the import's transaction)."""
@@ -70,7 +116,7 @@ class MemoryImports:
 
     async def open(self, new: NewImport) -> ImportRow:
         if any(row.state == "open" and row.org_id == new.org_id for row in self.rows.values()):
-            raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "An import is already open in this organization.")
+            raise Conflict(ProblemType.IMPORT_OPEN, "An import is already open in this organization.")
         row = ImportRow(
             new.org_id,
             new.id,
@@ -87,6 +133,9 @@ class MemoryImports:
         )
         self.rows[row.id] = row
         return row
+
+    async def open_import(self, org_id: uuid.UUID) -> ImportRow | None:
+        return next((r for r in self.rows.values() if r.org_id == org_id and r.state == "open"), None)
 
     async def get(self, org_id: uuid.UUID, import_id: uuid.UUID, *, for_update: bool = False) -> ImportRow | None:
         row = self.rows.get(import_id)
@@ -135,6 +184,17 @@ class MemoryImports:
         for rec in records:
             self.records.setdefault((rec.source_id, rec.source_version), rec)
 
+    async def chain_heads(self, org_id: uuid.UUID, chains: Sequence[str]) -> Mapping[str, tuple[int, str]]:
+        """As the store reads them: each chain's furthest head in the reports of the imports that are not dry runs."""
+        heads: dict[str, tuple[int, str]] = {}
+        for row in self.rows.values():
+            if row.org_id != org_id or row.dry_run:
+                continue
+            for chain, (position, digest) in ((row.report.get("_state") or {}).get("chains") or {}).items():
+                if chain in chains and (chain not in heads or position > heads[chain][0]):
+                    heads[chain] = (int(position), str(digest))
+        return heads
+
 
 class RecordingTargets:
     """Every call the appliers make, by kind; ``refuse`` makes one source id's call raise a domain refusal."""
@@ -147,6 +207,8 @@ class RecordingTargets:
         self.placeholders: dict[str, uuid.UUID] = {}
         self.refuse: set[str] = set()
         self.importer = ANA_ID
+        self.people = {ANA_ID: Person("Ana Lima"), BEN_ID: Person("Ben Okafor")}
+        self.audiences: list[list[Scope]] = []
 
     def kinds(self) -> list[str]:
         return [call[0] for call in self.calls]
@@ -162,12 +224,18 @@ class RecordingTargets:
     ) -> Mapping[str, Identity]:
         out: dict[str, Identity] = {}
         for identity in identities:
-            if identity in self.known:
+            mapped = (identity_map.get(identity) or {}).get("member")
+            if mapped is not None:
+                out[identity] = Identity(decode(mapped, "mbr"), uuid.uuid5(ORG, "device " + identity), False)
+            elif identity in self.known:
                 out[identity] = Identity(self.known[identity], uuid.uuid5(ORG, "device " + identity), False)
             else:
                 member = self.placeholders.setdefault(identity, uuid.uuid5(ORG, identity))
                 out[identity] = Identity(member, uuid.uuid5(ORG, "device " + identity), True)
         return out
+
+    async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
+        return self.people.get(member_id)
 
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return {key: self.projects[key] for key in keys if key in self.projects}
@@ -201,8 +269,10 @@ class RecordingTargets:
     ) -> Applied:
         return self._call("item", target, scope, payload, assignee)
 
-    async def plan(self, target: Target, scope: Scope, payload: Mapping[str, Any]) -> Applied:
-        return self._call("plan", target, scope, payload)
+    async def plan(
+        self, target: Target, scope: Scope, payload: Mapping[str, Any], approver: uuid.UUID | None
+    ) -> Applied:
+        return self._call("plan", target, scope, payload, approver)
 
     async def lesson(
         self, target: Target, scope: Scope, payload: Mapping[str, Any], author: uuid.UUID | None
@@ -219,6 +289,14 @@ class RecordingTargets:
 
     async def operation(self, target: Target, payload: Mapping[str, Any]) -> Applied:
         return self._call("operation", target, None, payload)
+
+    async def lesson_audience(self, principal: Principal, scopes: Sequence[Scope]) -> Audience:
+        """Two people for each project among the scopes, named by their key; the organization's own lessons add
+        ten."""
+        self.audiences.append(list(scopes))
+        projects = tuple(sorted(key for key, project in self.projects.items() if Scope(project_id=project) in scopes))
+        organization = Scope() in scopes
+        return Audience(2 * len(projects) + (10 if organization else 0), projects, organization)
 
 
 class Fixed[T]:
@@ -244,11 +322,19 @@ class RecordingJournal:
         self.principals.append(principal)
         self.entries.append(("import.started", import_id, {"dry_run": dry_run, "identity_map_sha256": map_sha256}))
 
-    async def completed(
-        self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, counts: Mapping[str, int]
+    async def ended(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        state: str,
+        dry_run: bool,
+        counts: Mapping[str, int],
+        unverified: int,
     ) -> None:
         self.principals.append(principal)
-        self.entries.append(("import.completed", import_id, {"dry_run": dry_run, "counts": dict(counts)}))
+        payload = {"dry_run": dry_run, "counts": dict(counts), "unverified_audit_records": unverified}
+        self.entries.append((f"import.{state}", import_id, payload))
 
     async def audit_records(
         self, principal: Principal, import_id: uuid.UUID, payloads: Sequence[Mapping[str, Any]]

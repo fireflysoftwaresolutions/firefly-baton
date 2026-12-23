@@ -119,6 +119,32 @@ async def test_a_chain_is_created_once_with_its_genesis_head(journal: Applicatio
     assert (head.seq, head.hash, head.first_retained_seq) == (0, "0" * 64, 1)
 
 
+async def test_many_new_project_chains_on_one_connection_are_each_created(
+    journal: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """An import creates a chain per project in one unit: past five runs of the same prepared insert PostgreSQL may
+    plan it generically, and its conflict target must still name the partial unique index of project chains."""
+    projects = [uuid.uuid4() for _ in range(8)]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for n, project in enumerate(projects):
+            await connection.execute(
+                "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, 'Survey', $4)",
+                organization.id,
+                project,
+                f"{organization.slug}/survey-{n}",
+                organization.team_id,
+            )
+
+    async def work() -> list[uuid.UUID]:
+        return [await port.chain_id(organization.id, ChainRef.project(project)) for project in projects]
+
+    created = await in_unit(settings(organization), work)
+    again = await in_unit(settings(organization), work)
+
+    assert len(set(created)) == 8
+    assert again == created
+
+
 async def test_appended_entries_read_back_with_the_content_their_hash_was_computed_from(
     journal: ApplicationContext, organization: Any
 ) -> None:

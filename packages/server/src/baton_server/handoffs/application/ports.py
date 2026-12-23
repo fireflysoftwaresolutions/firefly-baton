@@ -115,6 +115,10 @@ class People(Protocol):
     """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]: ...
+    async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
+        """The devices by id, each with its ``name``; unknown ids are absent."""
+        ...
+
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
         """Each team of the member with their role there: ``lead``, ``member`` or ``viewer``."""
         ...
@@ -252,7 +256,11 @@ class Inbox(Protocol):
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
-    ) -> Sequence[object]: ...
+        ends_at: dt.datetime | None = None,
+    ) -> Sequence[object]:
+        """``ends_at``: when what the items are about ends on its own (a pending handoff's expiry), which orders the
+        inbox (D196)."""
+        ...
 
     async def close(
         self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None

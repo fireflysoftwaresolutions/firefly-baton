@@ -388,19 +388,32 @@ async def test_an_old_partition_that_still_holds_rows_is_kept_and_stays_forced(b
     assert rows == 1
 
 
+FURTHEST_MONTH_AHEAD = (
+    "SELECT max(substring(c.relname FROM '_y([0-9]{4})m')::int * 12 + substring(c.relname FROM 'm([0-9]{2})$')::int) "
+    "- (extract(year FROM now())::int * 12 + extract(month FROM now())::int) "
+    "FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'baton.journal_entries'::regclass"
+)
+"""How many months ahead of this one the journal's furthest partition is: 3 after the migrations, more once partition
+maintenance ran with a longer reach (the shared database keeps what earlier tests made)."""
+
+
 async def test_partitions_are_created_ahead_once(baton: Any) -> None:
     async with baton.connect("baton_app") as connection:
-        first = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions(5)")
-        again = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions(5)")
+        furthest = await connection.fetchval(FURTHEST_MONTH_AHEAD)
+        # the two months after the furthest one made so far, whatever ran before in this database
+        ahead = furthest + 2
+        first = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions($1)", ahead)
+        again = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions($1)", ahead)
         parents = await connection.fetchval(
             "SELECT count(*) FROM pg_class c WHERE c.relnamespace = 'baton'::regnamespace AND c.relkind = 'p' "
             "AND NOT c.relispartition "
             "AND (c.relname IN ('journal_entries', 'journal_paths') OR c.relname LIKE '%\\_history')"
         )
-    # months four and five ahead, for the journal's entries and paths and every history table (the migrations made
-    # months 0 to 3)
+        reach = await connection.fetchval(FURTHEST_MONTH_AHEAD)
+    # those two months, for the journal's entries and paths and every history table
+    assert furthest >= 3  # the migrations made months 0 to 3
     assert parents == 2 + len(TRACKED)
-    assert (first, again) == (2 * parents, 0)
+    assert (first, again, reach) == (2 * parents, 0, ahead)
 
 
 async def search_documents(baton: Any, org: Any, *titles: str) -> None:

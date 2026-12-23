@@ -4,13 +4,15 @@
 the tenant policy on: each must use the index the table names, and none may scan a large table.
 
 The data set (nfr6_data.sql: 120,303 sessions, 650,000 claims and 666,666 patterns, 200,000 work items, inbox items
-and search documents, 1 million trace edges, 2.5 million journal entries and paths over two months) takes a few
+and search documents, 1 million trace edges, 2.5 million journal entries and 2,023,492 paths over two months, and a
+year of history: 13.6 million claim versions, 6.7 million pattern versions and 3 million positions) takes about ten
 minutes to load, so the suite runs these only with ``BATON_NFR6=1`` (the performance job and this step's evidence).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
 import os
 import uuid
@@ -23,10 +25,10 @@ import pytest
 from sqlalchemy import and_, literal_column, select
 from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
 
-from baton_server.coordination.adapters.persistence.claims import held_statement
+from baton_server.coordination.adapters.persistence.claims import ClaimRepository, held_statement
 from baton_server.coordination.adapters.persistence.claims_map import touched_statement
 from baton_server.coordination.adapters.persistence.models import ClaimModel
-from baton_server.execution.adapters.persistence.execution import live_of_members_statement
+from baton_server.execution.adapters.persistence.execution import SqlRuns, live_of_members_statement
 from baton_server.journal.adapters.persistence.journal import earliest_statement, positioned_keys_statement
 from baton_server.journal.application.ports import EntryQuery
 from baton_server.shared.persistence.positions import AsOfReader, Resolved
@@ -116,7 +118,7 @@ SELECT c.id, c.scope_key FROM baton.sessions s JOIN baton.claims c ON c.org_id =
         """
 SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'granted' AND lease_class = 'session'
    AND hold_until <= now() ORDER BY hold_until FOR UPDATE SKIP LOCKED LIMIT 500""",
-        frozenset({"claims_hold_due_ix"}),
+        frozenset({"claims_hold_due_org_ix"}),
         limit_ms=10,
     ),
     Hot(
@@ -221,7 +223,7 @@ SELECT id, kind, mode FROM baton.claims WHERE org_id = '{org}' AND holder_sessio
         "trace walk, five hops",
         """
 WITH RECURSIVE walk(node_type, node_id, depth) AS (
-  SELECT 'item'::text, 'n1000'::text, 0
+  SELECT 'item'::text, '{trace_item}'::text, 0
   UNION
   SELECT nx.t, nx.i, w.depth + 1 FROM walk w CROSS JOIN LATERAL (
     SELECT e.to_type AS t, e.to_id AS i FROM baton.trace_edges e
@@ -302,6 +304,37 @@ SELECT estimate_minutes, actual_active_minutes FROM baton.progress_runs
         "SELECT id, event FROM baton.live_events WHERE org_id = '{org}' AND id > {live_from} ORDER BY id LIMIT 500",
         frozenset({"live_events_pkey", "live_events_org_ix"}),
         limit_ms=10,
+    ),
+    Hot(
+        "a member ever held or waited for a claim (the board's first time)",
+        "SELECT EXISTS (SELECT 1 FROM baton.claims WHERE org_id = '{org}' AND holder_member_id = '{some_member}')",
+        frozenset({"claims_member_ix"}),
+        limit_ms=5,
+    ),
+    Hot(
+        "a member who never held a claim (the board's first time)",
+        "SELECT EXISTS (SELECT 1 FROM baton.claims WHERE org_id = '{org}' "
+        "AND holder_member_id = '00000000-0000-4000-8000-000000000000')",
+        frozenset({"claims_member_ix"}),
+        limit_ms=5,
+    ),
+    Hot(
+        "a member's data export: their sessions and those on their behalf",
+        "SELECT s.id, s.started_at FROM baton.sessions s WHERE s.org_id = '{org}' AND s.member_id = '{some_member}' "
+        "UNION ALL SELECT s.id, s.started_at FROM baton.sessions s WHERE s.org_id = '{org}' "
+        "AND s.on_behalf_member_id = '{some_member}' AND s.member_id IS DISTINCT FROM '{some_member}' "
+        "ORDER BY started_at, id",
+        frozenset({"sessions_member_ix"}),
+        limit_ms=20,
+    ),
+    Hot(
+        "a member's data export: their journal entries and those on their behalf",
+        "SELECT e.id, e.recorded_at FROM baton.journal_entries e WHERE e.org_id = '{org}' "
+        "AND e.member_id = '{some_member}' UNION ALL SELECT e.id, e.recorded_at FROM baton.journal_entries e "
+        "WHERE e.org_id = '{org}' AND e.on_behalf_member_id = '{some_member}' "
+        "AND e.member_id IS DISTINCT FROM '{some_member}' ORDER BY recorded_at, id",
+        frozenset({"member_id_recorded_at"}),
+        limit_ms=200,
     ),
     Hot(
         "cleanup of terminal claims",
@@ -435,6 +468,77 @@ def claims_of_project_as_of(values: dict[str, Any]) -> Any:
     return select(rows).order_by(rows.c.requested_at.desc(), rows.c.id).limit(501)
 
 
+class Sent:
+    """A session that keeps every statement an adapter sends and answers no rows: the read measured as its adapter
+    builds it, without a copy of its SQL here."""
+
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        self.statements.append(statement)
+        return self
+
+    def all(self) -> list[Any]:
+        return []
+
+
+async def sent_by(repository: type[Any], read: str, *args: Any, **kwargs: Any) -> Any:
+    """The one statement ``repository(...).read(*args, **kwargs)`` sends, on a session that answers no rows."""
+    session = Sent()
+    await getattr(repository(session=session), read)(*args, **kwargs)
+    (statement,) = session.statements
+    return statement
+
+
+def own_claims_in_project(values: dict[str, Any]) -> Any:
+    """The briefing's claims of the member in the session's project held elsewhere (``of_member_in_project``)."""
+    return sent_by(
+        ClaimRepository,
+        "of_member_in_project",
+        values["org_id"],
+        values["member_id"],
+        uuid.UUID(values["some_project"]),
+        besides_session=values["session_id"],
+        limit=BRIEFING_SHOWN,
+    )
+
+
+def unverified_steps(values: dict[str, Any]) -> Any:
+    """The briefing's unverified steps of the member in the session's project (``unverified_of``)."""
+    return sent_by(
+        SqlRuns,
+        "unverified_of",
+        values["org_id"],
+        values["member_id"],
+        uuid.UUID(values["some_project"]),
+        limit=BRIEFING_SHOWN,
+    )
+
+
+BRIEFING_SHOWN = 5
+"""What the briefing shows of each list (knowledge.application.briefing.SHOWN)."""
+
+STEPS = """
+SET session_replication_role = replica;
+INSERT INTO baton.progress_runs (org_id, id, session_id, owner_member_id, project_id, goal_text_id, kind_of_work,
+                                 estimate_minutes, state, started_at, version, sys_from_txn, sys_from_at)
+SELECT s.org_id, gen_random_uuid(), s.id, s.member_id, s.project_id, '0193f000-0000-7000-8000-0000000000e1',
+       'research', 60, 'running', s.started_at, 1, '00000000-0000-0000-0000-000000000000', now() - interval '400 days'
+  FROM baton.sessions s WHERE s.state = 'active' AND s.project_id IS NOT NULL;
+INSERT INTO baton.run_steps (org_id, id, run_id, number, name, state, assignee_member_id, evidence, version,
+                             sys_from_txn, sys_from_at)
+SELECT r.org_id, gen_random_uuid(), r.id, n, 'step ' || n,
+       CASE WHEN r.state <> 'running' OR n = 1 THEN 'done' WHEN n = 2 THEN 'unverified' ELSE 'pending' END,
+       r.owner_member_id, CASE WHEN r.state <> 'running' OR n = 1 THEN '{"glyph": "✓"}'::jsonb END, 1,
+       '00000000-0000-0000-0000-000000000000', now() - interval '400 days'
+  FROM baton.progress_runs r CROSS JOIN generate_series(1, 3) n;
+RESET session_replication_role;
+"""
+"""The data set's runs are all done and have no steps: three steps for each, and a running run for each live session
+whose second step is unverified, so the briefing's unverified steps read a run_steps of the data set's size."""
+
+
 BUILT = [
     Built(
         "team view: granted claims of 20 people",
@@ -519,6 +623,18 @@ BUILT = [
         lambda values: EntryQuery(),
         frozenset({"journal_entries_time_ix"}),
     ),
+    Built(
+        "briefing: the member's own claims in the project held elsewhere",
+        own_claims_in_project,
+        frozenset({"claims_member_live_ix"}),
+        limit_ms=10,
+    ),
+    Built(
+        "briefing: the member's unverified steps in the project",
+        unverified_steps,
+        frozenset({"run_steps_assignee_ix", "run_steps_agent_ix"}),
+        limit_ms=10,
+    ),
 ]
 
 
@@ -536,6 +652,7 @@ def nfr6(database_factory: Any) -> Any:
     async def load() -> tuple[set[str], dict[str, Any]]:
         async with database.connect() as connection:
             await connection.execute(DATA.read_text(encoding="utf-8"), timeout=1800)
+            await connection.execute(STEPS, timeout=600)
             await connection.execute("VACUUM ANALYZE", timeout=1800)
             mono = await connection.fetchrow(
                 "SELECT source_id::text AS mono_src FROM baton.claims WHERE org_id = $1 AND state IN ('granted', 'waiting') "
@@ -549,6 +666,11 @@ def nfr6(database_factory: Any) -> Any:
             )
             scope = await connection.fetchval(
                 "SELECT hashtextextended('baton:claim-scope:' || $1 || ':path:' || $2, 0)", ORG, mono["mono_src"]
+            )
+            trace_item = await connection.fetchval(  # a work item activities used: the walk's busiest start
+                "SELECT to_id FROM baton.trace_edges WHERE org_id = $1 AND to_type = 'item' "
+                "GROUP BY to_id ORDER BY count(*) DESC, to_id LIMIT 1",
+                ORG,
             )
             chain = await connection.fetchval(
                 "SELECT chain_id::text FROM baton.journal_heads WHERE org_id = $1 ORDER BY seq DESC LIMIT 1", ORG
@@ -606,6 +728,7 @@ def nfr6(database_factory: Any) -> Any:
             **dict(session),
             "mono_scope": str(scope),
             "some_chain": chain,
+            "trace_item": trace_item,
             "anc_1000": "{" + ",".join(f'"{a}"' for a in ancestors) + "}",
             "live_from": str(live_from),
             "org_id": uuid.UUID(ORG),
@@ -682,7 +805,8 @@ async def test_a_hot_read_as_its_adapter_builds_it_uses_its_index_and_scans_no_l
         if hot.before is not None:
             first, first_arguments = compiled(hot.before(values))
             values = {**values, "before": await connection.fetchrow(first, *first_arguments)}
-        sql, arguments = compiled(hot.statement(values))
+        statement = hot.statement(values)
+        sql, arguments = compiled(await statement if inspect.isawaitable(statement) else statement)
         await connection.fetch(sql, *arguments)  # warm the cache once: the bounds are for a working set in memory
         document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments))
     plan = document[0]
@@ -700,3 +824,118 @@ async def test_a_hot_read_as_its_adapter_builds_it_uses_its_index_and_scans_no_l
     assert any(any(wanted in name for name in indexes) for wanted in hot.uses), described
     assert not scanned & large, described
     assert plan["Execution Time"] < hot.limit_ms, (plan["Execution Time"], described)
+
+
+LIVE_SESSIONS = (
+    # the data set's live sessions with a lease and a heartbeat of now, as perf/keep_live.sql keeps them during a
+    # run, so the function's first probes find nothing due and its probes of claims run
+    "UPDATE baton.sessions SET lease_end = now() + interval '10 minutes', last_heartbeat_at = now() "
+    "WHERE state <> 'ended'"
+)
+
+
+async def test_the_due_organizations_probe_each_organizations_claims_on_an_index(
+    nfr6: Any, record_property: Callable[[str, object], None]
+) -> None:
+    """``baton_due_organizations`` as its owner runs it, while the data set's sessions are live: every probe of
+    claims reads an index, the maximum hold ``claims_hold_due_org_ix`` (org_id, hold_until) correlated on the
+    organization; the hold index on ``hold_until`` alone left a Seq Scan of the 650,000 claims, 96 to 104 ms a call,
+    the top statement of a measurement run."""
+    database, _, large = nfr6
+    async with database.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        await connection.execute(LIVE_SESSIONS)
+        await connection.execute("SET LOCAL session_replication_role = origin")
+        body, owner = await connection.fetchrow(
+            "SELECT p.prosrc, pg_get_userbyid(p.proowner) FROM pg_proc p "
+            "WHERE p.oid = 'baton.baton_due_organizations()'::regprocedure"
+        )
+        await connection.execute(f"SET LOCAL ROLE {owner}")
+        await connection.execute("SET LOCAL jit = off")
+        await connection.fetch(body)  # warm the cache once, as the hot queries do
+        plan = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {body}"))[0]
+    claims = [node for node in walk(plan["Plan"]) if node.get("Relation Name") == "claims"]
+    described = [
+        f"{node['Node Type']} {node.get('Index Name', '')} loops={node.get('Actual Loops')}" for node in claims
+    ]
+    assert "claims" in large
+    assert not [node for node in claims if node["Node Type"] in {"Seq Scan", "Parallel Seq Scan"}], described
+    hold = [node for node in claims if node.get("Index Name") == "claims_hold_due_org_ix"]
+    assert hold, described
+    assert hold[0]["Actual Loops"] >= 1, described  # the maximum-hold probe ran, on its index
+    record_property("execution_ms", round(plan["Execution Time"], 2))
+    record_property("plan", plan_lines(plan["Plan"]))
+    assert plan["Execution Time"] < 10, (plan["Execution Time"], described)
+
+
+ENDED_ONLY = (
+    "CREATE INDEX claims_member_ended_ix ON baton.claims (org_id, holder_member_id) "
+    "WHERE state NOT IN ('granted', 'waiting')"
+)
+"""The alternative to ``claims_member_ix``: a partial index over the ended states beside ``claims_member_live_ix``."""
+
+FIRST_TIME_PLAIN = "SELECT EXISTS (SELECT 1 FROM baton.claims WHERE org_id = $1 AND holder_member_id = $2)"
+FIRST_TIME_PARTIAL = (
+    "SELECT EXISTS (SELECT 1 FROM baton.claims WHERE org_id = $1 AND holder_member_id = $2 "
+    "AND state IN ('granted', 'waiting')) OR EXISTS (SELECT 1 FROM baton.claims WHERE org_id = $1 "
+    "AND holder_member_id = $2 AND state NOT IN ('granted', 'waiting'))"
+)
+
+
+async def first_time_plan(connection: Any, sql: str, org: uuid.UUID, member: uuid.UUID) -> dict[str, Any]:
+    await connection.fetchval(sql, org, member)  # warm the cache once, as the hot queries do
+    return json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", org, member))[0]
+
+
+async def test_the_member_key_reads_no_more_than_a_partial_index_over_the_ended_claims_would(
+    nfr6: Any, record_property: Callable[[str, object], None]
+) -> None:
+    """The board's first time on ``claims_member_ix``, and on the partial alternative (an index over the ended
+    states, read by two ``EXISTS`` with the live index), built here in a transaction that is rolled back. The board
+    answers at once for a member with live claims and reads the index only for a member without: one whose claims
+    all ended, and one who never held any. For those the plain index reads no more buffers than the alternative.
+    The member with live claims, where the small live index is one level shallower, is recorded, as are both sizes."""
+    database, values, large = nfr6
+    org = values["org_id"]
+    async with database.connect() as connection:
+        ended_only = await connection.fetchval(
+            "SELECT c.holder_member_id FROM baton.claims c WHERE c.org_id = $1 AND c.holder_member_id IS NOT NULL "
+            "GROUP BY c.holder_member_id HAVING bool_and(c.state NOT IN ('granted', 'waiting')) "
+            "ORDER BY c.holder_member_id LIMIT 1",
+            org,
+        )
+        members = {"live": values["member_id"], "none": uuid.UUID(int=0, version=4)}
+        if ended_only is not None:
+            members["ended only"] = ended_only
+        alternative = connection.transaction()
+        await alternative.start()
+        try:
+            await connection.execute("SET LOCAL jit = off")
+            plain_size = await connection.fetchval("SELECT pg_relation_size('baton.claims_member_ix')")
+            await connection.execute("SET LOCAL ROLE baton_app")
+            await connection.execute("SELECT set_config('baton.org_id', $1, true)", ORG)
+            plain = {name: await first_time_plan(connection, FIRST_TIME_PLAIN, org, m) for name, m in members.items()}
+            await connection.execute("RESET ROLE")
+            await connection.execute(ENDED_ONLY)
+            await connection.execute("ANALYZE baton.claims")
+            partial_size = await connection.fetchval("SELECT pg_relation_size('baton.claims_member_ended_ix')")
+            await connection.execute("SET LOCAL ROLE baton_app")
+            partial = {
+                name: await first_time_plan(connection, FIRST_TIME_PARTIAL, org, m) for name, m in members.items()
+            }
+        finally:
+            await alternative.rollback()  # nothing of the alternative stays
+
+    def buffers(plan: dict[str, Any]) -> int:
+        return int(plan["Plan"].get("Shared Hit Blocks", 0)) + int(plan["Plan"].get("Shared Read Blocks", 0))
+
+    for name in members:
+        for kind, plans in (("plain", plain), ("partial", partial)):
+            record_property(f"{name} {kind}", f"{plans[name]['Execution Time']:.3f} ms, {buffers(plans[name])} buffers")
+    record_property("sizes", f"claims_member_ix {plain_size} bytes, claims_member_ended_ix {partial_size} bytes")
+    for name, plan in plain.items():
+        nodes = walk(plan["Plan"])
+        assert {node.get("Index Name") for node in nodes if "Index Name" in node} == {"claims_member_ix"}, name
+        assert not {node.get("Relation Name") for node in nodes if node["Node Type"] == "Seq Scan"} & large, name
+        if name != "live":  # the reads the board makes
+            assert buffers(plan) <= buffers(partial[name]), (name, buffers(plan), buffers(partial[name]))

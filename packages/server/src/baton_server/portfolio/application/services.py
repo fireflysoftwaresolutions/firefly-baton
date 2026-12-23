@@ -66,10 +66,12 @@ from baton_server.portfolio.domain.initiatives import (
 from baton_server.portfolio.domain.notes import (
     MAX_OTHER_SECTIONS,
     SECTION_LIMIT,
+    InitiativeSection,
     NoteSection,
     OtherSection,
     SectionKey,
     SectionName,
+    initiative_section_key,
     section_key,
 )
 from baton_server.portfolio.domain.policies import PolicyVersion, effective_policy
@@ -162,6 +164,8 @@ class InitiativeView:
     risks: list[Risk]
     member: bool
     progress: InitiativeProgress | None
+    sections: list[InitiativeSection] = field(default_factory=list[InitiativeSection])
+    """Its authored sections its fields do not hold, in the order ``Initiative.sections`` lists them (D130)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +200,7 @@ class PortfolioDeps:
 
 def _members_page(project: Project) -> str:
     """The console page where a maintainer changes the project's members and grants."""
-    return f"/projects/{project.key}/members"
+    return f"/projects/{project.key}/settings/members"
 
 
 def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
@@ -353,8 +357,12 @@ class PortfolioService:
         stored = project.version
         events = project.change(changes, based_on=based_on)
         handoffs = tuple((member, uuid7()) for member in leaving)
-        if len(handoffs) == 1:
-            events[0] = dataclasses.replace(events[0], payload={**events[0].payload, "handoff": str(handoffs[0][1])})
+        if handoffs:
+            # Every handoff the move creates, in member id order; the deprecated ``handoff`` only when there is one.
+            named: dict[str, object] = {"handoffs": [str(handoff) for _, handoff in handoffs]}
+            if len(handoffs) == 1:
+                named["handoff"] = str(handoffs[0][1])
+            events[0] = dataclasses.replace(events[0], payload={**events[0].payload, **named})
         why = await self._optional_text(principal, "reason", reason, REASON_LIMIT)
         await self._d.projects.save(project, based_on=stored)
         await self._record(principal, ChainRef.project(project.id), _with_texts(events, why), project_id=project.id)
@@ -581,8 +589,11 @@ class PortfolioService:
         """``putProjectGrant``: viewer, contributor or maintainer rights for a member outside the owning team, with
         the reason kept on the grant. A change to viewer that takes the member's right to work in the project hands
         their open work there to ``work_to`` (the caller by default) as one handoff, which the handoffs context
-        builds from ``ProjectWorkRightLost`` (D201); such a change is never made through a token an agent holds."""
+        builds from ``ProjectWorkRightLost`` (D201). Every grant change, raised or lowered, is the person's (D306):
+        a token an agent holds, and the device token without a used person confirmation, answer 403
+        ``person-required``."""
         project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        require_person(principal, console_path=_members_page(project))
         if member_id not in await self._d.directory.members(principal.org_id, [member_id]):
             raise NotFound("member")
         if project.team_id in await self._d.directory.teams_of(principal.org_id, member_id):
@@ -665,8 +676,10 @@ class PortfolioService:
 
     async def delete_grant(self, principal: Principal, project_id: uuid.UUID, member_id: uuid.UUID) -> None:
         """The grant goes, with no reason and no handover: ``deleteProjectGrant`` reaches it only once
-        ``ProjectMoves.delete_grant`` found no open work it would leave behind."""
-        await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        ``ProjectMoves.delete_grant`` found no open work it would leave behind. Like every grant change, it is the
+        person's (D306): 403 ``person-required`` through a token an agent holds."""
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        require_person(principal, console_path=_members_page(project))
         grant = await self._d.grants.get(principal.org_id, project_id, member_id)
         if grant is None:
             raise NotFound("grant")
@@ -786,16 +799,27 @@ class PortfolioService:
             )
             await self._d.notes.save(current, based_on=stored)
         await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
-        if self._d.mentions is not None and text:
+        if self._d.mentions is not None:
+            # The note's mentions are kept under the project, from every section's text, as the member's export
+            # reads them; the people this section names are told.
             await self._d.mentions.mention(
                 principal,
                 source_type="note_section",
                 source_id=project_id,
-                text=text,
+                text=await self._note_text(principal.org_id, project_id, name, text),
                 project_id=project_id,
                 ref=f"note:{project.key}#{name.value}",
+                written=text,
             )
         return current
+
+    async def _note_text(self, org_id: uuid.UUID, project_id: uuid.UUID, written: SectionKey, text: str) -> str:
+        """Every section's text of the note in its order, with ``text`` as the section just written."""
+        sections = await self._d.notes.sections(org_id, project_id)
+        texts = [text if one.section.value == written.value else (one.text.text or "") for one in sections]
+        if not any(one.section.value == written.value for one in sections):
+            texts.append(text)
+        return "\n".join(part for part in texts if part)
 
     async def require_room(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionKey) -> None:
         """A new section of kind other needs room: a note holds at most 30 of them."""
@@ -999,9 +1023,10 @@ class PortfolioService:
         org_id = principal.org_id
         contracts = list(await self._d.initiatives.contracts(org_id, initiative.id))
         risks = list(await self._d.initiatives.risks(org_id, initiative.id))
+        sections = list(await self._d.initiatives.sections(org_id, initiative.id))
         member = any(w.project_id in roles and roles[w.project_id].at_least(ProjectRole.CONTRIBUTOR) for w in members)
         progress = await self._d.progress.initiative_progress(org_id, initiative.id) if self._d.progress else None
-        return InitiativeView(initiative, members, contracts, risks, member, progress)
+        return InitiativeView(initiative, members, contracts, risks, member, progress, sections)
 
     async def project_views(self, principal: Principal, project_ids: Collection[uuid.UUID]) -> list[ProjectView]:
         """The projects among ``project_ids`` the caller may see, with its role and their team names, in batch."""
@@ -1059,6 +1084,77 @@ class PortfolioService:
     async def initiative(self, principal: Principal, initiative_id: uuid.UUID) -> InitiativeView:
         initiative, members, roles = await self._require_initiative(principal, initiative_id, write=False)
         return await self._initiative_view(principal, initiative, members, roles)
+
+    async def write_initiative_section(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        section: SectionKey | str,
+        text: str,
+        *,
+        reason: str,
+        based_on: int | None,
+        title: str | None = None,
+    ) -> InitiativeSection:
+        """``updateInitiativeSection``: one section an initiative's fields do not hold (decisions and gotchas,
+        links, or ``other-<slug>`` with its title on its first write), by a contributor of a member project, against
+        the version read, as a note's section is written (D130, D131)."""
+        await self._require_initiative(principal, initiative_id, write=True)
+        key = section if isinstance(section, SectionName | OtherSection) else initiative_section_key(section)
+        if len(text) > SECTION_LIMIT:
+            raise ValidationFailed("A section is at most 50,000 characters.", errors=[("/text", "too long")])
+        body = await self._text(principal, "text", text, SECTION_LIMIT)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        stored, events = await self.store_initiative_section(
+            principal, initiative_id, key, body, based_on=based_on, reason=why, title=title
+        )
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=None)
+        return stored
+
+    async def store_initiative_section(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        key: SectionKey,
+        body: TextField,
+        *,
+        based_on: int | None,
+        reason: TextField | None,
+        title: str | None,
+        current: InitiativeSection | Unset | None = UNSET,
+    ) -> tuple[InitiativeSection, list[DomainEvent]]:
+        """Write or revise one initiative section, written by the principal's attribution, and answer its events for
+        the caller to record. ``current`` is the section as the caller already read it, else it is read here. A new
+        section of kind other needs room: at most 30, counted while the initiative's row is locked."""
+        org_id = principal.org_id
+        if isinstance(current, Unset):
+            found = await self._d.initiatives.sections(org_id, initiative_id)
+            current = next((s for s in found if s.section.value == key.value), None)
+        now = await self._d.clock.now()
+        if current is None:
+            if isinstance(key, OtherSection):
+                await self._d.initiatives.lock(org_id, initiative_id)
+                others = [
+                    s
+                    for s in await self._d.initiatives.sections(org_id, initiative_id)
+                    if isinstance(s.section, OtherSection)
+                ]
+                if len(others) >= MAX_OTHER_SECTIONS:
+                    raise ValidationFailed(
+                        f"An initiative holds at most {MAX_OTHER_SECTIONS} sections of kind other.",
+                        errors=[("/section", "too many sections of kind other")],
+                    )
+            written, events = InitiativeSection.write(
+                org_id, initiative_id, key, body, based_on, now, reason, by=principal.attribution(), title=title
+            )
+            await self._d.initiatives.add_section(written)
+            return written, events
+        stored = current.version
+        events = current.revise(
+            body, based_on=based_on, now=now, reason=reason, by=principal.attribution(), title=title
+        )
+        await self._d.initiatives.save_section(current, based_on=stored)
+        return current, events
 
     async def list_initiatives(
         self,

@@ -7,7 +7,7 @@ import unicodedata
 from hypothesis import given
 from hypothesis import strategies as st
 
-from baton_server.shared.kernel.text import REMOVED_CODE_POINTS, frame, is_removed, sanitize_inline
+from baton_server.shared.kernel.text import QUOTE_MARK, frame, is_removed, sanitize_inline
 
 HEADER = re.compile(r"\[baton", re.IGNORECASE)
 ESCAPE = re.compile(r"\[ (?=baton)", re.IGNORECASE)
@@ -40,7 +40,7 @@ def test_a_frame_has_exactly_one_header_and_closes_only_at_its_end(text: str, au
 def _authors_characters(framed: str) -> str:
     """The quoted text without the space each ``[baton`` escape adds: what counts against the limit."""
     inner = framed[framed.index("«") + 1 : -1]
-    return ESCAPE.sub("[", inner)
+    return ESCAPE.sub("[", inner).replace("\n" + QUOTE_MARK, "\n")
 
 
 @given(st.one_of(hostile, anything), st.integers(min_value=1, max_value=50))
@@ -97,7 +97,7 @@ def test_a_frame_breaking_reason_stays_inside_the_frame() -> None:
 
 def test_invisible_characters_are_removed_and_newlines_kept_in_frames() -> None:
     framed = frame("a\U000e0041\u200d\u202eb\r\nc", "Ben", None, limit=500)
-    assert framed.endswith("«ab\nc»")
+    assert framed.endswith("«ab\n│ c»")
 
 
 def test_an_author_cannot_close_the_header_early() -> None:
@@ -123,4 +123,12 @@ def test_the_removed_code_points_follow_the_control_list() -> None:
     assert is_removed("\U000e01ef")
     assert not is_removed("a")
     assert not is_removed("\n")
-    assert REMOVED_CODE_POINTS
+
+
+def test_every_format_character_and_variation_selector_is_removed_so_no_slot_hides_a_channel() -> None:
+    """Soft hyphens, invisible operators, variation selectors and fillers drawn as nothing would carry four bits a
+    character past every reader; only the visible text is left."""
+    hidden = "\u00ad\u2061\u2062\u2063\u2064\u180e\ufe00\ufe0f\u034f\u3164\U000e0041\U000e0100\ufff9"
+    assert sanitize_inline(f"the{hidden} desk") == "the desk"
+    assert frame(f"the{hidden} desk", "Ana", None, limit=500).endswith("«the desk»")
+    assert sanitize_inline("Café ☕ サービス") == "Café ☕ サービス"

@@ -39,7 +39,8 @@ async def events(
     hub: StreamHub, subscriber: Subscriber, last_event_id: int | None, *, keep_alive: float = KEEP_ALIVE_SECONDS
 ) -> AsyncIterator[str]:
     """The stream's frames: a keep-alive at once, then the replay after ``last_event_id``, then live events and
-    keep-alives until the stream closes (a revocation, a full queue, or the reader leaving).
+    keep-alives until the stream closes (a revocation, a full queue, the reader leaving, or the replica stopping,
+    which sends a last ``stream.reload`` so the reader reconnects elsewhere).
 
     The first keep-alive is what sends the answer's headers: pyfly's filter chain holds a response's start until its
     first body frame, so a quiet stream would otherwise answer nothing until the first event or keep-alive tick."""
@@ -62,12 +63,14 @@ async def events(
                 yield KEEP_ALIVE_FRAME
                 continue
             if item is None:
-                return
+                break
             row, event = item
             if row.id <= sent:
                 continue
             sent = row.id
             yield sse_frame(row, event)
+        if subscriber.reconnect_elsewhere:
+            yield RELOAD_FRAME
     finally:
         hub.close(subscriber)
 

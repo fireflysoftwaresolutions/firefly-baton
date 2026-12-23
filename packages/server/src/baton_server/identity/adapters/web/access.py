@@ -240,9 +240,8 @@ class DeviceController:
         principal = current_principal()
         query = ListAgents(principal, PageRequest.of(limit, cursor), member_id=query_id(member, "mbr", "member"))
         page = await ask(self._queries, query)
-        owners = [agent.member_id for agent in page.items if agent.member_id is not None]
-        members = dict((await self._identity.references(principal.org_id, members=owners)).members)
-        return JSONResponse(page_body(page, lambda agent: agent_body(agent, members)))
+        known = await self._identity.references(principal.org_id, agents=[agent.id for agent in page.items])
+        return JSONResponse(page_body(page, lambda agent: agent_body(agent, known)))
 
     @patch_mapping("/agents/{agent_id:typeid}")
     @pre_authorize(WORK)
@@ -267,11 +266,9 @@ class DeviceController:
             surfaces=tuple(body.surfaces) if body.surfaces is not None else None,
             capacity=body.capacity,
         )
-        known = await self._identity.references(
-            principal.org_id, members=[principal.member_id] if principal.member_id else []
-        )
+        known = await self._identity.references(principal.org_id, agents=[command.agent_id])
         return await self._commands.send(
-            request, command, lambda agent: versioned(agent_body(agent, dict(known.members)), agent.version)
+            request, command, lambda agent: versioned(agent_body(agent, known), agent.version)
         )
 
     @get_mapping("/devices")

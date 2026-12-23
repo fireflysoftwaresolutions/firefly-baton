@@ -7,6 +7,10 @@ exception's ``context`` gives the extension members. pyfly's own problem mode st
 ``type: about:blank``. The CQRS buses wrap a handler's error in ``CommandProcessingException`` or
 ``QueryProcessingException``; the advice renders the error inside. Never a stack trace, SQL or another
 organization's ids: an unexpected error answers 500 with the request id only, and its details go to the log.
+
+A client that leaves before its request body has arrived (Starlette's ``ClientDisconnect``, which a forced stop of the
+server raises in every request still reading its body) is no server error: it is logged at info without a trace and
+answers 499, so the access log and the HTTP server metrics count it as the client's and never as a 500.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from pyfly.kernel import (
 )
 from pyfly.logging import get_logger
 from pyfly.web import exception_handler
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from baton_protocol.canonical import format_time
@@ -57,6 +62,9 @@ REQUEST_ID_ATTRIBUTE = "baton.request_id"
 # Characters of a logged trace; the end is kept, where the error was raised.
 TRACE_LIMIT = 8_000
 ELLIPSIS = "…"
+CLIENT_CLOSED_REQUEST = 499
+"""The status of a request whose client closed the connection first (nginx's): never delivered, it counts the request
+as a client error in the access log and the HTTP server metrics."""
 
 log = get_logger(__name__)
 
@@ -159,6 +167,16 @@ def unwrap(error: BaseException) -> BaseException:
 
 def problem_response(error: BaseException) -> JSONResponse:
     error = unwrap(error)
+    if isinstance(error, ClientDisconnect):
+        log.info("client_disconnected", request_id=request_id())
+        body = problem_body(
+            ProblemType.BAD_REQUEST,
+            "Client Closed Request",
+            CLIENT_CLOSED_REQUEST,
+            "The client closed the connection before the request arrived whole.",
+            request_id(),
+        )
+        return _respond(body)
     if not isinstance(error, PyFlyException):
         log.error("unhandled_error", request_id=request_id(), error_type=type(error).__name__, trace=trace_of(error))
         body = problem_body(

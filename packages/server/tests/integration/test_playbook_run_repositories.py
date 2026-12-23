@@ -182,14 +182,16 @@ async def test_a_step_save_writes_its_new_outcome_session_and_definition(
         return run
 
     run = await in_unit(settings(organization), add)
+    based_on = run.revision
     note = await in_unit(settings(organization), lambda: stored(organization, "evidence", "both sources read"))
     sources = run.steps[1]
     sources.state, sources.evidence, sources.outcome = StepState.DONE, Evidence("✓", note, ()), "done"
     second = run.steps[2]
     second.state, second.session_id, second.performer = StepState.RUNNING, other.id, Performer(role="contributor")
     run.steps[3].optional = False
-    run.version = 2
-    await in_unit(settings(organization), lambda: runs.save(run, 1))
+    for step in (sources, second, run.steps[3]):
+        step.version += 1
+    await in_unit(settings(organization), lambda: runs.save(run, based_on))
     got = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
     assert got is not None
     assert playbook_fields(got)[1:] == [
@@ -275,12 +277,14 @@ async def test_a_plans_runs_as_of_a_position_read_the_steps_playbook_fields_and_
     note = await in_unit(settings(organization), lambda: stored(organization, "evidence", "read"))
 
     async def change() -> None:
+        based_on = run.revision
         sources = run.steps[1]
         sources.state, sources.evidence, sources.outcome = StepState.DONE, Evidence("✓", note, ()), "done"
         sources.session_id = None
         run.steps[2].performer = Performer(role="contributor")
-        run.version = 2
-        await runs.save(run, 1)
+        sources.version += 1
+        run.steps[2].version += 1
+        await runs.save(run, based_on)
 
     await in_unit(settings(organization), change)
     past = await as_of(

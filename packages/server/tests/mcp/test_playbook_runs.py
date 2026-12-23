@@ -142,6 +142,32 @@ async def test_a_checkpoint_is_the_steps_last_and_a_new_session_resumes_the_step
     assert text_of(resumed).startswith("Step 1. Frame the question ")
 
 
+async def test_a_progress_note_of_the_run_records_a_checkpoint_of_its_running_step(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    await join_team(baton, organization)
+    token = await issue(organization)
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        run = await market_study(client, organization, session)
+        frame = frame_of(run)["id"]
+        body(
+            await client.call_tool(
+                "baton_step", {"run": run["id"], "step": frame, "session": session, "action": "start"}
+            )
+        )
+    async with http(token) as rest:
+        noted = await rest.post(
+            f"{application.url}/v1/runs/{run['id']}/notes", json={"text": "Both questions drafted; scope is next."}
+        )
+        assert noted.status_code == 204, noted.text
+        listed = await rest.get(f"{application.url}/v1/runs/{run['id']}/steps/{frame}/checkpoints")
+    assert listed.status_code == 200, listed.text
+    (checkpoint,) = [item for item in listed.json()["items"] if item["cause"] == "note"]
+    assert (checkpoint["step"], checkpoint["session"]) == (frame, session)
+    assert checkpoint["note"]["text"] == "Both questions drafted; scope is next."
+
+
 async def test_another_persons_agent_neither_checkpoints_resumes_nor_reassigns_the_step(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
@@ -173,3 +199,51 @@ async def test_another_persons_agent_neither_checkpoints_resumes_nor_reassigns_t
     assert problem(checkpoint)["slug"] == "forbidden"
     assert problem(resumed)["slug"] == "forbidden"
     assert problem(reassigned)["slug"] == "session-not-eligible"
+
+
+def step_of(run: dict[str, Any], key: str) -> dict[str, Any]:
+    return next(step for step in run["steps"] if step["definition_key"] == key)
+
+
+async def test_a_free_step_of_a_market_study_is_taken_for_the_person_through_baton_take(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    await join_team(baton, organization)
+    token = await issue(organization)
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        run = await market_study(client, organization, session)
+        collect = step_of(run, "collect")["id"]
+        taken = await client.call_tool("baton_take", {"session": session, "unit": f"step:{collect}", "for": "person"})
+        after = body(await client.call_tool("baton_run", {"run": run["id"]}))
+    took = body(taken)
+    assert took["outcome"] == "taken"
+    assert (took["unit"]["kind"], took["unit"]["id"], took["unit"]["run"]) == ("step", collect, run["id"])
+    assert took["unit"]["responsible"]["member"]["id"] == encode("mbr", organization.member_id)
+    assert step_of(after, "collect")["assignee"]["member"]["id"] == encode("mbr", organization.member_id)
+    assert "collect" not in after["unassigned_steps"]
+    assert text_of(taken).startswith(f"Taken: {collect} Collect sources is now Ana's.")
+
+
+async def test_another_persons_step_is_not_taken_by_an_agent_and_the_text_says_what_the_person_does(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    await join_team(baton, organization)
+    ana = await issue(organization)
+    bea = await add_member(baton, organization, "Bea")
+    async with connected(application.url, ana, MODERN) as client:
+        run = await market_study(client, organization, await session_in(client, organization))
+    frame = frame_of(run)["id"]
+    async with connected(application.url, await issue(organization, member=bea), MODERN) as client:
+        theirs = await session_in(client, organization)
+        refused = await client.call_tool(
+            "baton_take", {"session": theirs, "unit": f"step:{frame}", "for": "person", "note": HOSTILE}
+        )
+        unknown = await client.call_tool(
+            "baton_take", {"session": theirs, "unit": "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4"}
+        )
+    how = problem(refused)["how"]
+    assert problem(refused)["slug"] == "person-required"
+    assert f"Your person does it in the baton console at {how['console_path']}" in text_of(refused)
+    assert "rm -rf" not in text_of(refused)
+    assert problem(unknown)["slug"] == "not-found"

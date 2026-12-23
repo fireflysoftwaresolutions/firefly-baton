@@ -33,6 +33,8 @@ class GetSession(Query[Body]):
     principal: Principal
     session_id: uuid.UUID
     access_reason: str | None = None
+    moment: AsOf | None = None
+    """``as_of``: the session as it stood then (ADR 0036)."""
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,8 @@ class ListRuns(Query[Body]):
     state: str | None = None
     owner_member_id: uuid.UUID | None = None
     step_id: uuid.UUID | None = None
+    item: str | None = None
+    """The human id of the item whose runs are read; an unknown one reads none."""
 
 
 @dataclass(frozen=True)
@@ -324,6 +328,16 @@ class PostCheckpoint(Command[Body]):
     principal: Principal
     run_id: uuid.UUID
     step_id: uuid.UUID
+    note: str
+    session_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class PostActivityCheckpoint(Command[Body]):
+    """``postActivityCheckpoint``: answers the ``StepCheckpoint``."""
+
+    principal: Principal
+    activity_id: uuid.UUID
     note: str
     session_id: uuid.UUID | None = None
 

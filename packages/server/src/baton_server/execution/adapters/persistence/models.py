@@ -71,6 +71,7 @@ class SessionModel(Base):
     place_part_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
     place_part_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     surface: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outage_from: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class LaneModel(Base):
@@ -174,6 +175,7 @@ class ProgressRunModel(Base):
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ended_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class RunStepModel(Base):
@@ -300,6 +302,7 @@ class ClientEventModel(Base):
     client_seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
     received_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    replayed: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
 
 
 class RunStepCheckpointModel(Base):

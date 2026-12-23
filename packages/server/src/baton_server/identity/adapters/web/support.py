@@ -1,5 +1,5 @@
 """What identity's controllers share: the ``@pre_authorize`` expressions of the contract's roles, the TypeID path
-convertor, sending queries, and answers with their ETag.
+convertor, sending queries, answers with their ETag, and the login cookie.
 
 Path parameters are declared ``{name:typeid}``: a TypeID never holds ``:``, so ``/v1/members/{id}`` cannot swallow
 ``/v1/members/{id}:merge-preview`` whatever order the routes are registered in, and a malformed id answers 404.
@@ -13,8 +13,11 @@ from typing import Any
 from pyfly.cqrs import Query, QueryBus
 from pyfly.cqrs.exceptions import QueryProcessingException
 from starlette.convertors import Convertor, register_url_convertor
-from starlette.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
+from baton_server.configuration import BatonProperties
+from baton_server.identity.domain.console import LOGIN_LIFETIME
 from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.kernel.versions import etag
 from baton_server.shared.web.commands import Answer
@@ -62,3 +65,34 @@ def versioned(body: dict[str, Any], version: int, status: int = 200) -> Answer:
 
 def json_answer(answer: Answer) -> JSONResponse:
     return JSONResponse(answer.body, status_code=answer.status, headers=dict(answer.headers))
+
+
+def login_cookie_name(properties: BatonProperties) -> str:
+    """The login cookie: the browser secret of the sign-in this browser started, which the callback requires."""
+    return "__Host-baton_login" if properties.secure_origin else "baton_login"
+
+
+def set_login_cookie(response: Response, properties: BatonProperties, browser: str) -> None:
+    """Every start of a sign-in through a provider (``consoleLogin``, ``startMyIdentityLink``,
+    ``testIdentityProvider``) binds its callback to this browser: ``HttpOnly``, ``SameSite=Lax`` (the provider's
+    redirect back is a top-level navigation from another site), ``Path=/``, ``Secure`` with the ``__Host-`` name on an
+    HTTPS origin, for the attempt's 10 minutes. A later start in the same browser replaces it."""
+    response.set_cookie(
+        login_cookie_name(properties),
+        browser,
+        max_age=int(LOGIN_LIFETIME.total_seconds()),
+        path="/",
+        secure=properties.secure_origin,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def login_cookie(request: Request, properties: BatonProperties) -> str | None:
+    return request.cookies.get(login_cookie_name(properties))
+
+
+def clear_login_cookie(response: Response, properties: BatonProperties) -> None:
+    response.delete_cookie(
+        login_cookie_name(properties), path="/", secure=properties.secure_origin, httponly=True, samesite="lax"
+    )

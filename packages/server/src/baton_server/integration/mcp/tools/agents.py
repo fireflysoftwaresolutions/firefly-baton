@@ -58,9 +58,6 @@ class AgentTools(ToolSet):
             capabilities=call.strings("capabilities") if call.get("capabilities") is not None else None,
             surfaces=call.strings("surfaces") if call.get("surfaces") is not None else None,
         )
-        principal = call.principal
-        known = await self._identity.references(
-            principal.org_id, members=[principal.member_id] if principal.member_id else []
-        )
-        agent = await self._kit.send(call, command, lambda view: Answer(agent_body(view, dict(known.members))))
+        known = await self._identity.references(call.principal.org_id, agents=[agent_id])
+        agent = await self._kit.send(call, command, lambda view: Answer(agent_body(view, known)))
         return ToolAnswer(agent, agent_text(agent), position_meta())

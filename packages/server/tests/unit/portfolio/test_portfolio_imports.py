@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import ImportHistory, PortfolioApi
 from baton_server.portfolio.domain.notes import SectionName
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -303,7 +304,7 @@ async def test_an_initiative_import_creates_then_updates_with_its_member_project
     assert len(harness.entries("initiative.changed")) == 1
 
 
-async def test_an_initiative_section_its_fields_do_not_hold_is_refused(api: PortfolioApi) -> None:
+async def test_an_initiative_section_of_a_kind_only_a_note_has_is_refused(api: PortfolioApi) -> None:
     payments = await project(api)
     with pytest.raises(ValidationFailed) as raised:
         await api.import_initiative(
@@ -315,11 +316,65 @@ async def test_an_initiative_section_its_fields_do_not_hold_is_refused(api: Port
             goal=None,
             scope_in=None,
             scope_out=None,
-            sections=[("current_state", "Current state", "x"), ("links", "Links", "- [x](y)")],
+            sections=[("current_state", "Current state", "x"), ("purpose", "Purpose", "Take payments.")],
             original_time=None,
             original_member=None,
         )
     assert raised.value.extensions["errors"][0]["pointer"] == "/sections/1/kind"
+
+
+async def test_an_initiatives_other_sections_import_as_its_sections_as_their_original_member_wrote_them(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    payments = await project(api)
+    sections = [
+        ("current_state", "Current state", "Designing."),
+        ("decisions_gotchas", "Decisions and gotchas", "Cards first."),
+        ("links", "Links", "- [Board](https://example.org/board)"),
+        ("other-workstreams", "Workstreams", "Payments and web."),
+    ]
+
+    async def imported(kept: list[tuple[str, str, str]]) -> uuid.UUID:
+        return await api.import_initiative(
+            importer(), slug="checkout", name="Checkout", status="active", project_ids=[payments], goal=None,
+            scope_in=None, scope_out=None, sections=kept, original_time=WHEN, original_member=BEN,
+        )  # fmt: skip
+
+    initiative_id = await imported(sections)
+    initiative = harness.initiatives.rows[initiative_id]
+    assert initiative.current_state is not None
+    assert initiative.current_state.text == "Designing."
+    kept = await harness.initiatives.sections(initiative.org_id, initiative_id)
+    assert [(s.section.value, s.title, s.text.text, s.text.author_member_id, s.version) for s in kept] == [
+        ("decisions_gotchas", None, "Cards first.", BEN, 1),
+        ("links", None, "- [Board](https://example.org/board)", BEN, 1),
+        ("other-workstreams", "Workstreams", "Payments and web.", BEN, 1),
+    ]
+    assert {s.updated_by.trust if s.updated_by else None for s in kept} == {TrustLevel.IMPORTED}
+    written = harness.entries("initiative.section_changed")
+    assert [(e.payload["section"], e.payload["original_member"], e.attribution.member_id) for e in written] == [
+        ("decisions_gotchas", str(BEN), ANA),
+        ("links", str(BEN), ANA),
+        ("other-workstreams", str(BEN), ANA),
+    ]
+    assert await imported(sections) == initiative_id
+    assert len(harness.entries("initiative.section_changed")) == 3
+    await imported(
+        [*sections[:1], ("decisions_gotchas", "Decisions and gotchas", "Cards, then wallets."), *sections[2:]]
+    )
+    assert [(e.payload["section"], e.payload["version"]) for e in harness.entries("initiative.section_changed")][
+        3:
+    ] == [("decisions_gotchas", 2)]
+
+
+async def test_a_note_section_of_kind_other_as_the_importer_sends_it_keeps_the_key_of_its_title(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    sections = [("other-risks-and-questions", "Risks & questions", "Late PSP sandbox.")]
+    await api.import_note(importer(), project_id, front={}, sections=sections, original_time=WHEN, original_member=BEN)
+    keys = [(key, row.title) for (pid, key), row in harness.notes.rows.items() if pid == project_id]
+    assert keys == [("other-risks-questions", "Risks & questions")]
 
 
 # -- delivery policies -----------------------------------------------------------------------------------------------
@@ -381,6 +436,54 @@ async def test_an_imported_delivery_policy_keeps_its_devkit_version_and_never_go
     assert [policy.version for policy in harness.delivery.rows] == [2, 5, 6]
     entries = harness.entries("delivery_policy.revised")
     assert [entry.payload["version"] for entry in entries] == [2, 5, 6]
+
+
+# -- authors of imported texts --------------------------------------------------------------------------------------
+
+
+def text_authors(harness: Harness, entry: Entry) -> dict[str, uuid.UUID | None]:
+    return {field: harness.memory.texts[text_id].author_member_id for field, text_id, _ in entry.text_refs}
+
+
+async def test_imported_note_and_initiative_texts_name_who_wrote_them_or_nobody(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    for text, member in (("Take payments.", BEN), ("Take card payments.", None)):
+        await api.import_note(
+            importer(), project_id, front={}, sections=[("purpose", "Purpose", text)], original_time=WHEN,
+            original_member=member,
+        )  # fmt: skip
+    assert [text_authors(harness, e) for e in harness.entries("note.section_changed")] == [
+        {"text": BEN},
+        {"text": None},
+    ]
+    for goal, member in (("One checkout.", BEN), ("One checkout for every shop.", None)):
+        await api.import_initiative(
+            importer(), slug="checkout", name="Checkout", status="active", project_ids=[project_id], goal=goal,
+            scope_in=None, scope_out=None, sections=[], original_time=WHEN, original_member=member,
+        )  # fmt: skip
+    (created,) = harness.entries("initiative.created")
+    (changed,) = harness.entries("initiative.changed")
+    assert text_authors(harness, created) == {"goal": BEN}
+    assert text_authors(harness, changed) == {"reason": None, "goal": None}  # baton composed the reason (D372)
+    assert (changed.attribution.member_id, changed.attribution.trust) == (ANA, TrustLevel.IMPORTED)
+
+
+async def test_an_imported_delivery_policys_reason_names_its_changelog_entrys_member(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    history = [ImportHistory(1, WHEN, CARL, "created", "Release from main every Friday.")]
+    await api.import_delivery_policy(
+        importer(), {"versioning": "calver"}, project_id=project_id, original_time=WHEN, original_member=BEN,
+        history=history,
+    )  # fmt: skip
+    await api.import_delivery_policy(
+        importer(), {"versioning": "semver"}, project_id=project_id, original_time=WHEN, original_member=BEN
+    )
+    entries = harness.entries("delivery_policy.revised")
+    assert [text_authors(harness, e) for e in entries] == [{"reason": CARL}, {"reason": None}]
 
 
 # -- operations ------------------------------------------------------------------------------------------------------

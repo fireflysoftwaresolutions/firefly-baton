@@ -44,6 +44,8 @@ from baton_server.execution.application.ports import (
     SessionProject,
     SessionRepository,
     StatusRepository,
+    UnverifiedStep,
+    UnverifiedSteps,
 )
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import (
@@ -52,8 +54,9 @@ from baton_server.execution.application.sessions import (
     SessionStartRequest,
     StartedSession,
     sees,
+    sees_run,
 )
-from baton_server.execution.application.views import Representations, session_ref
+from baton_server.execution.application.views import Representations, run_step_ref, session_ref
 from baton_server.execution.domain.sessions import (
     EndReason,
     Lane,
@@ -87,10 +90,10 @@ from baton_server.identity.domain.events import (
 from baton_server.inbox.domain.events import StepApprovalAnswered
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.events import ProjectAccessChanged
-from baton_server.shared.kernel.assignment import Assignment, Holder
+from baton_server.shared.kernel.assignment import Assignment, Holder, HolderKind
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal
@@ -133,11 +136,27 @@ __all__ = [
     "surface_of",
 ]
 
-CONNECTOR_LEASE_WARNING = (
-    "A claim your chat session holds runs out in 10 minutes unless the session calls baton again; ask your agent "
-    "to renew it if you are still working on it."
-)
-"""The inbox entry of a connector claim's lease warning (ADR 0040 decision 4)."""
+
+def _at(moment: dt.datetime | None) -> str:
+    """A time as baton's answers write it, "16:10 UTC"."""
+    return moment.astimezone(dt.UTC).strftime("%H:%M UTC") if moment is not None else "soon"
+
+
+def _on(fact: HolderNotice) -> str:
+    """ " on src/api/**": the claim's resource, cleaned into its fixed slot; nothing when the notice names none."""
+    return f" on {sanitize_inline(fact.resource)}" if fact.resource else ""
+
+
+def connector_lease_warning(fact: HolderNotice) -> str:
+    """The inbox entry of a connector claim's lease warning, with the end it warns of (ADR 0040 decision 4, AC-270)."""
+    return (
+        f"Your chat session's claim{_on(fact)} runs out at {_at(fact.ends_at)}, in 10 minutes, unless the session "
+        "calls baton again; ask your agent to renew it if you are still working on it."
+    )
+
+
+BROKEN_BY_SOMEONE = "A maintainer"
+"""Who broke a claim in its inbox entry when baton cannot name the breaker (claims.md P9)."""
 
 _NOTICE_TEXT = {
     "granted_from_queue": ("granted_from_queue", "baton: your waiting claim was granted from the queue"),
@@ -145,7 +164,16 @@ _NOTICE_TEXT = {
     "broken": ("broken", "baton: a maintainer broke one of your claims"),
     "lease_warning": ("lease_warning", "baton: one of your claims runs out soon; keep working to renew it"),
     "max_hold_warning": ("max_hold_warning", "baton: one of your claims reaches its maximum hold in 10 minutes"),
+    "lapsed": ("claim_lost", "baton: a claim parked for you lapsed"),
 }
+
+
+def _notice_summary(fact: HolderNotice, text: str) -> str:
+    """A grant from the queue names what the waiting session now holds ("granted: src/a.py", AC-51), the resource
+    cleaned inline into its fixed slot; every other notice, and a grant whose resource is unknown, keeps its text."""
+    if fact.kind == "granted_from_queue" and fact.resource:
+        return f"{text}; granted: {sanitize_inline(fact.resource)}"
+    return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +228,8 @@ class StepSite:
 
 @dataclass(frozen=True, slots=True)
 class PlannedWork:
-    """A finished step or run with its estimate (R36.3)."""
+    """A finished step or run with its estimate (R36.3). ``calibrates``: whether it counts toward the calibration of
+    its kind of work, which only done runs and their steps do (R28.9, D534)."""
 
     kind: str
     id: uuid.UUID
@@ -208,6 +237,7 @@ class PlannedWork:
     kind_of_work: str | None
     step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     item_id: uuid.UUID | None = None
+    calibrates: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +284,7 @@ class PlanStep:
     consulted: frozenset[Holder]
     informed: frozenset[Holder]
     project_id: uuid.UUID | None
+    plan_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +332,9 @@ class ExecutionApi:
         identity: IdentityGateway | None = None,
         item_runs: ItemRuns | None = None,
         playbooks: PlaybookRuns | None = None,
+        unverified: UnverifiedSteps | None = None,
     ) -> None:
+        self._unverified = unverified
         self._playbooks = playbooks
         self._plan_runs = plan_runs
         self._identity = identity
@@ -327,37 +360,83 @@ class ExecutionApi:
     @app_event_listener
     async def on_holder_notice(self, fact: HolderNotice) -> None:
         kind_text = _NOTICE_TEXT.get(fact.kind)
-        if kind_text is None or fact.session_id is None:
+        if kind_text is None:
             return
-        await self.sessions.add_notice(
-            fact.org_id, fact.session_id, kind_text[0], kind_text[1], encode("clm", fact.claim_id)
-        )
-        if fact.kind == "lease_warning" and fact.member_id is not None and self._inbox is not None:
-            # Only a connector claim's own lease warns ahead (ADR 0040 decision 4): its chat may be idle, so the
-            # member hears it in the inbox as well as in the session's next answer.
+        if fact.session_id is not None:
+            summary_text = _notice_summary(fact, kind_text[1])
+            await self.sessions.add_notice(
+                fact.org_id, fact.session_id, kind_text[0], summary_text, encode("clm", fact.claim_id)
+            )
+        summary = await self._inbox_summary(fact)
+        if summary is not None and fact.member_id is not None and self._inbox is not None:
             await self._inbox.notify(
                 fact.org_id,
                 member_ids=[fact.member_id],
-                kind="notice",
+                kind="break" if fact.kind == "broken" else "notice",
                 ref_type="claim",
                 ref_id=encode("clm", fact.claim_id),
-                summary=CONNECTOR_LEASE_WARNING,
+                summary=summary,
                 project_id=fact.project_id,
+                reason=fact.reason if fact.kind == "broken" else None,
+                reason_author_member_id=fact.by_member_id if fact.kind == "broken" else None,
             )
+
+    async def _inbox_summary(self, fact: HolderNotice) -> str | None:
+        """The holder's member hears in the inbox too, as well as in the session's next answer, of a break (claims.md
+        P9; a parked claim has no session, so the inbox is where its receiver hears), of a connector claim's own
+        lease warning with its end, whose chat may be idle (ADR 0040 decision 4, AC-270), of a parked claim's
+        warning and lapse (R35.15, AC-194), and of a grant from the queue to a chat or Cowork session that is not
+        active, which hears it only at its next tool call (R38.7); nothing else reaches the inbox. A break's
+        summary is baton's words only, who broke which claim in fixed slots cleaned inline: the breaker's reason is
+        a person's text and never goes inside it (D258)."""
+        if fact.kind == "broken":
+            breaker = BROKEN_BY_SOMEONE
+            if fact.by_member_id is not None and self._identity is not None:
+                found = (await self._identity.members(fact.org_id, [fact.by_member_id])).get(fact.by_member_id)
+                breaker = sanitize_inline(found.display_name) if found is not None else breaker
+            resource = sanitize_inline(fact.resource) if fact.resource else None
+            return f"{breaker} broke your claim on {resource}" if resource else f"{breaker} broke one of your claims"
+        if fact.kind == "lease_warning":
+            return connector_lease_warning(fact)
+        if fact.kind == "max_hold_warning" and fact.session_id is None:
+            return (
+                f"The claim parked for you{_on(fact)} ends at {_at(fact.ends_at)}, in 10 minutes, unless a session of "
+                "yours starts in the project before then."
+            )
+        if fact.kind == "lapsed":
+            return (
+                f"The claim parked for you{_on(fact)} lapsed: no session of yours took it over before its maximum hold."
+            )
+        if fact.kind == "granted_from_queue" and await self._quiet_chat(fact):
+            return _notice_summary(fact, _NOTICE_TEXT["granted_from_queue"][1])
+        return None
+
+    async def _quiet_chat(self, fact: HolderNotice) -> bool:
+        """The holder's session is a chat or Cowork session (``mcp:…``) that is not active: idle between turns or
+        stale, its grant waits for its next tool call (R38.7)."""
+        if fact.session_id is None:
+            return False
+        session = await self._session_rows.get(fact.org_id, fact.session_id)
+        return session is not None and session.host_kind.startswith("mcp:") and session.state is not SessionState.ACTIVE
 
     @app_event_listener
     async def on_device_revoked(self, fact: DeviceRevoked) -> None:
+        """In the revocation's unit, the device's live sessions end and release every claim they hold, carried ones
+        included, ``device_lost`` for either reason with the device named; ``device.revoked`` counts both (ADR 0052
+        decision 1). A session's own end reason still tells a lost device from a revoked one."""
         ids = await self.sessions.live_of_device(fact.org_id, fact.device_id)
-        await self.sessions.end_sessions(
-            fact.org_id, ids, EndReason.DEVICE_LOST if fact.lost else EndReason.TOKEN_REVOKED
+        ended = await self.sessions.end_revoked(
+            fact.org_id, ids, EndReason.DEVICE_LOST if fact.lost else EndReason.TOKEN_REVOKED, device_id=fact.device_id
         )
+        fact.ended.sessions_ended += ended.sessions_ended
+        fact.ended.claims_released += ended.claims_released
 
     @app_event_listener
     async def on_device_compromised(self, fact: DeviceCompromised) -> None:
         """A copied device token: its family is revoked, the device's sessions end, and its member hears which
         device and what to do (C-BE-11, AB-13)."""
         ids = await self.sessions.live_of_device(fact.org_id, fact.device_id)
-        await self.sessions.end_sessions(fact.org_id, ids, EndReason.TOKEN_REVOKED)
+        await self.sessions.end_revoked(fact.org_id, ids, EndReason.TOKEN_REVOKED)  # a family: no one token
         if fact.member_id is None or self._inbox is None:
             return
         devices = await self._identity.devices(fact.org_id, [fact.device_id]) if self._identity is not None else {}
@@ -375,7 +454,9 @@ class ExecutionApi:
 
     @app_event_listener
     async def on_tokens_revoked(self, fact: SessionTokensRevoked) -> None:
-        await self.sessions.end_sessions(fact.org_id, fact.session_ids, EndReason.TOKEN_REVOKED)
+        """The sessions of a revoked token end and release every claim they hold, carried ones included,
+        ``token_revoked`` with the token named when it is one (ADR 0052 decision 1)."""
+        await self.sessions.end_revoked(fact.org_id, fact.session_ids, EndReason.TOKEN_REVOKED, token_id=fact.token_id)
 
     @app_event_listener
     async def on_step_approval_answered(self, fact: StepApprovalAnswered) -> None:
@@ -395,54 +476,51 @@ class ExecutionApi:
     # -- work's plans -------------------------------------------------------------------------------------------
 
     async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> PlanWork:
-        """The steps of the plan's runs the caller may see, with their roles, and the ids of those runs; as of
-        ``moment``, the runs and steps as they stood then (ADR 0036)."""
+        """The steps of the plan's runs the caller may see (``sees_run``: an owner who left a run's project no longer
+        does), with their roles, and the ids of those runs; as of ``moment``, the runs and steps as they stood then
+        (ADR 0036)."""
         if self._plan_runs is None:
             raise RuntimeError("execution was built without the runs of a plan")
         visible = await self.sessions.visible_projects(principal)
         runs = [
             run
             for run in await self._plan_runs.runs_of_plan(principal.org_id, plan_id, moment=moment)
-            if sees(principal, run.project_id, run.owner_member_id, visible)
+            if sees_run(principal, run, visible)
         ]
-        steps = tuple(
-            PlanStep(
-                run_id=run.id,
-                item_id=run.item_id,
-                step_id=step.id,
-                number=step.number,
-                name=step.name,
-                state=step.state.value,
-                kind_of_work=step.kind_of_work,
-                estimate_minutes=step.estimate_minutes,
-                version=step.version,
-                responsible=step.responsible,
-                accountable=run.accountable_of(step),
-                consulted=step.consulted,
-                informed=step.informed,
-                project_id=run.project_id,
-            )
-            for run in runs
-            for step in run.steps
-        )
+        steps = tuple(_plan_step(run, step) for run in runs for step in run.steps)
         return PlanWork(steps, tuple(run.id for run in runs))
 
     async def move_runs_to_plan(
-        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+        self,
+        principal: Principal,
+        run_ids: Sequence[uuid.UUID],
+        plan_id: uuid.UUID | None,
+        *,
+        reason: TextField,
+        within: Collection[uuid.UUID] | None,
+        leaving: uuid.UUID | None,
     ) -> list[uuid.UUID]:
         """Runs into a plan, or out of one (None), in the caller's unit (addPlanWork, removePlanWork, supersedePlan):
         the runs moved, in the order given; a run already there is left alone. The plan's own entry
         (``plan.work_added``, ``plan.work_removed``, ``plan.superseded``) records the move and ``reason``, so the
-        runs write none of their own. A run the caller may not see answers 404."""
+        runs write none of their own. Each run is read as a write: 404 when the caller may not see it, 403 to a
+        viewer of its project (D425). A plan holds only work of its own scope: 422 at ``/runs/{n}`` for a run of a
+        project outside ``within`` (the plan's project, or its initiative's member projects) or, with ``leaving``,
+        a run that is not in that plan; nothing moves until every run passes."""
+        runs = [await self.runs.writable_run(principal, run_id) for run_id in dict.fromkeys(run_ids)]
+        for n, run in enumerate(runs):
+            if leaving is not None and run.plan_id != leaving:
+                raise ValidationFailed("The run is not in this plan.", errors=[(f"/runs/{n}", "not in the plan")])
+            if within is not None and run.project_id not in within:
+                raise ValidationFailed(
+                    "A run joins a plan of its own project or initiative.", errors=[(f"/runs/{n}", "other scope")]
+                )
         moved: list[uuid.UUID] = []
-        for run_id in dict.fromkeys(run_ids):
-            run = await self.runs.run(principal, run_id)
+        for run in runs:
             if run.plan_id == plan_id:
                 continue
-            based_on = run.version
+            await self._run_rows.move_to_plan(run.org_id, run.id, plan_id)
             run.plan_id = plan_id
-            run.version += 1
-            await self._run_rows.save(run, based_on)
             moved.append(run.id)
         return moved
 
@@ -511,6 +589,17 @@ class ExecutionApi:
                     break
                 cursor = page.next_cursor
         return [open_step for _, _, open_step in sorted(found, key=lambda row: (row[0], row[1]))]
+
+    async def unverified_steps(
+        self, principal: Principal, project_id: uuid.UUID, *, limit: int
+    ) -> tuple[list[UnverifiedStep], int]:
+        """The caller's member's unverified steps in the project, each with its newest checkpoint's time, at most
+        ``limit`` and how many there are: what the member's next session there names in its briefing (R52.8)."""
+        if self._unverified is None:
+            raise RuntimeError("execution was built without the members' unverified steps")
+        if principal.member_id is None:
+            return [], 0
+        return await self._unverified.unverified_of(principal.org_id, principal.member_id, project_id, limit=limit)
 
     async def item_steps(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:
         """``BoardCard.steps`` of the items with a run: the done steps of the item's latest run and the steps that
@@ -590,6 +679,18 @@ class ExecutionApi:
             for member in wanted
         }
 
+    async def agents_at_work(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """The agents among ``agent_ids`` that ran a session in one of the projects or are responsible for an open
+        step of one of their runs: whom a team's page lists and counts (R46.9, D530). The caller has chosen the
+        projects the reader may see."""
+        if self._running_steps is None:
+            raise RuntimeError("execution was built without the team view's reads")
+        if not agent_ids or not project_ids:
+            return frozenset()
+        return await self._running_steps.agents_at_work(org_id, agent_ids, project_ids)
+
     async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """A deactivated member's live sessions end (``member_removed``). The handoffs context calls it from
         ``MemberDeactivated`` once the member's claims have moved to the successor, because a session end releases
@@ -630,13 +731,29 @@ class ExecutionApi:
             for session_id, session in found.items()
         }
 
+    async def activity_sessions(
+        self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, SessionRefFacts]:
+        """The session each activity runs in, as ``session_refs`` names it: the ledger's trace edge from an activity
+        to its agent, since an activity started with a device token journals no session. Unknown activities are
+        absent."""
+        activities = await self._activities.many(org_id, activity_ids) if activity_ids else {}
+        sessions = await self.session_refs(org_id, {activity.session_id for activity in activities.values()})
+        return {
+            activity_id: sessions[activity.session_id]
+            for activity_id, activity in activities.items()
+            if activity.session_id in sessions
+        }
+
     async def lane_refs(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
         return await self._views.lane_refs(org_id, lane_ids)
 
     # -- the ledger's reads --------------------------------------------------------------------------------------
 
     async def own_session(self, principal: Principal, session_id: uuid.UUID) -> OwnSession | None:
-        """The caller's own session (its member's, for a delegated token); None for any other."""
+        """The session a write of another context acts for (a handoff's sending session, a result's producing
+        session): the caller's member's, and one the caller may act in (``SessionService.binds``, D613); None for any
+        other, so a delegated token or the console never names its member's laptop session."""
         session = await self._session_rows.get(principal.org_id, session_id)
         if session is None:
             return None
@@ -645,7 +762,7 @@ class ExecutionApi:
             and session.member_id is not None
             and session.member_id in (principal.member_id, principal.on_behalf_of)
         )
-        if not mine:
+        if not mine or not SessionService.binds(principal, session):
             return None
         return OwnSession(session.id, session.member_id, session.agent_id, session.device_id, session.project_id)
 
@@ -695,6 +812,21 @@ class ExecutionApi:
             return None
         return StepSite(project_id, activity.item_id if activity is not None else None, kind_of_work, activity_id)
 
+    async def run_projects(
+        self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        """Each run's project (None for a run of no project), in one read; unknown ids are absent: the ledger files
+        the edge of a handoff that carries a run under the run's project (D463)."""
+        return await self._run_rows.run_projects(org_id, run_ids) if run_ids else {}
+
+    async def session_projects(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        """Each session's project (None for a session of no project), in one read; unknown ids are absent: the ledger
+        files a session's ``wasInformedBy`` edge to a handoff of no project under the session's project (D497)."""
+        found = await self._session_rows.many(org_id, session_ids) if session_ids else {}
+        return {session_id: session.project_id for session_id, session in found.items()}
+
     async def run_steps(self, org_id: uuid.UUID, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
         run = await self._run_rows.get(org_id, run_id)
         return frozenset(step.id for step in run.steps) if run is not None else frozenset()
@@ -713,20 +845,33 @@ class ExecutionApi:
         start: dt.datetime,
         end: dt.datetime,
     ) -> list[PlannedWork]:
-        """Steps and runs finished in ``[start, end)`` with their estimates, oldest first (R36.3)."""
+        """Steps and runs finished in ``[start, end)`` with their estimates, oldest first (R36.3). A run ended with a
+        reason while work was open (D423) counts only the steps it closed, none of them toward calibration (D534)."""
         allowed = await self.sessions.visible_projects(principal)
         visible = [p for p in project_ids if p in allowed and principal.can_see_project(p)]
+        if not visible:
+            return []  # a reader who sees none of the projects reads no run, of no project either
         runs = await self._run_rows.finished(
             principal.org_id, project_ids=visible, run_id=run_id, kind_of_work=kind_of_work, start=start, end=end
         )
         found: list[PlannedWork] = []
         for run in runs:
+            done = run.state is RunState.DONE
             for step in run.steps:
                 closed_in_window = step.closed_at is not None and start <= step.closed_at < end
                 if closed_in_window and (kind_of_work is None or step.kind_of_work == kind_of_work):
                     found.append(
-                        PlannedWork("step", step.id, step.estimate_minutes, step.kind_of_work, frozenset({step.id}))
+                        PlannedWork(
+                            "step",
+                            step.id,
+                            step.estimate_minutes,
+                            step.kind_of_work,
+                            frozenset({step.id}),
+                            calibrates=done,
+                        )
                     )
+            if not done:
+                continue
             found.append(
                 PlannedWork(
                     "run",
@@ -801,7 +946,7 @@ class ExecutionApi:
         views: dict[uuid.UUID, NodeView] = {}
         for run_id in sorted(run_ids):
             run = await self._run_rows.get(org_id, run_id)
-            if run is None or not sees(principal, run.project_id, run.owner_member_id, visible):
+            if run is None or not sees_run(principal, run, visible):
                 continue
             if kind == "run":
                 views[run.id] = NodeView(
@@ -829,29 +974,44 @@ class ExecutionApi:
 
     # -- knowledge's reads ---------------------------------------------------------------------------------------
 
-    async def session_facts(self, principal: Principal, session_id: uuid.UUID) -> OwnSessionFacts:
-        """The caller's own session, or a session of the caller's member; ``NotFound`` otherwise (C-BE-12)."""
+    async def session_facts(
+        self, principal: Principal, session_id: uuid.UUID, *, acting: bool = False
+    ) -> OwnSessionFacts:
+        """The caller's own session, or a session of the caller's member; ``NotFound`` otherwise (C-BE-12). With
+        ``acting``, for a call that writes in the session's name, only a session the caller may act in
+        (``SessionService.binds``, D613): a delegated token or the console never names its member's laptop session."""
         session = await self._session_rows.get(principal.org_id, session_id)
         if session is None:
             raise NotFound("session")
         own = principal.session_id == session.id or (
             principal.member_id is not None and session.member_id == principal.member_id
         )
-        if not own:
+        if not own or (acting and not SessionService.binds(principal, session)):
             raise NotFound("session")
         return OwnSessionFacts(session.id, session.member_id, session.project_id, session.branch, session.live)
 
     async def live_sessions(
         self, principal: Principal, project_id: uuid.UUID, exclude_session_id: uuid.UUID, limit: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """Other live sessions of the project (the briefing's list, R29.4): up to ``limit`` bodies and the total."""
-        found = [
-            session
-            for session in await self.sessions.presence(principal, project_id=project_id, member_id=None)
-            if session.id != exclude_session_id
-        ]
-        bodies = await self._views.sessions(principal.org_id, found[:limit], await self._clock.now())
-        return bodies, len(found)
+        """Other live sessions of the project (the briefing's list, R29.4): up to ``limit`` bodies, newest first, and
+        how many there are, the sessions presence would show the caller (404 for a project it may not see; an admin,
+        an auditor and a reader of the project see every session, anyone else only their own): one read of the
+        sessions shown and the count, never every live session of the project."""
+        visible = await self.sessions.visible_projects(principal)
+        if project_id not in visible:
+            raise NotFound("project")
+        every = principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR) or principal.can_see_project(project_id)
+        if not every and principal.member_id is None:
+            return [], 0
+        found, total = await self._session_rows.others_live_in_project(
+            principal.org_id,
+            project_id,
+            besides_session=exclude_session_id,
+            member_id=None if every else principal.member_id,
+            limit=limit,
+        )
+        bodies = await self._views.sessions(principal.org_id, found, await self._clock.now())
+        return bodies, total
 
     async def recent_decisions(
         self, principal: Principal, project_id: uuid.UUID, since: dt.datetime, limit: int
@@ -877,13 +1037,49 @@ class ExecutionApi:
 
     # -- knowledge's team views (R31) ----------------------------------------------------------------------------
 
+    async def run_steps_of_sessions(
+        self, principal: Principal, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        """The ``RunStepRef`` each session names (R16.24, D547), in one read of the runs: a running step it runs (R54.7)
+        whose responsible is its person, its agent or one of its lanes, of a run in its own project (R54.12) that the
+        reader may see now (R1.5); the lowest-numbered with how many more when it runs several. Sessions that name
+        none are left out."""
+        sessions = await self._session_rows.many(principal.org_id, session_ids) if session_ids else {}
+        placed = {session_id: s for session_id, s in sessions.items() if s.project_id is not None}
+        if not placed:
+            return {}
+        runs = await self._run_rows.running_of_sessions(principal.org_id, list(placed))
+        lane_ids = {step.assignee_lane_id for run in runs for step in run.steps if step.assignee_lane_id is not None}
+        lanes = await self._lanes.many(principal.org_id, lane_ids) if lane_ids else {}
+        visible = await self.sessions.visible_projects(principal)
+        named: dict[uuid.UUID, list[tuple[ProgressRun, Step]]] = {}
+        for run in runs:
+            if not sees_run(principal, run, visible):
+                continue
+            for step in run.steps:
+                session = placed.get(step.session_id) if step.session_id is not None else None
+                if session is None or step.state is not StepState.RUNNING or run.project_id != session.project_id:
+                    continue
+                if _stands_for(step, session, lanes):
+                    named.setdefault(session.id, []).append((run, step))
+        if not named:
+            return {}
+        names = await self._views.names(principal.org_id, members=[run.goal.author_member_id for run in runs])
+        found: dict[uuid.UUID, dict[str, Any]] = {}
+        for session_id, candidates in named.items():
+            run, step = min(candidates, key=lambda pair: (pair[1].number, pair[0].started_at, pair[1].id))
+            found[session_id] = run_step_ref(run, step, names, more=len(candidates) - 1)
+        return found
+
     async def live_session_rows(
         self,
         principal: Principal,
         project_ids: Collection[uuid.UUID],
         member_ids: Collection[uuid.UUID] | None = None,
-    ) -> list[tuple[dict[str, Any], str | None, uuid.UUID]]:
-        """Live sessions of the projects (``reportWho``): each body, its run's running step (``n. name``) and id."""
+    ) -> list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]]:
+        """Live sessions of the projects (``reportWho``): each body, the run step it runs as the deprecated words
+        (``n. name``) and as its ``RunStepRef`` (:meth:`run_steps_of_sessions`, both null for a session that runs
+        none, the run's owner included, D587), and its id."""
         wanted = set(project_ids)
         found = [
             session
@@ -892,13 +1088,12 @@ class ExecutionApi:
         ]
         if not found:
             return []
-        runs = await self._run_rows.live_of_sessions(principal.org_id, [session.id for session in found])
+        run_steps = await self.run_steps_of_sessions(principal, [session.id for session in found])
         bodies = await self._views.sessions(principal.org_id, found, await self._clock.now())
-        rows: list[tuple[dict[str, Any], str | None, uuid.UUID]] = []
+        rows: list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]] = []
         for session, body in zip(found, bodies, strict=True):
-            run = runs.get(session.id)
-            running = [step for step in run.steps if step.state.value == "running"] if run is not None else []
-            rows.append((body, f"{running[0].number}. {running[0].name}" if running else None, session.id))
+            ref = run_steps.get(session.id)
+            rows.append((body, f"{ref['number']}. {ref['name']}" if ref is not None else None, ref, session.id))
         return rows
 
     async def session_lines(
@@ -1004,3 +1199,38 @@ class ExecutionApi:
             branch=branch,
         )
         return line.id
+
+
+def _stands_for(step: Step, session: Session, lanes: Mapping[uuid.UUID, Lane]) -> bool:
+    """Whether the step's responsible is the session's (R16.24): one of its lanes, its agent, or its person; a team
+    never is, nor another person or agent."""
+    responsible = step.responsible
+    if responsible is None:
+        return False
+    if responsible.kind is HolderKind.LANE:
+        lane = lanes.get(responsible.id)
+        return lane is not None and lane.session_id == session.id
+    if responsible.kind is HolderKind.AGENT:
+        return responsible.id == session.agent_id
+    return responsible.kind is HolderKind.PERSON and responsible.id == session.member_id
+
+
+def _plan_step(run: ProgressRun, step: Step) -> PlanStep:
+    """A run's step as work's plans and My work read it, with its run's plan."""
+    return PlanStep(
+        run_id=run.id,
+        item_id=run.item_id,
+        step_id=step.id,
+        number=step.number,
+        name=step.name,
+        state=step.state.value,
+        kind_of_work=step.kind_of_work,
+        estimate_minutes=step.estimate_minutes,
+        version=step.version,
+        responsible=step.responsible,
+        accountable=run.accountable_of(step),
+        consulted=step.consulted,
+        informed=step.informed,
+        project_id=run.project_id,
+        plan_id=run.plan_id,
+    )

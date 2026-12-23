@@ -10,8 +10,9 @@ import pytest
 
 from baton_server.configuration import BatonProperties
 from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn
-from baton_server.identity.application.ports import InvitationRepository, TeamRepository
+from baton_server.identity.application.ports import InvitationRepository, LoginAttemptStore, TeamRepository
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
+from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Organization, TeamRole
 from baton_server.identity.domain.teams import Invitation, TeamMembership
 from baton_server.journal.application.api import Journal
@@ -78,7 +79,7 @@ class Invitations:
                 subject,
             ):
                 return invitation
-            if invitation.email is not None and invitation.email == email:
+            if invitation.email is not None and email_key(invitation.email) == email_key(email):
                 return invitation
         return None
 
@@ -112,7 +113,8 @@ class ConsoleStarter:
 
 
 class World:
-    def __init__(self, clock: FixedClock | None = None) -> None:
+    def __init__(self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None) -> None:
+        """``attempts`` replaces the in-memory store (``self.attempts``) with another, such as PostgreSQL's."""
         self.clock = clock or FixedClock()
         self.state = MemoryIdentity()
         organization, _ = Organization.found(
@@ -131,7 +133,7 @@ class World:
 
         self.service = ConsoleLoginService(
             self.provider,
-            self.attempts,
+            attempts if attempts is not None else self.attempts,
             self.pending,
             Organizations(self.state),
             Members(self.state),
@@ -151,6 +153,7 @@ class World:
             "audience": ("baton-console",),
             "authorized_party": "baton-console",
             "expires_at": START + dt.timedelta(minutes=5),
+            "issued_at": START,
             "nonce": nonce,
             "auth_time": START,
             "email": "ana@example.org",
@@ -160,10 +163,14 @@ class World:
         values.update(changes)
         return IdTokenClaims(**values)  # type: ignore[arg-type]
 
+    async def take(self, state: str, browser: str | None) -> LoginAttempt:
+        """The callback's two steps on the attempt: taken, then accepted for ``browser``."""
+        return await self.service.accept_attempt(await self.service.take_attempt(state), browser)
+
     async def sign_in(self, **changes: object) -> SignedIn:
-        url = await self.service.start("/board")
-        state = url.split("state=")[1].split("&")[0]
-        attempt = await self.service.take_attempt(state)
+        started = await self.service.start("/board")
+        state = started.location.split("state=")[1].split("&")[0]
+        attempt = await self.take(state, started.browser)
         self.provider.claims = self.claims(attempt.nonce, **changes)
         claims = await self.service.verify(attempt, await self.service.exchange(attempt, "code-1"))
         return await self.service.sign_in(ORG, attempt, claims)
@@ -171,26 +178,26 @@ class World:
 
 async def test_the_callback_state_is_single_use() -> None:
     world = World()
-    url = await world.service.start("/board")
-    state = url.split("state=")[1].split("&")[0]
-    await world.service.take_attempt(state)
+    started = await world.service.start("/board")
+    state = started.location.split("state=")[1].split("&")[0]
+    await world.take(state, started.browser)
     with pytest.raises(Unauthorized):
-        await world.service.take_attempt(state)
+        await world.take(state, started.browser)
     with pytest.raises(Unauthorized):
-        await world.service.take_attempt("forged-state")
+        await world.take("forged-state", started.browser)
 
 
 async def test_an_absolute_return_path_returns_to_the_start_page() -> None:
     world = World()
-    url = await world.service.start("https://evil.test/")
-    attempt = world.attempts.rows[url.split("state=")[1].split("&")[0]]
+    started = await world.service.start("https://evil.test/")
+    attempt = world.attempts.rows[started.location.split("state=")[1].split("&")[0]]
     assert attempt.return_to == "/"
 
 
 async def test_a_wrong_nonce_is_refused() -> None:
     world = World()
-    url = await world.service.start(None)
-    attempt = await world.service.take_attempt(url.split("state=")[1].split("&")[0])
+    started = await world.service.start(None)
+    attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)
     world.provider.claims = world.claims("another-nonce")
     with pytest.raises(ValidationFailed):
         await world.service.verify(attempt, await world.service.exchange(attempt, "code-1"))

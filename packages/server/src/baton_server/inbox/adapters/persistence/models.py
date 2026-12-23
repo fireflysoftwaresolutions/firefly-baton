@@ -82,3 +82,6 @@ class InboxItemModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     taken_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     done_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    waiting_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    ends_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)

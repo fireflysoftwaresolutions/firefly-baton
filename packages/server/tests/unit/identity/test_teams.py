@@ -10,6 +10,7 @@ from typing import cast
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.organization import OrganizationService
 from baton_server.identity.application.ports import AgentRepository, InvitationRepository, TeamProject
@@ -116,7 +117,7 @@ async def test_an_agent_token_never_renames_or_archives_a_team() -> None:
     with pytest.raises(PersonRequired) as refused:
         await world.team_service.update(_agent(admin), team.id, based_on=1, name="Hijacked", archived=None)
 
-    assert refused.value.extensions["how"]["console_path"].startswith("/teams/team_")
+    assert refused.value.extensions["how"]["console_path"].startswith("/org/teams/team_")
     assert world.state.teams[team.id].name == "Research"
 
 
@@ -190,11 +191,15 @@ async def test_an_agent_token_of_a_lead_changes_no_member() -> None:
 
     with pytest.raises(Forbidden):
         await world.team_service.put_member(_agent(lead), team.id, CARL, TeamRole.MEMBER)
-    with pytest.raises(Forbidden):
+    # A change that can move a member's open work is the person's own (ADR 0048 decision 4).
+    with pytest.raises(PersonRequired) as removal:
         await world.team_service.remove_member(_agent(lead), team.id, BEA, reason=REASON)
+    with pytest.raises(PersonRequired):
+        await world.team_service.put_member(_agent(lead), team.id, BEA, TeamRole.VIEWER, reason=REASON)
 
+    assert removal.value.extensions["how"]["console_path"] == f"/org/teams/{encode('team', team.id)}"
     assert (team.id, CARL) not in world.state.memberships
-    assert (team.id, BEA) in world.state.memberships
+    assert world.state.memberships[(team.id, BEA)].role is TeamRole.MEMBER
 
 
 # -- removal -----------------------------------------------------------------------------------------------------------
@@ -379,3 +384,31 @@ async def test_team_roles_name_each_members_role_and_leave_out_unknown_teams() -
     roles = await directory.team_roles(ORG, [team.id, uuid.uuid4()])
 
     assert roles == {team.id: {ANA: TeamRole.LEAD, BEA: TeamRole.MEMBER, CARL: TeamRole.VIEWER}}
+
+
+async def test_people_roles_name_each_active_persons_organization_role_only() -> None:
+    world, _ = _world()
+    gone, placeholder, auditor = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    world.state.members[gone] = Member(
+        ORG, gone, MemberKind.PERSON, MemberStatus.DEACTIVATED, OrgRole.MEMBER, "Gil", START
+    )
+    world.state.members[placeholder] = Member(
+        ORG, placeholder, MemberKind.PLACEHOLDER, MemberStatus.ACTIVE, OrgRole.MEMBER, "unmapped: ana@old-mac", START
+    )
+    world.state.members[auditor] = Member(
+        ORG, auditor, MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.AUDITOR, "Ida", START
+    )
+    directory = OrganizationService(
+        Organizations(world.state),
+        Members(world.state),
+        world.teams,
+        cast("InvitationRepository", None),  # not read here
+        cast("AgentRepository", None),  # not read here
+        world.journal,
+        world.clock,
+    )
+
+    roles = await directory.people_roles(ORG)
+
+    assert {member: roles[member] for member in (CARL, auditor)} == {CARL: OrgRole.MEMBER, auditor: OrgRole.AUDITOR}
+    assert (gone in roles, placeholder in roles) == (False, False)

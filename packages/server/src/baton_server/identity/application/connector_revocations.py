@@ -10,6 +10,11 @@ sessions for that client, so the vendor's refresh tokens stop working there as w
   member gets its watermark, so a later reactivation does not bring back a sign-in from before it; after the commit
   each of those clients is revoked at the authorization server.
 
+The authorization server's user is the realm user the broker's first sign-in made for the member: its username and
+its ``baton_member`` attribute are the member's ``mbr_`` id. The member's subject at the console's provider names no
+realm user and is never used. A realm with no user for the member revokes nothing, and that is journaled as not
+revoked.
+
 The call runs after the commit, outside the unit, so a slow or unreachable authorization server never holds or
 undoes the revocation. It is tried up to three times, 1 and then 4 seconds apart, while the authorization server
 cannot be reached or asks to come back; a refusal for good is not retried. Each outcome is journaled as
@@ -35,7 +40,7 @@ from baton_server.identity.application.outbound import (
     ConnectorSessionRevoker,
     RevocationOutcome,
 )
-from baton_server.identity.application.ports import ConnectorRevocationStore, DeviceRepository, MemberRepository
+from baton_server.identity.application.ports import ConnectorRevocationStore, DeviceRepository
 from baton_server.identity.domain.devices import ConnectorAuth, Device, DeviceKind
 from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated
 from baton_server.journal.application.api import Journal
@@ -73,7 +78,6 @@ class ConnectorSessionRevocations:
     def __init__(
         self,
         devices: DeviceRepository,
-        members: MemberRepository,
         watermarks: ConnectorRevocationStore,
         revoker: ConnectorSessionRevoker,
         journal: Journal,
@@ -81,7 +85,6 @@ class ConnectorSessionRevocations:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._devices = devices
-        self._members = members
         self._watermarks = watermarks
         self._revoker = revoker
         self._journal = journal
@@ -118,27 +121,26 @@ class ConnectorSessionRevocations:
 
     async def revoke(self, org_id: uuid.UUID, member_id: uuid.UUID, client_id: str) -> RevocationOutcome | None:
         """Revoke the member's sessions for one client at the authorization server, retried while it may pass, and
-        journal the outcome. None when the authorization server did not take it."""
-
-        async def subject_of() -> str | None:
-            member = await self._members.get(org_id, member_id)
-            return member.oidc_subject if member is not None else None
-
-        subject = await _in_unit(TransactionSettings.system(org_id, REQUEST_ID), subject_of, read_only=True)
-        outcome: RevocationOutcome | None = None
-        if subject is not None:
-            outcome = await self._attempt(subject, client_id)
+        journal the outcome. None when the authorization server did not take it; ``NO_ACCOUNT`` when it holds no
+        user for the member. Only ``REVOKED`` and ``NOTHING_TO_REVOKE`` (the member's realm user holds nothing for
+        the client) are journaled as revoked."""
+        outcome = await self._attempt(member_id, client_id)
         if outcome is RevocationOutcome.NOT_CONFIGURED:
             return outcome
-        if outcome is None:
-            _log.warning("connector sessions not revoked at the authorization server", client_id=client_id)
-        await self._journal_outcome(org_id, client_id, REVOKED_KIND if outcome is not None else NOT_REVOKED_KIND)
+        revoked = outcome in (RevocationOutcome.REVOKED, RevocationOutcome.NOTHING_TO_REVOKE)
+        if not revoked:
+            _log.warning(
+                "connector sessions not revoked at the authorization server",
+                client_id=client_id,
+                outcome=outcome.value if outcome is not None else "failed",
+            )
+        await self._journal_outcome(org_id, client_id, REVOKED_KIND if revoked else NOT_REVOKED_KIND)
         return outcome
 
-    async def _attempt(self, subject: str, client_id: str) -> RevocationOutcome | None:
+    async def _attempt(self, member_id: uuid.UUID, client_id: str) -> RevocationOutcome | None:
         for attempt in range(ATTEMPTS):
             try:
-                return await self._revoker.revoke_offline_sessions(subject, client_id)
+                return await self._revoker.revoke_offline_sessions(member_id, client_id)
             except AuthorizationServerRefusal:
                 return None
             except Unavailable:

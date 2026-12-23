@@ -3,12 +3,13 @@ comments and mentions, watchers, labels, reconcile, merges, lock expiry, changel
 
 import dataclasses
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.coordination.domain.events import ItemLockChanged, ItemLockExpired
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.journal.application.api import Entry
@@ -57,6 +58,7 @@ from packages.server.tests.unit.work.fakes import (
     MemoryLoad,
     MemoryPlans,
     MemorySearch,
+    MemoryUnitLockChanges,
     MemoryWatches,
     MemoryWorkHistory,
     ReaderSpentTime,
@@ -132,6 +134,7 @@ class Harness:
         self.load = MemoryLoad(self.items)
         self.board_limits = MemoryBoardLimits()
         self.history = MemoryWorkHistory(self.items, self.plans, self.board_limits)
+        self.lock_changes = MemoryUnitLockChanges()
         self.milestones = MemoryMilestones()
         self.milestone_service = MilestoneService(
             self.portfolio.deps.projects,
@@ -164,6 +167,7 @@ class Harness:
                 spent=self.spent,
                 sessions=FakeSessions({SESSION: "feat/export"}),
                 history=self.history,
+                lock_changes=self.lock_changes,
             )
         )
         self.project = uuid.UUID(int=0)
@@ -241,6 +245,46 @@ async def test_start_takes_the_lock_on_the_sessions_branch(harness: Harness) -> 
     assert view.lock.holder_member_id == BEN
 
 
+async def test_every_item_entry_carries_its_verified_state_with_the_lock_it_holds(harness: Harness) -> None:
+    human_id = await harness.new()
+    started = await harness.service.transition_item(
+        principal(BEN), human_id, TransitionInput("start", session_id=SESSION)
+    )
+    assert started.lock is not None
+    released = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("release"))
+
+    (created,) = harness.entries("item.created")
+    start, release = harness.entries("item.transitioned")
+    assert {k: created.payload["after"][k] for k in ("state", "type", "lock_claim", "version")} == {
+        "state": "ready",
+        "type": "task",
+        "lock_claim": None,
+        "version": 1,
+    }
+    assert (start.payload["after"]["state"], start.payload["after"]["lock_claim"]) == (
+        "in_progress",
+        str(started.lock.claim_id),
+    )
+    assert start.payload["after"]["version"] == started.item.version
+    assert (release.payload["after"]["state"], release.payload["after"]["lock_claim"]) == ("ready", None)
+    assert release.payload["after"]["version"] == released.item.version > started.item.version
+    assert sorted(created.payload["after"]) == sorted(
+        (
+            "state",
+            "type",
+            "template",
+            "bucket",
+            "priority",
+            "assignee_member",
+            "assignee_team",
+            "assignee_agent",
+            "parent",
+            "lock_claim",
+            "version",
+        )
+    )
+
+
 async def test_another_member_cannot_start_or_edit_a_locked_item_but_can_label_it(harness: Harness) -> None:
     human_id = await harness.new()
     await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
@@ -283,11 +327,13 @@ async def test_replacing_a_responsible_tells_each_person_involved_who_changed_it
     await harness.service.assign_item(principal(ANA), human_id, change, based_on=None)
     assert sorted(harness.inbox.summaries[told:]) == sorted(
         [
-            ((CARL_IN_PROJECT,), "assignment", f"{human_id} assigned to you by Ana: {WHY}"),
-            ((BEN,), "assignment", f"{human_id} is no longer yours, changed by Ana: {WHY}"),
-            ((CARL,), "assignment", f"{human_id} has a new responsible, changed by Ana: {WHY}"),
+            ((CARL_IN_PROJECT,), "assignment", f"{human_id} assigned to you by Ana"),
+            ((BEN,), "assignment", f"{human_id} is no longer yours, changed by Ana"),
+            ((CARL,), "assignment", f"{human_id} has a new responsible, changed by Ana"),
         ]
     )
+    # Ana's reason is her text: beside each summary with its author, never inside it (D258).
+    assert sorted(harness.inbox.reasons) == sorted([((m,), WHY, ANA) for m in (CARL_IN_PROJECT, BEN, CARL)])
 
 
 async def test_delegating_to_someone_who_cannot_see_the_project_is_refused() -> None:
@@ -309,6 +355,93 @@ async def test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry(harne
     expired = [e for e in harness.entries("item.transitioned") if e.payload["event"] == "lock_expired"]
     assert expired[0].attribution.trust is TrustLevel.SYSTEM
     assert expired[0].payload["lock_holder"] == str(BEN)
+
+
+async def test_a_lock_that_moved_is_journaled_at_the_units_end_with_its_successor_and_the_same_version(
+    harness: Harness,
+) -> None:
+    human_id = await harness.new()
+    await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start"))
+    blocked = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("block", reason=WHY))
+    item, old = blocked.item, harness.locks.locks[blocked.item.id]
+    successor = dataclasses.replace(old, claim_id=uuid.uuid4(), holder_member_id=CARL_IN_PROJECT)
+    harness.locks.locks[item.id] = successor  # a handoff's acceptance moved the lock to Dana
+    moved = ItemLockChanged(
+        ORG,
+        item.id,
+        old.claim_id,
+        "transferred",
+        BEN,
+        successor.claim_id,
+        harness.project,
+        principal(ANA).attribution(),
+    )
+
+    await harness.service.on_item_lock_changed(moved)
+    waiting = harness.entries("item.lock_changed")
+    await harness.lock_changes.commit()
+
+    assert waiting == []  # nothing until the unit ends
+    (entry,) = harness.entries("item.lock_changed")
+    assert {k: entry.payload[k] for k in ("cause", "claim", "successor", "lock_holder")} == {
+        "cause": "transferred",
+        "claim": str(old.claim_id),
+        "successor": str(successor.claim_id),
+        "lock_holder": str(BEN),
+    }
+    after = entry.payload["after"]
+    assert (after["lock_claim"], after["version"]) == (str(successor.claim_id), item.version)
+    assert (await harness.service.item(principal(BEN), human_id)).item.version == item.version
+    assert entry.attribution.member_id == ANA
+
+
+async def test_the_lock_changes_of_a_unit_read_the_locks_of_its_items_once(harness: Harness) -> None:
+    """A member's removal ends many locks in one unit: their entries read every item's lock in one call, however
+    many items and changes there are, and each entry still carries the lock its item holds."""
+    moved: list[ItemLockChanged] = []
+    for _ in range(3):
+        human_id = await harness.new()
+        started = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start"))
+        old = harness.locks.locks[started.item.id]
+        successor = dataclasses.replace(old, claim_id=uuid.uuid4(), holder_member_id=CARL_IN_PROJECT)
+        harness.locks.locks[started.item.id] = successor
+        moved.append(
+            ItemLockChanged(ORG, started.item.id, old.claim_id, "transferred", BEN, successor.claim_id, harness.project)
+        )
+    first = moved[0]
+    renewed = dataclasses.replace(first, claim_id=uuid.uuid4(), cause="expired", successor_claim_id=None)
+    reads: list[list[uuid.UUID]] = []
+    read_locks = harness.locks.item_locks
+
+    async def counted(org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Any]:
+        reads.append(list(item_ids))
+        return await read_locks(org_id, item_ids)
+
+    harness.locks.item_locks = counted  # counts the reads it passes on
+    for fact in [*moved, renewed]:
+        await harness.service.on_item_lock_changed(fact)
+    await harness.lock_changes.commit()
+
+    assert reads == [[fact.item_id for fact in moved]]
+    changes = harness.entries("item.lock_changed")
+    assert len(changes) == 4
+    assert {entry.payload["after"]["lock_claim"] for entry in changes} == {
+        str(harness.locks.locks[fact.item_id].claim_id) for fact in moved
+    }
+
+
+async def test_an_item_the_unit_journaled_with_the_lock_it_holds_gets_no_lock_change(harness: Harness) -> None:
+    human_id = await harness.new()
+    started = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start"))
+    lock = harness.locks.locks[started.item.id]
+    released = ItemLockChanged(ORG, started.item.id, lock.claim_id, "released", BEN, None, harness.project)
+
+    await harness.service.on_item_lock_changed(released)  # raised inside the release, before the item's own entry
+    await harness.service.transition_item(principal(BEN), human_id, TransitionInput("release"))
+    await harness.lock_changes.commit()
+
+    assert harness.entries("item.lock_changed") == []
+    assert harness.entries("item.transitioned")[-1].payload["after"]["lock_claim"] is None
 
 
 # Dependencies and hierarchy ----------------------------------------------------------------------------------------
@@ -567,6 +700,7 @@ async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassi
             item_ids=tuple(item.id for item in items.values()),
             run_ids=(),
             attribution=principal(ANA).attribution(),
+            principal=principal(ANA),
         )
     )
     after = {human_id: (await harness.service.item(principal(ANA), human_id)).item for human_id in items}
@@ -642,7 +776,25 @@ def _handed(harness: Harness, items: list[str], *, to: uuid.UUID, by: Principal 
         item_ids=tuple(item.id for item in found),
         run_ids=(),
         attribution=(by or principal(to)).attribution(),
+        principal=by or principal(to),
     )
+
+
+async def test_an_accepted_handoff_that_names_no_caller_is_refused_unless_baton_handed_it_over(
+    harness: Harness,
+) -> None:
+    """Only baton's own handover of a removed member's work names no caller, and it acts as the receiving person, the
+    most trust a handoff gives: a fact with no caller and no ``by_baton`` is a mistake, refused where it is made, so
+    no item moves."""
+    human_id = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
+    handed = _handed(harness, [human_id], to=ANA)
+
+    with pytest.raises(ValueError, match="names the call that accepted it"):
+        dataclasses.replace(handed, principal=None)
+    assert harness.items.stored(human_id).assignee_member_id == BEN
+
+    await harness.service.on_handoff_accepted(dataclasses.replace(handed, principal=None, by_baton=True))
+    assert harness.items.stored(human_id).assignee_member_id == ANA
 
 
 async def test_a_handoff_assigns_through_the_rule_and_carries_the_senders_lock(harness: Harness) -> None:

@@ -1,8 +1,10 @@
 """The journal's query handlers on pyfly's buses.
 
-Each is one unit of work. The list and read queries are read-only; ``verifyJournal`` reads one ``REPEATABLE READ``
-snapshot, so the walk, the head and the checkpoints agree; ``exportJournal`` reads the same kind of snapshot and
-writes its export checkpoint in it, then answers every line (the stream is written after the unit commits).
+Each is one unit of work, but the export and the state verification. The list and read queries are read-only;
+``verifyJournal`` reads one ``REPEATABLE READ`` snapshot, so the walk, the head and the checkpoints agree;
+``exportJournal`` writes its export checkpoint in a ``READ COMMITTED`` unit under the chain's checkpoint lock, then
+reads every line in a snapshot taken after that commit (the stream is written after both units commit);
+``verifyState`` walks in a snapshot of its own and records its entry in the command's unit after it.
 
 ``as_of`` on the journal's reads is refused with 422 ``validation`` until the journal's positions answer it (ADR
 0036): a current answer to a past question would mislead.
@@ -13,10 +15,11 @@ from __future__ import annotations
 import uuid
 
 from pyfly.container import service
-from pyfly.cqrs import QueryHandler, query_handler
+from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
 from pyfly.data import Isolation, transactional
+from pyfly.data.transaction import Propagation, TransactionTemplate
 
-from baton_protocol.paths import InvalidPathError, path_key, validate_wire_path
+from baton_protocol.paths import InvalidPathError
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.bodies import JournalBodies, chain_body, checkpoint_body, verification_body
 from baton_server.journal.application.commands import (
@@ -28,9 +31,15 @@ from baton_server.journal.application.commands import (
     ListCheckpoints,
     ListJournalEntries,
     VerifyJournal,
+    VerifyState,
 )
 from baton_server.journal.application.ports import EntryQuery
 from baton_server.journal.application.services import JournalService
+from baton_server.journal.application.state_verification import StateVerifier
+from baton_server.journal.application.state_verification import verification_body as state_body
+from baton_server.journal.domain.paths import filter_path
+from baton_server.journal.domain.state import Family
+from baton_server.journal.domain.verification import Checkpoint
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
@@ -59,16 +68,14 @@ def _trust(value: str | None) -> str | None:
         ) from None
 
 
-def _path_key(path: str | None) -> str | None:
-    if path is None:
-        return None
+def _filter_path(path: str) -> str:
+    """The path filter's path (journal.domain.paths), or 422 ``invalid-path`` with the rule it breaks."""
     try:
-        validate_wire_path(path)
+        return filter_path(path)
     except InvalidPathError as error:
         raise ValidationFailed(
             error.detail, errors=[("/query/path", error.reason)], slug=ProblemType.INVALID_PATH
         ) from None
-    return "/".join(path_key(path))
 
 
 @query_handler
@@ -84,6 +91,9 @@ class ListJournalEntriesHandler(QueryHandler[ListJournalEntries, Body]):
         refuse_as_of(query.as_of)
         page = PageRequest.of(query.limit, query.cursor)
         principal = query.principal
+        keys = None
+        if query.path is not None:
+            keys = await self._journal.path_keys(principal.org_id, query.project_id, _filter_path(query.path))
         item_id = None
         if query.item is not None:
             item_id = await self._journal.item_id(principal.org_id, query.item) or NO_ITEM
@@ -98,7 +108,8 @@ class ListJournalEntriesHandler(QueryHandler[ListJournalEntries, Body]):
             session_id=query.session_id,
             item_id=item_id,
             type_prefixes=(query.type,) if query.type else (),
-            path_key=_path_key(query.path),
+            path_key=keys.key if keys is not None else None,
+            exact_path_key=keys.exact if keys is not None else None,
             source_id=query.source_id,
             since=query.since,
             until=query.until,
@@ -188,15 +199,53 @@ class VerifyJournalHandler(QueryHandler[VerifyJournal, Body]):
 @query_handler
 @service
 class ExportJournalHandler(QueryHandler[ExportJournal, Lines]):
+    """``exportJournal`` in two units: the export's checkpoint in a ``READ COMMITTED`` unit (the chain's checkpoint
+    lock, released at its commit), then the lines in a ``REPEATABLE READ READ ONLY`` snapshot taken after it, so the
+    snapshot holds every entry the checkpoint covers."""
+
     def __init__(self, journal: JournalService) -> None:
         super().__init__()
         self._journal = journal
 
-    @transactional(isolation=Isolation.REPEATABLE_READ)
     async def do_handle(self, query: ExportJournal) -> Lines:
         if query.from_seq is not None and query.to_seq is not None and query.from_seq > query.to_seq:
             raise ValidationFailed("from_seq is at most to_seq.", errors=[("/query/from_seq", "after to_seq")])
-        lines = await self._journal.export(
-            query.principal, query.chain_id, query.from_seq, query.to_seq, since=query.since, until=query.until
+        write = TransactionTemplate(propagation=Propagation.REQUIRES_NEW, isolation=Isolation.READ_COMMITTED)
+        checkpoint = await write.execute(self._journal.export_checkpoint, query.principal, query.chain_id)
+        snapshot = TransactionTemplate(
+            propagation=Propagation.REQUIRES_NEW, isolation=Isolation.REPEATABLE_READ, read_only=True
+        )
+        return await snapshot.execute(self._lines, query, checkpoint)
+
+    async def _lines(self, query: ExportJournal, checkpoint: Checkpoint) -> Lines:
+        lines = await self._journal.export_lines(
+            query.principal, checkpoint, query.from_seq, query.to_seq, since=query.since, until=query.until
         )
         return [line async for line in lines]
+
+
+@command_handler
+@service
+class VerifyStateHandler(CommandHandler[VerifyState, Body]):
+    """``verifyState``: the lock and the walk in a ``REPEATABLE READ READ ONLY`` unit of their own, so the walk reads
+    one snapshot (ADR 0035 decision 8), then the ``journal.state_verified`` entry in the command's unit, which waits
+    for the walk with its idle timeout lifted (``StateVerifier.verify``). Refusals come in order and before the walk:
+    the role (403), the project (404), another verification running (409), a repeat inside the rate limit (429)."""
+
+    def __init__(self, verifier: StateVerifier) -> None:
+        super().__init__()
+        self._verifier = verifier
+
+    async def do_handle(self, command: VerifyState) -> Body:
+        principal = command.principal
+        families = [Family(name) for name in command.families]
+        StateVerifier.authorize(principal)
+        outcome, entry_id = await self._verifier.verify(
+            principal.org_id,
+            families,
+            principal.attribution(),
+            project_id=command.project_id,
+            up_to_position=command.up_to_position,
+            caller=principal,
+        )
+        return state_body(outcome, entry_id)

@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from pyfly.cqrs import Query
+from pyfly.cqrs import Command, Query
 
 from baton_server.shared.kernel.principal import Principal
 
@@ -78,6 +78,17 @@ class VerifyJournal(Query[Body]):
     project_id: uuid.UUID | None = None
     from_seq: int | None = None
     to_seq: int | None = None
+
+
+@dataclass(frozen=True)
+class VerifyState(Command[Body]):
+    """``verifyState``: the requested families (the contract's names), a project, and the position to verify up to
+    (the head when None)."""
+
+    principal: Principal
+    families: tuple[str, ...] = ("claims", "work_items", "handoffs", "runs")
+    project_id: uuid.UUID | None = None
+    up_to_position: int | None = None
 
 
 @dataclass(frozen=True)

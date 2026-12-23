@@ -2,16 +2,23 @@
 ``x-baton-authorization`` are enforced, another member's history needs the role and the reason (D51), ``as_of`` is
 refused while the journal cannot answer it, and the export streams NDJSON lines an auditor can re-hash."""
 
+import datetime as dt
+import io
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
+from typing import Any
 
+import httpx
 import pytest
 from pyfly.testing import PyFlyTestClient
 
+from baton_cli.cli import run
+from baton_cli.context import CONFLICT, DONE, Context
 from baton_protocol.canonical import canonical_json, entry_hash
 from baton_protocol.ids import encode
+from baton_sdk import BatonClient
 from baton_server.journal.adapters.web.controller import JournalController
 from baton_server.journal.application.bodies import JournalBodies
 from baton_server.journal.application.handlers import (
@@ -21,9 +28,12 @@ from baton_server.journal.application.handlers import (
     ListCheckpointsHandler,
     ListJournalEntriesHandler,
     VerifyJournalHandler,
+    VerifyStateHandler,
 )
-from baton_server.journal.application.ports import TextStore
+from baton_server.journal.application.ports import AsOf, StateFold, TextStore, VerifiedState
 from baton_server.journal.application.services import JournalService
+from baton_server.journal.application.state_verification import StateVerifier
+from baton_server.journal.domain.state import Folded, Stated
 from baton_server.journal.domain.verification import CheckpointReason
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import ChainRef
@@ -113,6 +123,16 @@ def test_an_auditor_without_a_reason_answers_reason_required_and_with_one_reads(
     assert [(reader, subject) for reader, subject, _, _ in web.harness.subjects.permitted] == [(IDA, BEN)]
 
 
+def test_a_path_filter_takes_a_folder_glob_and_refuses_any_other_glob(web: Web) -> None:
+    folder = web.client.get("/v1/journal/entries", params={"path": "src/api/**"}, headers=bearer("ana"))
+    glob = web.client.get("/v1/journal/entries", params={"path": "src/*.py"}, headers=bearer("ana"))
+
+    answer(folder, "listJournalEntries", 200)
+    refused = answer(glob, "listJournalEntries", 422)
+    assert refused["type"].endswith("/invalid-path")
+    assert refused["errors"] == [{"pointer": "/query/path", "message": "glob"}]
+
+
 def test_the_journal_read_scope_is_required(web: Web) -> None:
     refused = web.client.get("/v1/journal/entries", headers=bearer("reader"))
     assert answer(refused, "listJournalEntries", 403)["type"].endswith("/insufficient-scope")
@@ -170,3 +190,239 @@ async def test_the_export_needs_its_own_scope(web: Web) -> None:
     chain_id = await web.harness.memory.chain_id(ORG, ChainRef.project(PROJECT))
     refused = web.client.get(f"/v1/journal/export?chain={encode('chn', chain_id)}", headers=bearer("ana"))
     assert answer(refused, "exportJournal", 403)["type"].endswith("/insufficient-scope")
+
+
+# verifyState ---------------------------------------------------------------------------------------------------------
+
+CLAIM = "0193e2a4-5b1c-7d2e-8f00-00000000c1a1"
+GRANTED = {"state": "granted", "mode": "exclusive", "lease_class": "session", "fencing_token": 4, "version": 2}
+RECORDED_AT = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
+
+
+class Fold(StateFold):
+    """The fold of a journal holding one granted claim at position 6."""
+
+    def __init__(self) -> None:
+        self.held = False
+
+    async def try_lock(self, org_id: uuid.UUID) -> bool:
+        return not self.held
+
+    async def hold_for_walk(self) -> None:
+        return None
+
+    async def folded(
+        self,
+        org_id: uuid.UUID,
+        subject_type: str,
+        moment: AsOf,
+        *,
+        project_id: uuid.UUID | None,
+        after: str | None,
+        limit: int,
+    ) -> tuple[Sequence[Folded], str | None]:
+        if subject_type != "claim" or after is not None:
+            return [], None
+        return [Folded(CLAIM, GRANTED, 6, RECORDED_AT)], None
+
+    async def claims_removed_before(self, org_id: uuid.UUID, moment: AsOf) -> dt.datetime | None:
+        return None
+
+    async def projects(self, org_id: uuid.UUID, subject_type: str) -> Sequence[uuid.UUID]:
+        return [PROJECT] if subject_type == "claim" else []
+
+
+class States(VerifiedState):
+    def __init__(self) -> None:
+        self.claim = dict(GRANTED)
+
+    async def stated(
+        self,
+        org_id: uuid.UUID,
+        subject_type: str,
+        moment: AsOf,
+        *,
+        project_id: uuid.UUID | None,
+        after: str | None,
+        limit: int,
+    ) -> Sequence[Stated]:
+        if subject_type != "claim" or after is not None:
+            return []
+        return [Stated(CLAIM, self.claim)]
+
+    async def projects(self, org_id: uuid.UUID, subject_type: str) -> Sequence[uuid.UUID]:
+        return [PROJECT] if subject_type == "claim" else []
+
+
+class Positions:
+    async def head(self, org_id: uuid.UUID) -> int:
+        return 7
+
+    async def resolve(self, org_id: uuid.UUID, as_of: int | dt.datetime) -> AsOf:
+        return AsOf(int(as_of), RECORDED_AT, 7)  # type: ignore[arg-type]
+
+
+@dataclass
+class Verifying:
+    client: PyFlyTestClient
+    harness: Harness
+    fold: Fold
+    states: States
+
+
+@pytest.fixture
+async def verifying() -> AsyncIterator[Verifying]:
+    harness = Harness()
+    harness.readers.projects[IDA] = frozenset({PROJECT})  # an auditor sees every project of the organization
+    fold, states = Fold(), States()
+    verifier = StateVerifier(fold, states, Positions(), harness.journal, readers=harness.readers)  # type: ignore[arg-type]
+    overrides = {
+        JournalService: harness.service,
+        StateVerifier: verifier,
+        References: FakeReferences(),
+        TextStore: harness.memory,
+    }
+    async with web_client(*BEANS, VerifyStateHandler, callers=CALLERS, overrides=overrides) as client:
+        yield Verifying(client, harness, fold, states)
+
+
+def state_verified(harness: Harness) -> list[Any]:
+    return [
+        e for entries in harness.memory.entries_by_chain.values() for e in entries if e.type == "journal.state_verified"
+    ]
+
+
+def test_verify_state_answers_agreement_in_the_contracts_shape_and_journals_it(verifying: Verifying) -> None:
+    sent = verifying.client.post("/v1/journal/state-verifications", json={}, headers=bearer("ida"))
+    body = answer(sent, "verifyState", 200)
+
+    assert (body["agree"], body["position"], body["difference"]) == (True, 7, None)
+    assert body["checked"] == {"claims": 1, "work_items": 0, "handoffs": 0, "runs": 0}
+    (entry,) = state_verified(verifying.harness)
+    assert body["entry"] == encode("jre", entry.id)
+    assert entry.payload["agree"] is True
+    assert entry.payload["families"] == ["claims", "work_items", "handoffs", "runs"]
+
+
+def test_verify_state_answers_the_first_difference_and_journals_its_place_without_values(verifying: Verifying) -> None:
+    verifying.states.claim["fencing_token"] = 5
+    sent = verifying.client.post(
+        "/v1/journal/state-verifications", json={"families": ["claims"], "up_to_position": 7}, headers=bearer("ida")
+    )
+    body = answer(sent, "verifyState", 200)
+
+    assert body["agree"] is False
+    assert body["difference"] == {
+        "family": "claims",
+        "subject": encode("clm", uuid.UUID(CLAIM)),
+        "field": "fencing_token",
+        "journal_value": 4,
+        "state_value": 5,
+        "missing_in": None,
+        "journal_position": 6,
+    }
+    (entry,) = state_verified(verifying.harness)
+    assert entry.payload["difference"] == {
+        "family": "claims",
+        "subject": CLAIM,
+        "field": "fencing_token",
+        "journal_position": 6,
+    }
+
+
+def test_verify_state_is_for_admins_and_auditors_and_one_at_a_time(verifying: Verifying) -> None:
+    member = verifying.client.post("/v1/journal/state-verifications", json={}, headers=bearer("ana"))
+    assert answer(member, "verifyState", 403)["type"].endswith("/forbidden")
+    verifying.fold.held = True
+    running = verifying.client.post("/v1/journal/state-verifications", json={}, headers=bearer("ida"))
+    assert answer(running, "verifyState", 409)["type"].endswith("/verification-running")
+    assert state_verified(verifying.harness) == []
+
+
+def test_verify_state_refuses_unknown_and_repeated_families(verifying: Verifying) -> None:
+    unknown = verifying.client.post(
+        "/v1/journal/state-verifications", json={"families": ["notes"]}, headers=bearer("ida")
+    )
+    repeated = verifying.client.post(
+        "/v1/journal/state-verifications", json={"families": ["claims", "claims"]}, headers=bearer("ida")
+    )
+    assert unknown.status_code in (400, 422)
+    assert repeated.status_code in (400, 422)
+    assert state_verified(verifying.harness) == []
+
+
+def test_a_repeated_verification_inside_the_minute_answers_429_with_retry_after(verifying: Verifying) -> None:
+    sent = {"families": ["claims"]}
+    first = verifying.client.post("/v1/journal/state-verifications", json=sent, headers=bearer("ida"))
+    again = verifying.client.post("/v1/journal/state-verifications", json=sent, headers=bearer("ida"))
+    other = verifying.client.post("/v1/journal/state-verifications", json={"families": ["runs"]}, headers=bearer("ida"))
+
+    answer(first, "verifyState", 200)
+    assert answer(again, "verifyState", 429)["type"].endswith("/rate-limited")
+    assert 1 <= int(again.headers["retry-after"]) <= 60
+    answer(other, "verifyState", 200)
+    assert len(state_verified(verifying.harness)) == 2
+
+
+def test_verify_state_of_a_project_nobody_can_see_answers_404(verifying: Verifying) -> None:
+    unknown = verifying.client.post(
+        "/v1/journal/state-verifications", json={"project": encode("prj", uuid.uuid4())}, headers=bearer("ida")
+    )
+    known = verifying.client.post(
+        "/v1/journal/state-verifications", json={"project": encode("prj", PROJECT)}, headers=bearer("ida")
+    )
+
+    assert answer(unknown, "verifyState", 404)["type"].endswith("/not-found")
+    answer(known, "verifyState", 200)
+    assert len(state_verified(verifying.harness)) == 1
+
+
+def test_a_retried_verification_replays_its_first_answer(verifying: Verifying) -> None:
+    headers = bearer("ida", **{"Idempotency-Key": "nightly-2026-12-22"})
+    first = answer(
+        verifying.client.post("/v1/journal/state-verifications", json={}, headers=headers), "verifyState", 200
+    )
+    verifying.states.claim["version"] = 3
+    again = verifying.client.post("/v1/journal/state-verifications", json={}, headers=headers)
+
+    assert answer(again, "verifyState", 200) == first
+    assert again.headers["idempotency-replayed"] == "true"
+    assert len(state_verified(verifying.harness)) == 1
+
+
+class Forwarded(httpx.BaseTransport):
+    """An HTTP transport that sends each request to the test's application through its test client."""
+
+    def __init__(self, client: PyFlyTestClient) -> None:
+        self._client = client._client
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        sent = self._client.request(
+            request.method, str(request.url), headers=dict(request.headers), content=request.read()
+        )
+        return httpx.Response(sent.status_code, headers=sent.headers, content=sent.content)
+
+
+@dataclass
+class Device(Context):
+    """The CLI on a device whose requests reach this test's server."""
+
+    transport: Any = None
+
+    def client(self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False) -> BatonClient:
+        return BatonClient("http://testserver", "ida", transport=self.transport)
+
+
+def test_baton_verify_state_exits_0_on_agreement_and_3_on_a_difference(verifying: Verifying) -> None:
+    transport = Forwarded(verifying.client)
+    printed = io.StringIO()
+    agreed = Device({}, out=printed, err=io.StringIO(), transport=transport)
+    assert run(["verify", "state"], agreed) == DONE
+    assert "state agrees with the journal up to position 7" in printed.getvalue()
+
+    verifying.states.claim["mode"] = "shared"
+    reported = io.StringIO()
+    differs = Device({}, out=reported, err=io.StringIO(), transport=transport)
+    assert run(["verify", "state", "--families", "claims", "--position", "7"], differs) == CONFLICT == 3
+    assert "state DISAGREES with the journal: claims clm_" in reported.getvalue()
+    assert "mode (journal position 6)" in reported.getvalue()

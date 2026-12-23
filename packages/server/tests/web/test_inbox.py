@@ -26,7 +26,7 @@ from baton_server.inbox.application.handlers import (
     WithdrawRequestHandler,
 )
 from baton_server.inbox.application.ports import Directory as DirectoryPort
-from baton_server.inbox.application.ports import PersonLoad, RequesterLoads
+from baton_server.inbox.application.ports import PersonLoad, RequesterLoads, RequestSubject, RequestSubjects, StepMarks
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
@@ -99,12 +99,44 @@ class FakeLoads(RequesterLoads):
         return {member: self.found[member] for member in member_ids if member in self.found}
 
 
+class FakeStepMarks(StepMarks):
+    """The ledger's marks of run steps, with each batch the inbox asked for."""
+
+    def __init__(self) -> None:
+        self.found: dict[uuid.UUID, list[dict[str, object]]] = {}
+        self.asked: list[dict[uuid.UUID, uuid.UUID | None]] = []
+
+    async def steps_marks(
+        self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
+    ) -> Mapping[uuid.UUID, list[dict[str, object]]]:
+        self.asked.append(dict(steps))
+        return {step: self.found.get(step, []) for step in steps}
+
+
+class HarnessSubjects(RequestSubjects):
+    """The subjects of the harness's stored requests, as the SQL repository reads them in one query."""
+
+    def __init__(self, harness: Harness) -> None:
+        self._harness = harness
+
+    async def subjects(
+        self, org_id: uuid.UUID, request_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, RequestSubject]:
+        found = {request_id: await self._harness.requests.get(org_id, request_id) for request_id in request_ids}
+        return {
+            request_id: RequestSubject(request.subject_ref, request.project_id)
+            for request_id, request in found.items()
+            if request is not None
+        }
+
+
 @dataclass
 class Web:
     client: PyFlyTestClient
     harness: Harness
     references: FakeReferences
     loads: FakeLoads
+    marks: FakeStepMarks
 
 
 @pytest.fixture
@@ -116,8 +148,11 @@ async def web() -> AsyncIterator[Web]:
         references.person(member, name)
     references.agents[BENS_AGENT] = "claude-code"
     loads = FakeLoads()
+    marks = FakeStepMarks()
     overrides = {
         RequesterLoads: loads,
+        StepMarks: marks,
+        RequestSubjects: HarnessSubjects(harness),
         InboxService: harness.service,
         StepApprovalService: harness.steps,
         TakeRequests: harness.takes,
@@ -126,7 +161,7 @@ async def web() -> AsyncIterator[Web]:
         StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
-        yield Web(client, harness, references, loads)
+        yield Web(client, harness, references, loads, marks)
 
 
 def ask(web: Web, who: str = "ana", key: str | None = None, **body: object) -> TestResponse:
@@ -257,6 +292,16 @@ def test_an_item_marked_done_answers_204_and_leaves_the_open_list(web: Web) -> N
     assert answer(others, "markInboxDone", 404)["slug"] == "not-found"
 
 
+def test_an_item_answers_since_when_it_waits_and_when_it_ends_until_it_is_done(web: Web) -> None:
+    asked = answer(ask(web, kind="handoff", text="May I have the survey chapter?"), "createRequest", 201)
+    (item,) = answer(web.client.get("/v1/inbox?done=false", headers=bearer("ben")), "listInbox", 200)["items"]
+    assert (item["waiting_since"], item["ends_at"]) == (asked["created_at"], asked["due_at"])
+    assert (asked["created_at"], item["ends_at"]) == ("2026-12-21T10:00:00.000000Z", "2026-12-22T10:00:00.000000Z")
+    answer(web.client.post(f"/v1/inbox/{item['id']}:done", headers=bearer("ben")), "markInboxDone", 204)
+    (done,) = answer(web.client.get("/v1/inbox?done=true", headers=bearer("ben")), "listInbox", 200)["items"]
+    assert (done["id"], done["waiting_since"], done["ends_at"]) == (item["id"], None, None)
+
+
 def test_a_page_reads_its_references_once(web: Web) -> None:
     for number in range(3):
         answer(ask(web, text=f"Question {number}"), "createRequest", 201)
@@ -307,3 +352,22 @@ async def test_a_step_approval_request_is_approved_from_the_console_and_refused_
         None,
     )
     assert approved["from"]["trust"] == "system"
+
+
+async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:
+    web.harness.facts.steps[STEP] = state(web.harness)
+    web.harness.ledger.producers[STEP] = {BEN}
+    source_changed: dict[str, object] = {
+        "mark": "source_changed",
+        "because": encode("cit", uuid.UUID(int=3)),
+        "since": "2026-12-21T10:00:00.000000Z",
+    }
+    web.marks.found[STEP] = [source_changed]
+    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    answer(ask(web, who="ben", to_member=encode("mbr", ANA)), "createRequest", 201)
+    inbox = answer(web.client.get("/v1/inbox", headers=bearer("ana")), "listInbox", 200)
+    by_kind = {item["kind"]: item for item in inbox["items"]}
+    assert by_kind["approval"]["ref"] == encode("req", request_id)
+    assert by_kind["approval"]["marks"] == [source_changed]
+    assert "marks" not in by_kind["request"]
+    assert web.marks.asked == [{STEP: web.harness.project}]

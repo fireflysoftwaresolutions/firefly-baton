@@ -16,7 +16,7 @@ from pyfly.cqrs import Command, Query
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.assignments import AssigneeSpec, RoleChange
-from baton_server.work.application.board import BoardFilters, BoardMove
+from baton_server.work.application.board import AssignmentFilters, BoardFilters, BoardMove
 from baton_server.work.application.ports import BoardScopeKind, WipLimit
 from baton_server.work.application.services import ItemFilters, ItemUpdate, NewItem, TransitionInput
 from baton_server.work.domain.values import UNSET
@@ -214,6 +214,8 @@ class VerifyPlanBody(Command[Body]):
 class GetItem(Query[Body]):
     principal: Principal
     ref: str
+    moment: AsOf | None = None
+    """The journal's ``AsOf`` of an ``as_of`` read; None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -319,6 +321,18 @@ class GetPlanWork(Query[Body]):
     limit: int | None = None
     cursor: str | None = None
     markdown: bool = False
+    moment: AsOf | None = None
+    """The journal's ``AsOf`` of an ``as_of`` read; None reads the present."""
+
+
+@dataclass(frozen=True)
+class ListAssignments(Query[Body]):
+    """``listAssignments`` and ``baton_assignments``: My work for people and agents (R26.10, R57.1)."""
+
+    principal: Principal
+    filters: AssignmentFilters
+    limit: int | None = None
+    cursor: str | None = None
     moment: AsOf | None = None
     """The journal's ``AsOf`` of an ``as_of`` read; None reads the present."""
 

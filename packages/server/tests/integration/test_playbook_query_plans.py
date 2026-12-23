@@ -123,6 +123,11 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
         async with database.transaction("baton_app", org.id) as connection:
             await connection.execute(SEED, timeout=600)
             await connection.execute(MORE, timeout=600)
+            # The board seed ends its runs done; a session's end stops the steps of unfinished runs only, so these
+            # runs are orphaned, as a session's end leaves a run whose steps other sessions still run.
+            await connection.execute(
+                "UPDATE baton.progress_runs SET state = 'orphaned', ended_at = NULL WHERE org_id = $1", org.id
+            )
         async with database.connect() as connection:
             await connection.execute(AGED, timeout=600)
             await connection.execute("VACUUM ANALYZE", timeout=600)

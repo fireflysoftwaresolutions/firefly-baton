@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
+from baton_server.identity.application.confirmations import ConfirmationView
 from baton_server.identity.application.people import MergePreview
-from baton_server.identity.application.references import member_ref
+from baton_server.identity.application.references import FORMER_MEMBER, References, member_ref
 from baton_server.identity.application.teams import TeamView
 from baton_server.identity.application.tokens import TokenSecret
 from baton_server.identity.application.views import ApprovalView, MeView
@@ -25,14 +27,14 @@ from baton_server.identity.application.work_profiles import MemberProfile
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import Availability, AwayPeriod
 from baton_server.identity.domain.devices import Agent, Device
-from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.organization import Member, Organization, SurfaceContact
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import Token
 from baton_server.journal.application.api import TextView
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
-from baton_server.shared.web.representation import authored_text
+from baton_server.shared.web.representation import ClientTime, authored_text
 
 type Json = dict[str, Any]
 
@@ -94,6 +96,17 @@ class SurfaceSwitchesBody(_Body):
         }
 
 
+class SurfaceContactWriteBody(_Body):
+    """``SurfaceContactWrite``: both fields are required, the text null unless the setting is text. The text's rules
+    are the domain's (``contact_text``), so a final newline or a bidirectional control answers 422 too."""
+
+    setting: Literal["nobody", "admins", "text"]
+    text: str | None = Field(min_length=1)
+
+    def contact(self) -> tuple[SurfaceContact, str | None]:
+        return SurfaceContact(self.setting), self.text
+
+
 class PrivacyNoticeBody(_Body):
     controller: str = Field(min_length=1, max_length=300)
     contact: str = Field(min_length=1, max_length=300)
@@ -116,6 +129,7 @@ class OrganizationUpdateBody(_Body):
     surfaces: SurfaceSwitchesBody | None = None
     member_auto_join_group: str | None = Field(default=None, min_length=1, max_length=200)
     privacy_notice: PrivacyNoticeBody | None = None
+    surface_contact: SurfaceContactWriteBody | None = None
     reason: str = Field(min_length=10, max_length=2000)
 
 
@@ -203,6 +217,12 @@ class MemberMergeBody(_Body):
     reason: str = Field(min_length=10, max_length=2000)
 
 
+class MemberEmailQueryBody(_Body):
+    """``findMemberByEmail``'s ``MemberEmailQuery``: the whole address, in the body so it stays out of URLs and logs."""
+
+    email: str = Field(min_length=3, max_length=320)
+
+
 class InvitationCreateBody(_Body):
     email: str = Field(min_length=3, max_length=320)
     org_role: RoleName = "member"
@@ -250,7 +270,7 @@ class DeviceRevokeBody(_Body):
 
 class TokenRevokeBody(_Body):
     compromised: bool = False
-    usable_from: dt.datetime | None = None
+    usable_from: ClientTime | None = None
     reason: str = Field(min_length=10, max_length=2000)
 
 
@@ -298,6 +318,7 @@ def organization_body(organization: Organization) -> Json:
             "chatgpt_app": organization.surface_enabled(Surface.CHATGPT_APP),
             "api_tokens": organization.surface_enabled(Surface.API_TOKENS),
         },
+        "surface_contact": {"setting": organization.surface_contact.value, "text": organization.surface_contact_text},
         "member_auto_join_group": organization.member_auto_join_group,
         "privacy_notice": dict(organization.privacy_notice) if organization.privacy_notice is not None else None,
         "version": organization.version,
@@ -363,13 +384,14 @@ def member_body(member: Member, viewer: Principal | None = None) -> Json:
     }
 
 
+def former_ref(member_id: uuid.UUID) -> Json:
+    """A member that is no longer loaded (erased, merged or left), named as every other reference names one."""
+    return {"id": encode("mbr", member_id), "display_name": FORMER_MEMBER, "former": True}
+
+
 def team_member_body(membership: TeamMembership, members: dict[uuid.UUID, Member]) -> Json:
     member = members.get(membership.member_id)
-    reference = (
-        member_ref(member)
-        if member is not None
-        else {"id": encode("mbr", membership.member_id), "display_name": "Former member", "former": True}
-    )
+    reference = member_ref(member) if member is not None else former_ref(membership.member_id)
     body: Json = {"member": reference, "role": membership.role.value}
     if membership.added_at is not None:
         body["added_at"] = format_time(membership.added_at)
@@ -389,9 +411,16 @@ def team_view_body(view: TeamView, members: dict[uuid.UUID, Member]) -> Json:
     return team_body(view.team, view.members, members)
 
 
-def invitation_body(invitation: Invitation) -> Json:
+def invitation_body(invitation: Invitation, members: Mapping[uuid.UUID, Member]) -> Json:
+    """``invited_by`` names the admin who sent it from ``members`` (a former member when not found); null only for the
+    bootstrap admin binding (D430)."""
+    inviter: Json | None = None
+    if invitation.invited_by is not None:
+        found = members.get(invitation.invited_by)
+        inviter = member_ref(found) if found is not None else former_ref(invitation.invited_by)
     return {
         "id": encode("inv", invitation.id),
+        "invited_by": inviter,
         "email": invitation.email or "",
         "org_role": invitation.org_role.value,
         "team": encode("team", invitation.team_id) if invitation.team_id is not None else None,
@@ -413,11 +442,7 @@ def service_account_body(account: ServiceAccount) -> Json:
 
 def delegation_body(delegation: Delegation, members: dict[uuid.UUID, Member]) -> Json:
     member = members.get(delegation.member_id)
-    reference = (
-        member_ref(member)
-        if member is not None
-        else {"id": encode("mbr", delegation.member_id), "display_name": "Former member", "former": True}
-    )
+    reference = member_ref(member) if member is not None else former_ref(delegation.member_id)
     return {
         "id": encode("dlg", delegation.id),
         "member": reference,
@@ -429,8 +454,10 @@ def delegation_body(delegation: Delegation, members: dict[uuid.UUID, Member]) ->
     }
 
 
-def agent_body(agent: Agent, members: dict[uuid.UUID, Member]) -> Json:
-    member = members.get(agent.member_id) if agent.member_id is not None else None
+def agent_body(agent: Agent, references: References) -> Json:
+    """``Agent``: its person first (R46.5) and the device or connector it runs on (R46.9), from ``references``,
+    which hold its member and device."""
+    member = references.members.get(agent.member_id) if agent.member_id is not None else None
     return {
         "id": encode("agt", agent.id),
         "member": member_ref(member) if member is not None else None,
@@ -442,6 +469,7 @@ def agent_body(agent: Agent, members: dict[uuid.UUID, Member]) -> Json:
         "capabilities": list(agent.capabilities),
         "surfaces": list(agent.surfaces),
         "capacity": agent.capacity,
+        "device": references.device(agent.device_id),
     }
 
 
@@ -561,3 +589,25 @@ def me_body(view: MeView) -> Json:
         "csrf_token": view.csrf_token,
     }
     return body
+
+
+def confirmation_body(view: ConfirmationView) -> Json:
+    """``PersonConfirmationView``: what the person reads before Approve or Decline (ADR 0047)."""
+    confirmation, device = view.confirmation, view.device
+    return {
+        "id": encode("pcf", confirmation.id),
+        "state": view.state,
+        "operation": confirmation.operation,
+        "summary": view.summary,
+        "device": {
+            "id": encode("dev", confirmation.device_id),
+            "name": device.name if device is not None else "A removed device",
+            "kind": device.kind.value if device is not None else "local",
+            "platform": device.platform if device is not None else None,
+        },
+        "created_at": format_time(confirmation.created_at) if confirmation.created_at is not None else None,
+        "expires_at": format_time(confirmation.expires_at),
+        "decided_at": _time(confirmation.decided_at),
+        "used_at": _time(confirmation.used_at),
+        "other_pending": view.other_pending,
+    }

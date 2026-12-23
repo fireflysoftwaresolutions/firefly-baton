@@ -26,6 +26,7 @@ from sqlalchemy import (
     Table,
     Text,
     and_,
+    bindparam,
     cast,
     column,
     func,
@@ -34,11 +35,11 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    text,
     union_all,
     update,
-    values,
 )
-from sqlalchemy.dialects.postgresql import JSONB, Range, distinct_on
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, Range, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from baton_protocol.ids import decode
@@ -58,6 +59,7 @@ from baton_server.ledger.application.ports import (
     FindingMark,
     FindingQuery,
     FindingRepository,
+    ImportedChecks,
     IntervalQuery,
     IntervalStore,
     ResultQuery,
@@ -253,6 +255,8 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
                     criteria.append(getattr(root, name) == value)
             if query.item_ids is not None:  # a board page's cards at once; none named, none answered
                 criteria.append(root.item_id.in_(sorted(query.item_ids)) if query.item_ids else literal_column("false"))
+            if query.step_ids is not None:  # an inbox page's step approvals at once; none named, none answered
+                criteria.append(root.step_id.in_(sorted(query.step_ids)) if query.step_ids else literal_column("false"))
             if query.kind is not None:
                 criteria.append(root.kind == query.kind.value)
             if query.state is not None:
@@ -294,18 +298,17 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
         repositories hold one), and the result each other result node names by its id."""
         commits = {ref.id for ref in refs if ref.type is NodeType.COMMIT}
         files = {ref.id for ref in refs if ref.type is NodeType.FILE}
-        by_id = {
-            decode(ref.id, RESULT_TYPEID): ref
-            for ref in refs
-            if ref.is_result and ref.type not in (NodeType.COMMIT, NodeType.FILE)
-        }
+        by_id: dict[uuid.UUID, list[NodeRef]] = {}
+        for ref in refs:
+            if ref.is_result and ref.type not in (NodeType.COMMIT, NodeType.FILE):
+                by_id.setdefault(decode(ref.id, RESULT_TYPEID), []).append(ref)  # result:res_x and finding:res_x
         found: dict[NodeRef, Result] = {}
         for sha, result in (await self._newest_live(org_id, ResultModel.commit_sha, commits)).items():
             found[NodeRef(NodeType.COMMIT, sha)] = result
         for content_hash, result in (await self._newest_live(org_id, ResultModel.file_hash, files)).items():
             found[NodeRef(NodeType.FILE, content_hash)] = result
         for result_id, result in (await self.many(org_id, list(by_id))).items():
-            found[by_id[result_id]] = result
+            found.update(dict.fromkeys(by_id[result_id], result))
         return found
 
     async def by_commit(self, org_id: uuid.UUID, sha_prefix: str, limit: int) -> Sequence[Result]:
@@ -825,99 +828,150 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
     async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
         """ADR 0012's walk: up follows edges from a node, down edges to it, both either way; at most ``hops`` deep;
         each edge once, at its smallest depth; paged by ``(depth, created_at, id)``. Retractions, retracted edges
-        and edges of projects the reader may not see are never followed."""
+        and edges of projects the reader may not see are never followed.
+
+        Breadth first, one statement per depth over the nodes first reached at the depth before, so each node is
+        expanded once however many edges reach it: agents, people and devices meet thousands of edges, and a walk
+        that expanded a node once per edge reaching it grew with the square of a hub's edges. Edges of a depth are
+        read light (id, time, far node), and only as many as the page can still take: in ``(created_at, id)``
+        order, at most twice the edges it still needs and those seen at the depths before (an edge comes once from
+        each side it touches the frontier on), plus one. A depth that returns that many fills the page, and the
+        walk stops there, as it does before a depth once the page already holds its edges; a depth the page does
+        not reach yet (before the cursor's), or one the page goes past, is read whole for the nodes it reaches.
+        Only the page's edges are read whole."""
         if not query.start or query.hops < 1:
             return Page([], None)
         after = self._walk_position(page)
+        session = self._require_session()
+        frontier = sorted({(ref.type.value, ref.id) for ref in query.start})
+        reached = set(frontier)
+        seen: set[uuid.UUID] = set()
+        found: list[tuple[int, dt.datetime, uuid.UUID]] = []
+        needed = page.limit + 1
+        for depth in range(1, query.hops + 1):
+            if not frontier:
+                break
+            want = needed - sum(1 for position in found if after is None or position > after)
+            if want <= 0:
+                break  # the page is full: every edge of a deeper depth comes after it
+            fresh: set[uuid.UUID] = set()
+            rows: list[Any] | None = None
+            if after is None or depth >= after[0]:
+                at_cursor = after[1:] if after is not None and depth == after[0] else None
+                bound = 2 * (want + len(seen)) + 1
+                limited = list(await session.execute(self._walk_step(org_id, query, frontier, at_cursor, bound)))
+                filled = len(limited) >= bound
+                if filled or depth == query.hops or at_cursor is not None:
+                    past = self._new_edges(depth, limited, seen)
+                    found.extend(past)
+                    fresh.update(edge_id for _, _, edge_id in past)
+                    if filled or depth == query.hops:
+                        break
+                else:
+                    rows = limited  # fewer than the bound: every edge of the depth
+            if rows is None:
+                rows = list(await session.execute(self._walk_step(org_id, query, frontier)))
+            new = self._new_edges(depth, rows, seen)
+            if after is None or depth != after[0]:
+                found.extend(new)  # at the cursor's depth, the edges read whole here lie at or before it
+            fresh.update(edge_id for _, _, edge_id in new)
+            following = {(row.node_type, row.node_id) for row in rows if row.id in fresh} - reached
+            reached |= following
+            frontier = sorted(following)
+        ordered = sorted(position for position in found if after is None or position > after)[: page.limit + 1]
+        if not ordered:
+            return Page([], None)
         edges = _table(TraceEdgeModel)
-        retractions = (
-            select(edges.c.to_id)
-            .where(edges.c.org_id == org_id, edges.c.relation == RETRACTS, edges.c.to_type == literal(EDGE))
-            .cte("retracted")
-        )
-        start = values(column("node_type", Text), column("node_id", Text), name="start").data(
-            [(ref.type.value, ref.id) for ref in sorted(set(query.start), key=str)]
-        )
-
-        def step(frontier: Any) -> Any:
-            def side(near: str, far: str) -> Any:
-                visible: list[Any] = [edges.c.project_id.is_(None)]
-                if query.visible_projects:
-                    visible.append(edges.c.project_id.in_(sorted(query.visible_projects)))
-                criteria: list[Any] = [
-                    edges.c.org_id == org_id,
-                    edges.c[f"{near}_type"] == frontier.c.node_type,
-                    edges.c[f"{near}_id"] == frontier.c.node_id,
-                    edges.c.relation != RETRACTS,
-                    or_(*visible),
-                ]
-                if query.relations:
-                    criteria.append(edges.c.relation.in_(sorted(relation.value for relation in query.relations)))
-                return select(
-                    edges.c.id.label("edge_id"),
-                    edges.c[f"{far}_type"].label("node_type"),
-                    edges.c[f"{far}_id"].label("node_id"),
-                    cast(edges.c.id, Text).label("edge_key"),
-                ).where(*criteria)
-
-            sides = {
-                Direction.UP: [side("from", "to")],
-                Direction.DOWN: [side("to", "from")],
-                Direction.BOTH: [side("from", "to"), side("to", "from")],
-            }[query.direction]
-            return (union_all(*sides) if len(sides) > 1 else sides[0]).lateral("next")
-
-        first = step(start)
-        walk = (
-            select(first.c.edge_id, first.c.node_type, first.c.node_id, first.c.edge_key, literal(1).label("depth"))
-            .select_from(start)
-            .join(first, literal(True))
-            .cte("walk", recursive=True)
-        )
-        following = step(walk)
-        walk = walk.union(
-            select(
-                following.c.edge_id,
-                following.c.node_type,
-                following.c.node_id,
-                following.c.edge_key,
-                (walk.c.depth + 1).label("depth"),
+        stored = {
+            row.id: _edge(row)
+            for row in await session.execute(
+                select(edges).where(edges.c.org_id == org_id, edges.c.id.in_([edge_id for _, _, edge_id in ordered]))
             )
-            .select_from(walk)
-            .join(following, literal(True))
-            .where(walk.c.depth < query.hops, walk.c.edge_key.not_in(select(retractions.c.to_id)))
-        )
-        kept = (
-            select(walk.c.edge_id, walk.c.depth)
-            .where(walk.c.edge_key.not_in(select(retractions.c.to_id)))
-            .ext(distinct_on(walk.c.edge_id))
-            .order_by(walk.c.edge_id, walk.c.depth)
-            .subquery("kept")
-        )
-        criteria: list[Any] = []
-        if after is not None:
-            depth, created_at, edge_id = after
-            criteria.append(
-                or_(
-                    kept.c.depth > depth,
-                    and_(kept.c.depth == depth, edges.c.created_at > created_at),
-                    and_(kept.c.depth == depth, edges.c.created_at == created_at, edges.c.id > edge_id),
-                )
-            )
-        rows = list(
-            await self._require_session().execute(
-                select(edges, kept.c.depth)
-                .join(kept, and_(edges.c.org_id == org_id, edges.c.id == kept.c.edge_id))
-                .where(*criteria)
-                .order_by(kept.c.depth, edges.c.created_at, edges.c.id)
-                .limit(page.limit + 1)
-            )
-        )
-        steps = [WalkStep(_edge(row), int(row.depth)) for row in rows[: page.limit]]
-        if len(rows) <= page.limit:
+        }
+        steps = [WalkStep(stored[edge_id], depth) for depth, _, edge_id in ordered[: page.limit]]
+        if len(ordered) <= page.limit:
             return Page(steps, None)
         last = steps[-1]
         return Page(steps, Cursor((last.depth, last.edge.created_at.isoformat()), last.edge.id).encode())
+
+    @staticmethod
+    def _new_edges(depth: int, rows: Sequence[Any], seen: set[uuid.UUID]) -> list[tuple[int, dt.datetime, uuid.UUID]]:
+        """The edges of a depth's rows not seen at a depth before, each once; marks them seen."""
+        new: dict[uuid.UUID, dt.datetime] = {}
+        for row in rows:
+            if row.id not in seen:
+                new.setdefault(row.id, row.created_at)
+        seen.update(new)
+        return [(depth, created_at, edge_id) for edge_id, created_at in new.items()]
+
+    @staticmethod
+    def _walk_step(
+        org_id: uuid.UUID,
+        query: WalkQuery,
+        frontier: Sequence[tuple[str, str]],
+        after: tuple[dt.datetime, uuid.UUID] | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        """The edges of one depth: those at the near side of a frontier node, with the node at their far side;
+        with ``after``, only those past that ``(created_at, id)``, and with ``limit``, the first that many in that
+        order. The frontier arrives as two arrays (a hub's thousands of nodes, never one parameter each)."""
+        edges = _table(TraceEdgeModel)
+        retracted = select(edges.c.to_id).where(
+            edges.c.org_id == org_id, edges.c.relation == RETRACTS, edges.c.to_type == literal(EDGE)
+        )
+        nodes = (
+            func.unnest(
+                literal([node_type for node_type, _ in frontier], ARRAY(Text)),
+                literal([node_id for _, node_id in frontier], ARRAY(Text)),
+            )
+            .table_valued(column("node_type", Text), column("node_id", Text))
+            .render_derived(name="frontier")
+        )
+        visible: list[Any] = [edges.c.project_id.is_(None)]
+        if query.visible_projects:
+            visible.append(edges.c.project_id.in_(sorted(query.visible_projects)))
+
+        def side(near: str, far: str) -> Any:
+            criteria: list[Any] = [
+                edges.c.org_id == org_id,
+                edges.c.relation != RETRACTS,
+                or_(*visible),
+                cast(edges.c.id, Text).not_in(retracted),
+            ]
+            if query.relations:
+                criteria.append(edges.c.relation.in_(sorted(relation.value for relation in query.relations)))
+            if after is not None:
+                created_at, edge_id = after
+                criteria.append(
+                    or_(
+                        edges.c.created_at > created_at,
+                        and_(edges.c.created_at == created_at, edges.c.id > edge_id),
+                    )
+                )
+            return (
+                select(
+                    edges.c.id,
+                    edges.c.created_at,
+                    edges.c[f"{far}_type"].label("node_type"),
+                    edges.c[f"{far}_id"].label("node_id"),
+                )
+                .select_from(
+                    nodes.join(
+                        edges,
+                        and_(edges.c[f"{near}_type"] == nodes.c.node_type, edges.c[f"{near}_id"] == nodes.c.node_id),
+                    )
+                )
+                .where(*criteria)
+            )
+
+        sides = {
+            Direction.UP: [side("from", "to")],
+            Direction.DOWN: [side("to", "from")],
+            Direction.BOTH: [side("from", "to"), side("to", "from")],
+        }[query.direction]
+        step = (union_all(*sides) if len(sides) > 1 else sides[0]).subquery("step")
+        ordered = select(step).order_by(step.c.created_at, step.c.id)
+        return ordered.limit(limit) if limit is not None else ordered
 
     @staticmethod
     def _walk_position(page: PageRequest) -> tuple[int, dt.datetime, uuid.UUID] | None:
@@ -1042,3 +1096,28 @@ class SqlIntervals(Repository[ActiveIntervalModel, tuple[uuid.UUID, uuid.UUID]],
             select(model).where(*criteria).order_by(func.lower(model.period), model.id)
         )
         return [_interval(row) for row in rows]
+
+
+IMPORTED_TARGETS_MAX = 501
+"""A ``walkTrace`` page: at most 500 nodes, and its start; ``baton_imported_checks`` reads nothing past it."""
+
+_IMPORTED_CHECKS = text(
+    "SELECT target, hash_checked, link_checked FROM baton.baton_imported_checks(:targets)"
+).bindparams(bindparam("targets", type_=ARRAY(Text)))
+
+
+@repository
+class SqlImportedChecks(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], ImportedChecks):
+    """The checks of the imported devkit audit records by the item or plan they target (D364), through
+    ``baton.baton_imported_checks`` (0054): it reads the journal's ``imported.audit_record`` entries as
+    ``baton_search``, on their target index, inside the organization the unit set (``->>`` is not leakproof, so the
+    tenant policy would read every one of the organization's records). It writes nothing."""
+
+    async def imported_checks(self, org_id: uuid.UUID, targets: Collection[str]) -> Mapping[str, tuple[bool, bool]]:
+        wanted = sorted(set(targets))
+        if not wanted:
+            return {}
+        if len(wanted) > IMPORTED_TARGETS_MAX:
+            raise ValueError(f"{len(wanted)} targets: a read of imported checks takes at most {IMPORTED_TARGETS_MAX}")
+        rows = await self._require_session().execute(_IMPORTED_CHECKS, {"targets": wanted})
+        return {row.target: (bool(row.hash_checked), bool(row.link_checked)) for row in rows}

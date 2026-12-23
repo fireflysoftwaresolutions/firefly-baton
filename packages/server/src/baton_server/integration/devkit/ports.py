@@ -73,8 +73,12 @@ class AppliedRecord:
 
 class ImportStore(Protocol):
     async def open(self, new: NewImport) -> ImportRow:
-        """Insert the job in state ``open``; ``Conflict`` (``conflict``) when the organization already has an open
+        """Insert the job in state ``open``; ``Conflict`` (``import-open``) when the organization already has an open
         import (C-MG-03, the partial unique index on open imports)."""
+        ...
+
+    async def open_import(self, org_id: uuid.UUID) -> ImportRow | None:
+        """The organization's open import, if it has one."""
         ...
 
     async def get(self, org_id: uuid.UUID, import_id: uuid.UUID, *, for_update: bool = False) -> ImportRow | None:
@@ -111,6 +115,12 @@ class ImportStore(Protocol):
         """Insert, ``ON CONFLICT DO NOTHING`` on the primary key."""
         ...
 
+    async def chain_heads(self, org_id: uuid.UUID, chains: Sequence[str]) -> Mapping[str, tuple[int, str]]:
+        """The furthest record of each of these devkit audit chains the organization applied, as (position, hash):
+        the heads its imports that are not dry runs reached (an abandoned one's included: what its batches applied
+        stays). A chain no such import reached is absent (C-MG-04)."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class History:
@@ -124,6 +134,18 @@ class History:
 
 
 @dataclass(frozen=True, slots=True)
+class LessonReach:
+    """Whom an imported lesson reaches (R32.13): once confirmed, everyone who may see its scope (``Scope()`` is
+    the organization's); until then only its author's agents, or no one when its author is a placeholder or devkit
+    names none (``placeholder``). A lesson devkit archived or retired reaches no one: baton stores it and never
+    recalls it, so the report counts it apart (``archived``, D444)."""
+
+    scope: Scope
+    placeholder: bool
+    archived: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Applied:
     """What a target did with a record: ``created`` or ``updated`` the record ``target_id``, or found it
     ``unchanged``."""
@@ -132,6 +154,17 @@ class Applied:
     target_id: uuid.UUID
     confirmed: bool | None = None  # a lesson: stored confirmed by the importing member (D67), or not
     notes: tuple[str, ...] = ()  # parts of the record baton does not keep, for the report's problems
+    reach: LessonReach | None = None  # a lesson: whom it reaches
+
+
+@dataclass(frozen=True, slots=True)
+class Audience:
+    """Whom confirmed lessons reach (D98): how many people may see at least one of their projects, and the names of
+    those projects; ``organization`` when a lesson belongs to the whole organization."""
+
+    people: int
+    projects: tuple[str, ...]
+    organization: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +172,14 @@ class Identity:
     member_id: uuid.UUID
     device_id: uuid.UUID
     placeholder: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Person:
+    """A member as a problem names them (the contract's ``MemberRef``)."""
+
+    display_name: str
+    former: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +214,10 @@ class ImportTargets(Protocol):
         self, principal: Principal, identities: Sequence[str], identity_map: Mapping[str, Mapping[str, str]]
     ) -> Mapping[str, Identity]: ...
 
+    async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
+        """The member who started an import, as ``import-open`` names them; None for an unknown id."""
+        ...
+
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         """Projects imported by key so far (this import or an earlier one)."""
         ...
@@ -191,7 +236,11 @@ class ImportTargets(Protocol):
         self, target: Target, scope: Scope, payload: Mapping[str, Any], assignee: uuid.UUID | None
     ) -> Applied: ...
 
-    async def plan(self, target: Target, scope: Scope, payload: Mapping[str, Any]) -> Applied: ...
+    async def plan(
+        self, target: Target, scope: Scope, payload: Mapping[str, Any], approver: uuid.UUID | None
+    ) -> Applied:
+        """``approver``: the member who approved an approved plan (D393)."""
+        ...
 
     async def lesson(
         self, target: Target, scope: Scope, payload: Mapping[str, Any], author: uuid.UUID | None
@@ -203,16 +252,32 @@ class ImportTargets(Protocol):
 
     async def operation(self, target: Target, payload: Mapping[str, Any]) -> Applied: ...
 
+    async def lesson_audience(self, principal: Principal, scopes: Sequence[Scope]) -> Audience:
+        """Whom lessons of these scopes reach once confirmed, counted now: the people who may see at least one of
+        their projects (an initiative's: its member projects), the importer included, auditors and former members
+        not; every such person of the organization for its own lessons (``Scope()``)."""
+        ...
+
 
 class ImportJournal(Protocol):
-    """The import's own entries on the organization chain (events.md): ``import.started``, ``import.completed``
-    and one ``imported.audit_record`` per verified devkit audit record."""
+    """The import's own entries on the organization chain (events.md): ``import.started``, ``import.completed`` or
+    ``import.abandoned``, and one ``imported.audit_record`` per devkit audit record it imports."""
 
     async def started(self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, map_sha256: str) -> None: ...
 
-    async def completed(
-        self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, counts: Mapping[str, int]
-    ) -> None: ...
+    async def ended(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        state: str,
+        dry_run: bool,
+        counts: Mapping[str, int],
+        unverified: int,
+    ) -> None:
+        """``import.completed`` (``state`` completed) or ``import.abandoned`` (abandoned), with the counts and the
+        audit records baton could not verify."""
+        ...
 
     async def audit_records(
         self, principal: Principal, import_id: uuid.UUID, payloads: Sequence[Mapping[str, Any]]

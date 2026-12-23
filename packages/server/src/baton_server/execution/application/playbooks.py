@@ -44,10 +44,12 @@ from baton_server.execution.domain.procedures import (
     StepDefinition,
     StepFacts,
     input_values,
+    landings,
     needs_of,
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import (
+    CHECKPOINT_RECORDS,
     CheckpointCause,
     PinnedProcedure,
     ProgressRun,
@@ -153,16 +155,20 @@ class PlaybookRuns:
 
     async def start(self, principal: Principal, start: PlaybookStart) -> ProgressRun:
         """A contributor of the project starts the playbook in their session: one run pinned to the version (D114),
-        at most one live run per session, every step routed (R45.2)."""
+        at most one live run per session, every step routed (R45.2). From a session of another project than the
+        run's, 409 ``run-in-another-project`` once the caller proved it sees the project, before anything is stored:
+        no step of that run could start from its own session (D646). The console's sign-in session works in no
+        project, so the console starts a run in any project it contributes to (D654)."""
         session_id = start.session_id or principal.session_id
         if session_id is None:
             raise ValidationFailed(
                 "Name the session, or call with its session token.", slug=ProblemType.SESSION_REQUIRED
             )
-        owner = await self._sessions.own(principal, session_id)
+        owner = await self._sessions.acting(principal, session_id)
         if principal.member_id is None:
             raise Forbidden("A run belongs to a member.")
         await self._projects.require_contributor(principal, start.project_id)
+        await self._sessions.require_run_project_id(principal, start.project_id, owner)
         if await self._run_rows.live_of_session(principal.org_id, owner.id) is not None:
             raise Conflict(
                 ProblemType.TRANSITION_NOT_ALLOWED,
@@ -389,11 +395,11 @@ class PlaybookRuns:
     ) -> StepCheckpoint:
         """``postCheckpoint``: the running step's results and claims now, with a resume note of up to 2,000
         characters (R52.7, ``step.checkpointed``); a step that is not running answers 409."""
-        run = await self._runs.run(principal, run_id)
+        run = await self._runs.writable_run(principal, run_id)
         step = run.step(step_id)
         self._require_mover(principal, run, step)
         acting = (
-            (await self._sessions.own(principal, session_id)).id if session_id is not None else principal.session_id
+            (await self._sessions.acting(principal, session_id)).id if session_id is not None else principal.session_id
         )
         if step.state is not StepState.RUNNING:
             raise Conflict(
@@ -422,6 +428,43 @@ class PlaybookRuns:
         )
         await self._require_checkpoints().add(checkpoint)
         await self._record(principal.org_id, principal.attribution(), run.project_id, [entry])
+        return checkpoint
+
+    async def post_activity_checkpoint(
+        self, principal: Principal, activity_id: uuid.UUID, *, note: str, session_id: uuid.UUID | None = None
+    ) -> StepCheckpoint:
+        """``postActivityCheckpoint``: the running activity's results and claims now, with a resume note of up to
+        2,000 characters, by the activity's own session (R52.7, ``step.checkpointed`` with the activity as its
+        subject); an activity that is not running answers 409. Its results are those of its last checkpoint: the
+        ledger keeps no read of an activity's results. ``session_id``, when given, is the activity's session."""
+        activity = await self._runs.activity(principal, activity_id)
+        try:
+            session = await self._sessions.acting(principal, activity.session_id)
+        except NotFound:
+            raise NotFound("activity") from None
+        if session_id is not None and session_id != session.id:
+            raise ValidationFailed("Name the activity's own session.", errors=[("/session", "another session")])
+        await self._runs.refuse_viewer_of_activity(principal, activity, session.project_id)
+        if not 1 <= len(note) <= NOTE_LIMIT:
+            raise ValidationFailed("A resume note is 1 to 2,000 characters.", errors=[("/note", "length")])
+        checkpoints = self._require_checkpoints()
+        last = (await checkpoints.latest_of_activities(principal.org_id, [activity.id])).get(activity.id)
+        text = await self._journal.store_text(
+            principal.org_id, "note", note, author_member_id=principal.member_id, limit=NOTE_LIMIT
+        )
+        checkpoint, entry = StepCheckpoint.of_activity(
+            org_id=principal.org_id,
+            checkpoint_id=uuid7(),
+            activity=activity,
+            cause=CheckpointCause.RESUME_NOTE,
+            now=await self._clock.now(),
+            note=text,
+            result_ids=last.result_ids if last is not None else (),
+            claim_ids=(await self._coordination.held_claim_ids(principal.org_id, session.id))[-CHECKPOINT_RECORDS:],
+            session_id=session.id,
+        )
+        await checkpoints.add(checkpoint)
+        await self._record(principal.org_id, principal.attribution(), session.project_id, [entry])
         return checkpoint
 
     async def _results(self, run: ProgressRun, step: Step) -> list[uuid.UUID]:
@@ -459,21 +502,19 @@ class PlaybookRuns:
         base_version: int | None = None,
     ) -> tuple[ProgressRun, Step]:
         """``resumeStep``: a live session of the step's assignee in the run's project restarts the unverified step
-        from its last checkpoint (R52.8, ``step.resumed``)."""
-        run = await self._runs.run(principal, run_id)
+        from its last checkpoint (R52.8, ``step.resumed``); a session of another project answers 409
+        ``run-in-another-project`` (R54.12)."""
+        run = await self._runs.writable_run(principal, run_id)
         step = run.step(step_id)
         if base_version is not None:
             require_version(step.version, base_version)
-        session = await self._sessions.own(principal, session_id)
+        session = await self._sessions.acting(principal, session_id)
         if not session.live:
             raise Conflict(ProblemType.SESSION_ENDED, "The session has ended; resume the step in a live one.")
         holder = step.responsible
         if holder is None or holder.kind is HolderKind.TEAM or holder.member_id != principal.member_id:
             raise Forbidden("Only the step's assignee resumes it, in one of their own sessions.")
-        if run.project_id is not None and session.project_id != run.project_id:
-            raise ValidationFailed(
-                "Resume the step in a session of the run's project.", errors=[("/session", "another project")]
-            )
+        await self._sessions.require_run_project(principal, run, session)
         if not may_work_on(Actor.of(principal), holder):
             raise PersonRequired(
                 "An agent resumes its own steps and its person's; your person resumes this one.",
@@ -487,20 +528,23 @@ class PlaybookRuns:
                 "The step has no checkpoint to resume from: reopen it with a reason instead.",
                 extensions={"allowed_transitions": ["reopen"]},
             )
-        based_on = run.version
+        based_on = run.revision
         events = run.resume_step(step.id, session_id=session.id, checkpoint_id=latest.id, now=await self._clock.now())
         await self._run_rows.save(run, based_on)
         await self._record(principal.org_id, principal.attribution(), run.project_id, events)
         return run, step
 
-    async def stop_steps_of_session(self, session: Session, *, attribution: Attribution) -> None:
-        """A session ended: each step it ran is unverified with a checkpoint of its results then (R52.8,
-        ``step.checkpointed`` with cause ``session_ended`` and ``step.unverified``); its approval requests go."""
+    async def stop_steps_of_session(
+        self, session: Session, *, attribution: Attribution, claim_ids: Sequence[uuid.UUID] = ()
+    ) -> None:
+        """A session ended: each step it ran is unverified with a checkpoint of its results then and of the claims
+        the session held (R52.8, ``step.checkpointed`` with cause ``session_ended`` and ``step.unverified``); its
+        approval requests go."""
         if self._step_runs is None or self._checkpoints is None:
             return
         now = session.ended_at or await self._clock.now()
         for run in await self._step_runs.running_of_session(session.org_id, session.id):
-            based_on = run.version
+            based_on = run.revision
             events: list[EntryDraft] = []
             stopped: list[Step] = []
             for step in run.steps:
@@ -514,6 +558,7 @@ class PlaybookRuns:
                     cause=CheckpointCause.SESSION_ENDED,
                     now=now,
                     result_ids=await self._results(run, step),
+                    claim_ids=claim_ids[-CHECKPOINT_RECORDS:],
                     session_id=session.id,
                 )
                 await self._checkpoints.add(checkpoint)
@@ -558,10 +603,11 @@ class PlaybookRuns:
         if latest is None:
             latest = await self.latest_checkpoints(principal.org_id, [step.id for step in steps])
         by_number = {step.number: step for step in run.steps}
+        procedure = await self._procedures.of(run)
         found: dict[uuid.UUID, StepDetail] = {}
         for step in steps:
             definition = await self._procedures.definition(run, step)
-            if definition is None:
+            if definition is None or procedure is None:
                 continue
             current = step.state in (StepState.RUNNING, StepState.BLOCKED, StepState.UNVERIFIED) or (
                 step.state is StepState.PENDING and all(by_number[n].state.closed for n in step.depends_on)
@@ -578,6 +624,10 @@ class PlaybookRuns:
                 marks=tuple(marks),
                 last_checkpoint=latest.get(step.id),
                 results=tuple(result.id for result in facts.results) if current else None,
+                transitions=tuple(
+                    {"outcome": outcome, "to": {"number": to.number, "name": to.name} if to is not None else None}
+                    for outcome, to in landings(procedure, run, definition)
+                ),
             )
         return found
 
@@ -634,8 +684,10 @@ class PlaybookSessionStops(SessionStepStops):
     def __init__(self, playbooks: Provider[PlaybookRuns]) -> None:
         self._playbooks = playbooks
 
-    async def stop_steps_of_session(self, session: Session, *, attribution: Attribution) -> None:
-        await self._playbooks.get().stop_steps_of_session(session, attribution=attribution)
+    async def stop_steps_of_session(
+        self, session: Session, *, attribution: Attribution, claim_ids: Sequence[uuid.UUID] = ()
+    ) -> None:
+        await self._playbooks.get().stop_steps_of_session(session, attribution=attribution, claim_ids=claim_ids)
 
 
 @component

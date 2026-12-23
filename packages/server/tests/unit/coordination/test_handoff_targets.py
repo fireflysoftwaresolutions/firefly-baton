@@ -6,17 +6,25 @@ import uuid
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.domain.claims import ClaimEnforcement, ResourceKind
-from baton_server.coordination.domain.targets import SessionTarget, Targets, adoptable, resolve_targets
+from baton_server.coordination.domain.claims import Claim, ClaimEnforcement, LeaseClass, ResourceKind
+from baton_server.coordination.domain.targets import (
+    SessionTarget,
+    Targets,
+    adoptable,
+    documents_source,
+    resolve_targets,
+)
 from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 from packages.server.tests.unit.coordination.builders import SOURCE, START, path_claim, session
 
 BEN = session("ben")
 
 
-def target(name: str, host_kind: str, *, state: str = "active", minutes_ago: int = 0) -> SessionTarget:
+def target(
+    name: str, host_kind: str, *, state: str = "active", minutes_ago: int = 0, source: uuid.UUID | None = None
+) -> SessionTarget:
     at = START - dt.timedelta(minutes=minutes_ago)
-    return SessionTarget(uuid.uuid5(uuid.NAMESPACE_URL, name), host_kind, state, at, at)
+    return SessionTarget(uuid.uuid5(uuid.NAMESPACE_URL, name), host_kind, state, at, at, source)
 
 
 CODE_NEW = target("code-new", "claude_code", minutes_ago=1)
@@ -76,3 +84,48 @@ def test_a_receiver_who_parks_on_purpose_keeps_every_claim_for_a_later_session()
 def test_parking_and_naming_a_session_exclude_each_other() -> None:
     with pytest.raises(ValidationFailed):
         resolve_targets([CODE_NEW], calling=None, named=CODE_NEW.id, park=True)
+
+
+LIBRARY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0c5")
+"""The documents' library, a source of its own."""
+BOARD_PAPERS = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0a7")
+
+
+def document(source: uuid.UUID | None = LIBRARY, *, kind: ResourceKind = ResourceKind.DOC_PART) -> Claim:
+    claim = path_claim(BEN, "x")
+    claim.kind, claim.patterns, claim.source_id = kind, (), source
+    claim.enforcement = ClaimEnforcement.ADVISORY
+    return claim
+
+
+def test_documents_of_one_source_go_to_the_latest_chat_working_in_it_before_any_coding_session() -> None:
+    """D384: when no session is named, documents, sections and questions of one source go to the receiver's latest
+    active or idle chat or Cowork session whose place is that source, ahead of a live coding session and of the
+    calling one; with no such chat, R35.12's default is unchanged."""
+    cowork = target("cowork", "mcp:cowork", state="idle", minutes_ago=20, source=LIBRARY)
+    elsewhere = target("claude-ai", "mcp:claude.ai", minutes_ago=2, source=BOARD_PAPERS)
+    stale_in_it = target("stale-chat", "mcp:claude.ai", state="stale", minutes_ago=1, source=LIBRARY)
+    eligible = [CODE_NEW, stale_in_it, elsewhere, cowork, CODE_OLD]
+
+    assert resolve_targets(eligible, calling=CODE_OLD.id, named=None, documents_source=LIBRARY) == Targets(
+        CODE_OLD.id, cowork.id
+    )
+    assert resolve_targets([CODE_NEW, elsewhere], calling=None, named=None, documents_source=LIBRARY) == Targets(
+        CODE_NEW.id, CODE_NEW.id
+    ), "no chat works in the documents' source: R35.12's default"
+    assert resolve_targets(eligible, calling=None, named=None, documents_source=None) == Targets(
+        CODE_NEW.id, CODE_NEW.id
+    ), "the claims span sources or name none: R35.12's default"
+    assert resolve_targets(eligible, calling=None, named=CODE_OLD.id, documents_source=LIBRARY) == Targets(
+        CODE_OLD.id, CODE_OLD.id
+    ), "a named session still receives everything"
+
+
+def test_the_documents_source_is_the_one_source_every_session_bound_claim_that_names_one_names() -> None:
+    question = document(None, kind=ResourceKind.NAMED)
+    lock = document(BOARD_PAPERS)
+    lock.lease_class = LeaseClass.MEMBER  # a work item lock follows the member, not a session
+    assert documents_source([document(), question, document(), lock]) == LIBRARY, "questions follow the documents"
+    assert documents_source([document(), document(BOARD_PAPERS)]) is None, "two sources"
+    assert documents_source([document(), path_claim(BEN, "src/**")]) is None, "a git path"
+    assert documents_source([question]) is None, "no claim names a source"

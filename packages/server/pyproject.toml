@@ -8,6 +8,7 @@ version = "26.12.0.dev0"
 description = "The firefly baton server: one pyfly application of bounded contexts on PostgreSQL 17, serving REST, MCP and the live stream."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 authors = [{ name = "Firefly Software Foundation" }]
 classifiers = [
@@ -32,6 +33,11 @@ dependencies = [
     "jsonschema>=4.26.0",
     # Reads contracts/openapi.yaml for the registry's built-in payload schemas at start.
     "pyyaml>=6.0.3",
+    # AES-256-GCM of organization providers' client secrets (ADR 0049 decision 8); already installed through
+    # pyfly[security], declared because the secret store imports it.
+    "cryptography>=51.0.1",
+    # IDNA 2008 with UTS 46 for the form of verified domains (ADR 0049 decision 14); already installed through httpx.
+    "idna>=3.22",
 ]
 
 [project.scripts]

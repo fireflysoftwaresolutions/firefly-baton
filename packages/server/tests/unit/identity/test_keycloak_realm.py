@@ -1,5 +1,5 @@
 """The Keycloak realm export carries the realm controls of the threat model (C-SE-01, C-SE-04, C-SE-05, C-SE-06,
-C-SE-07)."""
+C-SE-07), and holds no people: its one identity provider is baton's broker (ADR 0049 decision 13)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ def _policies(realm: dict[str, Any], sub_type: str) -> dict[str, dict[str, Any]]
 
 def test_people_cannot_register_or_change_their_email_and_guessing_is_slowed(realm: dict[str, Any]) -> None:
     assert realm["registrationAllowed"] is False
-    assert realm["verifyEmail"] is True
+    assert realm["resetPasswordAllowed"] is False
+    assert realm["loginWithEmailAllowed"] is False
     assert realm["bruteForceProtected"] is True
     assert realm["failureFactor"] <= 5
     profile = json.loads(
@@ -123,13 +124,100 @@ def test_the_cleanups_cap_is_the_realms_max_clients_limit(realm: dict[str, Any])
     assert limit == [str(KeycloakProperties().max_clients)]
 
 
-def test_the_console_client_is_confidential_with_one_exact_redirect_and_no_secret_in_the_file(
-    realm: dict[str, Any],
-) -> None:
-    console = _client(realm, "baton-console")
-    assert console["publicClient"] is False
-    assert console["redirectUris"] == ["${BATON_PUBLIC_URL}/auth/callback"]
-    assert console["secret"] == "${BATON_CONSOLE_CLIENT_SECRET}"  # noqa: S105 - the placeholder, not a secret
+def test_the_console_signs_in_elsewhere_so_its_client_groups_and_people_left_the_realm(realm: dict[str, Any]) -> None:
+    assert "baton-console" not in {client["clientId"] for client in realm["clients"]}
+    assert "baton-groups" not in {scope["name"] for scope in realm["clientScopes"]}
+    assert realm["groups"] == []
+    assert [user["username"] for user in realm["users"]] == ["service-account-baton-resource"]
+
+
+def _broker(realm: dict[str, Any]) -> dict[str, Any]:
+    (provider,) = realm["identityProviders"]
+    return provider
+
+
+def test_the_one_identity_provider_is_batons_broker_with_pkce_and_its_signing_keys(realm: dict[str, Any]) -> None:
+    broker = _broker(realm)
+    assert (broker["alias"], broker["providerId"], broker["enabled"]) == ("baton", "oidc", True)
+    config = broker["config"]
+    assert config["issuer"] == "${BATON_PUBLIC_URL}/auth/broker"
+    assert config["authorizationUrl"] == "${BATON_PUBLIC_URL}/auth/broker/authorize"
+    # D451: Keycloak reaches the token and key endpoints over the back channel when one is set, the public address
+    # otherwise; the issuer it checks the ID token against stays the public one.
+    assert config["tokenUrl"] == "${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}/auth/broker/token"
+    assert (config["jwksUrl"], config["useJwksUrl"], config["validateSignature"]) == (
+        "${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}/auth/broker/jwks",
+        "true",
+        "true",
+    )
+    assert config["clientId"] == "baton-broker"
+    assert config["clientSecret"] == "${BATON_BROKER_CLIENT_SECRET}"
+    assert config["clientAuthMethod"] == "client_secret_basic"
+    assert (config["pkceEnabled"], config["pkceMethod"]) == ("true", "S256")
+    assert config["disableUserInfo"] == "true"
+    assert config["syncMode"] == "FORCE"
+    # The broker's ID token names no email: nothing may trust or link one.
+    assert broker["trustEmail"] is False
+    assert broker["storeToken"] is False
+    assert broker["linkOnly"] is False
+
+
+def _flow(realm: dict[str, Any], alias: str) -> list[dict[str, Any]]:
+    flow = next(item for item in realm["authenticationFlows"] if item["alias"] == alias)
+    assert flow["topLevel"] is True
+    return flow["authenticationExecutions"]
+
+
+def test_the_browser_flow_has_no_password_form_and_goes_straight_to_baton(realm: dict[str, Any]) -> None:
+    steps = _flow(realm, realm["browserFlow"])
+    assert [(step["authenticator"], step["requirement"]) for step in steps] == [
+        ("auth-cookie", "ALTERNATIVE"),
+        ("identity-provider-redirector", "ALTERNATIVE"),
+    ]
+    config = next(item for item in realm["authenticatorConfig"] if item["alias"] == steps[1]["authenticatorConfig"])
+    assert config["config"] == {"defaultProvider": "baton"}
+    every = [
+        step["authenticator"] for flow in realm["authenticationFlows"] for step in flow["authenticationExecutions"]
+    ]
+    assert not {"auth-username-password-form", "auth-username-form", "auth-password-form"} & set(every)
+
+
+def test_the_first_broker_login_creates_the_user_by_sub_with_no_review_and_no_linking(realm: dict[str, Any]) -> None:
+    alias = _broker(realm)["firstBrokerLoginFlowAlias"]
+    assert realm["firstBrokerLoginFlow"] == alias
+    steps = _flow(realm, alias)
+    assert [(step["authenticator"], step["requirement"]) for step in steps] == [
+        ("idp-create-user-if-unique", "REQUIRED")
+    ]
+    mappers = {mapper["name"]: mapper for mapper in realm["identityProviderMappers"]}
+    assert mappers["username-from-sub"]["config"]["template"] == "${CLAIM.sub}"
+
+
+def test_the_member_id_is_imported_with_force_sync_and_only_an_admin_sees_or_edits_it(realm: dict[str, Any]) -> None:
+    member = next(mapper for mapper in realm["identityProviderMappers"] if mapper["name"] == "baton-member")
+    assert member["identityProviderAlias"] == "baton"
+    assert member["identityProviderMapper"] == "oidc-user-attribute-idp-mapper"
+    assert member["config"] == {"syncMode": "FORCE", "claim": "sub", "user.attribute": "baton_member"}
+    profile = json.loads(
+        realm["components"]["org.keycloak.userprofile.UserProfileProvider"][0]["config"]["kc.user.profile.config"][0]
+    )
+    attribute = next(item for item in profile["attributes"] if item["name"] == "baton_member")
+    assert attribute["permissions"] == {"view": ["admin"], "edit": ["admin"]}
+    # No attribute a brokered user lacks may send them to a profile review.
+    assert all("required" not in item for item in profile["attributes"])
+
+
+def test_the_mcp_scope_puts_the_member_id_in_access_tokens_only(realm: dict[str, Any]) -> None:
+    mcp = next(scope for scope in realm["clientScopes"] if scope["name"] == "baton-mcp")
+    member = next(mapper for mapper in mcp["protocolMappers"] if mapper["name"] == "baton-member")
+    assert member["protocolMapper"] == "oidc-usermodel-attribute-mapper"
+    config = member["config"]
+    assert (config["user.attribute"], config["claim.name"]) == ("baton_member", "baton_member")
+    assert (config["access.token.claim"], config["id.token.claim"], config["userinfo.token.claim"]) == (
+        "true",
+        "false",
+        "false",
+    )
 
 
 def test_the_claude_fallback_is_public_with_exact_redirects_and_consent(realm: dict[str, Any]) -> None:
@@ -141,6 +229,14 @@ def test_the_claude_fallback_is_public_with_exact_redirects_and_consent(realm: d
     ]
     assert claude["consentRequired"] is True
     assert "Continue only if you started this from your own account." in claude["attributes"]["consent.screen.text"]
+
+
+def test_a_client_that_redirects_to_a_third_partys_page_asks_for_consent(realm: dict[str, Any]) -> None:
+    """VS Code's redirect is vscode.dev, a page of a third party: the person confirms the connector there (D486); the
+    loopback-only clients do not ask."""
+    consent = {client["clientId"]: client["consentRequired"] for client in realm["clients"]}
+    assert consent["baton-vscode"] is True
+    assert (consent["baton-claude-code"], consent["baton-codex"]) == (False, False)
 
 
 def test_no_redirect_uses_a_wildcard_outside_loopback(realm: dict[str, Any]) -> None:
@@ -158,7 +254,8 @@ def test_only_the_baton_mcp_scope_adds_the_audience(realm: dict[str, Any]) -> No
     ]
     assert with_audience == ["baton-mcp"]
     mcp = next(scope for scope in realm["clientScopes"] if scope["name"] == "baton-mcp")
-    assert mcp["protocolMappers"][0]["config"]["included.custom.audience"] == "${BATON_PUBLIC_URL}/mcp"
+    audience = next(mapper for mapper in mcp["protocolMappers"] if mapper["protocolMapper"] == "oidc-audience-mapper")
+    assert audience["config"]["included.custom.audience"] == "${BATON_PUBLIC_URL}/mcp"
 
 
 def test_anonymous_registration_is_limited_to_the_vendors_and_baton_scopes(realm: dict[str, Any]) -> None:
@@ -174,14 +271,6 @@ def test_anonymous_registration_is_limited_to_the_vendors_and_baton_scopes(realm
         mappers = _policies(realm, sub_type)["allowed-protocol-mappers"]
         assert mappers["config"]["allowed-protocol-mapper-types"] == [], sub_type
     assert "allowedProtocolMapperTypesForClientAdministrators" not in realm.get("attributes", {})
-
-
-def test_the_groups_claim_reaches_only_the_console(realm: dict[str, Any]) -> None:
-    groups = next(scope for scope in realm["clientScopes"] if scope["name"] == "baton-groups")
-    assert groups["protocolMappers"][0]["config"]["access.token.claim"] == "false"
-    for client in realm["clients"]:
-        has_groups = "baton-groups" in client["defaultClientScopes"] + client["optionalClientScopes"]
-        assert has_groups == (client["clientId"] == "baton-console")
 
 
 def test_registered_clients_get_the_subject_and_the_mcp_audience_by_default_and_baton_scopes_on_request(

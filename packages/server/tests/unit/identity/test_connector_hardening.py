@@ -14,6 +14,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from baton_protocol.ids import encode
 from baton_server.identity.adapters.oidc import keycloak
 from baton_server.identity.adapters.oidc.keycloak import (
     UNUSED_SINCE,
@@ -54,7 +55,8 @@ from packages.server.tests.unit.shared.transactions import active_transactions
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 BEA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
-SUBJECT = "4b1f0000-0000-4000-8000-0000000000aa"
+# Ana's subject at the console's provider, which names no user of the baton realm.
+PROVIDER_SUBJECT = "4b1f0000-0000-4000-8000-0000000000aa"
 CHATGPT_CLIENT = "7c0e9f1a-2b3c-4d5e-8f60-718293a4b5c6"
 CLAUDE_CLIENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 CHATGPT_REDIRECT = ("https://chatgpt.com/connector_platform_oauth_redirect",)
@@ -82,10 +84,10 @@ class Revoker:
 
     def __init__(self, *answers: RevocationOutcome | Exception) -> None:
         self.answers = list(answers) or [RevocationOutcome.REVOKED]
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple[uuid.UUID, str]] = []
 
-    async def revoke_offline_sessions(self, subject: str, client_id: str) -> RevocationOutcome:
-        self.calls.append((subject, client_id))
+    async def revoke_offline_sessions(self, member_id: uuid.UUID, client_id: str) -> RevocationOutcome:
+        self.calls.append((member_id, client_id))
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(answer, Exception):
             raise answer
@@ -99,13 +101,12 @@ class Revocations:
         self.transactions = active_transactions()
         self.store = MemoryJournal()
         ana = active_member(ORG, ANA, START)
-        ana.oidc_issuer, ana.oidc_subject = "https://id.example/realms/baton", SUBJECT
+        ana.oidc_issuer, ana.oidc_subject = "https://id.example/realms/console", PROVIDER_SUBJECT
         self.state.members[ANA] = ana
         self.revoker = revoker or Revoker()
         self.slept: list[float] = []
         self.service = ConnectorSessionRevocations(
             Devices(self.state),
-            Members(self.state),
             Watermarks(self.state),
             self.revoker,
             _journal(self.store, self.clock),
@@ -130,8 +131,19 @@ async def test_a_revoked_oauth_connector_revokes_its_members_sessions_for_its_cl
 
     await world.service.after_device_revoked(DeviceRevoked(org_id=ORG, device_id=device.id, lost=False))
 
-    assert world.revoker.calls == [(SUBJECT, CHATGPT_CLIENT)]
+    # The member, never their subject at the console's provider, names the realm user (C-SE-04).
+    assert world.revoker.calls == [(ANA, CHATGPT_CLIENT)]
     assert _operations(world.store) == [(REVOKED_KIND, CHATGPT_CLIENT)]
+
+
+async def test_a_realm_without_a_user_for_the_member_is_journaled_as_not_revoked() -> None:
+    world = Revocations(Revoker(RevocationOutcome.NO_ACCOUNT))
+    device = world.connector(CHATGPT_CLIENT)
+
+    await world.service.after_device_revoked(DeviceRevoked(org_id=ORG, device_id=device.id, lost=False))
+
+    assert len(world.revoker.calls) == 1
+    assert _operations(world.store) == [(NOT_REVOKED_KIND, CHATGPT_CLIENT)]
 
 
 async def test_a_header_token_connector_has_no_authorization_server_sign_in_to_revoke() -> None:
@@ -206,7 +218,7 @@ async def test_deactivating_a_member_sets_a_watermark_and_revokes_each_of_their_
         (ANA, CHATGPT_CLIENT): START + dt.timedelta(hours=2),
         (ANA, CLAUDE_CLIENT): START + dt.timedelta(hours=2),
     }
-    assert sorted(world.revoker.calls) == sorted([(SUBJECT, CHATGPT_CLIENT), (SUBJECT, CLAUDE_CLIENT)])
+    assert sorted(world.revoker.calls) == sorted([(ANA, CHATGPT_CLIENT), (ANA, CLAUDE_CLIENT)])
 
 
 # -- the cleanup of registered clients and the notice near the cap ----------------------------------------------------
@@ -459,46 +471,107 @@ def admin_api(monkeypatch: pytest.MonkeyPatch) -> Callable[[Callable[[httpx.Requ
     return install
 
 
+ANA_REF = encode("mbr", ANA)
+REALM_USER = "6d0c2b9e-31f4-4f6e-9a57-1c2d3e4f5a6b"
+
+
+def _realm_user(username: str = ANA_REF, **changes: Any) -> dict[str, Any]:
+    return {"id": REALM_USER, "username": username, "attributes": {"baton_member": [username]}, **changes}
+
+
+def _realm(users: list[dict[str, Any]], revoke_status: int = 204) -> Callable[[httpx.Request], httpx.Response]:
+    """The realm's user search answers ``users``; a consent's revocation answers ``revoke_status``."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/admin/realms/baton/users":
+            return httpx.Response(200, json=users)
+        return httpx.Response(revoke_status)
+
+    return respond
+
+
 @pytest.mark.parametrize(
     ("status", "outcome"),
     [(204, RevocationOutcome.REVOKED), (404, RevocationOutcome.NOTHING_TO_REVOKE)],
 )
-async def test_revoking_asks_for_the_members_consent_of_the_client(
+async def test_revoking_finds_the_realm_user_the_broker_made_for_the_member_and_revokes_its_consent(
     admin_api: Callable[..., AdminApi], status: int, outcome: RevocationOutcome
 ) -> None:
-    api = admin_api(lambda request: httpx.Response(status))
+    api = admin_api(_realm([_realm_user()], revoke_status=status))
 
-    answer = await KeycloakClientDirectory(_properties()).revoke_offline_sessions(SUBJECT, CHATGPT_CLIENT)
+    answer = await KeycloakClientDirectory(_properties()).revoke_offline_sessions(ANA, CHATGPT_CLIENT)
 
-    (request,) = api.requests
+    search, revoke = api.requests
     assert answer is outcome
-    assert (request.method, request.url.path) == (
+    assert (search.method, search.url.path) == ("GET", "/admin/realms/baton/users")
+    assert search.url.params["username"] == ANA_REF
+    assert search.url.params["exact"] == "true"
+    assert (revoke.method, revoke.url.path) == (
         "DELETE",
-        f"/admin/realms/baton/users/{SUBJECT}/consents/{CHATGPT_CLIENT}",
+        f"/admin/realms/baton/users/{REALM_USER}/consents/{CHATGPT_CLIENT}",
     )
-    assert request.headers["authorization"] == "Bearer admin-token"
+    assert revoke.headers["authorization"] == "Bearer admin-token"
+
+
+@pytest.mark.parametrize(
+    "users",
+    [
+        pytest.param([], id="no-user"),
+        # Keycloak's search may answer near matches; without the attribute only the username tells them apart.
+        pytest.param([_realm_user(username=ANA_REF + "x", attributes={})], id="a-longer-username"),
+        pytest.param([_realm_user(attributes={"baton_member": [encode("mbr", BEA)]})], id="another-member-s-attribute"),
+        pytest.param([_realm_user(id="../../clients/x")], id="an-id-that-would-change-the-path"),
+        # httpx removes dot segments, so a user id of ".." would turn the consent's path into the realm's own.
+        pytest.param([_realm_user(id="..")], id="a-dot-dot-id"),
+        pytest.param([_realm_user(id=".")], id="a-dot-id"),
+        # Keycloak makes its users' ids as UUIDs in their canonical form; anything else is not a user it made.
+        pytest.param([_realm_user(id="ana")], id="a-name-for-an-id"),
+        pytest.param([_realm_user(id=REALM_USER.upper())], id="an-upper-case-uuid"),
+        pytest.param([_realm_user(id="{" + REALM_USER + "}")], id="a-braced-uuid"),
+        pytest.param([_realm_user(id=REALM_USER.replace("-", ""))], id="a-uuid-without-hyphens"),
+    ],
+)
+async def test_a_realm_without_the_members_user_revokes_nothing_and_says_so(
+    admin_api: Callable[..., AdminApi], users: list[dict[str, Any]]
+) -> None:
+    api = admin_api(_realm(users))
+
+    answer = await KeycloakClientDirectory(_properties()).revoke_offline_sessions(ANA, CHATGPT_CLIENT)
+
+    assert answer is RevocationOutcome.NO_ACCOUNT
+    assert [request.method for request in api.requests] == ["GET"]
 
 
 @pytest.mark.parametrize(
     ("status", "error"), [(503, Unavailable), (429, Unavailable), (403, AuthorizationServerRefusal)]
 )
+@pytest.mark.parametrize("step", ["search", "revoke"])
 async def test_a_failed_revocation_says_whether_it_may_pass(
-    admin_api: Callable[..., AdminApi], status: int, error: type[Exception]
+    admin_api: Callable[..., AdminApi], status: int, error: type[Exception], step: str
 ) -> None:
-    admin_api(lambda request: httpx.Response(status))
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and step == "revoke":
+            return httpx.Response(200, json=[_realm_user()])
+        return httpx.Response(status)
+
+    admin_api(respond)
 
     with pytest.raises(error):
-        await KeycloakClientDirectory(_properties()).revoke_offline_sessions(SUBJECT, CHATGPT_CLIENT)
+        await KeycloakClientDirectory(_properties()).revoke_offline_sessions(ANA, CHATGPT_CLIENT)
 
 
 async def test_an_id_that_could_change_the_admin_path_is_refused_before_any_call(
     admin_api: Callable[..., AdminApi],
 ) -> None:
-    api = admin_api(lambda request: httpx.Response(204))
+    api = admin_api(_realm([_realm_user()]))
     directory = KeycloakClientDirectory(_properties())
 
     with pytest.raises(AuthorizationServerRefusal):
-        await directory.revoke_offline_sessions("../../clients/x", CHATGPT_CLIENT)
+        await directory.revoke_offline_sessions(ANA, "../../clients/x")
+    # httpx removes dot segments: a client id of ".." would turn the consent's DELETE into one of the realm user.
+    for dots in ("..", "."):
+        with pytest.raises(AuthorizationServerRefusal):
+            await directory.revoke_offline_sessions(ANA, dots)
     with pytest.raises(AuthorizationServerRefusal):
         await directory.delete(RegisteredClient("../users", CHATGPT_CLIENT, (), None))
     assert api.requests == []
@@ -507,7 +580,7 @@ async def test_an_id_that_could_change_the_admin_path_is_refused_before_any_call
 async def test_without_settings_nothing_is_called() -> None:
     directory = KeycloakClientDirectory(KeycloakProperties())
 
-    assert await directory.revoke_offline_sessions(SUBJECT, CHATGPT_CLIENT) is RevocationOutcome.NOT_CONFIGURED
+    assert await directory.revoke_offline_sessions(ANA, CHATGPT_CLIENT) is RevocationOutcome.NOT_CONFIGURED
     assert await directory.inventory() is None
 
 

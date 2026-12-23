@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -16,14 +17,15 @@ from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.integration.devkit.appliers import RefusedError
 from baton_server.integration.devkit.gateways import ContextImports, sections_of
-from baton_server.integration.devkit.ports import History, Scope, Target
+from baton_server.integration.devkit.ports import Audience, History, Scope, Target
 from baton_server.knowledge.application.api import ImportHistory as KnowledgeHistory
 from baton_server.knowledge.application.api import KnowledgeApi
-from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.api import InitiativeAccess, PortfolioApi
 from baton_server.portfolio.domain.projects import validate_commands
+from baton_server.shared.kernel.principal import OrgRole
+from baton_server.work.application.api import ImportedPlan, WorkApi
 from baton_server.work.application.api import ImportHistory as WorkHistory
-from baton_server.work.application.api import WorkApi
-from packages.server.tests.unit.devkit.fakes import ANA_ID, principal, provider
+from packages.server.tests.unit.devkit.fakes import ANA_ID, BEN_ID, principal, provider
 
 PROJECT = uuid.UUID("01900000-0000-7000-8000-00000000c001")
 WHEN = dt.datetime(2026, 11, 19, 8, 0, tzinfo=dt.UTC)
@@ -70,11 +72,28 @@ def test_sections_keep_their_kind_or_become_other_with_a_slug_of_their_title() -
         "Tasks": "- generated",
         "Links": "",
     }
-    assert sections_of(sections, {"Purpose": "purpose", "Links": "links"}) == [
-        ("purpose", "Purpose", "Why."),
-        ("other-next-steps", "Next steps", "Ship it."),
-        ("other-next-steps-2", "Next  steps!", "Again."),
-    ]
+    assert sections_of(sections, {"Purpose": "purpose", "Links": "links"}, "note") == (
+        [
+            ("purpose", "Purpose", "Why."),
+            ("other-next-steps", "Next steps", "Ship it."),
+            ("other-next-steps-2", "Next  steps!", "Again."),
+        ],
+        (),
+    )
+
+
+async def test_sections_past_the_thirty_a_note_or_an_initiative_holds_are_left_out_and_reported() -> None:
+    portfolio = Calls()
+    sections = {f"Topic {n}": f"Text {n}." for n in range(1, 33)}
+    note = await targets(portfolio=portfolio).note(target(), PROJECT, {"front": {}, "sections": sections})
+    initiative = await targets(portfolio=portfolio).initiative(
+        target(), {"slug": "checkout-revamp", "name": "Checkout", "sections": {"Goal": "Ship.", **sections}}, []
+    )
+    for call in ("import_note", "import_initiative"):
+        kept = portfolio.calls[call]["sections"]
+        assert [title for _, title, _ in kept] == [f"Topic {n}" for n in range(1, 31)]
+    assert note.notes == ("the note's sections after the first 30 are not kept: Topic 31, Topic 32",)
+    assert initiative.notes == ("the initiative's sections after the first 30 are not kept: Topic 31, Topic 32",)
 
 
 async def test_a_note_sends_its_front_and_sections_with_the_due_date_as_a_date() -> None:
@@ -87,7 +106,7 @@ async def test_a_note_sends_its_front_and_sections_with_the_due_date_as_a_date()
     assert call["sections"] == [("decisions_gotchas", "Decisions and gotchas", "- one")]
 
 
-async def test_an_initiative_s_goal_and_scope_are_its_fields_and_the_rest_its_sections() -> None:
+async def test_an_initiative_s_goal_and_scope_are_its_fields_and_every_other_section_is_kept() -> None:
     portfolio = Calls()
     payload = {
         "slug": "checkout-revamp",
@@ -96,19 +115,26 @@ async def test_an_initiative_s_goal_and_scope_are_its_fields_and_the_rest_its_se
         "sections": {
             "Goal": "One flow.",
             "Scope": "- In: payments\n- Out: mobile",
+            "Current state": "Cards done.",
             "Workstreams": "### a",
+            "Decisions and gotchas": "- the ledger wins",
+            "Links": "- https://example.org",
             "Risks and open questions": "- provider",
+            "Session log": "- generated",
         },
     }
     applied = await targets(portfolio=portfolio).initiative(target(), payload, [PROJECT])
     call = portfolio.calls["import_initiative"]
     assert (call["goal"], call["scope_in"], call["scope_out"]) == ("One flow.", "- In: payments\n- Out: mobile", None)
     assert call["project_ids"] == [PROJECT]
-    assert call["sections"] == []
-    assert applied.notes == (
-        "the initiative section “Workstreams” is not kept yet",
-        "the initiative section “Risks and open questions” is not kept yet",
-    )
+    assert call["sections"] == [
+        ("current_state", "Current state", "Cards done."),
+        ("other-workstreams", "Workstreams", "### a"),
+        ("decisions_gotchas", "Decisions and gotchas", "- the ledger wins"),
+        ("links", "Links", "- https://example.org"),
+        ("other-risks-and-open-questions", "Risks and open questions", "- provider"),
+    ]
+    assert applied.notes == ()
 
 
 async def test_a_project_s_command_lines_become_named_commands_the_portfolio_accepts() -> None:
@@ -137,26 +163,67 @@ async def test_command_lines_past_the_portfolio_s_limits_are_left_out_and_report
     )
 
 
+ITEM: dict[str, Any] = {
+    "human_id": "T-iabc00aaaaaa",
+    "type": "task",
+    "title": "t",
+    "state": "in_progress",
+    "bucket": "now",
+    "priority": "high",
+    "due": "2026-12-01",
+    "version": 3,
+    "created": "2026-11-19T08:00:00Z",
+    "updated": "2026-11-20T09:00:00Z",
+    "links": ["I-checkout"],
+    "body": "b",
+}
+
+
 async def test_an_item_carries_its_dates_and_work_s_own_history() -> None:
     work = Calls()
-    payload = {
-        "human_id": "T-iabc00aaaaaa",
-        "type": "task",
-        "title": "t",
-        "state": "in_progress",
-        "bucket": "now",
-        "priority": "high",
-        "due": "2026-12-01",
-        "version": 3,
-        "created": "2026-11-19T08:00:00Z",
-        "updated": "2026-11-20T09:00:00Z",
-        "links": ["I-checkout"],
-        "body": "b",
-    }
-    await targets(work=work).item(target(), Scope(project_id=PROJECT), payload, ANA_ID)
+    await targets(work=work).item(target(), Scope(project_id=PROJECT), dict(ITEM), ANA_ID)
     call = work.calls["import_item"]
     assert (call["due_date"], call["created_at"], call["assignee_member_id"]) == (dt.date(2026, 12, 1), WHEN, ANA_ID)
     assert call["history"] == [WorkHistory(1, WHEN, ANA_ID, "create", "customers ask")]
+
+
+@pytest.mark.parametrize(
+    ("sent", "created"),
+    [
+        ("2026-11-19t10:00:00.1234567+02:00", WHEN.replace(microsecond=123456)),
+        ("0001-01-01T00:00:00+23:59", None),
+        ("2026-11-19T08:00:00", None),
+    ],
+    ids=["as-rfc-3339-allows", "before-year-one", "without-an-offset"],
+)
+async def test_an_imported_time_is_an_rfc_3339_time_and_one_that_names_no_moment_is_left_out(
+    sent: str, created: dt.datetime | None
+) -> None:
+    work = Calls()
+    await targets(work=work).item(target(), Scope(project_id=PROJECT), {**ITEM, "created": sent}, ANA_ID)
+    assert work.calls["import_item"]["created_at"] == created
+
+
+async def test_a_plan_s_approval_is_the_approver_s_and_its_text_the_original_member_s() -> None:
+    work = Calls(answer=ImportedPlan(PROJECT))
+    payload = {"path": "plans/globex/billing/a.md", "title": "A", "kind": "plan", "status": "approved", "version": 2}
+    applied = await targets(work=work).plan(target(), Scope(project_id=PROJECT), payload, BEN_ID)
+    call = work.calls["import_plan"]
+    assert (call["status"], call["approved_by"], call["original_member"]) == ("approved", BEN_ID, ANA_ID)
+    assert (applied.target_id, applied.notes) == (PROJECT, ())
+
+
+async def test_a_plan_the_importer_may_not_supersede_is_named_in_the_report() -> None:
+    work = Calls(answer=ImportedPlan(PROJECT, not_superseded="P-iabc00dddddd"))
+    payload = {"path": "plans/globex/billing/b.md", "title": "B", "kind": "plan", "status": "draft", "version": 1}
+    applied = await targets(work=work).plan(
+        target(), Scope(project_id=PROJECT), {**payload, "supersedes": "P-iabc00dddddd"}, None
+    )
+    assert work.calls["import_plan"]["supersedes"] == "P-iabc00dddddd"
+    assert (applied.target_id, applied.notes) == (
+        PROJECT,
+        ("P-iabc00dddddd is not superseded: only a maintainer of its project or initiative supersedes it",),
+    )
 
 
 async def test_a_lesson_answers_whether_it_was_stored_confirmed() -> None:
@@ -211,3 +278,37 @@ async def test_identities_map_through_the_identity_api() -> None:
     mapping = identity.calls["resolve_import_identities"]["args"][2]["ana@m-a1b2c3d4"]
     assert (mapping.member, mapping.device_name) == ("mbr_x", "ana-mbp")
     assert resolved["ana@m-a1b2c3d4"].member_id == ANA_ID
+
+
+class Audiences:
+    """The portfolio's and identity's reads the lesson reach makes: an initiative with two member projects."""
+
+    def __init__(self) -> None:
+        self.initiative, self.ledger = uuid.uuid4(), uuid.uuid4()
+        self.asked: dict[str, Any] = {}
+
+    async def initiatives(self, principal: Any) -> dict[uuid.UUID, Any]:
+        return {self.initiative: InitiativeAccess(self.initiative, "checkout", True, frozenset({PROJECT, self.ledger}))}
+
+    async def people_roles(self, org_id: uuid.UUID) -> dict[uuid.UUID, OrgRole]:
+        return {ANA_ID: OrgRole.MEMBER, BEN_ID: OrgRole.MEMBER}
+
+    async def audience(self, org_id: uuid.UUID, project_ids: Any, people: Any, *, organization: bool) -> Any:
+        self.asked = {"projects": set(project_ids), "people": dict(people), "organization": organization}
+        return frozenset({BEN_ID})
+
+    async def projects(self, org_id: uuid.UUID, project_ids: Any) -> dict[uuid.UUID, Any]:
+        named = {PROJECT: "Payments", self.ledger: "Ledger"}
+        return {pid: SimpleNamespace(id=pid, name=named[pid]) for pid in project_ids}
+
+
+async def test_the_lesson_reach_counts_an_initiatives_projects_and_the_importer() -> None:
+    reads = Audiences()
+    gateway = targets(portfolio=cast("Calls", reads), identity=cast("Calls", reads))
+    audience = await gateway.lesson_audience(principal(), [Scope(initiative_id=reads.initiative), Scope(PROJECT)])
+    assert reads.asked == {
+        "projects": {PROJECT, reads.ledger},
+        "people": {ANA_ID: OrgRole.MEMBER, BEN_ID: OrgRole.MEMBER},
+        "organization": False,
+    }
+    assert audience == Audience(2, ("Ledger", "Payments"), False)  # Ben may see them, and Ana imports them

@@ -1,0 +1,167 @@
+"""Ports of the privacy context: its repository and what it reads and changes in other contexts.
+
+Every method runs in the caller's unit of work. ``DataRequestRepository`` is the one writer of ``data_requests``;
+``PersonalDataSource`` is one category of the export (one bean per category of the processing notice, so an owning
+context can later answer its own category through its published interface); ``ErasureSweep`` removes what an
+erasure leaves outside identity and the journal; ``People`` and ``Notices`` are identity and the inbox, bound in
+``bindings.py``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, ClassVar, Protocol
+
+from baton_server.privacy.domain.requests import DataRequest, RequestKind
+from baton_server.shared.kernel.pagination import Page, PageRequest
+
+type Record = dict[str, Any]
+
+
+class DataRequestRepository(Protocol):
+    async def add(self, request: DataRequest) -> None:
+        """Insert the row; a second open request of the member and kind raises ``TransitionNotAllowed``."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID) -> DataRequest | None: ...
+
+    async def lock(self, org_id: uuid.UUID, request_id: uuid.UUID, *, skip_locked: bool = False) -> DataRequest | None:
+        """The request with its row ``FOR UPDATE`` (``SKIP LOCKED`` for the job: None while another unit holds it)."""
+        ...
+
+    async def save(self, request: DataRequest) -> None:
+        """Write the mutable columns: state, approver, completion, reference digest, window, download, refusal,
+        tries and lease."""
+        ...
+
+    async def open_of(self, org_id: uuid.UUID, member_id: uuid.UUID, kind: RequestKind) -> DataRequest | None:
+        """The member's open request of ``kind`` (requested, approved or running), if any."""
+        ...
+
+    async def list(self, org_id: uuid.UUID, member_id: uuid.UUID | None, page: PageRequest) -> Page[DataRequest]:
+        """Newest first, then id (``x-baton-sort``); one member's when ``member_id`` is set."""
+        ...
+
+    async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> list[uuid.UUID]:
+        """Requested exports no lease holds at ``now``, approved erasures and exports whose window ended by ``now``,
+        oldest first; no lock."""
+        ...
+
+    async def put_artifact(self, org_id: uuid.UUID, request_id: uuid.UUID, content: bytes) -> None: ...
+
+    async def take_artifact(self, org_id: uuid.UUID, request_id: uuid.UUID) -> bytes | None:
+        """The stored artifact, deleted in the same statement; None when there is none."""
+        ...
+
+    async def drop_artifacts_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Delete every stored artifact of the member's exports (an erasure); answers how many."""
+        ...
+
+    async def delete_finished_before(self, org_id: uuid.UUID, cutoff: dt.datetime) -> int:
+        """Delete completed requests that ended, and refused or failed ones asked for, before ``cutoff``."""
+        ...
+
+
+class PersonalDataSource(Protocol):
+    """One category of the export (``processing.CATEGORIES``): the records about this member only, JSON-ready (ids,
+    times and texts), tokens and cookies as metadata without hashes."""
+
+    category: ClassVar[str]
+
+    async def records(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[Record]: ...
+
+
+class MemberProfiles(Protocol):
+    async def profile(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Record | None:
+        """The member as the contract's ``Member`` (with their teams), None for an unknown member."""
+        ...
+
+    async def host_kinds(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[str]:
+        """The agent host kinds the member used (``agents.host_kind``)."""
+        ...
+
+
+class ExportReads(Protocol):
+    async def lift_timeouts(self) -> None:
+        """In the export's own read-only snapshot, before it reads a member's data: raise that unit's statement and
+        transaction timeouts above ``baton_app``'s defaults, for that unit only (``transaction_timeout`` to ``'0'``
+        first, then to the export's limit, since PostgreSQL 17 keeps a running timer's deadline when the value is only
+        raised)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Swept:
+    search_documents: int
+    idempotency_keys: int
+    imports: int
+    texts: int
+    """The texts other people wrote on records about the member that the sweep erased."""
+
+
+class ErasureSweep(Protocol):
+    async def sweep(self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str) -> Swept:
+        """What an erasure removes outside identity and the journal (data-model.md, "Retention, partitions and
+        erasure"): the member's search documents, the idempotency rows of their tokens and console sessions, their
+        ``user@machine`` identities in import maps and reports, replaced by ``pseudonym``, and the texts others wrote
+        on her data requests, her notices of them and her project grants (body and salt cleared, D707)."""
+        ...
+
+
+class OrganizationFacts(Protocol):
+    @property
+    def retention_months(self) -> int: ...
+    @property
+    def legal_hold(self) -> bool: ...
+    @property
+    def privacy_notice(self) -> dict[str, str] | None: ...
+
+
+class MemberFacts(Protocol):
+    @property
+    def status(self) -> str:
+        """``invited``, ``active``, ``deactivated`` or ``erased``."""
+        ...
+
+
+class ErasedFacts(Protocol):
+    @property
+    def pseudonym_no(self) -> int: ...
+    @property
+    def texts_erased(self) -> int: ...
+
+
+class People(Protocol):
+    """Identity's published interface, as far as data requests use it."""
+
+    async def organization(self, org_id: uuid.UUID) -> OrganizationFacts: ...
+    async def organization_ids(self) -> list[uuid.UUID]: ...
+    async def members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, MemberFacts]: ...
+    async def lock_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> MemberFacts | None:
+        """The member, its row locked until the unit ends: identity's reactivation locks it first."""
+        ...
+
+    async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> ErasedFacts: ...
+
+
+class Notices(Protocol):
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        request_id: uuid.UUID,
+        summary: str,
+        *,
+        reason: str | None = None,
+        reason_author_member_id: uuid.UUID | None = None,
+    ) -> None:
+        """One inbox notice about a data request for its member."""
+        ...
+
+
+type Sources = Sequence[PersonalDataSource]

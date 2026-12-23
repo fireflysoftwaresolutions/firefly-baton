@@ -12,40 +12,58 @@ after the choice than before it.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
 
+from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties
+from baton_server.identity.application.org_sign_in import SignInRefused
 from baton_server.identity.application.outbound import ConsoleSessionStarter, OidcProvider
 from baton_server.identity.application.ports import (
     ConsoleSessionStore,
+    IdentityLinkRepository,
+    IdentityProviderRepository,
     InvitationRepository,
+    LinkedVia,
+    LinkState,
     LoginAttemptStore,
+    MemberIdentity,
+    MemberIdentityRepository,
+    MemberNotices,
     MemberRepository,
     OrganizationRepository,
     PendingSignInStore,
     SignInMembership,
+    SignInPolicyRepository,
     TeamRepository,
 )
 from baton_server.identity.application.views import PendingSignInView, SignInChoicesView, SignInOrganization
 from baton_server.identity.domain.console import (
     DEFAULT_RETURN,
+    NO_SUBJECT,
     ConsoleSession,
     IdTokenClaims,
     LoginAttempt,
+    LoginPurpose,
+    LoginStart,
     PendingSignIn,
+    SessionPurpose,
     check_id_token,
     chosen_session_secrets,
+    second_factor_of,
     secret_hash,
     secret_shaped,
     signed_in_at,
 )
-from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
-from baton_server.identity.domain.teams import TeamMembership, TeamRole
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
+from baton_server.identity.domain.providers import RefusalReason, identity_key
+from baton_server.identity.domain.sign_in_policy import ProviderStatus
+from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -53,6 +71,7 @@ from baton_server.shared.kernel.errors import Forbidden, Unauthorized, Validatio
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.text import sanitize_inline
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +102,14 @@ class RetriedChoice:
 
 
 _PENDING_GONE = "The sign-in waited more than 5 minutes for a choice or was used already; sign in again."
+_GONE_ATTEMPT = "The sign-in expired or was used already; start again."
+
+
+def invitation_is_not_bootstrap(invitation: Invitation | None) -> bool:
+    """A bootstrap invitation names the admin's issuer and subject, never an email: no member can hold it yet."""
+    return invitation is None or invitation.oidc_subject is None
+
+
 _INACTIVE = "Your membership of this organization is not active."
 
 
@@ -102,7 +129,15 @@ class ConsoleLoginService:
         clock: DatabaseClock,
         sessions_starter: ConsoleSessionStarter,
         properties: BatonProperties,
+        policies: SignInPolicyRepository | None = None,
+        providers: IdentityProviderRepository | None = None,
+        identities: MemberIdentityRepository | None = None,
+        notices: MemberNotices | None = None,
+        links: IdentityLinkRepository | None = None,
     ) -> None:
+        """``policies``, ``providers``, ``identities``, ``notices`` and ``links`` are the application's (always
+        registered): a slice without them signs in as before organization providers, through ``members.oidc_*``
+        only."""
         self._provider = provider
         self._attempts = attempts
         self._pending = pending
@@ -115,25 +150,74 @@ class ConsoleLoginService:
         self._clock = clock
         self._sessions_starter = sessions_starter
         self._redirect_uri = properties.callback_uri
+        self._policies = policies
+        self._providers = providers
+        self._identities = identities
+        self._notices = notices
+        self._links = links
+        factor = properties.oidc.second_factor
+        self._second_factor = (factor.amr, factor.acr)
 
-    async def start(self, return_to: str | None, *, step_up: bool = False, organization: str | None = None) -> str:
-        """Keep ``state``, ``nonce``, the PKCE verifier and the organization named server side; answer the provider
-        URL to redirect to."""
+    async def start(
+        self,
+        return_to: str | None,
+        *,
+        step_up: bool = False,
+        organization: str | None = None,
+        org_id: uuid.UUID | None = None,
+        login_hint: str | None = None,
+    ) -> LoginStart:
+        """Keep ``state``, ``nonce``, the PKCE verifier, the organization named (and its id once known, so a refusal
+        is journaled there), the typed email and the browser secret's hash server side; answer the deployment
+        provider's URL to redirect to, with the browser secret for the login cookie."""
         attempt = LoginAttempt.start(
             return_to=return_to,
             now=await self._clock.now(),
             max_age_seconds=0 if step_up else None,
             organization=organization,
+            org_id=org_id,
+            login_hint=login_hint,
         )
         await self._attempts.put(attempt)
-        return await self._provider.authorization_url(attempt, redirect_uri=self._redirect_uri)
+        return attempt.started(await self._provider.authorization_url(attempt, redirect_uri=self._redirect_uri))
 
-    async def take_attempt(self, state: str) -> LoginAttempt:
-        """Single use: a replayed callback or a foreign ``state`` finds nothing (C-BE-03)."""
-        attempt = await self._attempts.take(state) if state else None
-        if attempt is None or attempt.expired(await self._clock.now()):
-            raise Unauthorized("The sign-in expired or was used already; start again.")
+    async def organization_by_slug(self, slug: str) -> Organization | None:
+        """In a resolver unit: the organization a ``consoleLogin`` slug names, or None (an unknown slug behaves as
+        none, so a slug cannot be probed)."""
+        return await self._organizations.get_by_slug(slug)
+
+    async def resolve_session(self, cookie_hash: bytes) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """In a resolver unit: the organization and console session a browser's cookie names."""
+        return await self._sessions.resolve(cookie_hash)
+
+    async def take_attempt(self, state: str) -> LoginAttempt | None:
+        """In a resolver unit of its own, which commits: remove and return the attempt ``state`` names, or None when it
+        is unknown or used already (single use, C-BE-03). It refuses nothing: ``accept_attempt`` decides after this
+        unit commits, because a refusal raised inside it would roll the removal back and leave a refused attempt
+        usable."""
+        return await self._attempts.take(state) if state else None
+
+    async def accept_attempt(self, attempt: LoginAttempt | None, browser: str | None) -> LoginAttempt:
+        """In a read-only unit, after the unit that took ``attempt`` committed: the attempt goes on only while it is
+        live and in the browser that started it. ``browser`` is the login cookie the callback brought; a missing or
+        different one answers as an expired sign-in, so a callback URL opened in another browser signs nobody in there
+        (login CSRF), and the attempt is used up already. A broker attempt's handle was never sent to a provider, so a
+        callback that names it is refused the same way."""
+        if (
+            attempt is None
+            or attempt.expired(await self._clock.now())
+            or attempt.purpose is LoginPurpose.BROKER
+            or not attempt.started_in(browser)
+        ):
+            raise Unauthorized(_GONE_ATTEMPT)
         return attempt
+
+    async def browser_member(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        """In ``org_id``'s read-only unit: the member of the browser's console session while it is live, or None."""
+        session = await self._sessions.get(org_id, session_id)
+        if session is None or not session.live(await self._clock.now()):
+            return None
+        return session.member_id
 
     async def exchange(self, attempt: LoginAttempt, code: str) -> IdTokenClaims:
         """Outside any transaction: the code exchange is a network call. The claims are not trusted until
@@ -174,11 +258,27 @@ class ConsoleLoginService:
         replaces: uuid.UUID | None = None,
     ) -> SignedIn:
         """Find or join the member, then open a new console session (a fresh id after every login, C-BE-03). A
-        step-up sign-in from a live session ends that session (``replaces``) so one browser keeps one session."""
+        step-up sign-in from a live session ends that session (``replaces``) so one browser keeps one session.
+
+        While the organization requires its own provider (R61.8), the deployment provider signs in none of its
+        members (``provider-required``) but its break-glass admins, and those only with a second factor in the ID
+        token (``second-factor-required``): their console session lasts 1 hour and reaches only the sign-in
+        settings, the members and the organization's reads, and every admin is told."""
         now = await self._clock.now()
-        member, joined_via = await self._member_for(org_id, claims)
+        existing, linked = await self._existing(org_id, claims)
+        purpose, factor = await self._deployment_gate(org_id, existing, claims, return_to=attempt.return_to)
+        if existing is not None:
+            member, joined_via = existing, None
+        else:
+            member, joined_via = await self._member_for(org_id, claims)
         if not member.active:
-            raise Forbidden("The membership is not active.", slug=ProblemType.MEMBERSHIP_INACTIVE)
+            raise SignInRefused(
+                "The membership is not active.",
+                slug=ProblemType.MEMBERSHIP_INACTIVE,
+                reason=RefusalReason.MEMBER_INACTIVE,
+                member_id=member.id,
+            )
+        identity_id = await self._deployment_identity(org_id, member, claims, linked, joined_via)
         if replaces is not None:
             previous = await self._sessions.get(org_id, replaces)
             if previous is not None and previous.member_id == member.id and previous.ended_at is None:
@@ -192,8 +292,12 @@ class ConsoleLoginService:
             baton_session_id=baton_session_id,
             now=now,
             auth_time=signed_in_at(claims, now),
+            purpose=purpose,
+            identity_id=identity_id,
         )
         await self._sessions.add(session)
+        if factor is not None:
+            await self._break_glass(org_id, member, session, factor)
         if joined_via is not None:
             attribution = Attribution(
                 org_id=org_id, trust=TrustLevel.CONSOLE, member_id=member.id, device_label=DeviceLabel.WEB_CONSOLE
@@ -205,6 +309,143 @@ class ConsoleLoginService:
                 attribution,
             )
         return SignedIn(session, cookie, csrf, attempt.return_to, joined_via is not None)
+
+    async def _existing(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member | None, MemberIdentity | None]:
+        """The member a deployment provider identity links to: through ``member_identities`` (provider null), else
+        through ``members.oidc_*`` until the contract migration removes them (ADR 0049 decision 3)."""
+        linked = (
+            await self._identities.find(org_id, None, claims.issuer, claims.subject)
+            if self._identities is not None
+            else None
+        )
+        if linked is not None:
+            member = await self._members.get(org_id, linked.member_id)
+            if member is not None:
+                return member, linked
+        return await self._members.find_by_oidc(org_id, claims.issuer, claims.subject), None
+
+    async def _deployment_gate(
+        self, org_id: uuid.UUID, member: Member | None, claims: IdTokenClaims | None, *, return_to: str | None
+    ) -> tuple[SessionPurpose, str | None]:
+        """The session a deployment provider sign-in may open in the organization, and the second factor of a
+        break-glass one; ``SignInRefused`` while the organization requires its provider and this is no break-glass
+        admin with a second factor (``claims`` None: a chooser's choice, which keeps no second factor). A member who
+        follows their own open identity link (``consoleLogin?link=``, which returns to ``/link/<id>``) gets a
+        link-only session instead (ADR 0049 decision 3)."""
+        if self._policies is None or self._providers is None:
+            return SessionPurpose.FULL, None
+        policy = await self._policies.get(org_id)
+        stored = await self._providers.current(org_id) if policy is not None and policy.required else None
+        if policy is None or not policy.required or stored is None or stored.provider.status is not ProviderStatus.ON:
+            return SessionPurpose.FULL, None
+        member_id = member.id if member is not None else None
+        if member is not None and await self._follows_link(org_id, member, return_to):
+            return SessionPurpose.LINK_ONLY, None
+        if member is None or not member.active or member.id not in policy.break_glass_admins:
+            raise SignInRefused(
+                "This organization signs in through its own provider.",
+                slug=ProblemType.PROVIDER_REQUIRED,
+                reason=RefusalReason.PROVIDER_REQUIRED,
+                member_id=member_id,
+            )
+        amr, acr = self._second_factor
+        factor = second_factor_of(claims, amr_values=amr, acr_values=acr) if claims is not None else None
+        if factor is None or member.org_role is not OrgRole.ADMIN:
+            raise SignInRefused(
+                "A break-glass sign-in needs a second factor; sign in again and finish its second step.",
+                slug=ProblemType.SECOND_FACTOR_REQUIRED,
+                reason=RefusalReason.SECOND_FACTOR_REQUIRED,
+                member_id=member_id,
+            )
+        return SessionPurpose.BREAK_GLASS, factor
+
+    async def _follows_link(self, org_id: uuid.UUID, member: Member, return_to: str | None) -> bool:
+        """Whether ``return_to`` is the console page of this active person's own open identity link."""
+        link_id = link_of(return_to)
+        if link_id is None or self._links is None or not member.active or member.kind is not MemberKind.PERSON:
+            return False
+        link = await self._links.get(org_id, link_id)
+        return (
+            link is not None
+            and link.member_id == member.id
+            and link.state is LinkState.OPEN
+            and link.expires_at > await self._clock.now()
+        )
+
+    async def _deployment_identity(
+        self,
+        org_id: uuid.UUID,
+        member: Member,
+        claims: IdTokenClaims,
+        linked: MemberIdentity | None,
+        joined_via: str | None,
+    ) -> uuid.UUID | None:
+        """The member's deployment provider identity, recorded as signed in now (D308): linked already, or linked now
+        for a member found through ``members.oidc_*`` or who just joined (``member.identity_linked``)."""
+        if self._identities is None:
+            return None
+        if linked is None:
+            via = {"invitation": LinkedVia.INVITATION, "group": LinkedVia.GROUP, "bootstrap": LinkedVia.BOOTSTRAP}
+            linked = MemberIdentity(
+                org_id=org_id,
+                id=uuid7(),
+                member_id=member.id,
+                provider_id=None,
+                issuer=claims.issuer,
+                subject=claims.subject,
+                subject_hash=identity_key(claims.issuer, claims.subject),
+                linked_via=via.get(joined_via or "", LinkedVia.SIGN_IN),
+            )
+            if not await self._identities.add(linked):
+                raise Unauthorized(_GONE_ATTEMPT)
+            attribution = Attribution(
+                org_id=org_id, trust=TrustLevel.CONSOLE, member_id=member.id, device_label=DeviceLabel.WEB_CONSOLE
+            )
+            await self._journal.record(
+                org_id,
+                ChainRef.organization(org_id),
+                [
+                    EntryDraft(
+                        "member.identity_linked",
+                        "member",
+                        member.id,
+                        {"identity": str(linked.id), "provider": None, "via": linked.linked_via.value},
+                    )
+                ],
+                attribution,
+            )
+        await self._identities.record_sign_in(org_id, linked.id)
+        return linked.id
+
+    async def _break_glass(self, org_id: uuid.UUID, member: Member, session: ConsoleSession, factor: str) -> None:
+        """``member.break_glass_signed_in`` and a notice to every admin (R61.8)."""
+        attribution = Attribution(
+            org_id=org_id, trust=TrustLevel.CONSOLE, member_id=member.id, device_label=DeviceLabel.WEB_CONSOLE
+        )
+        await self._journal.record(
+            org_id,
+            ChainRef.organization(org_id),
+            [
+                EntryDraft(
+                    "member.break_glass_signed_in",
+                    "member",
+                    member.id,
+                    {"console_session": str(session.id), "second_factor": factor},
+                )
+            ],
+            attribution,
+        )
+        if self._notices is not None:
+            await self._notices.tell(
+                org_id,
+                await self._members.active_admin_ids(org_id),
+                summary=(
+                    f"{sanitize_inline(member.display_name)} signed in with break-glass, through the deployment's "
+                    "provider, for up to 1 hour."
+                ),
+                ref_type="member",
+                ref_id=encode("mbr", member.id),
+            )
 
     async def _member_for(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member, str | None]:
         existing = await self._members.find_by_oidc(org_id, claims.issuer, claims.subject)
@@ -218,6 +459,18 @@ class ConsoleLoginService:
         if organization is None:
             raise Unauthorized("Unknown organization.")
         now = await self._clock.now()
+        group = organization.member_auto_join_group
+        would_join = invitation is not None or (group is not None and group in claims.groups and claims.email_verified)
+        if would_join and email is not None and invitation_is_not_bootstrap(invitation):
+            # D342, D353: a member's verified email never makes a second member, by any route but a link.
+            holders = await self._members.holding_email(org_id, email)
+            if holders:
+                raise SignInRefused(
+                    "Ask an admin of this organization for a link.",
+                    slug=ProblemType.LINK_REQUIRED,
+                    reason=RefusalReason.EMAIL_OF_MEMBER,
+                    member_id=holders[0].id,
+                )
         if invitation is not None:
             if invitation.email is not None and (not claims.email_verified or email is None):
                 raise Forbidden("Verify your email address with the identity provider, then sign in again.")
@@ -233,7 +486,6 @@ class ConsoleLoginService:
                 role = invitation.team_role or (TeamRole.LEAD if via == "bootstrap" else TeamRole.MEMBER)
                 await self._teams.put_member(org_id, TeamMembership(team_id, member.id, role))
             return member, via
-        group = organization.member_auto_join_group
         if group is not None and group in claims.groups and claims.email_verified:
             member = self._new_member(org_id, claims, OrgRole.MEMBER, now)
             await self._members.add(member)
@@ -241,7 +493,11 @@ class ConsoleLoginService:
                 org_id, TeamMembership(organization.default_team_id, member.id, TeamRole.MEMBER)
             )
             return member, "group"
-        raise Forbidden("You have no invitation to this organization; ask an admin.")
+        raise SignInRefused(
+            "You have no invitation to this organization; ask an admin.",
+            slug=ProblemType.ACCESS_DENIED,
+            reason=RefusalReason.NOT_A_MEMBER,
+        )
 
     @staticmethod
     def _new_member(org_id: uuid.UUID, claims: IdTokenClaims, role: OrgRole, now: dt.datetime) -> Member:
@@ -309,6 +565,12 @@ class ConsoleLoginService:
             or (member.oidc_issuer, member.oidc_subject) != (choice.issuer, choice.subject)
         ):
             raise Forbidden(_INACTIVE, slug=ProblemType.MEMBERSHIP_INACTIVE)
+        # A choice keeps no second factor: an organization that requires its provider refuses it, break-glass
+        # admins included, who sign in with the organization named instead.
+        held = await self._pending.find(secret_hash(cookie))
+        purpose, _ = await self._deployment_gate(
+            choice.org_id, member, None, return_to=held.return_to if held is not None else None
+        )
         taken = await self._pending.take(secret_hash(cookie))
         if taken is None:
             return None
@@ -322,6 +584,7 @@ class ConsoleLoginService:
             now=now,
             auth_time=taken.auth_time,
             secrets_of=chosen_session_secrets(cookie, choice.org_id),
+            purpose=purpose,
         )
         await self._sessions.add(session)
         return SignedIn(session, session_cookie, csrf, taken.return_to, joined=False)
@@ -350,6 +613,54 @@ class ConsoleLoginService:
     async def logout(self, session: ConsoleSession) -> None:
         session.end(await self._clock.now())
         await self._sessions.save(session)
+
+
+_CHECK_REASONS = {
+    "/iss": RefusalReason.ISSUER,
+    "/aud": RefusalReason.AUDIENCE,
+    "/azp": RefusalReason.AUDIENCE,
+    "/exp": RefusalReason.EXPIRED,
+    "/iat": RefusalReason.NOT_YET_VALID,
+    "/nbf": RefusalReason.NOT_YET_VALID,
+    "/nonce": RefusalReason.NONCE,
+    "/auth_time": RefusalReason.AUTH_TIME,
+}
+
+
+_LINK_PAGE = re.compile(r"^/link/(lnk_[0-7][0-9a-hjkmnp-tv-z]{25})$")
+
+
+def link_page(link: str) -> str:
+    """The console page ``consoleLogin?link=`` returns to; 422 for anything but a link id (``lnk_…``)."""
+    page = f"/link/{link}"
+    if _LINK_PAGE.fullmatch(page) is None:
+        raise ValidationFailed("link is an identity link's id.", errors=[("/link", "not a link id")])
+    return page
+
+
+def link_of(return_to: str | None) -> uuid.UUID | None:
+    """The identity link a return path names, or None."""
+    found = _LINK_PAGE.fullmatch(return_to or "")
+    if found is None:
+        return None
+    try:
+        return decode(found.group(1), "lnk")
+    except InvalidTypeIdError:
+        return None
+
+
+def deployment_refusal(failed: Unauthorized | ValidationFailed) -> SignInRefused:
+    """``sign_in.refused`` for the deployment provider's exchange or ID token check: the first check that failed
+    (``check_id_token`` names it by pointer), a token without a subject as ``subject`` (D376), anything else of the
+    exchange as ``token_request``. Only the pointer is read, never a value."""
+    reason = RefusalReason.TOKEN_REQUEST
+    if isinstance(failed, ValidationFailed):
+        errors = (failed.extensions or {}).get("errors") or []
+        pointer = errors[0].get("pointer") if errors and isinstance(errors[0], dict) else None
+        reason = _CHECK_REASONS.get(str(pointer), RefusalReason.SIGNATURE)
+    elif failed.detail == NO_SUBJECT:
+        reason = RefusalReason.SUBJECT
+    return SignInRefused("The sign-in could not be verified.", slug=ProblemType.ACCESS_DENIED, reason=reason)
 
 
 def validate_callback(code: str | None, state: str | None, error: str | None) -> tuple[str, str]:

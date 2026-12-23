@@ -72,6 +72,9 @@ class ClaimFilter:
     states: tuple[ClaimState, ...] = (ClaimState.GRANTED, ClaimState.WAITING)
     source_id: uuid.UUID | None = None
     item_ids: tuple[uuid.UUID, ...] = ()
+    visible_projects: frozenset[uuid.UUID] | None = None
+    """Only the claims of these projects and of no project (None: of any project): the reader's, filtered in the read
+    so that a page and its cursor hold only claims the reader may see (D185)."""
 
 
 class ClaimReader(Protocol):
@@ -92,20 +95,80 @@ class ClaimReader(Protocol):
         ...
 
     async def list(self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest) -> Page[Claim]: ...
-    async def scopes_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[str]:
-        """Scopes of the session's granted (not carried) and waiting claims."""
+    async def others_in_source(
+        self,
+        org_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID | None,
+        branch_keys: Sequence[str] | None,
+        limit: int,
+        project_id: uuid.UUID,
+    ) -> list[Claim]:
+        """The newest ``limit`` live granted claims of the source in ``project_id`` not held by ``besides_session``
+        (claims of no session included), in ``list``'s order, whose stored branch key is one of ``branch_keys`` (any
+        when None), in one limited read."""
+        ...
+
+    async def others_by_branch(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, *, besides_session: uuid.UUID | None, project_id: uuid.UUID
+    ) -> dict[str, int]:
+        """How many of the claims ``others_in_source`` reads there are on each stored branch key (a key with none is
+        absent), counted without loading them."""
+        ...
+
+    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        """How many live granted claims the project holds."""
+        ...
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+    ) -> list[Claim]:
+        """The live granted claims of the sessions, by session, then in ``list``'s order, in one read; with
+        ``limit``, each session's newest ``limit`` only."""
+        ...
+
+    async def live_counts_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, int]:
+        """How many live granted claims each session holds; a session holding none is absent."""
+        ...
+
+    async def any_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """Whether the member holds or waits for a claim, or ever did, in any state and any project (ended claims
+        stay until their cleanup): one existence read of the member's rows (``claims_member_ix``)."""
+        ...
+
+    async def scopes_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, carried: bool = False) -> list[str]:
+        """Scopes of the session's granted (not carried) and waiting claims; with ``carried``, of the granted claims
+        a pending handoff carries too (a revocation releases them, claims.md P13)."""
+        ...
+
+    async def carried_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> dict[uuid.UUID, str]:
+        """The granted session-bound and connector claims a handoff carries whose holder session ran on the device
+        and has ended: each claim's id and its scope (D323). A live session's claims end in its own session end
+        (P13); item locks are the member's (P12)."""
         ...
 
     async def queue(self, org_id: uuid.UUID, claim: Claim) -> list[Claim]:
         """Waiting claims of the claim's scope, in queue order."""
         ...
 
-    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str]) -> list[Claim]:
-        """Waiting claims of every scope in ``scopes``, in queue order (``queued_at``, then id), in one read."""
+    async def waiting_in_scopes(
+        self, org_id: uuid.UUID, scopes: Sequence[str], *, near: Mapping[uuid.UUID, Collection[str]] | None = None
+    ) -> list[Claim]:
+        """Waiting claims of every scope in ``scopes``, in queue order (``queued_at``, then id), in one read. With
+        ``near`` (each source's pattern prefixes), at least every waiter that can overlap a plain path claim of one of
+        those sources with one of its prefixes, and every waiter that is not a plain path claim."""
         ...
 
     async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:
         """The sweeper's queries of P7 (``FOR UPDATE SKIP LOCKED``), grouped by scope."""
+        ...
+
+    async def oldest_due(self, org_id: uuid.UUID) -> float:
+        """Seconds the oldest granted claim the sweeper's queries find past its end has waited, by database time; 0.0
+        when none is due."""
         ...
 
     async def due_organizations(self) -> list[uuid.UUID]:
@@ -123,8 +186,8 @@ class ClaimReader(Protocol):
         ...
 
     async def ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
-        """Granted claims whose maximum hold (``hold_until``) or connector lease (``lease_end``) ends in
-        ``[start, end)``: the claims to warn 10 minutes ahead (R4.6, R38.24)."""
+        """Granted claims whose maximum hold (``hold_until``), connector lease or parked claim's lease (``lease_end``)
+        ends in ``[start, end)``: the claims to warn 10 minutes ahead (R4.6, R38.24, R35.15)."""
         ...
 
     async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> list[Claim]: ...
@@ -176,6 +239,25 @@ class ClaimCounts(Protocol):
         ...
 
 
+class MemberClaims(Protocol):
+    """A member's own live claims in a project, the newest with their count in one read (the briefing, R41.6)."""
+
+    async def of_member_in_project(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        besides_session: uuid.UUID | None,
+        limit: int,
+    ) -> tuple[list[Claim], int]:
+        """The newest ``limit`` live granted claims the member holds in the project, work item locks aside, that
+        ``besides_session`` does not hold (their other sessions' and connector claims, and those parked for them),
+        in ``list``'s order, and how many there are: one read, the count a window over the same rows
+        (``claims_member_live_ix``)."""
+        ...
+
+
 class TouchedPaths(Protocol):
     """The paths the journal names in a source of a project (``journal_paths`` of roles ``edited``, ``committed``
     and ``moved_to``, of entries of that project), for the claims map (ADR 0046)."""
@@ -202,6 +284,15 @@ class TouchedPaths(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class SessionHolder:
+    """Who a live session belongs to: its member (None for a service account's own session) and the service account
+    whose delegated token opened it (None for a session the person's own tokens opened)."""
+
+    member_id: uuid.UUID | None
+    service_account_id: uuid.UUID | None
+
+
 class SessionLeases(Protocol):
     """The sessions row a claim's lease follows (written by the coordination adapter inside the scope lock)."""
 
@@ -219,8 +310,14 @@ class SessionLeases(Protocol):
         """True when the session is in state ``active`` (a break of an active holder needs a confirmation)."""
         ...
 
-    async def member_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
-        """The member of a session that has not ended (a request that names its session is checked against it)."""
+    async def project_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        """The project of a session that has not ended; None for an ended or unknown session, or one in no
+        project."""
+        ...
+
+    async def holder_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> SessionHolder | None:
+        """The member and the service account of a session that has not ended; None for an ended or unknown one (a
+        request or a check that names its session is checked against it)."""
         ...
 
     async def on_branch(
@@ -255,15 +352,20 @@ class PathProject:
     """``git`` or ``folder``: path claims in a folder source are advisory and every-branch (D90)."""
     base_uri: str | None = None
     """A folder's synced library: its path claims are compared in the library's document key space (D75)."""
+    name: str | None = None
+    """The project's name, as the answers that name a parked claim's project print it (D413); None where the port's
+    reader does not say."""
 
 
 @dataclass(frozen=True, slots=True)
 class SourceInfo:
-    """A source by id: its kind and the projects its live bindings name."""
+    """A source by id: its kind, the projects its live bindings name now, and the name the portfolio shows (its
+    display URL; None where the port's reader does not say, and then no claim names it)."""
 
     id: uuid.UUID
     kind: str
     project_ids: frozenset[uuid.UUID]
+    name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +385,17 @@ class Projects(Protocol):
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None: ...
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None: ...
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
+    async def project_roles(
+        self, principal: Principal, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ProjectRole]:
+        """The caller's role on each of ``project_ids`` that it holds one on, in one read: a list of claims tests
+        every claim's project against them once, not one read per claim."""
+        ...
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        """Every project the caller may see (within its token's project limit and with a role there), in one read."""
+        ...
+
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project with exactly one binding (``ResourceRef.project`` names the source this way)."""
         ...

@@ -10,12 +10,15 @@ from typing import Any, cast
 from pyfly.container import Provider
 
 from baton_protocol.ids import encode
+from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi, NodeView, OwnSession, PlannedWork, SessionRefFacts
 from baton_server.identity.application.api import IdentityApi
 from baton_server.identity.application.references import References as People
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.ledger.application.bindings import (
+    CarriedWorkProjects,
+    ExecutionActivityAgents,
     ExecutionGateway,
     ExecutionNodeFacts,
     IdentityDirectory,
@@ -32,6 +35,10 @@ LAPTOP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de7100000001")
 SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
 LANE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a4e00000001")
 STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000001")
+ACTIVITY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-ac7100000001")
+RUN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2a0000000001")
+CLAIM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-c1a100000001")
+PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-bbbbbbbbbbbb")
 AT = dt.datetime(2026, 12, 21, 17, 0, tzinfo=dt.UTC)
 SESSION_REF = {"id": encode("ses", SESSION), "host_kind": "claude-code", "started_at": "2026-12-21T16:00:00.000000Z"}
 
@@ -64,10 +71,28 @@ class Identity:
 class Execution:
     def __init__(self) -> None:
         self.session_reads = 0
+        self.run_reads: list[set[uuid.UUID]] = []
+        self.session_project_reads: list[set[uuid.UUID]] = []
+
+    async def run_projects(self, org_id: uuid.UUID, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
+        self.run_reads.append(set(ids))
+        return {RUN: PROJECT} if RUN in ids else {}
+
+    async def session_projects(
+        self, org_id: uuid.UUID, ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        self.session_project_reads.append(set(ids))
+        return {SESSION: PROJECT} if SESSION in ids else {}
 
     async def session_refs(self, org_id: uuid.UUID, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, SessionRefFacts]:
         self.session_reads += 1
         return {SESSION: SessionRefFacts(SESSION_REF, ANA, AGENT, LAPTOP)} if SESSION in ids else {}
+
+    async def activity_sessions(
+        self, org_id: uuid.UUID, ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, SessionRefFacts]:
+        self.session_reads += 1
+        return {ACTIVITY: SessionRefFacts(SESSION_REF, ANA, AGENT, LAPTOP)} if ACTIVITY in ids else {}
 
     async def lane_refs(self, org_id: uuid.UUID, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
         return {LANE: {"id": encode("lan", LANE), "label": "backend"}} if LANE in ids else {}
@@ -76,7 +101,7 @@ class Execution:
         return OwnSession(SESSION, ANA, AGENT, LAPTOP, None) if session_id == SESSION else None
 
     async def planned(self, principal: Principal, **_: object) -> list[PlannedWork]:
-        return [PlannedWork("step", STEP, 30, "backend", frozenset({STEP}))]
+        return [PlannedWork("step", STEP, 30, "backend", frozenset({STEP}), calibrates=False)]
 
     async def describe(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, NodeView]:
         if kind != "session" or SESSION not in ids:
@@ -153,11 +178,50 @@ async def test_the_execution_gateway_maps_executions_reads_onto_the_ledgers_port
     assert (produced.member_id, produced.agent_id, produced.device_id) == (ANA, AGENT, LAPTOP)
     assert await gateway.session(caller(), uuid.uuid4()) is None
     (planned,) = await gateway.planned(caller(), project_ids=[], run_id=None, kind_of_work=None, start=AT, end=AT)
-    assert (planned.ref, planned.estimate_minutes, planned.step_ids) == (
+    assert (planned.ref, planned.estimate_minutes, planned.step_ids, planned.calibrates) == (
         NodeRef.of(NodeType.STEP, STEP),
         30,
         frozenset({STEP}),
+        False,
     )
+
+
+async def test_each_activity_is_answered_with_its_sessions_agent_and_no_ids_read_nothing() -> None:
+    _, execution = bindings()
+    agents = ExecutionActivityAgents(provided(cast("ExecutionApi", execution)))
+    assert await agents.activity_agents(ORG, [ACTIVITY, uuid.uuid4()]) == {ACTIVITY: AGENT}
+    assert await agents.activity_agents(ORG, []) == {}
+    assert execution.session_reads == 1
+
+
+class Coordination:
+    def __init__(self) -> None:
+        self.claim_reads: list[set[uuid.UUID]] = []
+
+    async def claim_project_ids(
+        self, org_id: uuid.UUID, ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        self.claim_reads.append(set(ids))
+        return {CLAIM: None} if CLAIM in ids else {}
+
+
+async def test_carried_claims_runs_and_sessions_are_placed_by_coordination_and_execution_and_no_ids_read_nothing() -> (
+    None
+):
+    _, execution = bindings()
+    coordination = Coordination()
+    carried = CarriedWorkProjects(
+        provided(cast("CoordinationApi", coordination)), provided(cast("ExecutionApi", execution))
+    )
+    unknown = uuid.uuid4()
+    assert await carried.claim_projects(ORG, [CLAIM, unknown]) == {CLAIM: None}
+    assert await carried.run_projects(ORG, [RUN, unknown]) == {RUN: PROJECT}
+    assert await carried.claim_projects(ORG, []) == {}
+    assert await carried.session_projects(ORG, [SESSION, unknown]) == {SESSION: PROJECT}
+    assert await carried.run_projects(ORG, []) == {}
+    assert await carried.session_projects(ORG, []) == {}
+    assert (coordination.claim_reads, execution.run_reads) == ([{CLAIM, unknown}], [{RUN, unknown}])
+    assert execution.session_project_reads == [{SESSION, unknown}]
 
 
 async def test_nodes_are_described_by_execution_and_identity_and_unknown_ones_are_absent() -> None:

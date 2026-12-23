@@ -9,7 +9,7 @@ from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.mentions import mention_handles
 from baton_server.inbox.domain.requests import Addressee, Request, RequestKind, RequestState
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, PersonRequired, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
@@ -79,34 +79,46 @@ def test_sending_records_the_kind_the_addressee_and_the_due_time() -> None:
 
 def test_the_addressee_answers_and_the_request_closes() -> None:
     asked = request()
-    events = asked.answer(words("Looks good", BEN), by=by(BEN), in_team=False, now=NOW)
+    events = asked.answer(words("Looks good", BEN), by=by(BEN), in_team=False, as_person=True, now=NOW)
     assert (asked.state, asked.answered_by_member_id, events[0].payload) == (
         RequestState.ANSWERED,
         BEN,
         {"by": str(BEN)},
     )
     with pytest.raises(TransitionNotAllowed):
-        asked.answer(words("again", BEN), by=by(BEN), in_team=False, now=NOW)
+        asked.answer(words("again", BEN), by=by(BEN), in_team=False, as_person=True, now=NOW)
 
 
 def test_someone_else_cannot_answer() -> None:
     with pytest.raises(Forbidden):
-        request().answer(words("me too"), by=by(ANA), in_team=False, now=NOW)
+        request().answer(words("me too"), by=by(ANA), in_team=False, as_person=True, now=NOW)
 
 
 def test_a_team_request_is_answered_by_any_member_of_the_team() -> None:
     asked = request(to=Addressee(team_id=TEAM))
-    asked.answer(words("done", BEN), by=by(BEN), in_team=True, now=NOW)
+    asked.answer(words("done", BEN), by=by(BEN), in_team=True, as_person=True, now=NOW)
     assert asked.state is RequestState.ANSWERED
 
 
 def test_an_agent_answers_a_question_for_its_member_but_never_an_approval() -> None:
     question = request()
-    question.answer(words("yes", BEN), by=by(BEN, AGENT), in_team=False, now=NOW)
+    question.answer(words("yes", BEN), by=by(BEN, AGENT), in_team=False, as_person=False, now=NOW)
     assert question.answered_by_agent_id == AGENT
     approval = request(RequestKind.APPROVAL)
-    with pytest.raises(Forbidden):
-        approval.answer(words("approved", BEN), by=by(BEN, AGENT), in_team=False, now=NOW)
+    with pytest.raises(PersonRequired):
+        approval.answer(words("approved", BEN), by=by(BEN, AGENT), in_team=False, as_person=False, now=NOW)
+
+
+def test_an_approval_is_answered_only_as_the_person_though_the_caller_names_no_agent() -> None:
+    """The device token without a used person confirmation names no agent, yet acts as one (ADR 0047)."""
+    approval = request(RequestKind.APPROVAL)
+    with pytest.raises(PersonRequired) as refused:
+        approval.answer(words("approved", BEN), by=by(BEN), in_team=False, as_person=False, now=NOW)
+    assert refused.value.extensions["how"] == {"console_path": "/inbox"}
+    with pytest.raises(PersonRequired):
+        approval.decline(words("not now", BEN), by=by(BEN), in_team=False, as_person=False, now=NOW)
+    approval.answer(words("approved", BEN), by=by(BEN), in_team=False, as_person=True, now=NOW)
+    assert approval.state is RequestState.ANSWERED
 
 
 def test_only_the_sender_withdraws_and_a_decline_needs_a_reason() -> None:
@@ -114,8 +126,8 @@ def test_only_the_sender_withdraws_and_a_decline_needs_a_reason() -> None:
     with pytest.raises(Forbidden):
         asked.withdraw(by_member_id=BEN)
     with pytest.raises(ValidationFailed):
-        asked.decline(None, by=by(BEN), in_team=False, now=NOW)
-    asked.decline(words("not mine", BEN), by=by(BEN), in_team=False, now=NOW)
+        asked.decline(None, by=by(BEN), in_team=False, as_person=True, now=NOW)
+    asked.decline(words("not mine", BEN), by=by(BEN), in_team=False, as_person=True, now=NOW)
     assert asked.state is RequestState.DECLINED
 
 
@@ -145,24 +157,26 @@ def step_approval() -> Request:
 def test_a_step_approver_approves_without_a_note_and_a_rejection_needs_a_reason_of_ten_characters() -> None:
     approved = step_approval()
     assert approved.is_step_approval
-    events = approved.answer_approval(None, approve=True, by=by(BEN), as_person=False, now=NOW)
+    events = approved.answer_approval(None, approve=True, by=by(BEN), as_person=True, now=NOW)
     assert (approved.state, approved.answer_text, events[0].type) == (RequestState.ANSWERED, None, "request.answered")
     rejected = step_approval()
     with pytest.raises(ValidationFailed) as short:
-        rejected.answer_approval(words("too thin", BEN), approve=False, by=by(BEN), as_person=False, now=NOW)
+        rejected.answer_approval(words("too thin", BEN), approve=False, by=by(BEN), as_person=True, now=NOW)
     assert short.value.slug == "reason-required"
     rejected.answer_approval(
-        words("The sizing cites a 2019 source.", BEN), approve=False, by=by(BEN), as_person=False, now=NOW
+        words("The sizing cites a 2019 source.", BEN), approve=False, by=by(BEN), as_person=True, now=NOW
     )
     assert rejected.state is RequestState.ANSWERED
 
 
 def test_an_agent_answers_a_step_approval_only_as_its_person_through_the_confirmed_tool() -> None:
     asked = step_approval()
-    with pytest.raises(Forbidden):
+    with pytest.raises(PersonRequired):
         asked.answer_approval(None, approve=True, by=by(BEN, AGENT), as_person=False, now=NOW)
+    with pytest.raises(PersonRequired):
+        asked.answer_approval(None, approve=True, by=by(BEN), as_person=False, now=NOW)  # a device token, unconfirmed
     with pytest.raises(Forbidden):
-        asked.answer_approval(None, approve=True, by=by(ANA), as_person=False, now=NOW)
+        asked.answer_approval(None, approve=True, by=by(ANA), as_person=True, now=NOW)  # not the approver
     asked.answer_approval(None, approve=True, by=by(BEN, AGENT), as_person=True, now=NOW)
     assert asked.answered_by_agent_id == AGENT
 

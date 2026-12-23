@@ -13,7 +13,7 @@ from pyfly.data import Isolation, transactional
 from baton_protocol.ids import encode
 from baton_server.shared.kernel.errors import StaleVersion, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
-from baton_server.work.application.board import BoardService
+from baton_server.work.application.board import BoardService, MyWorkService
 from baton_server.work.application.bodies import (
     Body,
     WorkBodies,
@@ -43,6 +43,7 @@ from baton_server.work.application.commands import (
     GetPlan,
     GetPlanWork,
     GetReconcileReport,
+    ListAssignments,
     ListBoardCards,
     ListChildren,
     ListComments,
@@ -354,7 +355,7 @@ class VerifyPlanBodyHandler(_WorkHandler, CommandHandler[VerifyPlanBody, Body]):
 class GetItemHandler(_WorkHandler, QueryHandler[GetItem, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetItem) -> Body:
-        return await self._bodies.item(await self._work.item(m.principal, m.ref))
+        return await self._bodies.item(await self._work.item(m.principal, m.ref, moment=m.moment))
 
 
 @command_handler
@@ -496,6 +497,20 @@ class _PlanWorkHandler:
         super().__init__()
         self._plan_work = plan_work
         self._bodies = bodies
+
+
+@query_handler
+@service
+class ListAssignmentsHandler(QueryHandler[ListAssignments, Body]):
+    def __init__(self, my_work: MyWorkService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._my_work = my_work
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListAssignments) -> Body:
+        page = await self._my_work.assignments(m.principal, m.filters, limit=m.limit, cursor=m.cursor, moment=m.moment)
+        return await self._bodies.assignments(m.principal.org_id, page)
 
 
 @query_handler

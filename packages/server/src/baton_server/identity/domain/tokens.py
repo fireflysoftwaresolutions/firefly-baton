@@ -19,7 +19,7 @@ from pyfly.domain import AggregateRoot, ValueObject
 
 from baton_protocol.canonical import format_time
 from baton_protocol.problems import ProblemType
-from baton_server.shared.kernel.errors import Unauthorized, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft
 from baton_server.shared.kernel.principal import Scope
 
@@ -212,6 +212,9 @@ class Token(AggregateRoot[uuid.UUID]):
         state = self.usable_at(now)
         if state is TokenState.EXPIRED:
             raise Unauthorized("The token has expired.", slug=ProblemType.TOKEN_EXPIRED)
+        if state is TokenState.REVOKED and self.revoked_reason is RevocationReason.SESSION_ENDED:
+            # ADR 0037 decision 3: the client starts a new session; every other revocation stays 401
+            raise Conflict(ProblemType.SESSION_ENDED, "The session has ended; start a new one.")
         if state in (TokenState.REVOKED, TokenState.REUSED_AFTER_ROTATION):
             raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
 
@@ -296,6 +299,14 @@ class TokenState(StrEnum):
     EXPIRED = "expired"
     REVOKED = "revoked"
     REUSED_AFTER_ROTATION = "reused_after_rotation"
+
+
+class TokenRevokedMeanwhile(Exception):  # noqa: N818 - a refusal, answered as 401 token-revoked
+    """A revocation committed while a successor's write waited for the token's row: nothing is issued."""
+
+    def __init__(self, token_id: uuid.UUID) -> None:
+        super().__init__("the token was revoked meanwhile")
+        self.token_id = token_id
 
 
 class TokenReuseDetected(Exception):  # noqa: N818 - a detection, answered as 401 after the family is revoked
