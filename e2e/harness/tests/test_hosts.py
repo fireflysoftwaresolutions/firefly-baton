@@ -189,6 +189,19 @@ def test_codex_runs_hooks_through_a_shell_with_the_patch_paths(recorder: Recorde
     assert (run["env"]["CODEX_THREAD_ID"], call.applied) == (host.session_id, False)
 
 
+def test_an_edit_names_its_file_as_the_agent_wrote_it(recorder: Recorder, tmp_path: Path) -> None:
+    """An agent on Windows may name the file in another case, with a lowercase drive letter: the hook gets that
+    text, not the harness's own path, while the file edited is the same one."""
+    recorder.answer({"pre-tool": {"stdout": CODEX_DENY}})
+    named = "c:\\Users\\Ana María\\payments\\Src\\API\\Users.py"
+    for kind in ("codex", "claude-code"):
+        host = simulated(kind, recorder, tmp_path / kind)
+        host.edit("src/api/users.py", "return 0", "return 1", as_named=named)
+    codex, claude = (json.loads(run["stdin"])["tool_input"] for run in recorder.runs())
+    assert f"*** Update File: {named}\n" in codex["command"]
+    assert claude["file_path"] == named
+
+
 def test_codex_creates_a_file_with_an_add_patch(recorder: Recorder, tmp_path: Path) -> None:
     host = simulated("codex", recorder, tmp_path)
     call = host.create("src/api/new.py", "x = 1\n")

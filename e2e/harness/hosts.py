@@ -308,17 +308,21 @@ class SimulatedHost:
         """
         return self.end() if self._open else []
 
-    def edit(self, path: str, old: str, new: str) -> ToolCall:
-        """Change ``old`` to ``new`` in the repository file ``path``: Claude Code's Edit, Codex's apply_patch update."""
+    def edit(self, path: str, old: str, new: str, *, as_named: str | None = None) -> ToolCall:
+        """Change ``old`` to ``new`` in the repository file ``path``: Claude Code's Edit, Codex's apply_patch update.
+
+        ``as_named`` is the file as the agent names it, when that differs from the checkout's own path: another case
+        or a lowercase drive letter on Windows, where the volume finds the same file."""
         target = self.root / path
+        named = as_named if as_named is not None else str(target)
         if self.kind == "claude-code":
             tool = "Edit"
             pre = self._payload(
-                "PreToolUse.Edit", tool_input={"file_path": str(target), "old_string": old, "new_string": new}
+                "PreToolUse.Edit", tool_input={"file_path": named, "old_string": old, "new_string": new}
             )
         else:
             tool = "apply_patch"
-            patch = _patch("Update", target, old=old, new=new)
+            patch = _patch("Update", named, old=old, new=new)
             pre = self._payload("PreToolUse.apply_patch.update", tool_input={"command": patch})
         return self._tool(tool, target, pre, apply=lambda: _replace(target, old, new), old=old, new=new)
 
@@ -394,18 +398,7 @@ class SimulatedHost:
             program = shutil.which(command.command, path=environment.get("PATH")) or command.command
             return [program, *command.args]
         text = command.windows_command if processes.IS_WINDOWS and command.windows_command else command.command
-        shell = self.shell or ("powershell" if processes.IS_WINDOWS else "bash")
-        match shell:
-            case "powershell":
-                return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", text]
-            case "pwsh":
-                return ["pwsh", "-NoProfile", "-NonInteractive", "-Command", text]
-            case "cmd":
-                return ["cmd.exe", "/d", "/s", "/c", text]
-            case "bash":
-                return [shutil.which("bash") or "/bin/sh", "-c", text]
-            case "sh":
-                return ["/bin/sh", "-c", text]
+        return shell_argv(self.shell or ("powershell" if processes.IS_WINDOWS else "bash"), text)
 
     def _host_environment(self, event: str | None = None) -> dict[str, str]:
         assert self.fixtures is not None
@@ -497,7 +490,23 @@ def _replace(target: Path, old: str, new: str) -> None:
     target.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
 
 
-def _patch(action: Literal["Update", "Add"], target: Path, *, old: str = "", new: str) -> str:
+def shell_argv(shell: Shell, text: str) -> list[str]:
+    """How a host runs a hook command through ``shell``: Windows PowerShell 5.1, PowerShell 7, cmd.exe, bash (Git
+    Bash on Windows) or sh."""
+    match shell:
+        case "powershell":
+            return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", text]
+        case "pwsh":
+            return ["pwsh", "-NoProfile", "-NonInteractive", "-Command", text]
+        case "cmd":
+            return ["cmd.exe", "/d", "/s", "/c", text]
+        case "bash":
+            return [shutil.which("bash") or "/bin/sh", "-c", text]
+        case "sh":
+            return ["/bin/sh", "-c", text]
+
+
+def _patch(action: Literal["Update", "Add"], target: Path | str, *, old: str = "", new: str) -> str:
     lines = ["*** Begin Patch", f"*** {action} File: {target}"]
     if action == "Update":
         lines.append("@@")
