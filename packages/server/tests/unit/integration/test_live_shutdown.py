@@ -4,7 +4,7 @@ signal during the drain, stops it at once. Ctrl+Break on Windows stops it as Ctr
 the stop. A management server that does not take the stop signals in time is warned about. The LISTEN connection's
 readiness fails only after 5 seconds down.
 
-The chained handlers are called directly, as the process would call them; no signal is sent.
+The chained handlers are called directly, as the process would call them; only Ctrl+Break is raised as a signal.
 """
 
 import asyncio
@@ -171,8 +171,9 @@ async def test_ctrl_break_stops_the_server_as_ctrl_c_and_a_second_one_forces_the
 ) -> None:
     """Uvicorn stops on Ctrl+Break on Windows (``SIGBREAK``), but forces the stop on a second ``SIGINT`` only. Through
     the chain, the first Ctrl+Break fails readiness and ends the live streams before the server stops, without the
-    drain a SIGTERM gets, and the second forces the stop. Outside Windows a stand-in signal plays Ctrl+Break, so the
-    case runs on every platform; its handler is called directly, as on Windows."""
+    drain a SIGTERM gets, and the second forces the stop. Each Ctrl+Break is raised through the C runtime's signal
+    delivery (``signal.raise_signal``), so on the Windows runner a real ``SIGBREAK`` reaches the installed chain;
+    outside Windows a stand-in signal plays Ctrl+Break, so the case runs on every platform."""
     ctrl_break = getattr(signal, "SIGBREAK", None)
     if ctrl_break is None:
         ctrl_break = signal.SIGUSR1
@@ -184,11 +185,11 @@ async def test_ctrl_break_stops_the_server_as_ctrl_c_and_a_second_one_forces_the
     shutdown, readiness, actions = stopping(3600)  # a drain Ctrl+Break must not wait for
     try:
         await shutdown.start()
-        signal.getsignal(ctrl_break)(ctrl_break, None)  # type: ignore[operator]
+        signal.raise_signal(ctrl_break)
         await until(lambda: server.should_exit)
         assert (await status(readiness), actions, server.force_exit) == ("OUT_OF_SERVICE", ["streams ended"], False)
 
-        signal.getsignal(ctrl_break)(ctrl_break, None)  # type: ignore[operator]  # the second Ctrl+Break
+        signal.raise_signal(ctrl_break)  # the second Ctrl+Break
         await until(lambda: server.force_exit)
     finally:
         await shutdown.stop()

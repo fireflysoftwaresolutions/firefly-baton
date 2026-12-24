@@ -192,8 +192,7 @@ async def test_a_client_that_leaves_mid_body_is_a_disconnect_not_a_server_error(
     assert "trace" not in logged.events[0]
     after = _statuses()
     counted = {status: after[status] - before.get(status, 0.0) for status in after}
-    assert sum(counted.values()) == 1, f"the request is counted once: {counted}"
-    assert not any(status.startswith("5") and count for status, count in counted.items()), counted
+    assert {status: count for status, count in counted.items() if count} == {"499": 1.0}
 
 
 async def test_a_real_error_after_the_whole_body_is_still_an_unhandled_500(app: FastAPI, logged: RecordedLog) -> None:
