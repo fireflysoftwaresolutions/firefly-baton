@@ -15,7 +15,7 @@ from baton_server.coordination.application.views import ClaimView
 from baton_server.inbox.application.commands import ListRequests
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.catalog import Catalog
-from baton_server.integration.mcp.tools.status import StatusTools
+from baton_server.integration.mcp.tools.status import HANDOFF_REQUEST_PAGES, StatusTools
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.mcp.support import caller
 from packages.server.tests.mcp.test_status_notices import CONTRACTS, Heads, RunSteps, Titles
@@ -94,3 +94,27 @@ async def test_no_page_is_read_past_the_oldest_grant() -> None:
 
     assert found == {}
     assert kit.asked == [None], "every request on the first page is older than the grant"
+
+
+async def test_reading_stops_at_the_page_where_every_held_claim_found_its_request() -> None:
+    held = held_view(granted_minutes=0)
+    subject = f"claim:{encode('clm', held.claim.id)}"
+    asked = request(subject, 900, kind="handoff")
+    newer_than_the_grant = [request(f"item:T-{n}", 890 - n // 10) for n in range(PAGE * 3)]
+    kit = Pages([asked, *newer_than_the_grant])
+
+    found = await tools(kit)._handoff_requests(call(), [held])
+
+    assert found == {held.claim.id: asked}
+    assert kit.asked == [None], "the first page holds the only held claim's request"
+
+
+async def test_a_request_that_no_page_holds_is_looked_for_on_a_bounded_number_of_pages() -> None:
+    held = held_view(granted_minutes=0)
+    newer_than_the_grant = [request(f"item:T-{n}", 900 - n // 100) for n in range(PAGE * (HANDOFF_REQUEST_PAGES + 3))]
+    kit = Pages(newer_than_the_grant)
+
+    found = await tools(kit)._handoff_requests(call(), [held])
+
+    assert found == {}
+    assert len(kit.asked) == HANDOFF_REQUEST_PAGES

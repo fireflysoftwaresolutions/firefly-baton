@@ -118,6 +118,8 @@ WAITERS = 20
 ITEMS_PER_HANDOFF = 5
 ITEMS_LIMIT = 50
 """The titles ``handoff_items`` carries: the first 5 items of each pending handoff, at most 50 in all."""
+HANDOFF_REQUEST_PAGES = 5
+"""The most pages of received requests read for the held claims' handoff requests: 1,000 requests, newest first."""
 LIMITS = ("lease_minutes", "connector_claim_lease_minutes", "max_hold_minutes")
 CONNECTOR = "connector"
 READER_LISTS = ("waiting_for_me", "my_pending_handoffs", "my_waits", "my_conflicts", "handoff_items")
@@ -722,14 +724,15 @@ class StatusTools(ToolSet):
 
     async def _handoff_requests(self, call: ToolCall, held: Sequence[ClaimView]) -> dict[uuid.UUID, dict[str, Any]]:
         """The newest handoff request the reader received about each held claim since it was granted, open or
-        answered: the received requests page by page (newest first), until each held claim has one or a page reaches
-        past the oldest grant, before which no request can be about a held claim."""
+        answered: the received requests page by page (newest first), until each held claim has one, a page reaches
+        past the oldest grant, before which no request can be about a held claim, or ``HANDOFF_REQUEST_PAGES`` pages
+        were read."""
         subjects = {f"claim:{typeid('clm', view.claim.id)}": view for view in held}
         grants = [view.claim.granted_at or view.claim.requested_at for view in held]
         oldest = min((grant for grant in grants if grant is not None), default=None)
         found: dict[uuid.UUID, dict[str, Any]] = {}
         cursor: str | None = None
-        while True:
+        for _ in range(HANDOFF_REQUEST_PAGES):
             page = await self._kit.ask(ListRequests(call.principal, limit=MAX_LIMIT, cursor=cursor, direction=RECEIVED))
             items = _items(page)
             for request in items:
@@ -746,7 +749,8 @@ class StatusTools(ToolSet):
             last = parse_time(items[-1].get("created_at")) if items else None
             past = oldest is None or last is None or last < oldest
             if cursor is None or len(found) == len(held) or past:
-                return found
+                break
+        return found
 
     async def _handoff_items(self, call: ToolCall, handoffs: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
         """The titles of the first items of each pending handoff that the reader may read, in the handoffs' order:
