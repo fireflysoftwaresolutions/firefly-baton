@@ -349,6 +349,10 @@ process step, named in the gap, not by a test.
 | AC-205 | R42.5 | `packages/server/tests/web/test_portfolio.py::test_a_dataset_address_with_a_password_is_refused_and_no_source_answer_entry_or_log_line_holds_it` | unit | proved | |
 | AC-210 | R44.1, R44.2 | `packages/server/tests/unit/ledger/test_findings_services.py::test_a_finding_needs_a_citation_and_the_journal_keeps_only_the_passages_hash` (D920: the passage is erasable text and never journaled, as R44.1 and D89 say; none is stored when the organization keeps hashes only) | unit | proved | |
 | AC-213 | R44.1 | `packages/server/tests/web/test_ledger.py::test_an_analysis_keeps_its_notebook_as_a_uri_and_a_hash_and_one_sending_its_text_is_refused` | unit | proved | |
+| AC-223 | R48.2 | `packages/server/tests/web/test_ledger.py::test_a_finding_is_validated_against_the_version_it_names_and_one_naming_none_follows_version_1` (D925: a REST write that names no version follows version 1, as contracts/openapi.yaml says) | unit | proved | |
+| AC-225 | R48.3 | `packages/server/tests/unit/registry/test_registry_services.py::test_a_schema_its_meta_schema_refuses_is_not_published` | unit | proved | |
+| AC-226 | R48.4 | `packages/server/tests/web/test_work.py::test_a_withdrawn_version_refuses_new_items_naming_its_fix_and_keeps_its_own` | unit | proved | |
+| AC-227 | R49.3, R49.1 | `packages/server/tests/unit/execution/test_playbook_runs.py::test_a_step_started_while_the_step_it_waits_for_runs_is_refused_naming_it_and_stays_pending` | unit | proved | |
 | AC-245 | R43.1, R43.4 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larger_token` | unit | proved | |
 | AC-315 | R57.8 | `packages/server/tests/web/test_board_order.py::test_a_card_moved_to_the_top_shows_there_for_every_reader_journaled_with_its_mover_and_no_reason` | unit | proved | |
 | AC-345 | R55.1, R46.1, R59.5 | `packages/server/tests/unit/work/test_distribution_by_capability.py::test_a_distribution_by_capability_proposes_the_person_who_lists_it_and_the_apply_makes_them_responsible` | unit | proved | |
