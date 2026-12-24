@@ -1853,7 +1853,8 @@ CREATE INDEX claims_carried_ix ON claims (org_id, carried_by_handoff_id) WHERE c
 CREATE INDEX claims_doc_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind IN ('doc', 'doc_part') AND state IN ('granted', 'waiting');
 CREATE INDEX claims_dataset_ix ON claims (org_id, dataset_namespace, dataset_name text_pattern_ops)
   WHERE kind = 'dataset' AND state IN ('granted', 'waiting');
-CREATE INDEX claims_connector_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'connector';   -- sweeper
+CREATE INDEX claims_connector_end_ix ON claims (org_id, (LEAST(lease_end, hold_until)))
+  WHERE state = 'granted' AND lease_class = 'connector';                                                         -- a connector claim's own end: due probe and sweeper (0077)
 CREATE INDEX claims_item_ix ON claims (org_id, item_id) WHERE kind = 'item' AND state IN ('granted', 'waiting');
 CREATE INDEX claims_ended_ix ON claims (ended_at) WHERE ended_at IS NOT NULL;      -- 30-day cleanup
 CREATE INDEX claims_docs_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind IN ('doc', 'doc_part') AND state IN ('granted', 'waiting');   -- a document's live claims by URI prefix (0025)
@@ -2260,7 +2261,8 @@ unconfirmed and reaches only its author's sessions until a person confirms it in
 placeholder into a member (`mergeMember`) re-points `recorded_by_member_id` and confirms nothing.
 
 Recall matches in the application: the active lessons of the organization and project (about 2,400 today) are
-cached per replica for 60 seconds, invalidated by `NOTIFY baton_lessons_changed`; file anchors are tested with
+cached per replica for 60 seconds, invalidated by `NOTIFY baton_lessons_changed` (every organization's after the
+listener's lost connection); file anchors are tested with
 `baton_protocol.paths.covers`, command anchors by word, error anchors by casefolded substring.
 
 ## Journal
@@ -3358,7 +3360,7 @@ both.
 | Waiters of a scope (P8) | `claims WHERE org_id = $o AND scope_key = $k AND state = 'waiting' ORDER BY queued_at, id` | `claims_scope_live_ix` | Index Scan, Incremental Sort, 0.26 ms |
 | Sweeper: due sessions | `sessions s JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.state <> 'ended' AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL … FOR UPDATE OF c SKIP LOCKED LIMIT 500` | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scan, 0.04 ms. Without `s.state <> 'ended'` the partial index cannot serve it: Merge Join over all 120,000 sessions, 21 ms every second on every replica, growing with history |
 | Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_org_ix` (0054), `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans: maximum hold 0.02 ms (0.03 on `claims_hold_due_org_ix`), lock leases 0.03, waiters past their wait 0.02, expired handoffs 0.03. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
-| Due organizations (`baton_due_organizations()`, every sweeper tick) | one `EXISTS` per kind of due work, each correlated on the organization, as `baton_resolver`; the last, an active session quiet past the organization's `idle_after_minutes` (0062) | `sessions_lease_due_ix`, `sessions_heartbeat_ix`, `claims_hold_due_org_ix` (0054), `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix`, `handoffs_reminder_ix`, `sessions_active_activity_ix` (0062) | With the data set's sessions live: 0.14 ms, the maximum hold one Index Only Scan per organization (0.003 ms). On `claims_hold_due_ix` (`hold_until` alone) the correlated probe read the whole table, a Seq Scan of 650,000 claims, 96 to 104 ms a call and the top statement of a measurement run (3,731 calls in 35 minutes, 442 s); `tests/integration/test_query_plans.py` |
+| Due organizations (`baton_due_organizations()`, every sweeper tick) | one `EXISTS` per kind of due work, each correlated on the organization, as `baton_resolver`; the last, an active session quiet past the organization's `idle_after_minutes` (0062) | `sessions_lease_due_ix`, `sessions_heartbeat_ix`, `claims_hold_due_org_ix` (0054), `claims_lock_due_ix`, `claims_connector_end_ix` (0077), `claims_wait_due_ix`, `handoffs_expiry_ix`, `handoffs_reminder_ix`, `sessions_active_activity_ix` (0062) | With the data set's sessions live: 0.14 ms, the maximum hold one Index Only Scan per organization (0.003 ms). The connector probe, granted connector claims past `LEAST(lease_end, hold_until)` (0077), reads `claims_connector_end_ix` per organization; `test_query_plans.py` asserts that index and the 10 ms limit for the whole call. On `claims_hold_due_ix` (`hold_until` alone) the correlated probe read the whole table, a Seq Scan of 650,000 claims, 96 to 104 ms a call and the top statement of a measurement run (3,731 calls in 35 minutes, 442 s); `tests/integration/test_query_plans.py` |
 | Sweeper: parked claim lapse | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'parked' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_parked_due_ix` | Same shape as the lock-lease sweep, 0.04 ms |
 | Adoption read (P16, every coding session start) | `claims WHERE org_id = $o AND holder_member_id = $m AND project_id = $p AND state = 'granted' AND lease_class = 'parked'` | `claims_parked_member_ix` | One index probe that usually finds no row, 0.02 ms |
 | The board's first time (every poll of a member with no live claim) | `SELECT EXISTS (SELECT 1 FROM claims WHERE org_id = $o AND holder_member_id = $m)`, with no filter on the state or the project | `claims_member_ix` (0064) | One Index Only Scan probe (`test_query_plans.py`): a member who never held a claim 3 buffers and 0.010 ms, one with live claims 4 buffers and 0.023 ms. A partial index over the ended states, read with the live index by two `EXISTS`, took 5 buffers in 0.019 ms for the first (3 in 0.020 ms for the second), 4.43 MB against 4.98 MB; without either, the read scanned the 650,000 claims |
@@ -3404,7 +3406,7 @@ both.
 | `as_of` point read (one claim, item, run or handoff) | current row by primary key, else `<t>_history` by `(org_id, id, sys_to_at)` with the 30-second window of [Journal positions and history tables](#journal-positions-and-history-tables) | primary key, `<t>_history` point index | Not yet measured; budget in [overview.md](overview.md#performance-budgets). The performance suite seeds a year of history |
 | `as_of` list (claims or items of a project) | the union of current and history rows valid at `P`, ordered by the declared sort | `claims_project_live_ix` is not usable for terminal claims; `claims_history (org_id, project_id, sys_to_at)` | Items of a project in priority order 15.0 ms on the history data set; claims: see the claims map row |
 | Time to position | `journal_transactions WHERE org_id = $o AND committed_at <= $t ORDER BY committed_at DESC, position DESC LIMIT 1` | `journal_transactions_time_ix` | One index probe |
-| Sweeper: connector claims | `claims WHERE … AND state = 'granted' AND lease_class = 'connector' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_connector_due_ix` | Same shape as the parked sweep |
+| Sweeper: connector claims | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'connector' AND least(lease_end, hold_until) <= now() ORDER BY least(lease_end, hold_until) FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_connector_end_ix` (0077) | The claim's own end, its lease or its maximum hold, whichever comes first ([claims.md](claims.md#leases-and-effective-expiry)); same shape as the parked sweep, limit 10 ms in `test_query_plans.py` |
 | Dataset claims | `dataset_namespace = $n AND (dataset_name = ANY($ancestor_names) OR (dataset_name ~>=~ $prefix AND dataset_name ~<~ $prefix_next))` | `claims_dataset_ix` | Pattern operators, as for documents |
 | Routing by capability (R45.2) | `agent_capabilities WHERE org_id = $o AND capability = $c` joined to live sessions of the project | `agent_capabilities_route_ix` | Not yet measured |
 | Registry lookup | `schema_documents WHERE org_id = $o AND ref = $r` (validators cached per replica) | primary key | One probe per reference per replica |
@@ -3509,8 +3511,7 @@ with jittered backoff (10, 40, 160 ms) by the unit of work; beyond that the API 
 | --- | --- | --- | --- |
 | `baton_live` | `<org uuid>:<live event id>` | every transaction that inserts live events, after the inserts | each replica's stream fan-out |
 | `baton_token_revoked` | `<org uuid>:<token uuid>` | token, device and member revocation | each replica's token cache |
-| `baton_policy_changed` | `<org uuid>:<project uuid or org>` | policy changes | each replica's policy cache |
-| `baton_lessons_changed` | `<org uuid>` | lesson writes | each replica's lesson cache |
+| `baton_lessons_changed` | `<org uuid>` | `SqlLessons.add` and `save`, in the write's transaction | each replica's lesson cache (`LessonChangeListener`) |
 | `baton_console_session_ended` | `<org uuid>:<console session uuid>` | logout, member removal | each replica's session cache |
 
 Payloads never carry data or personal information: readers re-read the rows. Notifications are delivered only on
@@ -3518,6 +3519,13 @@ commit; a listener that reconnects re-reads from its last seen live event id and
 reads `live_events` under the tenant policy, so each read sets `baton.org_id` to the organization named by the
 notification, keeps its last seen id per organization, and the 1-second poll that covers lost notifications iterates
 `baton_organizations()`.
+
+A replica holds two dedicated LISTEN connections. The live stream's carries `baton_live`, `baton_token_revoked` and
+`baton_console_session_ended`; its loss fails readiness after 5 seconds (ADR 0037). The lesson cache's carries
+`baton_lessons_changed` alone: on a notification it empties that organization's cached lessons, and after a lost
+connection, when notifications may have been missed, every organization's (D798). Its loss does not fail readiness: a
+missed change lasts at most the cache's 60-second lifetime. No replica caches project policies, so no channel carries
+policy changes (D821).
 
 ## Retention, partitions and erasure
 
@@ -3658,8 +3666,9 @@ ADR 0016.
 ## Connections, timeouts and pooling
 
 - SQLAlchemy async engine with asyncpg per replica: `pool_size = 20`, `max_overflow = 10`, `pool_timeout = 2 s`,
-  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 2 s`; one more dedicated connection per
-  replica for `LISTEN`, outside the pool and never through a transaction pooler.
+  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 2 s`; two more dedicated connections per
+  replica for `LISTEN`, the live stream's and the lesson cache's ([LISTEN and NOTIFY](#listen-and-notify)), outside the
+  pool and never through a transaction pooler.
 - Optional PgBouncer in **transaction** mode in front of PostgreSQL: allowed because the design uses only
   transaction-local settings (`set_config(…, true)`), transaction-level advisory locks and no session state; asyncpg
   with `statement_cache_size = 0`, or PgBouncer 1.21 or later with `max_prepared_statements`.
@@ -3852,6 +3861,19 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a connector claim's own end, and no policy cache
+
+- **Changed:** `claims_connector_end_ix` `(org_id, (LEAST(lease_end, hold_until))) WHERE state = 'granted' AND
+  lease_class = 'connector'` replaces `claims_connector_due_ix` (`lease_end` alone), built concurrently (revision
+  0077). `baton_due_organizations()` gains the probe of connector claims past their own end, the effective end of
+  [claims.md](claims.md#leases-and-effective-expiry), and the connector sweep reads them in that order. Before it, an
+  organization whose only due work was such a claim was never listed while the chat's session lived, so a waiter
+  behind the claim waited until the session ended.
+- **Removed:** the `baton_policy_changed` channel: no replica caches project policies, so it had no sender and no
+  listener (D821).
+- **Changed:** a replica holds two dedicated LISTEN connections, the live stream's and the lesson cache's
+  (`LessonChangeListener`, D798), not one.
 
 ### 2026-12-24: lesson anchors on resources wait for a later release
 

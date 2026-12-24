@@ -482,7 +482,8 @@ writes them with the SRE; this list is the contract.
 | PostgreSQL down or failing over | readiness fails; NFR-14 alert | Replicas refuse mutations (503), clients fail open; fail over; `baton verify state` after |
 | A replica crashes | readiness of that replica | The load balancer drains it; idempotent retries land elsewhere (R52.3) |
 | A migration is stuck or failed | startup refuses (schema behind) | Roll forward the expand step; never edit an applied revision |
-| The LISTEN connection is lost | readiness after 5 s; stream lag metric | Reconnect; the 1-second poll covers the gap |
+| The live stream's LISTEN connection is lost | readiness after 5 s; stream lag metric | Reconnect; the 1-second poll covers the gap |
+| The lesson cache's LISTEN connection is lost | none of its own: readiness and metrics do not cover it | Reconnect; every organization's cached lessons are emptied, and a missed change lasts at most the cache's 60 seconds |
 | The live lock saturates | commit latency, `pg_locks` waits | Shed load; the per-organization key is the next step (ADR 0007) |
 | The sweeper stopped | expiry lag over 5 s (NFR-2) | Restart the scheduler; leases are still decided lazily by every grant |
 | A scheduled job stopped | `BatonScheduledJobStale`: no success on any replica for twice its interval, at least 10 minutes | `baton-server job ls` shows its schedule and lock; its last success and failure are in the `baton_job_last_*` metrics and the log; `baton-server job run` runs it once (exit 1 on a failed run); restart the scheduler |
@@ -679,6 +680,10 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [pyfly-native.md](pyfly-native.md) | pyfly in every layer, and which module serves each need |
 
 ## Changelog
+
+### 2026-12-24: the lesson cache's LISTEN connection
+
+- **Added:** the failure of the lesson cache's own LISTEN connection (D798) beside the live stream's.
 
 ### 2026-12-24: the privacy context
 

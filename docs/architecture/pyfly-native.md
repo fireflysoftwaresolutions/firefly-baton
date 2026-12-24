@@ -329,7 +329,8 @@ class ProblemAdvice:
   parameters resolve as in any controller (`ParameterResolver`, `src/pyfly/web/sse/adapters/starlette.py`), so it
   takes `Header[str | None]` for `Last-Event-ID` and `QueryParam` for `project` and `types`. It yields
   `format_sse_event(data, event=type, id=live_id)` strings and `: keep-alive` comments; the per-event visibility
-  filter stays baton's. The LISTEN connection is a `@component` with `@post_construct` and `@pre_destroy`.
+  filter stays baton's. Each of the replica's two LISTEN connections, the live fan-out's and the lesson cache's
+  (`LessonChangeListener`), is a `@component` with `@post_construct` and `@pre_destroy`.
 - **MCP**: `pyfly.mcp.McpServer` with `@server.tool(annotations=…, structured_output=True)` per tool of
   `contracts/mcp-tools.json` (koinon `mcp/catalog_tools.py`), mounted with `McpTransport` and its sessions in
   `SqlMcpSessionStore`; each tool sends the same command or query as its REST operation.
@@ -350,7 +351,8 @@ class ProblemAdvice:
 - **Metrics and traces**: `@timed` and `@counted` (`pyfly.observability.metrics`), `@span` (`pyfly.observability`) with the
   Prometheus export and OpenTelemetry tracing; the budgets of R53 read these metrics.
 - **Health**: actuator `/actuator/health/liveness` and `/readiness` with a `HealthIndicator` bean for PostgreSQL
-  and one for the LISTEN connection; readiness fails while PostgreSQL is unreachable (R52.1) and from
+  and one for the live stream's LISTEN connection (the lesson cache's own LISTEN connection is not in readiness:
+  data-model.md, "LISTEN and NOTIFY"); readiness fails while PostgreSQL is unreachable (R52.1) and from
   `ContextClosedEvent` (R52.2).
 
 ## Tests
@@ -388,7 +390,7 @@ Every package under `src/pyfly` at 26.11.8, with its guide under `docs/modules/`
 | `session` | The console's server session | **Not adopted**: the console session is a database row with `auth_time`, idle and absolute ends and revocation by NOTIFY (data-model.md `console_sessions`); pyfly's stores are in-memory or Redis |
 | `resilience` | Timeouts, retries, circuit breakers, rate limits (R52.4) | **Adopt** `@retry` for retryable SQL states, `RateLimiter` for request limits, `CircuitBreaker`, `time_limiter` and `bulkhead` on every outbound call |
 | `client` | Outbound HTTP: the identity provider, the checkpoint sink, telemetry export, the pull request check's GitHub calls (in the action, not the server) | **Adopt** `@http_client` / `@service_client` with `RetryPolicy` and `CircuitBreaker` for every outbound call of the server |
-| `cache` | Exact invalidation (R53.4) | **Adopt** `@cacheable` and `@cache_evict` over `TransactionAwareCache` (evictions after commit) for the policy cache and the lesson cache, invalidated by NOTIFY; never for claim state, which is always read from PostgreSQL (NFR-7) |
+| `cache` | Exact invalidation (R53.4) | **Adopt** `@cacheable` and `@cache_evict` over `TransactionAwareCache` (evictions after commit) for the lesson cache, invalidated by NOTIFY (no replica caches project policies, D821); never for claim state, which is always read from PostgreSQL (NFR-7) |
 | `feature_flags` | Surface switches (R38.13) | **Not adopted**: a surface switch is an organization setting with a reason, journaled and enforced per call, not a targeted rollout flag; OpenFeature and flagd would add a second source of truth |
 | `ecm` | Documents of R42 to R44 | **Not adopted**: baton stores addresses, versions and hashes, never document contents (R42.3, R44.1) |
 | `audit` | The journal and its external checkpoints | **Journal: not adopted**: the hash chain, canonical content, per-organization chains and verification are published contracts (ADR 0004, events.md); a second audit journal would split the proof. **Checkpoint sink: adopted**: the `ArchiveSink` port and `LocalArchiveAdapter` (content-addressed, no overwrite, fsync before acknowledgement, `docs/audit-archive.md`) replace the hand-written directory sink on POSIX hosts; an object-lock sink implements the same port |
@@ -450,7 +452,7 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
 - **The journal**: append, hash chain, checkpoints, verification (ADR 0004), and the live event writer as the
   last `before_commit` step.
 - **Idempotency store**: a `@repository` written in the handler's unit (the module table says why).
-- **NOTIFY channels**: `shared/persistence/notify.py`, five fixed channels.
+- **NOTIFY channels**: `shared/persistence/notify.py`, four fixed channels (data-model.md, "LISTEN and NOTIFY").
 - **Problem slugs**: `baton_protocol.problems`, shared with the clients.
 - **The console's CSRF check**: `ConsoleCsrfFilter(OncePerRequestFilter)` on the contract's header and cookie names.
 - **Scheduled job runs**: `shared/observability/jobs.py`, `ScheduledJobRuns`, a pyfly `BeanPostProcessor` that
@@ -548,6 +550,12 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-24: two LISTEN connections, no policy cache
+
+- **Changed:** a replica holds two LISTEN connections, the live fan-out's and the lesson cache's (D798); only the
+  first is in readiness. `notify.py` has four channels: no replica caches project policies, so the policy channel
+  and the policy cache are gone (D821).
 
 ### 2026-12-23: scheduled job runs
 
