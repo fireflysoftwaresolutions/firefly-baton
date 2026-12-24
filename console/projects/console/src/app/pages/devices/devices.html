@@ -143,7 +143,11 @@
               <span class="chip warn"><bt-icon name="triangle-alert" [size]="14" class="inherit" /><span>{{ state === 'expired' ? 'Token ended ' : 'Token ends ' }}{{ connectorEnds() ? day(connectorEnds()!) : '' }}</span></span>
             }
           </h2>
-          <div class="row-list lined" role="list" [attr.aria-labelledby]="'grp-' + group.key" btRows>
+          @if (group.key === 'unplaced') {
+            <!-- Why they have no place, and how to give them one (console.md, My agents, the states; D616). -->
+            <p class="group-note" id="grp-unplaced-why">They ran on a computer or connector that was revoked or is no longer listed. Sign a computer in again with <code>baton login</code>, or connect Claude in your chats, and they show under it.</p>
+          }
+          <div class="row-list lined" role="list" [attr.aria-labelledby]="'grp-' + group.key" [attr.aria-describedby]="group.key === 'unplaced' ? 'grp-unplaced-why' : null" btRows>
             @for (row of group.agents; track row.agent.id) {
               <div class="row-item" role="listitem" [class.is-selected]="!!group.devices[0] && sheetDevice()?.id === group.devices[0].id">
                 <span class="cell"><bt-agent-mark [person]="readerName()" [agent]="row.name" /><span class="trunc strong">{{ row.name }}</span></span>

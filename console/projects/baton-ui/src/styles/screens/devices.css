@@ -9,6 +9,7 @@
 .agents-by-place{--cols:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1fr) 7rem}
 .agents-by-place .group-head{display:flex;align-items:center;gap:var(--space-2);min-width:0;margin:0;padding:var(--space-4) var(--space-4) var(--space-1);font:var(--type-label);color:var(--muted)}
 .agents-by-place .group-head .chip{margin-left:var(--space-2)}
+.agents-by-place .group-note{margin:0;padding:0 var(--space-4) var(--space-2);max-width:72ch;font:var(--type-caption);color:var(--muted);text-wrap:pretty}
 .agents-by-place .empty-line{grid-column:1 / -2}
 .agents-by-place .empty-line > span{white-space:normal;text-wrap:pretty}
 @media (max-width:759px){
