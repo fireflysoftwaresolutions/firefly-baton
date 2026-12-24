@@ -365,13 +365,21 @@ environment where the host passes it on) or the host's own session variable; oth
 live session of this member on this device whose repository and branch match; otherwise the result is "ambiguous"
 with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
 
+The commit's own source decides where a git event belongs, never the hint. The server finds that source from
+`repo.remote`, as for every hook. A hinted session counts only when its source is the commit's own source.
+Otherwise baton ignores the hint, and the event resolves as if it had none, on its own source's sessions. A hint
+never moves a commit, its claims check or its paths to another source or project. A commit whose remote is bound to
+no project is not coordinated (R2.4): `commit.intent` and `push.intent` answer `allow` without checking, and
+`commit.done` records nothing and journals nothing, whatever the hint names. This rule applies to all three hooks.
+`commit.intent` and `push.intent` check the commit's paths against its own source's claims.
+
 The server records how it resolved the session on the commit result of `commit.done`, in its `details` (the
 `ResultDetails` of [openapi.yaml](openapi.yaml), registry document `baton:result-kind/commit@1`), and so in the
 `details` of its `result.recorded` entry:
 
 | `session_resolution` | When | `attribution.session` | `session_candidates` | Result |
 | --- | --- | --- | --- | --- |
-| `named` | `session_hint.session` names a live session the caller acts in (same member, same device) | that session | absent | attributed |
+| `named` | `session_hint.session` names a live session the caller acts in (same member, same device) whose source is the commit's own source | that session | absent | attributed |
 | `only_live` | no usable hint, and exactly one live session of this member on this device has the commit's source and branch | that session | absent | attributed |
 | `ambiguous` | no usable hint, and two or more such sessions | `null` | their `ses_` ids, oldest start first; past 20, the 20 started last | `unattributed: true` |
 | `none` | no usable hint, and no such session | `null` | absent | `unattributed: true` |
@@ -598,6 +606,14 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: a session hint never moves a commit to another source
+
+- **Changed:** a git event's `session_hint.session` counts only when the hinted session's source is the commit's own
+  source, found from `repo.remote`. Otherwise baton ignores the hint, and the event resolves on its own source's
+  sessions (`only_live`, `ambiguous` or `none`). A commit whose remote is bound to no project records nothing,
+  whatever the hint (R2.4, R13.4). Before this, a hint naming the member's session in another repository recorded
+  the commit, and checked its claims, in that session's source and project.
 
 ### 2026-12-24: an unnamed commit with two live sessions is ambiguous
 

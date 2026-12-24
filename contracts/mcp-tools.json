@@ -8520,7 +8520,7 @@
       "ambiguous",
       "none"
      ],
-     "description": "Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation)"
+     "description": "Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names, counted only when its source is the commit's own source; a hint naming a session of another source is ignored (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation)"
     },
     "session_candidates": {
      "type": "array",
