@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import AsOf
 from baton_server.registry.domain.documents import SchemaDocument
 from baton_server.registry.domain.item_types import ItemType
 from baton_server.registry.domain.refs import Namespace, SchemaFamily, SchemaKind, SchemaRef
@@ -57,17 +58,24 @@ class SchemaQuery:
 
 
 class SchemaDocumentRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, ref: SchemaRef) -> SchemaDocument | None: ...
+    """With ``moment``, a read answers the versions as they stood at that past moment (ADR 0036): a version
+    published later is missing and a later withdrawal is not written yet."""
+
+    async def get(self, org_id: uuid.UUID, ref: SchemaRef, *, moment: AsOf | None = None) -> SchemaDocument | None: ...
     async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
         """The documents of these references that exist, in one query."""
         ...
 
-    async def latest(self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True) -> SchemaDocument | None:
+    async def latest(
+        self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True, moment: AsOf | None = None
+    ) -> SchemaDocument | None:
         """The highest version of the name; with ``current``, the highest that is not withdrawn
         (``schema_documents_latest_ix``)."""
         ...
 
-    async def list(self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest) -> Page[SchemaDocument]:
+    async def list(
+        self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[SchemaDocument]:
         """Ordered by ``kind``, ``namespace``, ``name`` ascending, then ``version`` descending (listSchemas'
         ``x-baton-sort``); the cursor is that key tuple."""
         ...
@@ -98,8 +106,10 @@ class SchemaDocumentRepository(Protocol):
 
 
 class ItemTypeRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, key: str) -> ItemType | None: ...
-    async def list(self, org_id: uuid.UUID, *, hidden: bool) -> Sequence[ItemType]:
+    """With ``moment``, a read answers the types as they stood at that past moment (ADR 0036)."""
+
+    async def get(self, org_id: uuid.UUID, key: str, *, moment: AsOf | None = None) -> ItemType | None: ...
+    async def list(self, org_id: uuid.UUID, *, hidden: bool, moment: AsOf | None = None) -> Sequence[ItemType]:
         """Every type ordered by ``key`` (listItemTypes' ``x-baton-sort``); hidden ones only with ``hidden``."""
         ...
 

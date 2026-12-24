@@ -6,6 +6,10 @@ inserts what is missing (``ON CONFLICT DO NOTHING``), and :meth:`SqlSchemaDocume
 once (``WHERE withdrawn_at IS NULL``); the trigger ``schema_documents_immutable`` refuses anything else, whatever code
 writes. Lists page by keyset on their declared order, ``kind``, ``namespace`` and ``name`` ascending, then
 ``version`` descending: that tuple is unique in an organization, so it is the whole cursor.
+
+Every read takes a past ``moment`` (ADR 0036): it reads ``schema_documents`` and ``item_types`` with their history
+through ``AsOfReader``, with the same filters, order and cursor as the present, so a version published later is
+missing, a later withdrawal is not written yet, and a type answers the name and template it had then.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from typing import Any
 
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository
-from sqlalchemy import Select, and_, or_, select, text, tuple_, update
+from sqlalchemy import ColumnElement, Select, and_, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -35,6 +39,7 @@ from baton_server.registry.domain.refs import SchemaFamily, SchemaKind, SchemaRe
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.persistence.positions import AsOfReader, Moment
 from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -112,6 +117,40 @@ def _after(page: PageRequest) -> tuple[str, str, str, int] | None:
     return str(kind), str(namespace), str(name), version
 
 
+def _filters(c: Any, org_id: uuid.UUID, query: SchemaQuery) -> list[ColumnElement[bool]]:
+    """``query``'s filters over the columns ``c`` of ``schema_documents`` (the model or a table of its versions)."""
+    criteria: list[ColumnElement[bool]] = [
+        c.org_id == org_id,
+        or_(c.project_id.is_(None), c.project_id.in_(list(query.projects))),
+    ]
+    if query.project_id is not None:
+        criteria.append(c.project_id == query.project_id)
+    if query.kind is not None:
+        criteria.append(c.kind == query.kind.value)
+    if query.namespace is not None:
+        criteria.append(c.namespace == query.namespace.value)
+    if query.name is not None:
+        criteria.append(c.name == query.name)
+    if query.item_type is not None:
+        criteria.append(c.document["item_type"].astext == query.item_type)
+    if query.latest:
+        criteria.append(c.withdrawn_at.is_(None))
+    return criteria
+
+
+def _beyond(c: Any, after: tuple[str, str, str, int]) -> ColumnElement[bool]:
+    """The rows after the cursor's in ``kind``, ``namespace``, ``name`` ascending, ``version`` descending."""
+    kind, namespace, name, version = after
+    return or_(
+        tuple_(c.kind, c.namespace, c.name) > tuple_(kind, namespace, name),
+        and_(tuple_(c.kind, c.namespace, c.name) == tuple_(kind, namespace, name), c.version < version),
+    )
+
+
+def _ordered(c: Any) -> list[Any]:
+    return [c.kind, c.namespace, c.name, c.version.desc()]
+
+
 @repository
 class SqlSchemaDocuments(Repository[SchemaDocumentModel, tuple[uuid.UUID, str]], SchemaDocumentRepository):
     """``SchemaDocumentRepository``: insert-only versions, withdrawn once."""
@@ -127,9 +166,19 @@ class SqlSchemaDocuments(Repository[SchemaDocumentModel, tuple[uuid.UUID, str]],
     async def _rows(self, statement: Select[Any]) -> list[SchemaDocumentModel]:
         return list(await self._require_session().scalars(statement.execution_options(populate_existing=True)))
 
-    async def get(self, org_id: uuid.UUID, ref: SchemaRef) -> SchemaDocument | None:
-        found = await self.many(org_id, [ref])
-        return found.get(ref)
+    async def _past(self, statement: Select[Any]) -> list[SchemaDocumentModel]:
+        """The rows of an as_of statement over ``schema_documents``' columns, as transient models."""
+        return [SchemaDocumentModel(**row._mapping) for row in await self._require_session().execute(statement)]
+
+    async def get(self, org_id: uuid.UUID, ref: SchemaRef, *, moment: Moment | None = None) -> SchemaDocument | None:
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                SchemaDocumentModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.ref == str(ref))
+            )
+            found = await self._documents(org_id, [past] if past is not None else [])
+            return found[0] if found else None
+        documents = await self.many(org_id, [ref])
+        return documents.get(ref)
 
     async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
         """The documents of these references that exist, in one query on the primary key."""
@@ -141,68 +190,77 @@ class SqlSchemaDocuments(Repository[SchemaDocumentModel, tuple[uuid.UUID, str]],
         )
         return {document.ref: document for document in await self._documents(org_id, rows)}
 
-    async def latest(self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True) -> SchemaDocument | None:
+    async def latest(
+        self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True, moment: Moment | None = None
+    ) -> SchemaDocument | None:
         """The highest version of the name; with ``current``, the highest that is not withdrawn
-        (``schema_documents_latest_ix``)."""
-        criteria: list[Any] = [
-            SchemaDocumentModel.org_id == org_id,
-            SchemaDocumentModel.kind == family.kind.value,
-            SchemaDocumentModel.namespace == family.namespace.value,
-            SchemaDocumentModel.name == family.name,
-        ]
-        if current:
-            criteria.append(SchemaDocumentModel.withdrawn_at.is_(None))
-        rows = await self._rows(
-            select(SchemaDocumentModel).where(*criteria).order_by(SchemaDocumentModel.version.desc()).limit(1)
-        )
+        (``schema_documents_latest_ix``); as of ``moment``, the highest then."""
+
+        def criteria(c: Any) -> list[ColumnElement[bool]]:
+            found: list[ColumnElement[bool]] = [
+                c.org_id == org_id,
+                c.kind == family.kind.value,
+                c.namespace == family.namespace.value,
+                c.name == family.name,
+            ]
+            if current:
+                found.append(c.withdrawn_at.is_(None))
+            return found
+
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                SchemaDocumentModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                order_by=lambda c: [c.version.desc()],
+                limit=1,
+            )
+        else:
+            rows = await self._rows(
+                select(SchemaDocumentModel)
+                .where(*criteria(SchemaDocumentModel))
+                .order_by(SchemaDocumentModel.version.desc())
+                .limit(1)
+            )
         found = await self._documents(org_id, rows)
         return found[0] if found else None
 
-    async def list(self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest) -> Page[SchemaDocument]:
+    async def list(
+        self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[SchemaDocument]:
         """``listSchemas`` and ``listPlaybooks``: ordered by ``kind``, ``namespace``, ``name`` ascending, then
-        ``version`` descending; a project's documents only when the project is in ``query.projects``."""
+        ``version`` descending; a project's documents only when the project is in ``query.projects``. As of
+        ``moment``, the versions valid then, the newest of each name chosen among them."""
+        after = _after(page)
+        if moment is not None:
+            past = (
+                AsOfReader(self._require_session())
+                .union(SchemaDocumentModel, moment, lambda t: and_(*_filters(t.c, org_id, query)))
+                .subquery("as_of")
+            )
+            if query.latest:
+                past = (
+                    select(past)
+                    .ext(distinct_on(past.c.kind, past.c.namespace, past.c.name))
+                    .order_by(*_ordered(past.c))
+                    .subquery("newest")
+                )
+            bounds = [_beyond(past.c, after)] if after is not None else []
+            rows = await self._past(select(past).where(*bounds).order_by(*_ordered(past.c)).limit(page.limit + 1))
+            return page_of(await self._documents(org_id, rows), page, _cursor)
         model = SchemaDocumentModel
-        criteria: list[Any] = [
-            model.org_id == org_id,
-            or_(model.project_id.is_(None), model.project_id.in_(list(query.projects))),
-        ]
-        if query.project_id is not None:
-            criteria.append(model.project_id == query.project_id)
-        if query.kind is not None:
-            criteria.append(model.kind == query.kind.value)
-        if query.namespace is not None:
-            criteria.append(model.namespace == query.namespace.value)
-        if query.name is not None:
-            criteria.append(model.name == query.name)
-        if query.item_type is not None:
-            criteria.append(model.document["item_type"].astext == query.item_type)
+        criteria: list[Any] = _filters(model, org_id, query)
         if query.latest:
-            criteria.append(model.withdrawn_at.is_(None))
             newest = (
                 select(model.ref)
                 .where(*criteria)
                 .ext(distinct_on(model.kind, model.namespace, model.name))
-                .order_by(model.kind, model.namespace, model.name, model.version.desc())
+                .order_by(*_ordered(model))
             )
             criteria = [model.org_id == org_id, model.ref.in_(newest)]
-        after = _after(page)
         if after is not None:
-            kind, namespace, name, version = after
-            criteria.append(
-                or_(
-                    tuple_(model.kind, model.namespace, model.name) > tuple_(kind, namespace, name),
-                    and_(
-                        tuple_(model.kind, model.namespace, model.name) == tuple_(kind, namespace, name),
-                        model.version < version,
-                    ),
-                )
-            )
-        rows = await self._rows(
-            select(model)
-            .where(*criteria)
-            .order_by(model.kind, model.namespace, model.name, model.version.desc())
-            .limit(page.limit + 1)
-        )
+            criteria.append(_beyond(model, after))
+        rows = await self._rows(select(model).where(*criteria).order_by(*_ordered(model)).limit(page.limit + 1))
         return page_of(await self._documents(org_id, rows), page, _cursor)
 
     async def names(self, org_id: uuid.UUID, kinds: Collection[SchemaKind]) -> Mapping[SchemaKind, frozenset[str]]:
@@ -305,16 +363,30 @@ def _item_type_values(item_type: ItemType) -> dict[str, Any]:
 class SqlItemTypes(Repository[ItemTypeModel, tuple[uuid.UUID, str]], ItemTypeRepository):
     """``ItemTypeRepository``: unique keys and prefixes per organization, saves checked by version."""
 
-    async def get(self, org_id: uuid.UUID, key: str) -> ItemType | None:
+    async def get(self, org_id: uuid.UUID, key: str, *, moment: Moment | None = None) -> ItemType | None:
+        """The type; as of ``moment``, the version valid then (None when it did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                ItemTypeModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.key == key)
+            )
+            return _item_type(past) if past is not None else None
         row = await self._require_session().get(ItemTypeModel, (org_id, key), populate_existing=True)
         return _item_type(row) if row is not None else None
 
-    async def list(self, org_id: uuid.UUID, *, hidden: bool) -> Sequence[ItemType]:
-        """Every type by key; hidden ones only with ``hidden``."""
-        criteria: list[Any] = [ItemTypeModel.org_id == org_id]
-        if not hidden:
-            criteria.append(ItemTypeModel.hidden.is_(False))
-        rows = await self._require_session().scalars(select(ItemTypeModel).where(*criteria).order_by(ItemTypeModel.key))
+    async def list(self, org_id: uuid.UUID, *, hidden: bool, moment: Moment | None = None) -> Sequence[ItemType]:
+        """Every type by key; hidden ones only with ``hidden``; as of ``moment``, the types as they stood then."""
+
+        def criteria(c: Any) -> list[ColumnElement[bool]]:
+            return [c.org_id == org_id] if hidden else [c.org_id == org_id, c.hidden.is_(False)]
+
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                ItemTypeModel, moment, lambda t: and_(*criteria(t.c)), order_by=lambda c: [c.key]
+            )
+            return [_item_type(row) for row in past]
+        rows = await self._require_session().scalars(
+            select(ItemTypeModel).where(*criteria(ItemTypeModel)).order_by(ItemTypeModel.key)
+        )
         return [_item_type(row) for row in rows]
 
     @staticmethod

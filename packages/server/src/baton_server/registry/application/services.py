@@ -26,7 +26,7 @@ from pyfly.context import post_construct
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties
 from baton_server.identity.application.api import require_recent_sign_in, require_step_up
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.contracts import (
     BuiltIns,
@@ -161,12 +161,24 @@ class RegistryService:
     async def _visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._d.portfolio.visible_projects(principal)
 
-    async def _readable(self, principal: Principal, document: SchemaDocument | None) -> SchemaDocument:
-        if document is None or (
-            document.project_id is not None and document.project_id not in await self._visible(principal)
-        ):
-            raise NotFound("schema version")
-        return document
+    async def _may_read(self, principal: Principal, document: SchemaDocument) -> bool:
+        return document.project_id is None or document.project_id in await self._visible(principal)
+
+    async def _readable(
+        self,
+        principal: Principal,
+        document: SchemaDocument | None,
+        *,
+        moment: AsOf | None = None,
+        present: SchemaDocument | None = None,
+    ) -> SchemaDocument:
+        """The document the caller may read; as of ``moment``, a version missing then but readable now answers 404
+        ``did_not_exist_as_of`` (today's rights decide, so a hidden one answers the plain 404 of the present)."""
+        if document is not None and await self._may_read(principal, document):
+            return document
+        if moment is not None and document is None and present is not None and await self._may_read(principal, present):
+            raise NotFound.did_not_exist("schema version", moment.committed_at)
+        raise NotFound("schema version")
 
     # -- reads ---------------------------------------------------------------------------------------------------
 
@@ -180,43 +192,69 @@ class RegistryService:
         name: str | None = None,
         project_id: uuid.UUID | None = None,
         latest: bool = False,
+        moment: AsOf | None = None,
     ) -> Page[SchemaDocument]:
+        """``listSchemas``; as of ``moment``, the versions as they stood then."""
         visible = await self._visible(principal)
         if project_id is not None and project_id not in visible:
             raise NotFound("project")
         query = SchemaQuery(visible, kind=kind, namespace=namespace, name=name, project_id=project_id, latest=latest)
-        return await self._d.documents.list(principal.org_id, query, page)
+        return await self._d.documents.list(principal.org_id, query, page, moment=moment)
 
     async def list_versions(
-        self, principal: Principal, family: SchemaFamily, page: PageRequest
+        self, principal: Principal, family: SchemaFamily, page: PageRequest, *, moment: AsOf | None = None
     ) -> Page[SchemaDocument]:
+        """``listSchemaVersions``; as of ``moment``, a name first published later answers 404
+        ``did_not_exist_as_of``."""
         query = SchemaQuery(
             await self._visible(principal), kind=family.kind, namespace=family.namespace, name=family.name
         )
-        found = await self._d.documents.list(principal.org_id, query, page)
+        found = await self._d.documents.list(principal.org_id, query, page, moment=moment)
         if not found.items and page.after is None:
+            if (
+                moment is not None
+                and (await self._d.documents.list(principal.org_id, query, PageRequest.of(1, None))).items
+            ):
+                raise NotFound.did_not_exist("schema", moment.committed_at)
             raise NotFound("schema")
         return found
 
-    async def get(self, principal: Principal, ref: SchemaRef) -> SchemaDocument:
-        return await self._readable(principal, await self._d.documents.get(principal.org_id, ref))
+    async def get(self, principal: Principal, ref: SchemaRef, *, moment: AsOf | None = None) -> SchemaDocument:
+        """``getSchemaVersion``; as of ``moment``, the version as it stood then (not yet withdrawn, or missing)."""
+        found = await self._d.documents.get(principal.org_id, ref, moment=moment)
+        present = await self._d.documents.get(principal.org_id, ref) if moment is not None and found is None else None
+        return await self._readable(principal, found, moment=moment, present=present)
 
     async def list_playbooks(
-        self, principal: Principal, page: PageRequest, *, item_type: str | None, project_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        page: PageRequest,
+        *,
+        item_type: str | None,
+        project_id: uuid.UUID | None,
+        moment: AsOf | None = None,
     ) -> Page[SchemaDocument]:
+        """``listPlaybooks``: the newest version of each that is not withdrawn, as of ``moment`` when given."""
         projects: frozenset[uuid.UUID] = frozenset()
         if project_id is not None:
             if project_id not in await self._visible(principal):
                 raise NotFound("project")
             projects = frozenset({project_id})
         query = SchemaQuery(projects, kind=SchemaKind.PLAYBOOK, item_type=item_type, latest=True)
-        return await self._d.documents.list(principal.org_id, query, page)
+        return await self._d.documents.list(principal.org_id, query, page, moment=moment)
 
-    async def playbook(self, principal: Principal, family: SchemaFamily, version: int | None) -> SchemaDocument:
-        """A playbook version; without ``version`` the newest one that is not withdrawn."""
+    async def playbook(
+        self, principal: Principal, family: SchemaFamily, version: int | None, *, moment: AsOf | None = None
+    ) -> SchemaDocument:
+        """A playbook version; without ``version`` the newest one that is not withdrawn (as of ``moment``, the
+        newest then)."""
         if version is not None:
-            return await self.get(principal, family.at(version))
-        return await self._readable(principal, await self._d.documents.latest(principal.org_id, family))
+            return await self.get(principal, family.at(version), moment=moment)
+        found = await self._d.documents.latest(principal.org_id, family, moment=moment)
+        present = (
+            await self._d.documents.latest(principal.org_id, family) if moment is not None and found is None else None
+        )
+        return await self._readable(principal, found, moment=moment, present=present)
 
     # -- validation ----------------------------------------------------------------------------------------------
 
@@ -514,20 +552,28 @@ class RegistryService:
             template[key] = value
         return template
 
-    async def _view(self, item_type: ItemType) -> ItemTypeView:
-        document = await self._d.documents.get(item_type.org_id, item_type.template_ref)
+    async def _view(self, item_type: ItemType, *, moment: AsOf | None = None) -> ItemTypeView:
+        document = await self._d.documents.get(item_type.org_id, item_type.template_ref, moment=moment)
         if document is None:
             raise NotFound("item type template")
         return ItemTypeView(item_type, ItemTemplate.of(document.document))
 
-    async def list_item_types(self, principal: Principal, *, hidden: bool) -> list[ItemTypeView]:
-        return [await self._view(found) for found in await self._d.item_types.list(principal.org_id, hidden=hidden)]
+    async def list_item_types(
+        self, principal: Principal, *, hidden: bool, moment: AsOf | None = None
+    ) -> list[ItemTypeView]:
+        """``listItemTypes``; as of ``moment``, the types as they stood then, each with the template it named."""
+        found = await self._d.item_types.list(principal.org_id, hidden=hidden, moment=moment)
+        return [await self._view(item_type, moment=moment) for item_type in found]
 
-    async def item_type(self, principal: Principal, key: str) -> ItemTypeView:
-        found = await self._d.item_types.get(principal.org_id, key)
+    async def item_type(self, principal: Principal, key: str, *, moment: AsOf | None = None) -> ItemTypeView:
+        """``getItemType``; as of ``moment``, the type as it stood then (404 ``did_not_exist_as_of`` before it was
+        created)."""
+        found = await self._d.item_types.get(principal.org_id, key, moment=moment)
         if found is None:
+            if moment is not None and await self._d.item_types.get(principal.org_id, key) is not None:
+                raise NotFound.did_not_exist("item type", moment.committed_at)
             raise NotFound("item type")
-        return await self._view(found)
+        return await self._view(found, moment=moment)
 
     async def create_item_type(
         self, principal: Principal, *, key: str, name: str, prefix: str, template: Mapping[str, Any], reason: str

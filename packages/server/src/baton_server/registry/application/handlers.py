@@ -55,6 +55,7 @@ class ListSchemasHandler(_RegistryHandler, QueryHandler[ListSchemas, Body]):
             name=m.name,
             project_id=m.project_id,
             latest=m.latest,
+            moment=m.moment,
         )
         return await self._bodies.page(m.principal.org_id, page)
 
@@ -64,7 +65,7 @@ class ListSchemasHandler(_RegistryHandler, QueryHandler[ListSchemas, Body]):
 class ListSchemaVersionsHandler(_RegistryHandler, QueryHandler[ListSchemaVersions, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListSchemaVersions) -> Body:
-        page = await self._r.list_versions(m.principal, m.family, PageRequest.of(m.limit, m.cursor))
+        page = await self._r.list_versions(m.principal, m.family, PageRequest.of(m.limit, m.cursor), moment=m.moment)
         return await self._bodies.page(m.principal.org_id, page)
 
 
@@ -73,7 +74,7 @@ class ListSchemaVersionsHandler(_RegistryHandler, QueryHandler[ListSchemaVersion
 class GetSchemaVersionHandler(_RegistryHandler, QueryHandler[GetSchemaVersion, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetSchemaVersion) -> Body:
-        return await self._bodies.version(await self._r.get(m.principal, m.ref))
+        return await self._bodies.version(await self._r.get(m.principal, m.ref, moment=m.moment))
 
 
 @query_handler
@@ -116,7 +117,10 @@ class WithdrawSchemaVersionHandler(_RegistryHandler, CommandHandler[WithdrawSche
 class ListItemTypesHandler(_RegistryHandler, QueryHandler[ListItemTypes, list[Body]]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListItemTypes) -> list[Body]:
-        return [item_type_body(view) for view in await self._r.list_item_types(m.principal, hidden=m.hidden)]
+        return [
+            item_type_body(view)
+            for view in await self._r.list_item_types(m.principal, hidden=m.hidden, moment=m.moment)
+        ]
 
 
 @query_handler
@@ -124,7 +128,7 @@ class ListItemTypesHandler(_RegistryHandler, QueryHandler[ListItemTypes, list[Bo
 class GetItemTypeHandler(_RegistryHandler, QueryHandler[GetItemType, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetItemType) -> Body:
-        return item_type_body(await self._r.item_type(m.principal, m.key))
+        return item_type_body(await self._r.item_type(m.principal, m.key, moment=m.moment))
 
 
 @command_handler
@@ -161,7 +165,11 @@ class ListPlaybooksHandler(_RegistryHandler, QueryHandler[ListPlaybooks, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListPlaybooks) -> Body:
         page = await self._r.list_playbooks(
-            m.principal, PageRequest.of(m.limit, m.cursor), item_type=m.item_type, project_id=m.project_id
+            m.principal,
+            PageRequest.of(m.limit, m.cursor),
+            item_type=m.item_type,
+            project_id=m.project_id,
+            moment=m.moment,
         )
         return self._bodies.playbooks(page)
 
@@ -171,4 +179,4 @@ class ListPlaybooksHandler(_RegistryHandler, QueryHandler[ListPlaybooks, Body]):
 class GetPlaybookHandler(_RegistryHandler, QueryHandler[GetPlaybook, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetPlaybook) -> Body:
-        return playbook_body(await self._r.playbook(m.principal, m.family, m.version))
+        return playbook_body(await self._r.playbook(m.principal, m.family, m.version, moment=m.moment))

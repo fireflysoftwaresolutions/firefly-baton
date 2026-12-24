@@ -11,6 +11,7 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import encode
+from baton_server.journal.application.api import Journal
 from baton_server.registry.adapters.web.controller import RegistryController
 from baton_server.registry.application import handlers
 from baton_server.registry.application.bodies import RegistryBodies
@@ -18,6 +19,8 @@ from baton_server.registry.application.services import BuiltInCatalog, RegistryS
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.registry.test_registry_services import (
     ADA,
     MAY,
@@ -57,7 +60,13 @@ async def web(catalog: BuiltInCatalog) -> AsyncIterator[Web]:
         "may": harness.person(MAY),
         "may-agent": harness.agent_of(MAY),
     }
-    overrides = {RegistryService: harness.service, References: references, DatabaseClock: harness.clock}
+    reads = StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions()))
+    overrides = {
+        RegistryService: harness.service,
+        References: references,
+        DatabaseClock: harness.clock,
+        StateReads: reads,
+    }
     async with web_client(
         RegistryController, RegistryBodies, *HANDLERS, callers=callers, overrides=overrides
     ) as client:

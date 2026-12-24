@@ -14,6 +14,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.registry.domain.refs import Namespace, SchemaFamily, SchemaKind, SchemaRef
 from baton_server.shared.kernel.principal import Principal
 
@@ -30,6 +31,8 @@ class ListSchemas(Query[Body]):
     name: str | None = None
     project_id: uuid.UUID | None = None
     latest: bool = False
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -38,12 +41,16 @@ class ListSchemaVersions(Query[Body]):
     family: SchemaFamily
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
 class GetSchemaVersion(Query[Body]):
     principal: Principal
     ref: SchemaRef
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -77,12 +84,16 @@ class WithdrawSchemaVersion(Command[Body]):
 class ListItemTypes(Query[list[Body]]):
     principal: Principal
     hidden: bool = False
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
 class GetItemType(Query[Body]):
     principal: Principal
     key: str
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -113,6 +124,8 @@ class ListPlaybooks(Query[Body]):
     cursor: str | None = None
     item_type: str | None = None
     project_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -120,3 +133,5 @@ class GetPlaybook(Query[Body]):
     principal: Principal
     family: SchemaFamily
     version: int | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""

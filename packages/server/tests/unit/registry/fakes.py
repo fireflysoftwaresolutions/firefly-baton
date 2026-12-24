@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_server.configuration import BatonProperties
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import RegistryApi
 from baton_server.registry.application.ports import ItemTypeTaken, SchemaQuery, VersionTaken
@@ -22,6 +22,12 @@ from baton_server.registry.domain.refs import SchemaFamily, SchemaKind, SchemaRe
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+
+
+def _present(moment: AsOf | None) -> None:
+    """These fakes keep no versions: a past read runs on PostgreSQL (the integration suite)."""
+    if moment is not None:
+        raise RuntimeError("the in-memory registry keeps no versions; read the past on PostgreSQL")
 
 
 def _order(document: SchemaDocument) -> tuple[str, str, str, int]:
@@ -39,14 +45,18 @@ class MemorySchemaDocuments:
         self.orgs = list(organizations)
         self.writes = 0
 
-    async def get(self, org_id: uuid.UUID, ref: SchemaRef) -> SchemaDocument | None:
+    async def get(self, org_id: uuid.UUID, ref: SchemaRef, *, moment: AsOf | None = None) -> SchemaDocument | None:
+        _present(moment)
         found = self.rows.get((org_id, str(ref)))
         return copy.deepcopy(found) if found is not None else None
 
     async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
         return {ref: copy.deepcopy(self.rows[(org_id, str(ref))]) for ref in refs if (org_id, str(ref)) in self.rows}
 
-    async def latest(self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True) -> SchemaDocument | None:
+    async def latest(
+        self, org_id: uuid.UUID, family: SchemaFamily, *, current: bool = True, moment: AsOf | None = None
+    ) -> SchemaDocument | None:
+        _present(moment)
         versions = [
             row
             for (org, _), row in self.rows.items()
@@ -54,7 +64,10 @@ class MemorySchemaDocuments:
         ]
         return copy.deepcopy(max(versions, key=lambda row: row.ref.version)) if versions else None
 
-    async def list(self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest) -> Page[SchemaDocument]:
+    async def list(
+        self, org_id: uuid.UUID, query: SchemaQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[SchemaDocument]:
+        _present(moment)
         rows = [row for (org, _), row in self.rows.items() if org == org_id]
         rows = [row for row in rows if row.project_id is None or row.project_id in query.projects]
         if query.project_id is not None:
@@ -123,11 +136,13 @@ class MemoryItemTypes:
     def __init__(self) -> None:
         self.rows: dict[tuple[uuid.UUID, str], ItemType] = {}
 
-    async def get(self, org_id: uuid.UUID, key: str) -> ItemType | None:
+    async def get(self, org_id: uuid.UUID, key: str, *, moment: AsOf | None = None) -> ItemType | None:
+        _present(moment)
         found = self.rows.get((org_id, key))
         return copy.deepcopy(found) if found is not None else None
 
-    async def list(self, org_id: uuid.UUID, *, hidden: bool) -> Sequence[ItemType]:
+    async def list(self, org_id: uuid.UUID, *, hidden: bool, moment: AsOf | None = None) -> Sequence[ItemType]:
+        _present(moment)
         rows = sorted((row for (org, _), row in self.rows.items() if org == org_id), key=lambda row: row.key)
         return [copy.deepcopy(row) for row in rows if hidden or not row.hidden]
 
