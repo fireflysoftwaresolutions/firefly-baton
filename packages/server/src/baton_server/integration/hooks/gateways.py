@@ -51,6 +51,8 @@ class LedgerRecords(HookLedger):
         session_resolution: str,
         session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
     ) -> None:
         details = ResultDetails(
             repository=source_id,
@@ -68,6 +70,8 @@ class LedgerRecords(HookLedger):
                 kind="commit",
                 details=details,
                 project_id=project_id,
+                activity_id=activity_id,
+                step_id=step_id,
                 session_id=session.id if session is not None else None,
                 paths=tuple(committed),
             )

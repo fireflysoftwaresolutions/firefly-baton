@@ -34,11 +34,15 @@ class HookLedger(Protocol):
         session_resolution: str,
         session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
     ) -> None:
         """``post-commit``: the commit as a result of the session that made it (``result.recorded``).
         ``session_resolution``: how that session was found (named, only_live, ambiguous, none), and for an
         ambiguous commit ``session_candidates``, the sessions that could have made it; both go in its details.
-        ``committed``: the commit's files, as ``committed`` paths of its ``result.recorded`` entry."""
+        ``committed``: the commit's files, as ``committed`` paths of its ``result.recorded`` entry.
+        ``activity_id`` and ``step_id``: the session's activity when the commit was made and its run step, the
+        work the result belongs to (R33.2), through which the ledger finds its work item."""
         ...
 
 

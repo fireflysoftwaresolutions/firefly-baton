@@ -699,6 +699,8 @@ class HookService:
         covered = [path for path in committed_names(event) if path in source.path_projects]
         session = found.session
         whole = session.project_id if session is not None and session.project_id is not None else source.project_id
+        # The commit is a result of the work its session was doing (R33.2); a commit with no session is no one's.
+        work = await self._sessions.current_activity(session) if session is not None and whole is not None else None
         groups: dict[uuid.UUID, list[str]] = {}
         if whole is not None:
             groups[whole] = covered
@@ -726,6 +728,8 @@ class HookService:
                 session_resolution=found.resolution.value,
                 session_candidates=[candidate.id for candidate in found.candidates[-CANDIDATE_LIMIT:]],
                 committed=committed,
+                activity_id=work.id if work is not None else None,
+                step_id=work.step_id if work is not None else None,
             )
 
     # -- outage replay -------------------------------------------------------------------------------------------

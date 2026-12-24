@@ -88,6 +88,8 @@ class HookRecords:
         self.resolutions: list[tuple[str, tuple[uuid.UUID, ...]]] = []
         """Each commit's session resolution and candidates, in the order the commits were recorded."""
         self.committed: list[PathMention] = []
+        self.works: list[tuple[uuid.UUID | None, uuid.UUID | None]] = []
+        """Each commit's activity and run step, in the order the commits were recorded."""
 
     async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
         self.activity.append(session.id)
@@ -107,10 +109,13 @@ class HookRecords:
         session_resolution: str,
         session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
     ) -> None:
         self.commits.append((sha, session.id if session else None, author_member_id))
         self.resolutions.append((session_resolution, tuple(session_candidates)))
         self.committed.extend(committed)
+        self.works.append((activity_id, step_id))
 
 
 class HolderNotes:

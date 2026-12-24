@@ -119,7 +119,7 @@ AC-116	open	A second import changes nothing
 AC-117	open	An unknown identity becomes a placeholder
 AC-118	named	The devkit audit chain is checked on import
 AC-119	named	A dry run writes nothing
-AC-120	open	A commit result is linked to the whole chain
+AC-120	named	A commit result is linked to the whole chain
 AC-121	named	A newer check changes the verification state
 AC-122	open	Trace up from a commit
 AC-123	open	Trace down from a requirement

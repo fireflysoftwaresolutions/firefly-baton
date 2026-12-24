@@ -55,7 +55,7 @@ from baton_server.execution.domain.sessions import (
     StatusBlock,
     WorkPlace,
 )
-from baton_server.execution.domain.work import ActivityState, Notice, ProgressRun, StepState
+from baton_server.execution.domain.work import Activity, ActivityState, Notice, ProgressRun, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST
@@ -216,6 +216,11 @@ class SessionService(ConsoleSessionStarter):
             service_account_id=session.service_account_id,
             on_behalf_of=session.on_behalf_member_id,
         )
+
+    async def current_activity(self, session: Session) -> Activity | None:
+        """The session's running or paused activity, the newest when there are several: the work a commit made in
+        the session belongs to (R33.2)."""
+        return (await self._activities.current_of_sessions(session.org_id, [session.id])).get(session.id)
 
     async def timers(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> SessionTimers:
         organization = await self._identity.organization(org_id)
