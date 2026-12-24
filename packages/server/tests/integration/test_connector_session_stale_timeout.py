@@ -1,6 +1,7 @@
 """A chat session's stale timeout counts from the later of its staleness and the latest lease end of its connector
 claims (claims.md P13, ADR 0040), through the running server on PostgreSQL 17: the sweeper leaves a stale chat
-session live while a connector claim's own lease runs past the stale timeout, and ends one that holds none.
+session live while a connector claim's own lease runs past the stale timeout, ends it once that lease is over, and
+ends one that holds none.
 
 The work is a market study: Ana's chat assistant holds the pricing chapter through the connector and went quiet."""
 
@@ -71,3 +72,14 @@ async def test_a_stale_chat_session_stays_live_while_its_connector_claims_lease_
 
     assert await state_of(baton, organization, holding) == "stale"
     assert await state_of(baton, organization, empty_handed) == "ended"
+
+    # A minute after the claim's lease ends, nothing live holds the session: the next sweep ends it.
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE claims SET lease_end = now() - interval '1 minute' WHERE org_id = $1 AND holder_session_id = $2",
+            organization.id,
+            holding,
+        )
+    await application.in_unit(organization.id, None, lambda: sessions.sweep(organization.id))
+
+    assert await state_of(baton, organization, holding) == "ended"
