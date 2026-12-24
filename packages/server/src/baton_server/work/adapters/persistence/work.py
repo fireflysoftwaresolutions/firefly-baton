@@ -919,12 +919,35 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
         ).one()
         return ItemCounts(open=int(row[0]), now=int(row[1]), done=int(row[2]))
 
-    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
-        """Open, Now and done items of the project, from ``work_items_project_ix`` alone."""
+    async def _counts_then(self, moment: Moment, where: Callable[[Any], ColumnElement[bool]]) -> ItemCounts:
+        """:meth:`_counts` of the items as they stood at ``moment``."""
+        rows = AsOfReader(self._require_session()).union(WorkItemModel, moment, where).subquery("items_then")
+        opened = is_open(rows.c.state)
+        row = (
+            await self._require_session().execute(
+                select(
+                    func.count().filter(opened),
+                    func.count().filter(opened, rows.c.bucket == NOW),
+                    func.count().filter(is_state(rows.c.state, ItemState.DONE)),
+                ).select_from(rows)
+            )
+        ).one()
+        return ItemCounts(open=int(row[0]), now=int(row[1]), done=int(row[2]))
+
+    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None) -> ItemCounts:
+        """Open, Now and done items of the project, from ``work_items_project_ix`` alone; as of ``moment``, then."""
+        if moment is not None:
+            return await self._counts_then(moment, lambda t: and_(t.c.org_id == org_id, t.c.project_id == project_id))
         return await self._counts(WorkItemModel.org_id == org_id, WorkItemModel.project_id == project_id)
 
-    async def initiative_counts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> ItemCounts:
-        """Items linked to the initiative (R22.3; ``work_items_initiative_ix``)."""
+    async def initiative_counts(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> ItemCounts:
+        """Items linked to the initiative (R22.3; ``work_items_initiative_ix``); as of ``moment``, then."""
+        if moment is not None:
+            return await self._counts_then(
+                moment, lambda t: and_(t.c.org_id == org_id, t.c.initiative_id == initiative_id)
+            )
         return await self._counts(WorkItemModel.org_id == org_id, WorkItemModel.initiative_id == initiative_id)
 
     async def now_items(

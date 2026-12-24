@@ -383,7 +383,14 @@ class ListProjectsHandler(_PortfolioHandler, QueryHandler[ListProjects, Body]):
         return await self._bodies.project_page(
             m.principal.org_id,
             await self._p.list_projects(
-                m.principal, limit=m.limit, cursor=m.cursor, status=m.status, team_id=m.team_id, tag=m.tag, text=m.text
+                m.principal,
+                limit=m.limit,
+                cursor=m.cursor,
+                status=m.status,
+                team_id=m.team_id,
+                tag=m.tag,
+                text=m.text,
+                moment=m.moment,
             ),
         )
 
@@ -440,7 +447,7 @@ class ResolveProjectHandler(_PortfolioHandler, QueryHandler[ResolveProject, Body
     @transactional(read_only=True)
     async def do_handle(self, m: ResolveProject) -> Body:
         return await self._bodies.resolution(
-            await self._p.resolve(m.principal, key=m.key, remote=m.remote, path=m.path)
+            await self._p.resolve(m.principal, key=m.key, remote=m.remote, path=m.path, moment=m.moment)
         )
 
 
@@ -449,7 +456,7 @@ class ResolveProjectHandler(_PortfolioHandler, QueryHandler[ResolveProject, Body
 class ListBindingsHandler(_PortfolioHandler, QueryHandler[ListBindings, list[Body]]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListBindings) -> list[Body]:
-        return self._bodies.bindings(await self._p.bindings(m.principal, m.project_id))
+        return self._bodies.bindings(await self._p.bindings(m.principal, m.project_id, moment=m.moment))
 
 
 @query_handler
@@ -457,7 +464,9 @@ class ListBindingsHandler(_PortfolioHandler, QueryHandler[ListBindings, list[Bod
 class ListProjectGrantsHandler(_PortfolioHandler, QueryHandler[ListProjectGrants, list[Body]]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListProjectGrants) -> list[Body]:
-        return await self._bodies.grants(m.principal.org_id, await self._p.grants(m.principal, m.project_id))
+        return await self._bodies.grants(
+            m.principal.org_id, await self._p.grants(m.principal, m.project_id, moment=m.moment)
+        )
 
 
 @query_handler
@@ -513,7 +522,9 @@ class ListInitiativesHandler(_PortfolioHandler, QueryHandler[ListInitiatives, Bo
     async def do_handle(self, m: ListInitiatives) -> Body:
         return await self._bodies.initiative_page(
             m.principal.org_id,
-            await self._p.list_initiatives(m.principal, limit=m.limit, cursor=m.cursor, status=m.status),
+            await self._p.list_initiatives(
+                m.principal, limit=m.limit, cursor=m.cursor, status=m.status, moment=m.moment
+            ),
         )
 
 
@@ -522,7 +533,7 @@ class ListInitiativesHandler(_PortfolioHandler, QueryHandler[ListInitiatives, Bo
 class GetInitiativeHandler(_PortfolioHandler, QueryHandler[GetInitiative, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetInitiative) -> Body:
-        return await self._bodies.initiative(await self._p.initiative(m.principal, m.initiative_id))
+        return await self._bodies.initiative(await self._p.initiative(m.principal, m.initiative_id, moment=m.moment))
 
 
 class _SourceHandler:

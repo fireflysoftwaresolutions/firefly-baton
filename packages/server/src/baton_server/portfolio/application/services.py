@@ -302,6 +302,20 @@ class PortfolioService:
             raise NotFound.did_not_exist("project", moment.committed_at)
         return await self._view(principal, past, role)
 
+    async def _existed(self, org_id: uuid.UUID, project_id: uuid.UUID, moment: AsOf | None) -> None:
+        """404 ``did_not_exist_as_of`` for a project created after ``moment`` (after today's rights let the reader
+        see it, so the answer tells nothing of a project they may not see)."""
+        if moment is not None and await self._project_then(org_id, project_id, moment) is None:
+            raise NotFound.did_not_exist("project", moment.committed_at)
+
+    async def _project_then(self, org_id: uuid.UUID, project_id: uuid.UUID, moment: AsOf) -> Project | None:
+        """The project as it stood at ``moment``; 422 while the history read is not bound."""
+        if self._d.project_history is None:
+            raise ValidationFailed(
+                "as_of is not answered for projects yet; read the present.", errors=[("/query/as_of", "not kept")]
+            )
+        return await self._d.project_history.get(org_id, project_id, moment=moment)
+
     async def list_projects(
         self,
         principal: Principal,
@@ -312,7 +326,9 @@ class PortfolioService:
         team_id: uuid.UUID | None = None,
         tag: str | None = None,
         text: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[ProjectView]:
+        """``listProjects``; as of ``moment``, the projects that matched then, as they stood, with today's roles."""
         require_scope(principal, Scope.READ)
         roles = await self.access.roles(principal)
         query = ProjectQuery(
@@ -322,7 +338,7 @@ class PortfolioService:
             tag=tag,
             text=text,
         )
-        page = await self._d.projects.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        page = await self._d.projects.list(principal.org_id, query, PageRequest.of(limit, cursor), moment=moment)
         names = await self._d.directory.team_names(principal.org_id, {p.team_id for p in page.items})
         views = [ProjectView(p, roles[p.id], names.get(p.team_id)) for p in page.items]
         return Page(views, page.next_cursor)
@@ -454,36 +470,50 @@ class PortfolioService:
         return await self._view(principal, project, role)
 
     async def resolve(
-        self, principal: Principal, *, key: str | None = None, remote: str | None = None, path: str | None = None
+        self,
+        principal: Principal,
+        *,
+        key: str | None = None,
+        remote: str | None = None,
+        path: str | None = None,
+        moment: AsOf | None = None,
     ) -> Resolution:
-        """The project of a key, or of a repository remote and a path in it (session start, R2.2, R2.4)."""
+        """The project of a key, or of a repository remote and a path in it (session start, R2.2, R2.4); as of
+        ``moment``, the project, source and binding that answered it then."""
         require_scope(principal, Scope.READ)
         if (key is None) == (remote is None):
             raise ValidationFailed("Send key, or remote with an optional path.", errors=[("/key", "key or remote")])
         roles = await self.access.roles(principal)
+        org_id = principal.org_id
         if key is not None:
-            project = await self._d.projects.get_by_key(principal.org_id, key)
+            project = await self._d.projects.get_by_key(org_id, key, moment=moment)
             if project is None or project.id not in roles:
                 return Resolution(None, None, None)
             return Resolution(await self._view(principal, project, roles[project.id]), None, None)
-        source = await self._d.sources.find(
-            principal.org_id, SourceKind.GIT, normalize_source_url(SourceKind.GIT, remote or "")
-        )
+        normalized = normalize_source_url(SourceKind.GIT, remote or "")
+        source = await self._d.sources.find(org_id, SourceKind.GIT, normalized, moment=moment)
         if source is None:
             return Resolution(None, None, None)
-        binding = binding_for_path(await self._d.bindings.live_for_source(principal.org_id, source.id), path)
+        binding = binding_for_path(await self._d.bindings.live_for_source(org_id, source.id, moment=moment), path)
         if binding is None or binding.project_id not in roles:
             return Resolution(None, source, None)
-        project = await self._d.projects.get(principal.org_id, binding.project_id)
+        if moment is None:
+            project = await self._d.projects.get(org_id, binding.project_id)
+        else:
+            project = await self._project_then(org_id, binding.project_id, moment)
         if project is None:
             return Resolution(None, source, None)
         return Resolution(await self._view(principal, project, roles[project.id]), source, binding)
 
     # -- sources and bindings ------------------------------------------------------------------------------------
 
-    async def bindings(self, principal: Principal, project_id: uuid.UUID) -> Sequence[BoundSource]:
+    async def bindings(
+        self, principal: Principal, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[BoundSource]:
+        """The project's live bindings; as of ``moment``, those live then."""
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        return await self._d.bindings.live_for_project(principal.org_id, project_id)
+        await self._existed(principal.org_id, project_id, moment)
+        return await self._d.bindings.live_for_project(principal.org_id, project_id, moment=moment)
 
     async def binding_of_path(
         self, org_id: uuid.UUID, source_id: uuid.UUID, path: str
@@ -589,9 +619,13 @@ class PortfolioService:
 
     # -- grants --------------------------------------------------------------------------------------------------
 
-    async def grants(self, principal: Principal, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
+    async def grants(
+        self, principal: Principal, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[ProjectGrant]:
+        """The project's grants; as of ``moment``, the grants then."""
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        return await self._d.grants.for_project(principal.org_id, project_id)
+        await self._existed(principal.org_id, project_id, moment)
+        return await self._d.grants.for_project(principal.org_id, project_id, moment=moment)
 
     async def put_grant(
         self,
@@ -1011,8 +1045,10 @@ class PortfolioService:
 
     # -- initiatives ---------------------------------------------------------------------------------------------
 
-    async def _members(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> list[Workstream]:
-        return [w for w in await self._d.initiatives.workstreams(org_id, initiative_id) if w.member]
+    async def _members(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> list[Workstream]:
+        return [w for w in await self._d.initiatives.workstreams(org_id, initiative_id, moment=moment) if w.member]
 
     async def _require_initiative(
         self, principal: Principal, initiative_id: uuid.UUID, *, write: bool
@@ -1036,13 +1072,18 @@ class PortfolioService:
         initiative: Initiative,
         members: list[Workstream],
         roles: Mapping[uuid.UUID, ProjectRole],
+        *,
+        moment: AsOf | None = None,
     ) -> InitiativeView:
+        """The initiative with its contracts, risks, sections and progress; as of ``moment``, as they stood then."""
         org_id = principal.org_id
-        contracts = list(await self._d.initiatives.contracts(org_id, initiative.id))
-        risks = list(await self._d.initiatives.risks(org_id, initiative.id))
-        sections = list(await self._d.initiatives.sections(org_id, initiative.id))
+        contracts = list(await self._d.initiatives.contracts(org_id, initiative.id, moment=moment))
+        risks = list(await self._d.initiatives.risks(org_id, initiative.id, moment=moment))
+        sections = list(await self._d.initiatives.sections(org_id, initiative.id, moment=moment))
         member = any(w.project_id in roles and roles[w.project_id].at_least(ProjectRole.CONTRIBUTOR) for w in members)
-        progress = await self._d.progress.initiative_progress(org_id, initiative.id) if self._d.progress else None
+        progress = None
+        if self._d.progress is not None:
+            progress = await self._d.progress.initiative_progress(org_id, initiative.id, moment=moment)
         return InitiativeView(initiative, members, contracts, risks, member, progress, sections)
 
     async def project_views(self, principal: Principal, project_ids: Collection[uuid.UUID]) -> list[ProjectView]:
@@ -1098,9 +1139,19 @@ class PortfolioService:
     async def initiative_project_ids(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> list[uuid.UUID]:
         return [w.project_id for w in await self._members(org_id, initiative_id)]
 
-    async def initiative(self, principal: Principal, initiative_id: uuid.UUID) -> InitiativeView:
+    async def initiative(
+        self, principal: Principal, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> InitiativeView:
+        """The initiative a reader of a member project may see now; as of ``moment``, as it stood then (404
+        ``did_not_exist_as_of`` when it was created after it)."""
         initiative, members, roles = await self._require_initiative(principal, initiative_id, write=False)
-        return await self._initiative_view(principal, initiative, members, roles)
+        if moment is None:
+            return await self._initiative_view(principal, initiative, members, roles)
+        past = await self._d.initiatives.get(principal.org_id, initiative_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("initiative", moment.committed_at)
+        members = await self._members(principal.org_id, initiative_id, moment=moment)
+        return await self._initiative_view(principal, past, members, roles, moment=moment)
 
     async def write_initiative_section(
         self,
@@ -1181,13 +1232,17 @@ class PortfolioService:
         cursor: str | None,
         status: str | None = None,
         project_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[InitiativeView]:
+        """``listInitiatives``; as of ``moment``, the initiatives with a member project then, each as it stood."""
         require_scope(principal, Scope.READ)
         roles = await self.access.roles(principal)
         query = InitiativeQuery(visible=frozenset(roles), status=status, project_id=project_id)
-        page = await self._d.initiatives.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        page = await self._d.initiatives.list(principal.org_id, query, PageRequest.of(limit, cursor), moment=moment)
         views = [
-            await self._initiative_view(principal, item, await self._members(principal.org_id, item.id), roles)
+            await self._initiative_view(
+                principal, item, await self._members(principal.org_id, item.id, moment=moment), roles, moment=moment
+            )
             for item in page.items
         ]
         return Page(views, page.next_cursor)

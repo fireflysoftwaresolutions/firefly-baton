@@ -78,7 +78,7 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.positions import AsOfReader, Moment
+from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -192,10 +192,16 @@ class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], Project
             row = await self._require_session().get(ProjectModel, (org_id, project_id), populate_existing=True)
         return (await self._projects(org_id, [row]))[0] if row is not None else None
 
-    async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:
-        row = await self._require_session().scalar(
-            select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.key == key)
-        )
+    async def get_by_key(self, org_id: uuid.UUID, key: str, *, moment: Moment | None = None) -> Project | None:
+        """The project of the key; as of ``moment``, the project that had the key then."""
+        if moment is not None:
+            row = await AsOfReader(self._require_session()).one(
+                ProjectModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.key == key)
+            )
+        else:
+            row = await self._require_session().scalar(
+                select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.key == key)
+            )
         return (await self._projects(org_id, [row]))[0] if row is not None else None
 
     async def add(self, project: Project) -> None:
@@ -217,32 +223,49 @@ class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], Project
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest) -> Page[Project]:
-        """Ordered by ``(key, id)``; ``text`` matches key or name case-insensitively, ``tag`` one tag exactly."""
+    async def list(
+        self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Project]:
+        """Ordered by ``(key, id)``; ``text`` matches key or name case-insensitively, ``tag`` one tag exactly. As of
+        ``moment``, the projects that matched then, as they stood, with cursors of the same form."""
         order = sort("key", descending=False)
         after = position(page, ProjectModel, org_id=org_id, sort_property="key")
         visible = list(query.visible)
 
-        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id, root.id.in_(visible)]
+        def criteria(root: Any) -> list[Any]:
+            found: list[Any] = [root.org_id == org_id, root.id.in_(visible)]
             if query.status is not None:
-                criteria.append(root.status == query.status.value)
+                found.append(root.status == query.status.value)
             if query.team_id is not None:
-                criteria.append(root.team_id == query.team_id)
+                found.append(root.team_id == query.team_id)
             if query.tag is not None:
-                criteria.append(literal(query.tag) == any_(root.tags))
+                found.append(literal(query.tag) == any_(root.tags))
             if query.text:
                 pattern = "%" + query.text.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-                criteria.append(
+                found.append(
                     or_(
                         func.lower(root.key).like(pattern, escape="\\"),
                         func.lower(root.name).like(pattern, escape="\\"),
                     )
                 )
-            return statement.where(*criteria)
+            return found
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            return statement.where(*criteria(root))
 
         if not visible:
             return Page([], None)
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                ProjectModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("key")],
+            )
+            return Page(await self._projects(org_id, rows), cursor)
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         projects = {project.id: project for project in await self._projects(org_id, list(window.items))}
         return page_of(window, lambda row: projects[row.id], sort_property="key")
@@ -298,7 +321,17 @@ class SqlSources(Repository[SourceModel, tuple[uuid.UUID, uuid.UUID]], SourceRep
         row = await self._require_session().get(SourceModel, (org_id, source_id), populate_existing=True)
         return _source(row) if row is not None else None
 
-    async def find(self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str) -> Source | None:
+    async def find(
+        self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str, *, moment: Moment | None = None
+    ) -> Source | None:
+        """The source of this kind and URL; as of ``moment``, as it stood then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                SourceModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.kind == kind.value, t.c.normalized_url == normalized_url),
+            )
+            return _source(past) if past is not None else None
         row = await self._require_session().scalar(
             select(SourceModel).where(
                 SourceModel.org_id == org_id,
@@ -542,8 +575,36 @@ class SqlBindings(Repository[SourceBindingModel, tuple[uuid.UUID, uuid.UUID]], B
         ).first()
         return _binding(row[0], row[1].normalized_url) if row is not None else None
 
-    async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
-        """Live bindings of a project with their sources, ordered by ``(created_at, id)``."""
+    async def _bound_then(
+        self, org_id: uuid.UUID, moment: Moment, where: Any, order_by: Any
+    ) -> list[tuple[SourceBindingModel, SourceModel]]:
+        """Bindings live at ``moment`` with their sources as they stood then, in ``order_by``'s order."""
+        reader = AsOfReader(self._require_session())
+        bindings = await reader.models(
+            SourceBindingModel, moment, lambda t: and_(where(t), t.c.unbound_at.is_(None)), order_by=order_by
+        )
+        wanted = sorted({binding.source_id for binding in bindings})
+        sources = {
+            source.id: source
+            for source in await reader.models(
+                SourceModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+        }
+        return [(binding, sources[binding.source_id]) for binding in bindings if binding.source_id in sources]
+
+    async def live_for_project(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[BoundSource]:
+        """Live bindings of a project with their sources, ordered by ``(created_at, id)``; as of ``moment``, those
+        live then."""
+        if moment is not None:
+            pairs = await self._bound_then(
+                org_id,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.project_id == project_id),
+                lambda c: [c.created_at, c.id],
+            )
+            return [BoundSource(_binding(b, source.normalized_url), _source(source)) for b, source in pairs]
         rows = await self._require_session().execute(
             _with_source()
             .where(
@@ -555,7 +616,18 @@ class SqlBindings(Repository[SourceBindingModel, tuple[uuid.UUID, uuid.UUID]], B
         )
         return [BoundSource(_binding(row[0], row[1].normalized_url), _source(row[1])) for row in rows]
 
-    async def live_for_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Sequence[Binding]:
+    async def live_for_source(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[Binding]:
+        """Live bindings of a source by ``(path_prefix, id)``; as of ``moment``, those live then."""
+        if moment is not None:
+            pairs = await self._bound_then(
+                org_id,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.source_id == source_id),
+                lambda c: [c.path_prefix, c.id],
+            )
+            return [_binding(b, source.normalized_url) for b, source in pairs]
         rows = await self._require_session().execute(
             _with_source()
             .where(
@@ -611,8 +683,18 @@ def _grant(row: ProjectGrantModel) -> ProjectGrant:
 
 @repository
 class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], GrantRepository):
-    async def for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
-        """In ``listProjectGrants`` order: ``(granted_at, member)``."""
+    async def for_project(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[ProjectGrant]:
+        """In ``listProjectGrants`` order: ``(granted_at, member)``; as of ``moment``, the grants then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                ProjectGrantModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.project_id == project_id),
+                order_by=lambda c: [c.granted_at, c.member_id],
+            )
+            return [_grant(row) for row in past]
         rows = await self._require_session().scalars(
             select(ProjectGrantModel)
             .where(ProjectGrantModel.org_id == org_id, ProjectGrantModel.project_id == project_id)
@@ -857,8 +939,16 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
         )
         return [_initiative(row, texts) for row in rows]
 
-    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
-        row = await self._require_session().get(InitiativeModel, (org_id, initiative_id), populate_existing=True)
+    async def get(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Initiative | None:
+        """The initiative; as of ``moment``, as it stood then (None when it did not exist then)."""
+        if moment is not None:
+            row = await AsOfReader(self._require_session()).one(
+                InitiativeModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == initiative_id)
+            )
+        else:
+            row = await self._require_session().get(InitiativeModel, (org_id, initiative_id), populate_existing=True)
         found = await self._initiatives(org_id, [row] if row is not None else [])
         return found[0] if found else None
 
@@ -892,13 +982,42 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest) -> Page[Initiative]:
-        """Initiatives with a live member project among the visible ones, by ``(name, id)`` (``listInitiatives``)."""
+    async def list(
+        self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Initiative]:
+        """Initiatives with a live member project among the visible ones, by ``(name, id)`` (``listInitiatives``); as
+        of ``moment``, those with a member project then, as they stood."""
         if not query.visible:
             return Page([], None)
         order = sort("name", descending=False)
         after = position(page, InitiativeModel, org_id=org_id, sort_property="name")
         visible = list(query.visible)
+        members_of = [query.project_id] if query.project_id is not None else visible
+        if moment is not None:
+            reader = AsOfReader(self._require_session())
+
+            def then(t: Any) -> Any:
+                member = reader.exists(
+                    InitiativeProjectModel,
+                    moment,
+                    lambda m: and_(
+                        m.c.org_id == t.c.org_id,
+                        m.c.initiative_id == t.c.id,
+                        m.c.left_at.is_(None),
+                        m.c.project_id.in_(members_of),
+                        m.c.project_id.in_(visible),
+                    ),
+                    alias="member",
+                )
+                found: list[Any] = [t.c.org_id == org_id, member]
+                if query.status is not None:
+                    found.append(t.c.status == query.status)
+                return and_(*found)
+
+            rows, cursor = await keyset_as_of(
+                self._require_session(), InitiativeModel, moment, then, page, org_id=org_id, keys=[AsOfKey("name")]
+            )
+            return Page(await self._initiatives(org_id, rows), cursor)
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
             member = exists().where(
@@ -934,8 +1053,18 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             for row in rows
         ]
 
-    async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
-        """Every workstream, members and those that left, ordered by ``joined_at``."""
+    async def workstreams(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[Workstream]:
+        """Every workstream, members and those that left, ordered by ``joined_at``; as of ``moment``, as they stood."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                InitiativeProjectModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.initiative_id == initiative_id),
+                order_by=lambda c: [c.joined_at, c.project_id],
+            )
+            return await self._workstreams(org_id, past)
         rows = list(
             await self._require_session().scalars(
                 select(InitiativeProjectModel)
@@ -1013,7 +1142,18 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             for row in rows
         ]
 
-    async def contracts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeContract]:
+    async def contracts(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[InitiativeContract]:
+        """By ``(created_at, id)``; as of ``moment``, the contracts then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                InitiativeContractModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.initiative_id == initiative_id),
+                order_by=lambda c: [c.created_at, c.id],
+            )
+            return await self._contracts(org_id, past)
         rows = list(
             await self._require_session().scalars(
                 select(InitiativeContractModel)
@@ -1060,7 +1200,18 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             for row in rows
         ]
 
-    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Risk]:
+    async def risks(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[Risk]:
+        """By ``(created_at, id)``; as of ``moment``, the risks then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                InitiativeRiskModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.initiative_id == initiative_id),
+                order_by=lambda c: [c.created_at, c.id],
+            )
+            return await self._risks(org_id, past)
         rows = list(
             await self._require_session().scalars(
                 select(InitiativeRiskModel)
@@ -1098,17 +1249,28 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             .with_for_update()
         )
 
-    async def sections(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeSection]:
+    async def sections(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[InitiativeSection]:
         """Decisions and gotchas, links, then the sections of kind other by their first write (``created_at``, then
-        the key)."""
+        the key); as of ``moment``, the sections as they stood then."""
         session = self._require_session()
-        rows = list(
-            await session.scalars(
-                select(InitiativeSectionModel)
-                .where(InitiativeSectionModel.org_id == org_id, InitiativeSectionModel.initiative_id == initiative_id)
-                .execution_options(populate_existing=True)
+        if moment is not None:
+            rows = await AsOfReader(session).models(
+                InitiativeSectionModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.initiative_id == initiative_id),
             )
-        )
+        else:
+            rows = list(
+                await session.scalars(
+                    select(InitiativeSectionModel)
+                    .where(
+                        InitiativeSectionModel.org_id == org_id, InitiativeSectionModel.initiative_id == initiative_id
+                    )
+                    .execution_options(populate_existing=True)
+                )
+            )
         texts = await text_fields(session, org_id, [row.text_id for row in rows])
         order = {row.section: (row.created_at, row.section) for row in rows}
         found = [

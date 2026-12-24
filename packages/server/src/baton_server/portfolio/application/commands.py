@@ -168,6 +168,8 @@ class ListProjects(Query[Body]):
     team_id: uuid.UUID | None = None
     tag: str | None = None
     text: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -203,18 +205,24 @@ class ResolveProject(Query[Body]):
     key: str | None = None
     remote: str | None = None
     path: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class ListBindings(Query[list[Body]]):
     principal: Principal
     project_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class ListProjectGrants(Query[list[Body]]):
     principal: Principal
     project_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -342,12 +350,16 @@ class ListInitiatives(Query[Body]):
     limit: int | None = None
     cursor: str | None = None
     status: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class GetInitiative(Query[Body]):
     principal: Principal
     initiative_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 # -- research corpora and document aliases (R42.4, ADR 0031) -------------------------------------------------------

@@ -10,12 +10,13 @@ Markdown (``format=markdown``) is rendered by the team views.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
-from pyfly.cqrs import QueryBus
+from pyfly.cqrs import Query, QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import (
     Body,
@@ -31,8 +32,9 @@ from pyfly.web import (
     request_mapping,
 )
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.adapters.web.models import (
     ArchiveReason,
     CorpusEntryCreate,
@@ -107,6 +109,8 @@ from baton_server.portfolio.application.services import ProjectRegistration
 from baton_server.portfolio.domain.projects import ProjectChanges
 from baton_server.portfolio.domain.values import UNSET
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.versions import etag
 from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
@@ -166,6 +170,24 @@ class PortfolioController:
         self._queries = queries
         self._reads = reads
 
+    async def _past_or_now(
+        self,
+        principal: Principal,
+        as_of: str | None,
+        query: Callable[[AsOf | None], Query[Any]],
+        *,
+        versioned: bool = False,
+    ) -> Response:
+        """The read in one ``REPEATABLE READ READ ONLY`` unit, now or as of ``as_of``, with its journal position; a
+        versioned record also answers its ``ETag``."""
+        found, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(query(moment))
+        )
+        headers = at.headers()
+        if versioned:
+            headers["ETag"] = etag(int(found["version"]))
+        return JSONResponse(found, headers=headers)
+
     # -- projects ------------------------------------------------------------------------------------------------
 
     @get_mapping("/projects")
@@ -178,9 +200,12 @@ class PortfolioController:
         q: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListProjects(current_principal(), limit, cursor, status, query_id(team, "team", "team"), tag, q)
-        return json_answer(await self._queries.query(query))
+        principal, team_id = current_principal(), query_id(team, "team", "team")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListProjects(principal, limit, cursor, status, team_id, tag, q, moment)
+        )
 
     @post_mapping("/projects")
     @pre_authorize(WORK)
@@ -205,8 +230,12 @@ class PortfolioController:
         key: QueryParam[str | None] = None,
         remote: QueryParam[str | None] = None,
         path: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ResolveProject(current_principal(), key, remote, path)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ResolveProject(principal, key, remote, path, moment)
+        )
 
     @get_mapping("/projects/{project_id:typeid}:move-preview")
     @pre_authorize(READ)
@@ -349,9 +378,9 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/sources")
     @pre_authorize(READ)
-    async def list_bindings(self, project_id: PathVar[str]) -> Response:
-        query = ListBindings(current_principal(), path_id(project_id, "prj", "project"))
-        return json_answer(await self._queries.query(query))
+    async def list_bindings(self, project_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(principal, as_of, lambda moment: ListBindings(principal, project, moment))
 
     @post_mapping("/projects/{project_id}/sources")
     @pre_authorize(WORK)
@@ -437,9 +466,9 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/grants")
     @pre_authorize(READ)
-    async def list_project_grants(self, project_id: PathVar[str]) -> Response:
-        query = ListProjectGrants(current_principal(), path_id(project_id, "prj", "project"))
-        return json_answer(await self._queries.query(query))
+    async def list_project_grants(self, project_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(principal, as_of, lambda moment: ListProjectGrants(principal, project, moment))
 
     @put_mapping("/projects/{project_id}/grants/{member_id}")
     @pre_authorize(WORK)
@@ -627,8 +656,12 @@ class PortfolioController:
         status: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListInitiatives(current_principal(), limit, cursor, status)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListInitiatives(principal, limit, cursor, status, moment)
+        )
 
     @post_mapping("/initiatives")
     @pre_authorize(WORK)
@@ -646,10 +679,11 @@ class PortfolioController:
 
     @get_mapping("/initiatives/{initiative_id}")
     @pre_authorize(READ)
-    async def get_initiative(self, initiative_id: PathVar[str]) -> Response:
-        query = GetInitiative(current_principal(), path_id(initiative_id, "ini", "initiative"))
-        body = await self._queries.query(query)
-        return json_answer(body, version=body["version"])
+    async def get_initiative(self, initiative_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, initiative = current_principal(), path_id(initiative_id, "ini", "initiative")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: GetInitiative(principal, initiative, moment), versioned=True
+        )
 
     @patch_mapping("/initiatives/{initiative_id}")
     @pre_authorize(WORK)

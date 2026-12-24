@@ -272,7 +272,7 @@ class MemoryItems:
             if i.project_id == project_id and i.state.open
         ]
 
-    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
+    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> ItemCounts:
         mine = [i for i in self.rows.values() if i.project_id == project_id]
         return ItemCounts(
             len([i for i in mine if i.state.open]),
@@ -280,7 +280,9 @@ class MemoryItems:
             len([i for i in mine if i.state.value == "done"]),
         )
 
-    async def initiative_counts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> ItemCounts:
+    async def initiative_counts(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> ItemCounts:
         mine = [i for i in self.rows.values() if i.initiative_id == initiative_id]
         return ItemCounts(len([i for i in mine if i.state.open]), 0, len([i for i in mine if i.state.value == "done"]))
 

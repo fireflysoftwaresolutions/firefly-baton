@@ -461,12 +461,16 @@ class WorkApi:
     async def unindex(self, org_id: uuid.UUID, kind: DocumentKind, record_id: uuid.UUID) -> None:
         await self._search.remove(org_id, kind, record_id)
 
-    async def initiative_progress(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> InitiativeProgress:
-        counts = await self._items.initiative_counts(org_id, initiative_id)
+    async def initiative_progress(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> InitiativeProgress:
+        """Open and done items linked to the initiative; as of ``moment``, then."""
+        counts = await self._items.initiative_counts(org_id, initiative_id, moment=moment)
         return InitiativeProgress(counts.open, counts.done)
 
-    async def item_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
-        return await self._items.counts(org_id, project_id)
+    async def item_counts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> ItemCounts:
+        """Open, Now and done items of the project; as of ``moment``, then."""
+        return await self._items.counts(org_id, project_id, moment=moment)
 
     async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
         return await self._items.open_branches(org_id, project_id)

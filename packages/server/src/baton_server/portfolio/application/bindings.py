@@ -63,8 +63,10 @@ class WorkInitiativeProgress(InitiativeProgressSource):
     def __init__(self, work: Provider[WorkApi]) -> None:
         self._work = work
 
-    async def initiative_progress(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> InitiativeProgress:
-        progress = await self._work.get().initiative_progress(org_id, initiative_id)
+    async def initiative_progress(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> InitiativeProgress:
+        progress = await self._work.get().initiative_progress(org_id, initiative_id, moment=moment)
         return InitiativeProgress(progress.items_open, progress.items_done)
 
 

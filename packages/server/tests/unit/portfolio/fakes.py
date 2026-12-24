@@ -5,6 +5,7 @@ import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from typing import Any
 
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.milestones import MilestoneNameTaken
@@ -53,7 +54,7 @@ class MemoryProjects:
         row = self.rows.get(project_id)
         return copy.deepcopy(row) if row and row.org_id == org_id else None
 
-    async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:
+    async def get_by_key(self, org_id: uuid.UUID, key: str, *, moment: Any = None) -> Project | None:
         return next((copy.deepcopy(p) for p in self.rows.values() if p.org_id == org_id and p.key == key), None)
 
     async def add(self, project: Project) -> None:
@@ -67,7 +68,9 @@ class MemoryProjects:
             raise StaleVersion(stored.version)
         self.rows[project.id] = copy.deepcopy(project)
 
-    async def list(self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest) -> Page[Project]:
+    async def list(
+        self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest, *, moment: Any = None
+    ) -> Page[Project]:
         rows = sorted(
             (
                 p
@@ -100,7 +103,9 @@ class MemorySources:
     async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None:
         return self.rows.get(source_id)
 
-    async def find(self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str) -> Source | None:
+    async def find(
+        self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str, *, moment: Any = None
+    ) -> Source | None:
         return next(
             (s for s in self.rows.values() if (s.org_id, s.kind, s.normalized_url) == (org_id, kind, normalized_url)),
             None,
@@ -122,14 +127,18 @@ class MemoryBindings:
     async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None:
         return copy.deepcopy(self.rows.get(binding_id))
 
-    async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
+    async def live_for_project(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[BoundSource]:
         return [
             BoundSource(copy.deepcopy(b), self._sources.rows[b.source_id])
             for b in sorted(self.rows.values(), key=lambda b: (b.created_at, b.id))
             if b.project_id == project_id and b.live
         ]
 
-    async def live_for_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Sequence[Binding]:
+    async def live_for_source(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[Binding]:
         return [copy.deepcopy(b) for b in self.rows.values() if b.source_id == source_id and b.live]
 
     async def add(self, binding: Binding) -> None:
@@ -150,7 +159,9 @@ class MemoryGrants:
     def __init__(self) -> None:
         self.rows: dict[tuple[uuid.UUID, uuid.UUID], ProjectGrant] = {}
 
-    async def for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
+    async def for_project(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[ProjectGrant]:
         return [g for (pid, _), g in self.rows.items() if pid == project_id]
 
     async def for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[ProjectGrant]:
@@ -203,7 +214,7 @@ class MemoryInitiatives:
         self.section_rows: dict[tuple[uuid.UUID, str], InitiativeSection] = {}
         self.locked: list[uuid.UUID] = []
 
-    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
+    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None) -> Initiative | None:
         return copy.deepcopy(self.rows.get(initiative_id))
 
     async def get_by_slug(self, org_id: uuid.UUID, slug: str) -> Initiative | None:
@@ -219,7 +230,9 @@ class MemoryInitiatives:
             raise StaleVersion(self.rows[initiative.id].version)
         self.rows[initiative.id] = copy.deepcopy(initiative)
 
-    async def list(self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest) -> Page[Initiative]:
+    async def list(
+        self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest, *, moment: Any = None
+    ) -> Page[Initiative]:
         def visible(initiative: Initiative) -> bool:
             members = [w.project_id for (iid, _), w in self.streams.items() if iid == initiative.id and w.member]
             return any(pid in query.visible for pid in members) and (
@@ -236,7 +249,9 @@ class MemoryInitiatives:
         )
         return page_of(_after(rows, page, None)[: page.limit + 1], page, lambda i: Cursor((i.slug,), i.id))
 
-    async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
+    async def workstreams(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[Workstream]:
         rows = [copy.deepcopy(w) for (iid, _), w in self.streams.items() if iid == initiative_id]
         return sorted(rows, key=lambda w: w.joined_at)
 
@@ -258,7 +273,9 @@ class MemoryInitiatives:
     async def lock(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> None:
         self.locked.append(initiative_id)
 
-    async def sections(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeSection]:
+    async def sections(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[InitiativeSection]:
         """Decisions and gotchas, links, then those of kind other in the order they were first written."""
         order = [SectionName.DECISIONS_GOTCHAS.value, SectionName.LINKS.value]
         found = [copy.deepcopy(s) for (iid, _), s in self.section_rows.items() if iid == initiative_id]
@@ -280,7 +297,9 @@ class MemoryInitiatives:
     async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return [iid for (iid, pid), w in self.streams.items() if pid == project_id and w.member]
 
-    async def contracts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeContract]:
+    async def contracts(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[InitiativeContract]:
         return [copy.deepcopy(c) for c in self.contract_rows.values() if c.initiative_id == initiative_id]
 
     async def contract(self, org_id: uuid.UUID, contract_id: uuid.UUID) -> InitiativeContract | None:
@@ -294,7 +313,7 @@ class MemoryInitiatives:
             raise StaleVersion(self.contract_rows[contract.id].version)
         self.contract_rows[contract.id] = copy.deepcopy(contract)
 
-    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Risk]:
+    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None) -> Sequence[Risk]:
         return [copy.deepcopy(r) for r in self.risk_rows.values() if r.initiative_id == initiative_id]
 
     async def risk(self, org_id: uuid.UUID, risk_id: uuid.UUID) -> Risk | None:
