@@ -35,7 +35,7 @@ Use this runbook when the database host or its data is lost, or the data must go
       ```bash
       since=$(psql "host=db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -c "SELECT max(recorded_at) FROM baton.journal_entries") &&
-        (set -o noclobber; printf 'since=%s\n' "$since" > restore-record.txt)
+        (umask 077; set -o noclobber; printf 'since=%s\n' "$since" > restore-record.txt)
       since=$(sed -n 's/^since=//p' restore-record.txt)
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/revocations.sql > revocations.jsonl)
@@ -43,9 +43,9 @@ Use this runbook when the database host or its data is lost, or the data must go
 
       Every later command block reads `since` from the record, so a step works in a new shell and a lost one loses
       nothing. Never read it again from the restored database: its newest entry moves to now once step 5.2 writes.
-      The block writes the record once: run again, it says the file exists and goes on with the first value. If it
-      says so the first time you run it in this restore, the record is an earlier restore's: move it away, then run
-      the block again. The record holds no personal data; Verification item 5 adds to it.
+      The block writes the record once, with `umask 077` like the lists, so only you can read it: run again, it says
+      the file exists and goes on with the first value. If it says so the first time you run it in this restore, the
+      record is an earlier restore's: move it away, then run the block again. Verification item 5 adds to it.
 
       The list starts an hour before that moment and holds ids only, never a name or an email, but it still says who
       was deactivated: keep it on the server host only, never in a ticket, a chat, or a shared folder. To write no

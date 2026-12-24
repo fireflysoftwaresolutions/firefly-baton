@@ -124,7 +124,8 @@ def fence_line(pages: dict[str, str], nth: int) -> int:
 
 
 READ = 'since=$(psql "host=db.example.internal dbname=baton" -At -c "SELECT max(recorded_at) FROM journal_entries")'
-KEEP = "(set -o noclobber; printf 'since=%s\\n' \"$since\" > restore-record.txt)"
+KEEP = "(umask 077; set -o noclobber; printf 'since=%s\\n' \"$since\" > restore-record.txt)"
+UNMASKED = "(set -o noclobber; printf 'since=%s\\n' \"$since\" > restore-record.txt)"
 RECALL = "since=$(sed -n 's/^since=//p' restore-record.txt)"
 
 
@@ -172,7 +173,9 @@ def test_only_shell_blocks_are_read() -> None:
 
 
 def test_a_value_kept_in_a_record_and_read_from_it_in_every_other_block_passes() -> None:
-    first = f'{READ} &&\n  {KEEP}\n{RECALL}\nexport LIST=out.jsonl\npsql -v since="$since" -f revocations.sql > "$LIST"'
+    first = (
+        f'{READ} &&\n  {KEEP}\n{RECALL}\nexport LIST=out.jsonl\n(umask 077; psql -v since="$since" -f r.sql > "$LIST")'
+    )
     later = f'{RECALL}\nfor list in erasures data-requests; do\n  psql -v since="$since" -f "$list.sql"\ndone'
 
     assert check(catalog_entries(OVERVIEW), with_steps(first, later), INDEX) == []
@@ -195,6 +198,39 @@ def test_a_value_read_anew_beside_its_record_fails() -> None:
         f"replica.md: the command block at line {fence_line(pages, 2)} reads $since anew: read it from "
         f"restore-record.txt, which the block at line {fence_line(pages, 1)} writes"
     ]
+
+
+def test_a_file_a_block_writes_outside_umask_077_fails_and_inside_it_passes() -> None:
+    unmasked = with_steps(f"{READ} &&\n  {UNMASKED}\n{RECALL}")
+
+    assert check(catalog_entries(OVERVIEW), unmasked, INDEX) == [
+        f"replica.md: the command block at line {fence_line(unmasked, 1)} writes restore-record.txt outside umask "
+        "077: write it in (umask 077; …), so only you can read it"
+    ]
+    assert check(catalog_entries(OVERVIEW), with_steps(f"{READ} &&\n  {KEEP}\n{RECALL}"), INDEX) == []
+
+
+def test_a_umask_holds_only_inside_its_group() -> None:
+    listed = "(umask 077; psql -f revocations.sql > revocations.jsonl)"
+    pages = with_steps(f"{listed}\npsql -f erasures.sql > erasures.jsonl")
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 1)} writes erasures.jsonl outside umask 077: "
+        "write it in (umask 077; …), so only you can read it"
+    ]
+
+
+def test_descriptors_dev_null_quoted_text_and_placeholders_write_no_file() -> None:
+    block = "\n".join(
+        (
+            'psql -At -c "SELECT 1 WHERE 2 > 1" > /dev/null 2>&1',
+            "grep -F '\"legal_hold\" > held' revocations.jsonl >&2",
+            "baton journal export --project <key> --output <key>.jsonl",
+            "baton-server admins add <the org_… id of that line> <the person's id> --ticket <INC-4711>",
+        )
+    )
+
+    assert check(catalog_entries(OVERVIEW), with_steps(block), INDEX) == []
 
 
 def test_main_exits_one_when_a_runbook_is_missing_and_zero_when_all_are_there(tmp_path: Path) -> None:

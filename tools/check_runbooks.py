@@ -16,10 +16,14 @@ step's block on its own, often in a new shell after a lost session:
   lost shell loses nothing;
 - a variable two or more blocks set is read anew in one block only, which writes it to a file as ``name=value``
   (``printf 'since=%s\\n' "$since" > restore-record.txt``); every other block reads it from that file. The restore
-  runbook's ``since`` is the case: read again from the restored database after the restore's writes, it has moved.
+  runbook's ``since`` is the case: read again from the restored database after the restore's writes, it has moved;
+- each file a block writes with ``>`` or ``>>`` (``/dev/…`` aside) is written after ``umask 077`` in the same
+  group, ``(umask 077; … > revocations.jsonl)``, so only the operator can read the lists and the record a restore
+  leaves on the server host.
 
 A use is ``$name`` or ``${name}`` outside single quotes, a comment, an escape and a quoted heredoc (``<<'SQL'``),
-whose body the shell does not expand; an unquoted heredoc's body is read for uses.
+whose body the shell does not expand; an unquoted heredoc's body is read for uses. A placeholder such as
+``<key>`` or ``<the person's id>`` is one word, never a redirect or a quote.
 
 Usage: uv run python tools/check_runbooks.py [--catalog docs/architecture/overview.md]
                                              [--runbooks docs/operations/runbooks]
@@ -49,6 +53,9 @@ HEREDOC = re.compile(rf"<<-?\s*(['\"]?)({NAME})\1")
 USE = re.compile(rf"\{{?({NAME})")
 ASSIGNMENT = re.compile(rf"(?:export\s+)?({NAME})=|for\s+({NAME})\s+in\b")
 REDIRECT = re.compile(r">>?\s*['\"]?([^\s;&|()<>'\"]+)")
+WRITE = re.compile(r">>?\|?\s*['\"]?([^\s;&|()<>'\"]+)")
+UMASK = re.compile(r"umask\s+0*77(?![0-9])")
+PLACEHOLDER = re.compile(r"<(?![<\s(])[^<>\n]*>")
 
 
 def normalized(name: str) -> str:
@@ -127,6 +134,8 @@ class Block:
     """Each assignment as ``(position, name, value)``; a ``for`` loop's value is None."""
     kept: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
     """The files each variable is written to as ``name=value``."""
+    unmasked: list[str] = field(default_factory=list[str])
+    """The files it writes with no ``umask 077`` before, in the same group."""
 
 
 def word_end(text: str, start: int) -> int:
@@ -156,12 +165,13 @@ def word_end(text: str, start: int) -> int:
 
 
 def scan(text: str, offset: int, block: Block, *, heredoc: bool) -> None:
-    """The uses and assignments of ``text`` into ``block``: shell code, or the body of an unquoted heredoc, where only
-    ``$`` and ``\\`` mean anything. ``offset`` is where ``text`` starts in the block, so positions order its uses and
-    assignments."""
+    """The uses, assignments and writes of ``text`` into ``block``: shell code, or the body of an unquoted heredoc,
+    where only ``$`` and ``\\`` mean anything. ``offset`` is where ``text`` starts in the block, so positions order its
+    uses and assignments. Each ``( … )`` is a group of its own, with the umask it sets."""
     quote: str | None = None
     command = not heredoc
     index = 0
+    groups, opened, umasked = [0], 0, set[int]()
     while index < len(text):
         character = text[index]
         if quote == "'":
@@ -184,6 +194,23 @@ def scan(text: str, offset: int, block: Block, *, heredoc: bool) -> None:
             block.assignments.append((offset + index, assigned[1] or assigned[2], value))
             index, command = assigned.end(), False
             continue
+        if command and (umask := UMASK.match(text, index)):
+            umasked.add(groups[-1])
+            index, command = umask.end(), False
+            continue
+        if character == "<" and (placeholder := PLACEHOLDER.match(text, index)):
+            index, command = placeholder.end(), False
+            continue
+        if character == ">" and (written := WRITE.match(text, index)):
+            if not written[1].startswith("/dev/") and groups[-1] not in umasked:
+                block.unmasked.append(written[1])
+            index, command = written.end(), False
+            continue
+        if character == "(":
+            opened += 1
+            groups.append(opened)
+        elif character == ")" and len(groups) > 1:
+            groups.pop()
         if character in "'\"":
             quote = character
         elif character == "#" and (index == 0 or text[index - 1].isspace()):
@@ -270,6 +297,11 @@ def shell_problems(name: str, text: str) -> list[str]:
             f"{name}: the command block at line {block.line} uses ${used} without setting it first: each block must "
             "work in a new shell"
             for used in unset
+        ]
+        problems += [
+            f"{name}: the command block at line {block.line} writes {path} outside umask 077: write it in "
+            "(umask 077; …), so only you can read it"
+            for path in dict.fromkeys(block.unmasked)
         ]
     setters: dict[str, list[Block]] = {}
     for block in blocks:
