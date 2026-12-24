@@ -2086,11 +2086,46 @@ class WorkService:
         if close_merged:
             for item, commit in on_merged:
                 stored = item.version
-                outcome = item.close_by_merge(merge_commit=commit, evidence=(), now=now, reconcile=True)
+                missing = await self._missing_for_done(item)
+                outcome = item.close_by_merge(
+                    merge_commit=commit, evidence=(), now=now, reconcile=True, missing=missing
+                )
                 await self._apply_lock(principal, item, outcome, release_reason="item_closed")
-                await self._d.items.save(item, based_on=stored)
+                if item.version != stored:
+                    await self._d.items.save(item, based_on=stored)
                 await self._record(principal, item, [dataclasses.replace(e, texts=(why,)) for e in outcome.events])
+                await self._tell_merge_kept_open(item, commit, missing)
         return await self.reconcile_report(principal, project_id)
+
+    async def _missing_for_done(self, item: WorkItem) -> Sequence[str]:
+        """Each check and approval the item's template still requires before it is done (R41.4); none without a
+        template or the single-step procedure that reads them."""
+        if self._d.done is None or item.template_ref is None:
+            return ()
+        return await self._d.done.missing_for_done(
+            item.org_id,
+            item.id,
+            project_id=item.project_id,
+            template_ref=item.template_ref,
+            requester=item.created_by_member_id,
+        )
+
+    async def _tell_merge_kept_open(self, item: WorkItem, merge_commit: str, missing: Sequence[str]) -> None:
+        """A merge left the item open because its template still requires ``missing``: its responsible and its
+        accountable are told what it still needs and which merge it was (D985)."""
+        people = [m for m in (item.assignee_member_id, item.accountable_member_id) if m is not None]
+        if not missing or not people or self._d.inbox is None:
+            return
+        await self._d.inbox.notify(
+            item.org_id,
+            member_ids=list(dict.fromkeys(people)),
+            kind="notice",
+            ref_type="item",
+            ref_id=item.human_id,
+            summary=f"{item.human_id} stays open after the merge of {merge_commit[:12]}: it still needs "
+            f"{', '.join(missing)}.",
+            project_id=item.project_id,
+        )
 
     async def report_merge(
         self,
@@ -2120,14 +2155,20 @@ class WorkService:
                 )
             )
         now = await self._d.clock.now()
+        closed: list[WorkItem] = []
         for item in items:
             stored = item.version
+            missing = await self._missing_for_done(item)
             outcome = item.close_by_merge(
-                merge_commit=merge_commit, evidence=results, now=now, pull_request=pull_request
+                merge_commit=merge_commit, evidence=results, now=now, pull_request=pull_request, missing=missing
             )
             await self._apply_lock(principal, item, outcome, release_reason="item_closed")
-            await self._d.items.save(item, based_on=stored)
+            if item.version != stored:
+                await self._d.items.save(item, based_on=stored)
+                closed.append(item)
             await self._record(principal, item, outcome.events)
+            await self._tell_merge_kept_open(item, merge_commit, missing)
+        items = closed
         why = await self._reason(principal, reason)
         payload = {
             "branch": branch,

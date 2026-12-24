@@ -813,11 +813,19 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
         reconcile: bool = False,
         pull_request: str | None = None,
+        missing: Sequence[str] = (),
     ) -> TransitionOutcome:
         """The linked branch was merged: an open item becomes done with the merge as evidence (R24.6, R24.7); its
-        changelog line names the merge commit, and the pull request when the report named one."""
+        changelog line names the merge commit, and the pull request when the report named one. An item whose template
+        still requires a check or an approval (``missing``, R41.4) stays open: no merge replaces them, and its
+        changelog notes the merge with what is missing (``item.merge_noted``); its version does not move."""
         if not self.state.open:
             return TransitionOutcome([])
+        if missing:
+            noted: dict[str, Any] = {"merge_commit": merge_commit, "missing": list(missing)}
+            if pull_request is not None:
+                noted["pull_request"] = pull_request
+            return TransitionOutcome([DomainEvent("item.merge_noted", "item", self.id, noted)])
         source = self.state
         self.state = ItemState.DONE
         self.closed_at = now

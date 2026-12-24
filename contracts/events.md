@@ -334,6 +334,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `item.parent_set` | item | `parent?: uuid`, `depth: int` | `updateItem` |
 | `item.linked_initiative` | item | `initiative: uuid` | `updateItem` |
 | `item.reconciled` | item | `fix: lock_missing\|branch_merged`, `merge_commit?: str` | `applyReconcile` |
+| `item.merge_noted` | item | `merge_commit: str`, `pull_request?: str`, `missing: [str]` (each check and approval the item's template still requires, named as Done needs names them, R41.4); a merge of the item's branch left it open because something its template requires is missing (D985); the item's `version` does not move, and its responsible and accountable get an inbox notice naming what is missing and the merge commit | `reportMerge`, `applyReconcile` |
 | `item.labeled`, `item.unlabeled` | item | `label: uuid` | `updateItem` |
 | `label.created` | label | `name: str` | `createLabel` (organization chain) |
 | `comment.added`, `comment.edited`, `comment.deleted` | comment | `item: uuid`, `mentions: [uuid]` | `createComment`, `updateComment`, `deleteComment` |

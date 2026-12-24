@@ -110,6 +110,7 @@ export const EVENT_TYPES = [
   'item.labeled',
   'item.linked_initiative',
   'item.lock_changed',
+  'item.merge_noted',
   'item.parent_set',
   'item.reconciled',
   'item.reranked',
