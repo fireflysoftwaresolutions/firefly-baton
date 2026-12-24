@@ -58,6 +58,15 @@ says `last admin` or `failed`: for `last admin`, agree with the organization who
 active person its admin with `baton-server admins add <org_ id> <mbr_ id> --ticket <ticket>`, then run the command
 again.
 
+Steps 2 to 4 apply what was recorded after the restored moment, `since`: the time of the newest journal entry in the
+restored database. [Step 5.1 of the restore runbook](runbooks/restore.md#steps) reads it once, before any write, into
+the restore record, `restore-record.txt`, in the folder on the server host where you run the commands. Every later
+command reads `since` from the record, so each step works in a new shell. If you run step 5.1 again, the record keeps
+the first value and the shell says `cannot overwrite existing file`: the restored database's newest entry moves to now
+once the restore writes, so a second reading would be wrong. When the restore ends, add the recovery point (the last
+database commit restored) and the time the restore took. The record holds no ids of people or tokens, so, unlike the
+lists, keep it with the restore's evidence in the incident or change ticket.
+
 ## Prove it before each release: the restore drill
 
 The restore drill measures both targets on Docker, in a compose project of its own, `baton-restore-drill`, which it
