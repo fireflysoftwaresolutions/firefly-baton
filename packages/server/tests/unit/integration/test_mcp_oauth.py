@@ -33,6 +33,7 @@ from baton_server.configuration import BatonProperties, OidcProperties
 from baton_server.identity.adapters.oidc.keycloak import KeycloakProperties
 from baton_server.identity.application.api import ConnectorSignIn, ConnectorTokenAuthenticator
 from baton_server.integration.mcp.catalog import Catalog
+from baton_server.integration.mcp.oauth import filter as mcp_filter
 from baton_server.integration.mcp.oauth.challenges import ENDED_DESCRIPTION, scope_required, sign_in_required
 from baton_server.integration.mcp.oauth.filter import McpAuthenticationFilter, tool_called
 from baton_server.integration.mcp.oauth.metadata import protected_resource_metadata
@@ -442,8 +443,10 @@ class DirectSessionIds:
 
     def __init__(self, direct: frozenset[uuid.UUID]) -> None:
         self.direct = direct
+        self.reads: list[uuid.UUID] = []
 
     async def is_direct(self, org_id: uuid.UUID, session_id: uuid.UUID, request_id: str) -> bool:
+        self.reads.append(session_id)
         return session_id in self.direct
 
 
@@ -584,6 +587,43 @@ async def test_a_direct_sessions_token_is_refused_before_the_step_up_and_with_no
     assert stepped.headers["www-authenticate"].startswith('Bearer error="insufficient_scope"')
     assert allowed.status_code == 200
     assert device.status_code == 200
+
+
+async def test_the_guard_reads_a_sessions_host_kind_once_and_refuses_the_direct_token_every_time() -> None:
+    """A session's host kind never changes once it starts, so the guard asks execution once per session: three calls
+    with the direct session's token are each refused, three with the host's own session each pass, in two reads."""
+    reader = frozenset({Scope.READ})
+    callers = Callers(
+        {"btn_terminal": principal(reader, session=TERMINAL), "btn_host": principal(reader, session=HOST)}
+    )
+    direct = DirectSessionIds(frozenset({TERMINAL}))
+    async with mcp_client(callers, direct=direct) as client:
+        answers = [
+            await client.post("/mcp", json=call("baton_status"), headers={"Authorization": f"Bearer {token}"})
+            for token in ("btn_terminal", "btn_host", "btn_terminal", "btn_host", "btn_terminal", "btn_host")
+        ]
+
+    assert [answer.status_code for answer in answers] == [403, 200, 403, 200, 403, 200]
+    assert direct.reads == [TERMINAL, HOST]
+
+
+async def test_the_guard_keeps_a_bounded_number_of_sessions_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past ``HOST_KINDS_KEPT`` sessions the least recently used answer is dropped and read again, so a server's
+    memory never grows with every session it has seen."""
+    monkeypatch.setattr(mcp_filter, "HOST_KINDS_KEPT", 1)
+    reader = frozenset({Scope.READ})
+    callers = Callers(
+        {"btn_terminal": principal(reader, session=TERMINAL), "btn_host": principal(reader, session=HOST)}
+    )
+    direct = DirectSessionIds(frozenset({TERMINAL}))
+    async with mcp_client(callers, direct=direct) as client:
+        answers = [
+            await client.post("/mcp", json=call("baton_status"), headers={"Authorization": f"Bearer {token}"})
+            for token in ("btn_terminal", "btn_host", "btn_terminal")
+        ]
+
+    assert [answer.status_code for answer in answers] == [403, 200, 403]
+    assert direct.reads == [TERMINAL, HOST, TERMINAL]
 
 
 async def test_a_tool_beyond_the_tokens_scopes_answers_the_step_up_challenge() -> None:

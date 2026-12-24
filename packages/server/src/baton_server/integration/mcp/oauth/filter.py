@@ -14,7 +14,8 @@ For every request under ``/mcp``, before the MCP transport runs:
 3. A session token of the person's direct session (host kind ``direct``, ``DirectSessions``) answers 403
    ``forbidden`` with no challenge, on every request: the direct session is the person herself, so no MCP host acts
    in it and is journaled as her (D728). It is deny-only: nothing is journaled and no session is touched, and REST
-   keeps answering the same token.
+   keeps answering the same token. A session's host kind never changes once it starts, so the filter reads it once
+   per session and keeps the answer (``HOST_KINDS_KEPT`` sessions, the least recently used dropped first).
 4. A ``tools/call`` whose tool needs a scope the caller lacks answers 403 ``insufficient-scope`` with the step-up
    challenge. The tool comes from ``Mcp-Name`` (2026-07-28) or from the request body (2025-11-25), which is read
    once, up to the transport's limit, and replayed to the transport. A client that closes the connection while its
@@ -30,6 +31,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import uuid
+from collections import OrderedDict
 from typing import Any, cast
 
 from pyfly.container import Provider, component
@@ -78,6 +81,9 @@ SESSION_KIND = "session"
 MCP_DEVICE_KINDS = frozenset({"device", SESSION_KIND})
 ADMIN_REFUSED = "Admin tokens are not accepted at /mcp."
 DEFAULT_BODY_LIMIT = 65536
+HOST_KINDS_KEPT = 4096
+"""How many sessions' answers the direct-session guard keeps: a read per session, not per request, while one server
+holds at most this many sessions' answers in memory."""
 ENDED = frozenset({ProblemType.TOKEN_EXPIRED, ProblemType.TOKEN_REVOKED, ProblemType.DEVICE_REVOKED})
 
 
@@ -129,6 +135,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         self._mcp = mcp
         self._surface_refusals = surface_refusals
         self._direct_sessions = direct_sessions
+        self._direct: OrderedDict[tuple[uuid.UUID, uuid.UUID], bool] = OrderedDict()
 
     def _metadata_of(self, request: Request) -> str:
         """The protected resource metadata of the resource the request calls: ``/mcp`` or ``/mcp/all``."""
@@ -180,9 +187,24 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         """403 ``forbidden`` for a session token of the person's direct session; any other caller passes."""
         if principal.token_kind != SESSION_KIND or principal.session_id is None:
             return
-        sessions = self._direct_sessions.get() if self._direct_sessions is not None else None
-        if sessions is not None and await sessions.is_direct(principal.org_id, principal.session_id, request_id):
+        if await self._is_direct(principal.org_id, principal.session_id, request_id):
             raise Forbidden(DIRECT_SESSION_REFUSED)
+
+    async def _is_direct(self, org_id: uuid.UUID, session_id: uuid.UUID, request_id: str) -> bool:
+        """Whether the session is its person's direct session, read once per session: its host kind never changes."""
+        key = (org_id, session_id)
+        known = self._direct.get(key)
+        if known is not None:
+            self._direct.move_to_end(key)
+            return known
+        sessions = self._direct_sessions.get() if self._direct_sessions is not None else None
+        if sessions is None:
+            return False
+        direct = await sessions.is_direct(org_id, session_id, request_id)
+        self._direct[key] = direct
+        if len(self._direct) > HOST_KINDS_KEPT:
+            self._direct.popitem(last=False)
+        return direct
 
     async def _with_contacts(self, refused: Forbidden, request_id: str) -> Forbidden:
         """``surface-disabled`` naming whom to ask, as identity says (``SurfaceRefusals``); the refusal as it was when
