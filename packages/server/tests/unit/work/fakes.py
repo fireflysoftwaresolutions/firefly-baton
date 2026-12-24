@@ -353,7 +353,7 @@ class MemoryLabels:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Label] = {}
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None) -> Page[Label]:
         rows = sorted(self.rows.values(), key=lambda label: (label_key(label.name), label.id))
         return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda label: Cursor((None,), label.id))
 
@@ -384,7 +384,9 @@ class MemoryComments:
             raise StaleVersion(self.rows[comment.id].version)
         self.rows[comment.id] = copy.deepcopy(comment)
 
-    async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
+    async def for_item(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Comment]:
         rows = sorted((c for c in self.rows.values() if c.item_id == item_id), key=lambda c: (c.created_at, c.id))
         return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda c: Cursor((None,), c.id))
 
@@ -1019,6 +1021,20 @@ class MemoryWorkHistory:
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf
     ) -> Mapping[uuid.UUID, WorkItem]:
         return await self._at(moment)[0].many(org_id, item_ids)
+
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery, *, moment: AsOf) -> int:
+        return await self._at(moment)[0].count_matching(org_id, query)
+
+    async def children(
+        self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest, *, moment: AsOf
+    ) -> Page[WorkItem]:
+        return await self._at(moment)[0].children(org_id, parent_id, page)
+
+    async def dependencies(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, *, moment: AsOf
+    ) -> tuple[Sequence[DependencyRow], Sequence[DependencyRow]]:
+        """The kept states hold no dependency graph: no edges at any moment."""
+        return [], []
 
     async def board_rows(self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: AsOf) -> Sequence[BoardRow]:
         return await self._at(moment)[0].board_rows(org_id, query, limit=limit)

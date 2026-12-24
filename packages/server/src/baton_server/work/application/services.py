@@ -971,8 +971,16 @@ class WorkService:
         return (await self.views(principal, [past], {scope: role} if scope else {}, moment=moment))[0]
 
     async def list_items(
-        self, principal: Principal, filters: ItemFilters, *, limit: int | None, cursor: str | None
+        self,
+        principal: Principal,
+        filters: ItemFilters,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        moment: AsOf | None = None,
     ) -> ItemPage:
+        """``listItems``; as of ``moment``, the items that matched then, each as it was (ADR 0036). Who may see them,
+        and the label, parent and plan a filter names, are read as they are now."""
         require_scope(principal, Scope.READ)
         roles = await self._d.portfolio.roles(principal)
         initiatives = await self._d.portfolio.initiatives(principal)
@@ -1032,25 +1040,44 @@ class WorkService:
             text=filters.text,
             sort=parse_enum(ItemSort, filters.sort, "/sort"),
         )
-        page = await self._d.items.list(principal.org_id, query, PageRequest.of(limit, cursor))
-        total = (
-            await self._d.items.count_matching(principal.org_id, query) if filters.template or filters.type else None
-        )
+        org_id, wanted = principal.org_id, PageRequest.of(limit, cursor)
+        if moment is None:
+            page = await self._d.items.list(org_id, query, wanted)
+        else:
+            page = await self.history().items(org_id, query, wanted, moment=moment)
+        total = None
+        if filters.template or filters.type:
+            if moment is None:
+                total = await self._d.items.count_matching(org_id, query)
+            else:
+                total = await self.history().count_matching(org_id, query, moment=moment)
         scope_roles: dict[uuid.UUID, ProjectRole] = dict(roles)
         scope_roles.update(
             {iid: ProjectRole.CONTRIBUTOR if a.member else ProjectRole.VIEWER for iid, a in initiatives.items()}
         )
-        return ItemPage(await self.views(principal, page.items, scope_roles), page.next_cursor, total)
+        return ItemPage(await self.views(principal, page.items, scope_roles, moment=moment), page.next_cursor, total)
 
     async def children(
-        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
     ) -> Page[ItemView]:
+        """The item's direct children; as of ``moment``, its children then, each as it was."""
         parent = await self.resolve_item(principal.org_id, ref)
         role = await self._item_role(principal, parent, ProjectRole.VIEWER, Scope.READ)
-        page = await self._d.items.children(principal.org_id, parent.id, PageRequest.of(limit, cursor))
+        wanted = PageRequest.of(limit, cursor)
+        if moment is None:
+            page = await self._d.items.children(principal.org_id, parent.id, wanted)
+        else:
+            await self._existed(principal.org_id, parent, moment)
+            page = await self.history().children(principal.org_id, parent.id, wanted, moment=moment)
         roles = await self._d.portfolio.roles(principal)
         roles.update({scope: role for scope in (parent.project_id, parent.initiative_id) if scope})
-        return Page(await self.views(principal, page.items, roles), page.next_cursor)
+        return Page(await self.views(principal, page.items, roles, moment=moment), page.next_cursor)
+
+    async def _existed(self, org_id: uuid.UUID, item: WorkItem, moment: AsOf) -> None:
+        """404 ``did_not_exist_as_of`` for an item created after ``moment`` (checked once today's rights let the
+        reader see it, so the answer tells nothing of an item it may not see)."""
+        if item.id not in await self.history().many(org_id, [item.id], moment=moment):
+            raise NotFound.did_not_exist("work item", moment.committed_at)
 
     async def update_item(
         self, principal: Principal, ref: str, update: ItemUpdate, *, based_on: int | None, reason: str | None
@@ -1701,13 +1728,19 @@ class WorkService:
         await self._apply_assignment(principal, item, role, assignment, based_on=None, request=fact.request_id)
 
     async def changelog(
-        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
     ) -> Page[ChangelogLine]:
-        """The item's journal entries, newest first, with each entry's reason text (R23.2)."""
+        """The item's journal entries, newest first, with each entry's reason text (R23.2); as of ``moment``, the
+        entries committed by then."""
         item = await self.resolve_item(principal.org_id, ref)
         await self._item_role(principal, item, ProjectRole.VIEWER, Scope.READ)
+        if moment is not None:
+            await self._existed(principal.org_id, item, moment)
         page = await self._d.journal.entries(
-            principal.org_id, EntryQuery(subject_type="item", subject_id=str(item.id)), PageRequest.of(limit, cursor)
+            principal.org_id,
+            EntryQuery(subject_type="item", subject_id=str(item.id)),
+            PageRequest.of(limit, cursor),
+            position=moment.position if moment is not None else None,
         )
         reason_ids = [text_id for entry in page.items for name, text_id, _ in entry.text_refs if name == "reason"]
         texts = await self._d.journal.texts(principal.org_id, reason_ids) if reason_ids else {}
@@ -1745,9 +1778,15 @@ class WorkService:
 
     # -- dependencies --------------------------------------------------------------------------------------------
 
-    async def dependencies(self, principal: Principal, ref: str) -> Dependencies:
+    async def dependencies(self, principal: Principal, ref: str, *, moment: AsOf | None = None) -> Dependencies:
+        """The item's blockers and what it blocks; as of ``moment``, the dependencies then, with each blocker's state
+        then."""
         item = await self.resolve_item(principal.org_id, ref)
         await self._item_role(principal, item, ProjectRole.VIEWER, Scope.READ)
+        if moment is not None:
+            await self._existed(principal.org_id, item, moment)
+            blockers, blocking = await self.history().dependencies(principal.org_id, item.id, moment=moment)
+            return Dependencies(list(blockers), list(blocking))
         return Dependencies(
             list(await self._d.graph.blockers(principal.org_id, item.id)),
             list(await self._d.graph.blocking(principal.org_id, item.id)),
@@ -1791,11 +1830,14 @@ class WorkService:
         return CommentView(comment, human_id, {m.id: Person(m.id, m.display_name, m.former) for m in found.values()})
 
     async def comments(
-        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
     ) -> Page[CommentView]:
+        """The item's comments, oldest first; as of ``moment``, the comments then."""
         item = await self.resolve_item(principal.org_id, ref)
         await self._item_role(principal, item, ProjectRole.VIEWER, Scope.READ)
-        page = await self._d.comments.for_item(principal.org_id, item.id, PageRequest.of(limit, cursor))
+        if moment is not None:
+            await self._existed(principal.org_id, item, moment)
+        page = await self._d.comments.for_item(principal.org_id, item.id, PageRequest.of(limit, cursor), moment=moment)
         ids = {c.author_member_id for c in page.items} | {m for c in page.items for m in c.mentions}
         found = await self._d.directory.members(principal.org_id, ids)
         people = {m.id: Person(m.id, m.display_name, m.former) for m in found.values()}
@@ -1911,9 +1953,12 @@ class WorkService:
 
     # -- labels --------------------------------------------------------------------------------------------------
 
-    async def labels(self, principal: Principal, *, limit: int | None, cursor: str | None) -> Page[Label]:
+    async def labels(
+        self, principal: Principal, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
+    ) -> Page[Label]:
+        """The organization's labels; as of ``moment``, the labels then."""
         require_scope(principal, Scope.READ)
-        return await self._d.labels.list(principal.org_id, PageRequest.of(limit, cursor))
+        return await self._d.labels.list(principal.org_id, PageRequest.of(limit, cursor), moment=moment)
 
     async def create_label(self, principal: Principal, *, name: str, color: str | None) -> Label:
         require_scope(principal, Scope.WORK)

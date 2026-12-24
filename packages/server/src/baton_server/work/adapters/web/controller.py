@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
-from pyfly.cqrs import QueryBus
+from pyfly.cqrs import Query, QueryBus
 from pyfly.cqrs.exceptions import QueryProcessingException
 from pyfly.security import pre_authorize
 from pyfly.web import (
@@ -33,10 +34,12 @@ from pyfly.web import (
     request_mapping,
 )
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
@@ -374,6 +377,15 @@ class WorkController:
         self._queries = queries
         self._reads = reads
 
+    async def _past_or_now(
+        self, principal: Principal, as_of: str | None, query: Callable[[AsOf | None], Query[Any]]
+    ) -> Response:
+        """The read in one ``REPEATABLE READ READ ONLY`` unit, now or as of ``as_of``, with its journal position."""
+        found, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(query(moment))
+        )
+        return JSONResponse(found, headers=at.headers())
+
     # -- items ---------------------------------------------------------------------------------------------------
 
     @get_mapping("/items")
@@ -402,6 +414,7 @@ class WorkController:
         due_within_days: QueryParam[int | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
         holder = _responsible_filter(responsible)
         filters = ItemFilters(
@@ -433,7 +446,10 @@ class WorkController:
             else None,
             due_within_days=due_within_days,
         )
-        return json_answer(await self._queries.query(ListItems(current_principal(), filters, limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListItems(principal, filters, limit, cursor, moment=moment)
+        )
 
     @post_mapping("/items")
     @pre_authorize(WORK)
@@ -771,14 +787,24 @@ class WorkController:
     @get_mapping("/items/{item_id}/changelog")
     @pre_authorize(READ)
     async def list_item_changelog(
-        self, item_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        item_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListItemChangelog(current_principal(), item_id, limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListItemChangelog(principal, item_id, limit, cursor, moment=moment)
+        )
 
     @get_mapping("/items/{item_id}/dependencies")
     @pre_authorize(READ)
-    async def list_dependencies(self, item_id: PathVar[str]) -> Response:
-        return json_answer(await self._queries.query(ListDependencies(current_principal(), item_id)))
+    async def list_dependencies(self, item_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListDependencies(principal, item_id, moment=moment)
+        )
 
     @post_mapping("/items/{item_id}/dependencies")
     @pre_authorize(WORK)
@@ -797,18 +823,32 @@ class WorkController:
     @get_mapping("/items/{item_id}/children")
     @pre_authorize(READ)
     async def list_children(
-        self, item_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        item_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListChildren(current_principal(), item_id, limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListChildren(principal, item_id, limit, cursor, moment=moment)
+        )
 
     # -- comments and watchers -----------------------------------------------------------------------------------
 
     @get_mapping("/items/{item_id}/comments")
     @pre_authorize(READ)
     async def list_comments(
-        self, item_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        item_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListComments(current_principal(), item_id, limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListComments(principal, item_id, limit, cursor, moment=moment)
+        )
 
     @post_mapping("/items/{item_id}/comments")
     @pre_authorize(WORK)
@@ -856,9 +896,15 @@ class WorkController:
     @get_mapping("/labels")
     @pre_authorize(READ)
     async def list_labels(
-        self, cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListLabels(current_principal(), limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListLabels(principal, limit, cursor, moment=moment)
+        )
 
     @post_mapping("/labels")
     @pre_authorize(WORK)

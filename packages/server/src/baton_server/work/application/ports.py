@@ -583,8 +583,8 @@ class TakeRequesters(Protocol):
 
 
 class LabelRepository(Protocol):
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
-        """Ordered by ``(lower(name), id)``."""
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None) -> Page[Label]:
+        """Ordered by ``(lower(name), id)``; as of ``moment``, the labels then."""
         ...
 
     async def add(self, label: Label) -> None:
@@ -605,8 +605,11 @@ class CommentRepository(Protocol):
 
     async def add(self, comment: Comment) -> None: ...
     async def save(self, comment: Comment, *, based_on: int) -> None: ...
-    async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
-        """Oldest first, deleted comments included (their text is not returned)."""
+    async def for_item(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Comment]:
+        """Oldest first, deleted comments included (their text is not returned); as of ``moment``, the comments
+        then."""
         ...
 
 
@@ -774,6 +777,22 @@ class WorkHistory(Protocol):
     async def many(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf
     ) -> Mapping[uuid.UUID, WorkItem]: ...
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery, *, moment: AsOf) -> int:
+        """Every item the query matched at ``moment``, across pages."""
+        ...
+
+    async def children(
+        self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest, *, moment: AsOf
+    ) -> Page[WorkItem]:
+        """The direct children at ``moment``, by ``(created_at, id)``."""
+        ...
+
+    async def dependencies(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, *, moment: AsOf
+    ) -> tuple[Sequence[DependencyRow], Sequence[DependencyRow]]:
+        """The item's blockers and the items it blocks at ``moment``, each oldest edge first."""
+        ...
+
     async def board_rows(
         self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: AsOf
     ) -> Sequence[BoardRow]: ...

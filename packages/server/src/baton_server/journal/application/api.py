@@ -107,10 +107,13 @@ class Journal:
         await self._text_writer.add(org_id, stored)
         return TextField(field, text, author_member_id, text_id=stored.id, commitment=stored.commitment)
 
-    async def entries(self, org_id: uuid.UUID, query: EntryQuery, page: PageRequest) -> Page[Entry]:
+    async def entries(
+        self, org_id: uuid.UUID, query: EntryQuery, page: PageRequest, *, position: int | None = None
+    ) -> Page[Entry]:
+        """The entries ``query`` names, newest first; as of ``position``, those committed at or below it."""
         if self._reader is None:
             raise RuntimeError("the journal was built without a reader")
-        return await self._reader.entries(org_id, query, page)
+        return await self._reader.entries(org_id, query, page, position=position)
 
     async def texts(self, org_id: uuid.UUID, text_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, TextView]:
         if self._texts is None:

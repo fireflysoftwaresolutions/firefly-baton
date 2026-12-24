@@ -375,7 +375,8 @@ class ListItemsHandler(_WorkHandler, QueryHandler[ListItems, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListItems) -> Body:
         return await self._bodies.item_page(
-            m.principal.org_id, await self._work.list_items(m.principal, m.filters, limit=m.limit, cursor=m.cursor)
+            m.principal.org_id,
+            await self._work.list_items(m.principal, m.filters, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -385,7 +386,8 @@ class ListChildrenHandler(_WorkHandler, QueryHandler[ListChildren, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListChildren) -> Body:
         return await self._bodies.item_page(
-            m.principal.org_id, await self._work.children(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+            m.principal.org_id,
+            await self._work.children(m.principal, m.ref, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -395,7 +397,8 @@ class ListItemChangelogHandler(_WorkHandler, QueryHandler[ListItemChangelog, Bod
     @transactional(read_only=True)
     async def do_handle(self, m: ListItemChangelog) -> Body:
         return await self._bodies.changelog_page(
-            m.principal.org_id, await self._work.changelog(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+            m.principal.org_id,
+            await self._work.changelog(m.principal, m.ref, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -404,7 +407,7 @@ class ListItemChangelogHandler(_WorkHandler, QueryHandler[ListItemChangelog, Bod
 class ListDependenciesHandler(_WorkHandler, QueryHandler[ListDependencies, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListDependencies) -> Body:
-        return WorkBodies.dependencies(await self._work.dependencies(m.principal, m.ref))
+        return WorkBodies.dependencies(await self._work.dependencies(m.principal, m.ref, moment=m.moment))
 
 
 @query_handler
@@ -413,7 +416,8 @@ class ListCommentsHandler(_WorkHandler, QueryHandler[ListComments, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListComments) -> Body:
         return await self._bodies.comment_page(
-            m.principal.org_id, await self._work.comments(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+            m.principal.org_id,
+            await self._work.comments(m.principal, m.ref, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -422,7 +426,7 @@ class ListCommentsHandler(_WorkHandler, QueryHandler[ListComments, Body]):
 class ListLabelsHandler(_WorkHandler, QueryHandler[ListLabels, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListLabels) -> Body:
-        return self._labels(await self._work.labels(m.principal, limit=m.limit, cursor=m.cursor))
+        return self._labels(await self._work.labels(m.principal, limit=m.limit, cursor=m.cursor, moment=m.moment))
 
 
 @query_handler

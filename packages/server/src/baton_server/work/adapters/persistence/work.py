@@ -1388,8 +1388,19 @@ def _label(row: LabelModel) -> Label:
 
 @repository
 class SqlLabels(Repository[LabelModel, tuple[uuid.UUID, uuid.UUID]], LabelRepository):
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
-        """``listLabels``: by ``(lower(name), id)`` (``labels_name_uq``)."""
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None) -> Page[Label]:
+        """``listLabels``: by ``(lower(name), id)`` (``labels_name_uq``); as of ``moment``, the labels then."""
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                LabelModel,
+                moment,
+                lambda t: t.c.org_id == org_id,
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("name_key", compute=lambda c: func.lower(c.name))],
+            )
+            return Page([_label(row) for row in rows], cursor)
         order = sort("name_key", descending=False)
         after = position(page, LabelModel, org_id=org_id, sort_property="name_key")
         spec: Specification[LabelModel] = Specification(lambda root, statement: statement.where(root.org_id == org_id))
@@ -1512,8 +1523,23 @@ class SqlComments(Repository[CommentModel, tuple[uuid.UUID, uuid.UUID]], Comment
             based_on=based_on,
         )
 
-    async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
-        """``listComments``: oldest first (``comments_item_ix``), deleted comments included without their text."""
+    async def for_item(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Comment]:
+        """``listComments``: oldest first (``comments_item_ix``), deleted comments included without their text. As of
+        ``moment``, the comments then, each as it stood then (texts keep no versions: an edited comment shows its
+        current text)."""
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                CommentModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.item_id == item_id),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("created_at")],
+            )
+            return Page(await self._comments(org_id, rows), cursor)
         order = sort("created_at", descending=False)
         after = position(page, CommentModel, org_id=org_id, sort_property="created_at")
         spec: Specification[CommentModel] = Specification(
@@ -1965,6 +1991,71 @@ class SqlWorkHistory(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], Wor
             WorkItemModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
         )
         return {item.id: item for item in await _item_projection(session, org_id, rows, moment)}
+
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery, *, moment: Moment) -> int:
+        """``count_matching`` as of ``moment``: every item the query matched then, across pages."""
+        if not query.visible_projects and not query.visible_initiatives:
+            return 0
+        rows = AsOfReader(self._require_session()).union(
+            WorkItemModel, moment, self._past_criteria(org_id, query, moment)
+        )
+        counted = await self._require_session().scalar(select(func.count()).select_from(rows.subquery("matched")))
+        return int(counted or 0)
+
+    async def children(
+        self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest, *, moment: Moment
+    ) -> Page[WorkItem]:
+        """``children`` as of ``moment``: the direct children then, by ``(created_at, id)``, with the same cursors."""
+        session = self._require_session()
+        rows, cursor = await keyset_as_of(
+            session,
+            WorkItemModel,
+            moment,
+            lambda t: and_(t.c.org_id == org_id, t.c.parent_id == parent_id),
+            page,
+            org_id=org_id,
+            keys=[AsOfKey("created_at")],
+        )
+        return Page(await _item_projection(session, org_id, rows, moment), cursor)
+
+    async def dependencies(
+        self, org_id: uuid.UUID, item_id: uuid.UUID, *, moment: Moment
+    ) -> tuple[Sequence[DependencyRow], Sequence[DependencyRow]]:
+        """The item's blockers and the items it blocks as of ``moment`` (the edges and both items' human ids and the
+        blocker's state then), each oldest edge first, as ``blockers`` and ``blocking`` order them."""
+        reader = AsOfReader(self._require_session())
+        edges = reader.union(
+            WorkItemDependencyModel,
+            moment,
+            lambda t: and_(t.c.org_id == org_id, or_(t.c.blocked_id == item_id, t.c.blocker_id == item_id)),
+        ).subquery("edges_then")
+        items = reader.union(WorkItemModel, moment, lambda t: t.c.org_id == org_id)
+        blocker, blocked = items.subquery("blocker_then"), items.subquery("blocked_then")
+        rows = await self._require_session().execute(
+            select(
+                edges.c.blocker_id,
+                edges.c.blocked_id,
+                blocker.c.human_id.label("blocker_human_id"),
+                blocked.c.human_id.label("blocked_human_id"),
+                blocker.c.state.label("blocker_state"),
+                edges.c.created_at,
+            )
+            .join(blocker, and_(blocker.c.org_id == edges.c.org_id, blocker.c.id == edges.c.blocker_id))
+            .join(blocked, and_(blocked.c.org_id == edges.c.org_id, blocked.c.id == edges.c.blocked_id))
+            .order_by(edges.c.created_at, edges.c.blocker_id, edges.c.blocked_id)
+        )
+        found = [
+            DependencyRow(
+                row.blocker_id,
+                row.blocked_id,
+                row.blocker_human_id,
+                row.blocked_human_id,
+                ItemState(row.blocker_state),
+                row.created_at,
+            )
+            for row in rows
+        ]
+        return [row for row in found if row.blocked_id == item_id], [row for row in found if row.blocker_id == item_id]
 
     async def board_rows(
         self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: Moment

@@ -224,6 +224,8 @@ class ListItems(Query[Body]):
     filters: ItemFilters = field(default_factory=ItemFilters)
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -232,6 +234,8 @@ class ListChildren(Query[Body]):
     ref: str
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -240,12 +244,16 @@ class ListItemChangelog(Query[Body]):
     ref: str
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class ListDependencies(Query[Body]):
     principal: Principal
     ref: str
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -254,6 +262,8 @@ class ListComments(Query[Body]):
     ref: str
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -261,6 +271,8 @@ class ListLabels(Query[Body]):
     principal: Principal
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
