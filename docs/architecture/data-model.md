@@ -3746,7 +3746,12 @@ ADR 0016.
   same `NOWAIT` retries as 0046, adds `attempts` (`NOT NULL` with a constant default, so only the catalog changes),
   drops and adds again `NOT VALID` `data_requests_state_check` under its name, validates it and
   `data_requests_attempts_ck` after the commit, and builds its three indexes concurrently, the journal's partition by
-  partition.
+  partition. Revision 0071 locks `progress_runs` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries as 0046,
+  then drops `NOT NULL` on `progress_runs.session_id` (only the catalog changes) and replaces
+  `baton_sessions_apply_retention`. Revision 0072 locks `run_steps` and its history in `ACCESS EXCLUSIVE` mode, then
+  `texts` in `SHARE ROW EXCLUSIVE` mode, which its new foreign key needs, with the same retries; it adds
+  `run_steps.part_text_id` (nullable, in history too, so only the catalog changes) with `run_steps_part_text_id_fk`
+  validated after the commit, and builds no index (see the 0072 entry of the changelog).
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3837,7 +3842,20 @@ ADR 0016.
 
 ### 2026-12-24: one run step per part
 
-- **Added:** `run_steps.part_text_id`, the part a step's instance works on, as a text (D761, ADR 0034).
+- **Added:** `run_steps.part_text_id`, the part a step's instance works on, as a text (D761, ADR 0034); revision
+  0072, with `run_steps_part_text_id_fk` `(org_id, part_text_id) REFERENCES texts (org_id, id)`, added `NOT VALID`
+  and validated after the commit.
+- **No index** on `run_steps (org_id, part_text_id)`, unlike most foreign keys here: nothing reads steps by their
+  part (a step is read with its run, and its part's text by id through `texts_pkey`), and the parent side never
+  needs one, since texts are erased in place (`body` and `salt` set to null) and never deleted, so no delete or key
+  change of a text scans `run_steps` for references. A later read of steps by their part adds the index with it.
+
+### 2026-12-24: revision 0071 takes its lock without queueing
+
+- **Changed:** revision 0071 locks `progress_runs` with `NOWAIT`, retried every 50 ms for at most 30 seconds, as the
+  revisions since 0046 that alter busy tables do, instead of asking for `ACCESS EXCLUSIVE` in its `ALTER TABLE`,
+  which queued every later read and write of runs behind a transaction of the running version that held a run. No
+  schema change.
 
 ### 2026-12-24: every index the migrations leave is named
 
