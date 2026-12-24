@@ -78,3 +78,15 @@ def test_check_fails_on_a_stale_page_and_passes_once_it_is_written(
     assert main([]) == 0
     assert main(["--check"]) == 0
     assert "## baton login\n" in page.read_text(encoding="utf-8")
+
+
+def test_the_pipx_install_updates_pipxs_own_pip_first_as_the_install_guide_does() -> None:
+    """Without it, pipx 1.6 and later update their shared pip during the install, with the requirements file, whose
+    hashes then stop the install before the CLI (docs/how-to/install-the-clients.md)."""
+    page = render(_cli())
+
+    commands = [line for line in page.splitlines() if line.startswith("pipx ")]
+    assert commands == [
+        "pipx upgrade-shared",
+        f'pipx install --pip-args="-c {cli_reference.REQUIREMENTS}" firefly-baton-cli',
+    ]

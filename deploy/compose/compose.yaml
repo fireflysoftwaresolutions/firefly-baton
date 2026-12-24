@@ -42,8 +42,10 @@ services:
       - "127.0.0.1:${BATON_KEYCLOAK_PORT:-8080}:8080"
     # The baton realm sends every chat connector sign-in to baton's broker (ADR 0049 decision 13), and Keycloak calls
     # the broker's token and key endpoints itself, at BATON_BACK_CHANNEL_URL: the server on the host, which this name
-    # reaches. Colima and Docker Desktop forward it to the host's 127.0.0.1; on Linux it is the bridge's gateway, so
-    # the server listens there too: PYFLY_SERVER_HOST=0.0.0.0 with chat connectors on, as tools/compose_secrets.py says.
+    # reaches. Colima and Docker Desktop forward it to the host's 127.0.0.1; on Linux it is Docker's host-gateway
+    # address (the default bridge's, docker0), not this stack network's gateway, and the browser still uses 127.0.0.1,
+    # so the server listens on both: PYFLY_SERVER_HOST=0.0.0.0 with chat connectors on and port 8000 closed to other
+    # machines, as tools/compose_secrets.py says.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

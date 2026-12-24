@@ -19,15 +19,17 @@ Install the command for your system, then sign in with `baton login`:
 | Linux | pipx or uv with the release's requirements file |
 
 Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the version
-the release was tested with. pipx checks every file against its hashes; uv takes only its versions:
+the release was tested with. pipx checks every file against its hashes, once `pipx upgrade-shared` has updated its own
+pip (pipx before 1.6 has no such command and needs only the install line); uv takes only its versions:
 
 ```bash
+pipx upgrade-shared
 pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
 uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
 ```
 
-`baton import devkit` needs the `devkit` extra, and `baton watch`, which records the edits in a folder that is not git
-(a synced SharePoint, OneDrive or Google Drive folder), the `watch` extra: write `"firefly-baton-cli[devkit]"`,
+`baton import devkit` needs the `devkit` extra, and `baton watch`, which records the edits in a shared folder (a
+synced SharePoint, OneDrive or Google Drive folder), the `watch` extra: write `"firefly-baton-cli[devkit]"`,
 `"firefly-baton-cli[watch]"` or `"firefly-baton-cli[devkit,watch]"` in place of `firefly-baton-cli`.
 [Getting started](getting-started.md#install-the-baton-command-on-your-teams-machines) has each step.
 
