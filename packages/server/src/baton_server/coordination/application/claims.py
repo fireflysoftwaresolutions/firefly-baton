@@ -1218,7 +1218,7 @@ class ClaimService:
         auto-claim claimed nothing because a viewer never claims (ADR 0048)."""
         project = await self._projects.project_of_path(principal.org_id, source_id, paths[0])
         if project is None:
-            return [PathCheck(path, PathAnswer.OK) for path in paths], Enforcement.ADVISE, [], False
+            return [PathCheck(path, PathAnswer.NOT_COORDINATED) for path in paths], Enforcement.ADVISE, [], False
         role = await self._projects.role_of(principal, project.project_id)
         if not principal.can_see_project(project.project_id) or role is None:
             raise NotFound("project")

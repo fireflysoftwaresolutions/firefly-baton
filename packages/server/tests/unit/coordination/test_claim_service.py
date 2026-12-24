@@ -623,6 +623,24 @@ async def test_a_check_of_a_path_in_a_folder_source_names_the_claim_another_pers
     assert (answer, conflicts) == (PathAnswer.CONFLICT, [held.claim.id])
 
 
+async def test_a_check_of_a_source_bound_to_no_project_answers_not_coordinated_for_each_path() -> None:
+    """A source bound to no project is not coordinated (R2.4): each path answers not_coordinated, never ok, even where
+    a claim of the source would cover it."""
+    world = World()
+    await world.claim(ANA, "pricing/**")
+
+    async def unbound(org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> None:
+        return None
+
+    world.store.project_of_path = unbound
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=["pricing/eu.xlsx", "notes.md"])
+
+    assert [(found.path, found.answer.value, found.claims) for found in result.paths] == [
+        ("pricing/eu.xlsx", "not_coordinated", ()),
+        ("notes.md", "not_coordinated", ()),
+    ]
+
+
 async def test_a_check_reports_the_callers_ended_claims_as_lost_and_nothing_about_others() -> None:
     world = World()
     released = await world.claim(ANA, "src/api/**")

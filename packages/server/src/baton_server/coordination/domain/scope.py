@@ -173,6 +173,8 @@ class PathAnswer(StrEnum):
     CONFLICT = "conflict"
     LISTED = "listed"
     EXEMPT = "exempt"
+    NOT_COORDINATED = "not_coordinated"
+    """The path's source is bound to no project (R2.4): baton checks nothing there."""
 
 
 @dataclass(frozen=True, slots=True)
