@@ -330,7 +330,7 @@ def _parse_sets(client: BatonClient, sets: list[str]) -> dict[str, Any]:
 def plan_distribute(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         preview = client.preview_distribution(
-            options.plan, by=options.by, reassign_not_started=options.reassign_not_started or None, as_of=options.as_of
+            options.plan, by=options.by, reassign_not_started=options.reassign_not_started or None
         )
         chosen = _parse_sets(client, options.set)
         rows = [
@@ -787,7 +787,7 @@ def register(commands: Commands) -> None:
     settings.add_argument("--milestone", metavar="<name or mst_ id>")
     settings.add_argument("--reason")
     distribute = plan.add(
-        "distribute", "propose who takes a plan's unassigned work; --apply makes the change", plan_distribute, read=True
+        "distribute", "propose who takes a plan's unassigned work; --apply makes the change", plan_distribute
     )
     distribute.add_argument("plan")
     distribute.add_argument("--by", required=True, choices=["hand", "capability", "load", "capability,load"])

@@ -155,6 +155,19 @@ def test_plan_distribute_previews_without_a_change_and_applies_the_previews_basi
     assert out == f"Applied 1 assignments in {PLAN}.\nAna Ruiz has 6 of 5.\n"
 
 
+def test_plan_distribute_refuses_as_of_since_a_preview_of_a_write_has_no_past_moment(
+    baton: Baton, api: ApiServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.answer("previewDistribution", {"plan": PLAN, "units": [], "remaining": 0, "message": None, "can_apply": True})
+
+    code, out, _ = baton("plan", "distribute", PLAN, "--by", "load", "--as-of", "1204330")
+
+    assert code == 2
+    assert out == ""
+    assert "unrecognized arguments: --as-of 1204330" in capsys.readouterr().err  # argparse writes to sys.stderr
+    assert api.calls("previewDistribution") == []
+
+
 def test_work_assign_on_a_step_finds_its_run_once_and_sends_the_steps_version(baton: Baton, api: ApiServer) -> None:
     step = {"id": STEP, "number": 2, "name": "Draft chapter 2", "state": "pending", "version": 7}
     api.answer("listRuns", {"items": [{"id": RUN, "steps": [step]}], "next_cursor": None})

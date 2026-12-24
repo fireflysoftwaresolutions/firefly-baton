@@ -1501,7 +1501,7 @@ options:
 ### baton plan distribute
 
 ```text
-usage: baton plan distribute [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
+usage: baton plan distribute [-h] [--json] [--debug] [--no-browser]
                              --by {hand,capability,load,capability,load} [--reassign-not-started]
                              [--set <unit>=<who>] [--apply] [--reason REASON]
                              plan
@@ -1517,9 +1517,6 @@ options:
   --debug               debug output on stderr, with tokens redacted
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
-  --as-of <position or time>
-                        read as of a past moment: a journal position such as 1204330, or a time
-                        such as 2026-12-20T17:00:00Z
   --by {hand,capability,load,capability,load}
   --reassign-not-started
   --set <unit>=<who>    override one proposal
