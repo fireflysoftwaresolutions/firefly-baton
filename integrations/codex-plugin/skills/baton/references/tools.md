@@ -88,6 +88,7 @@ its name. The server is the source of truth for each tool's inputs.
 | `baton_playbooks` | List playbooks |
 | `baton_playbook_start` | Start a playbook |
 | `baton_run` | Read a progress run |
+| `baton_run_carry` | Carry an orphaned run into a session |
 | `baton_step` | Start, close, checkpoint, or resume a run step |
 | `baton_step_approve` | Approve or reject a run step |
 | `baton_schema` | Read a registry definition |

@@ -2979,6 +2979,57 @@
    }
   },
   {
+   "name": "baton_run_carry",
+   "title": "Carry an orphaned run into a session",
+   "description": "Carries one of your runs whose session ended, or that an accepted handoff left with no session, into the session you name, so its open steps can go on there. The session must work in the run's project.",
+   "annotations": {
+    "title": "Carry an orphaned run into a session",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "run": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "session",
+     "run"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Run"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "carryRun"
+    ],
+    "requirements": [
+     "R52.8",
+     "R54.12"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
    "name": "baton_step",
    "title": "Start, close, checkpoint or resume a run step",
    "description": "Moves a step of a run: start (checks its entry criteria), close with an outcome and evidence (checks its exit criteria), checkpoint with a resume note, or resume a stopped step in this session from its last checkpoint.",
@@ -3013,6 +3064,19 @@
        "block",
        "skip"
       ]
+     },
+     "parts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+      },
+      "description": "start only, for a step whose playbook step has instances many: name each part (a section, a source, a document) to get one instance per part, this step the first (StepTransition.parts, D761); the run moves on once every instance is closed"
      },
      "outcome": {
       "type": "string",
@@ -11098,6 +11162,15 @@
      ],
      "minimum": 1,
      "description": "For a step with instances many: its number"
+    },
+    "part": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "For a step with instances many started with parts: the part this instance works on, as the start named it (a document's section, a source, a document; D761); null for one instance"
     },
     "performer": {
      "type": [

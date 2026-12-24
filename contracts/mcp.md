@@ -125,7 +125,8 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_playbook_start` | no | no | `startPlaybookRun` | Pins one playbook version; routes steps by capability (R45.2, R46.3) |
 | `baton_playbooks` | yes | no | `listPlaybooks` | — |
 | `baton_run` | yes | no | `getRun` | Steps with what each still needs, evidence, approvals and last checkpoint |
-| `baton_step` | no | no | `transitionStep`, `postCheckpoint`, `resumeStep` | Start (entry criteria), close with an outcome (exit criteria), checkpoint, resume (R49.3, R49.4, R52.7, R52.8) |
+| `baton_run_carry` | no | no | `carryRun` | Carries the person's orphaned run, or a run an accepted handoff left with no session, into a session of the run's project (D615, D759); the member's reach as REST has it, a delegated token's as Sessions says |
+| `baton_step` | no | no | `transitionStep`, `postCheckpoint`, `resumeStep` | Start (entry criteria; `parts` names one instance per part of a step with instances many, D761), close with an outcome (exit criteria), checkpoint, resume (R49.3, R49.4, R52.7, R52.8) |
 | `baton_schema` | yes | no | `listSchemas`, `getSchemaVersion` | Templates, playbooks and kinds from the registry (R48.3) |
 | `baton_corpus_add` | no | no | `addCorpusEntry` | A URI or a recorded document version with its title and retrieval time; baton fetches nothing (R42.4, D113) |
 | `baton_agent_set` | no | no | `updateAgent` | The calling agent's own capabilities and surfaces only (R46.1, D113) |
@@ -222,14 +223,14 @@ host, with the same scopes and checks, so a profile only shortens the list (D173
   `baton_request_handoff`), claim and release (`baton_claim`, `baton_release`), take and answer (`baton_take`,
   `baton_take_answer`), a new plan (`baton_plan_new`, so a person who works only in chat can save the plan an empty
   Plans page asks for, D241), findings and citations (`baton_finding_record`, `baton_citation_check`), and search
-  (`baton_search`, `search`, `fetch`): 21 of the 58 tools, in this contract's order.
+  (`baton_search`, `search`, `fetch`): 21 of the 59 tools, in this contract's order.
 - **Agent hosts** (Claude Code, Codex, IDEs, SDKs, and any client baton does not know) get every tool.
 - **Every tool on a chat host:** a connector at `/mcp/all` (`https://baton.example/mcp/all`) lists every tool
   (D209); its protected resource metadata is in [mcp-auth.md](mcp-auth.md). The console's connector panel can offer
   that URL.
 
 What each profile costs the model (names, descriptions and input schemas as listed): the core set about 34,500
-characters, every tool about 99,800 (35%), about 8,500 to 11,500 tokens instead of 25,000 to 33,000 on every turn of
+characters, every tool about 101,000 (34%), about 8,500 to 11,500 tokens instead of 25,000 to 34,000 on every turn of
 a chat. Output schemas are not counted: hosts use them to validate.
 
 ## Resources
@@ -284,6 +285,8 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - **Changed:** `baton_session` with a delegated token whose delegation names one project opens in that project when
   the call names none (REST `startSession` still names its project); resuming a session through `baton_session`
   records the recall of the lessons it shows, as opening one does (D628).
+- **Added:** `baton_run_carry`, `carryRun` as a tool, for agent hosts and `/mcp/all` (D759); `baton_step.parts`
+  and `$defs` `Step.part`: a step with instances many starts one instance per named part (D761).
 - **Added:** `baton_handoff_respond.park` (`HandoffAccept.park`, ADR 0046): accepting with it parks every
   session-bound claim for the next session of the accepting member; `park` with `claims_session` or with an action
   other than `accept` answers 422.

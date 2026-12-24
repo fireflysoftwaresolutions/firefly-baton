@@ -10,8 +10,8 @@ then run `uv run python tools/docs_mcp_tools.py`. -->
 
 - **Chat hosts** (claude.ai, Claude Desktop, Cowork, ChatGPT) list the 21 tools a person uses in chat, marked
   **chat** below, at `https://<your baton>/mcp`.
-- **Agent hosts** (Claude Code, Codex, the SDK, and any client baton does not know) list all 58 tools.
-- **A chat connector to `/mcp/all`** lists all 58 tools in a chat app.
+- **Agent hosts** (Claude Code, Codex, the SDK, and any client baton does not know) list all 59 tools.
+- **A chat connector to `/mcp/all`** lists all 59 tools in a chat app.
 
 Every host can call every tool; the list only saves the model reading tools it does not need. Rights are always the
 person's, narrowed by the token's scopes. Hosts without baton's hooks call `baton_session` first and pass its
@@ -63,6 +63,7 @@ it calls them.
 - [`baton_playbook_start`](#baton_playbook_start)
 - [`baton_playbooks`](#baton_playbooks)
 - [`baton_run`](#baton_run)
+- [`baton_run_carry`](#baton_run_carry)
 - [`baton_step`](#baton_step)
 - [`baton_schema`](#baton_schema)
 - [`baton_corpus_add`](#baton_corpus_add)
@@ -752,6 +753,20 @@ Reads a run with its playbook version and each step's state, what it still needs
 
 Returns `Run`. REST: `getRun`. Scopes: `read`.
 
+## baton_run_carry
+
+**Carry an orphaned run into a session** · every tool
+
+Carries one of your runs whose session ended, or that an accepted handoff left with no session, into the session you name, so its open steps can go on there. The session must work in the run's project.
+
+| Argument | Type | Required | What it is |
+| --- | --- | --- | --- |
+| `session` | string | yes | The baton session handle; omit only when the token is a session token or the device has one live session in the project |
+| `run` | string | yes | — |
+| `idempotency_key` | string | no | Retry key for this exact call |
+
+Returns `Run`. REST: `carryRun`. Scopes: `work`.
+
 ## baton_step
 
 **Start, close, checkpoint or resume a run step** · every tool
@@ -764,6 +779,7 @@ Moves a step of a run: start (checks its entry criteria), close with an outcome 
 | `run` | string | yes | — |
 | `step` | string | yes | — |
 | `action` | one of `start`, `close`, `checkpoint`, `resume`, `block`, `skip` | yes | — |
+| `parts` | list of string | no | start only, for a step whose playbook step has instances many: name each part (a section, a source, a document) to get one instance per part, this step the first; the run moves on once every instance is closed |
 | `outcome` | string | no | — |
 | `glyph` | one of `✓`, `⚠`, `✗` | no | — |
 | `text` | string | no | — |
