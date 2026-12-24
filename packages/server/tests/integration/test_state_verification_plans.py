@@ -239,7 +239,6 @@ async def test_the_claims_pages_read_on_indexes_and_scan_no_large_table(
             # each half of the as_of read stops at the page's limit: a page never reads the claims after it
             assert claims_read(plan.forced) <= 2 * LIMIT, (plan.sql[:400], claims_read(plan.forced))
     record_property("statements", " | ".join(plan.line for plan in found))
-    print("\n".join(plan.line for plan in found))  # noqa: T201 - the numbers for the report
 
 
 async def test_a_page_narrowed_to_a_project_or_to_no_project_is_a_full_page_of_its_subjects_on_its_indexes(
@@ -323,4 +322,3 @@ async def test_the_projects_of_a_family_are_read_one_probe_per_project_on_their_
             assert "claims_project_id_ix" in plan.indexes, (plan.sql[:400], plan.indexes)
             assert rows_of(plan.forced, CLAIMS_RELATION) <= 3, (plan.sql[:400], rows_of(plan.forced, CLAIMS_RELATION))
     record_property("statements", " | ".join(plan.line for plan in found))
-    print("\n".join(plan.line for plan in found))  # noqa: T201 - the numbers for the report
