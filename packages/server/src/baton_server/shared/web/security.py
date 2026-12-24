@@ -21,7 +21,6 @@ import dataclasses
 import hashlib
 import hmac
 import ipaddress
-import json
 import math
 import re
 import secrets
@@ -42,7 +41,7 @@ from pyfly.web.ports.filter import CallNext
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_protocol.canonical import CanonicalValueError, canonical_json
+from baton_protocol.canonical import CanonicalValueError, jcs, jcs_loads
 from baton_server.configuration import BatonProperties
 from baton_server.shared.kernel.confirmations import ConfirmableRequest
 from baton_server.shared.kernel.errors import Conflict, Forbidden, RateLimited, Unauthorized
@@ -279,12 +278,13 @@ def query_digest(query: str) -> bytes:
 
 
 def canonical_body(body: bytes) -> tuple[bytes | None, Any]:
-    """The SHA-256 of the RFC 8785 form of a JSON body and the parsed body; ``(None, None)`` when the body is not
-    canonical JSON (a request baton cannot bind exactly is not confirmable). An empty body is JSON ``null``."""
+    """The SHA-256 of the full RFC 8785 form of a JSON body and the parsed body (ADR 0055); ``(None, None)`` when the
+    body has no such form, a request baton cannot bind exactly, which is not confirmable. An empty body is JSON
+    ``null``."""
     try:
-        parsed = json.loads(body) if body else None
-        return hashlib.sha256(canonical_json(parsed)).digest(), parsed
-    except (ValueError, CanonicalValueError):
+        parsed = jcs_loads(body) if body else None
+        return hashlib.sha256(jcs(parsed)).digest(), parsed
+    except CanonicalValueError:
         return None, None
 
 

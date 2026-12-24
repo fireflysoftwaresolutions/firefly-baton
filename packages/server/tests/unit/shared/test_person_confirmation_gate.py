@@ -6,6 +6,7 @@ carries past its unit; console sessions, admin tokens and chat grants are never 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import uuid
 from collections.abc import Iterator
@@ -28,7 +29,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.confirmations import ConfirmableRequest, confirmed, needs_confirmation
 from baton_server.shared.kernel.errors import DomainError, Forbidden, PersonRequired
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
-from baton_server.shared.web.commands import Answer, CommandGateway
+from baton_server.shared.web.commands import Answer, CommandGateway, body_digest
 from baton_server.shared.web.principal import security_context_for
 from baton_server.shared.web.security import (
     canonical_body,
@@ -270,11 +271,30 @@ def test_the_query_digest_is_the_same_for_the_same_parameters_and_differs_for_an
 
 
 def test_the_body_digest_is_of_the_rfc_8785_form_and_a_body_baton_cannot_bind_has_none() -> None:
-    """AC-509 (in part: 1.0 and 1 differ): Hashed JSON is canonical."""
     assert canonical_body(b'{"b": 1, "a": [true, null]}')[0] == canonical_body(b'{"a":[true,null],"b":1}')[0]
     assert canonical_body(b'{"a": 1}')[0] != canonical_body(b'{"a": 2}')[0]
-    assert canonical_body(b'{"capacity": 1.5}') == (None, None)  # no floats in the canonical form
+    assert canonical_body(b'{"capacity": 1.5}')[0] == hashlib.sha256(b'{"capacity":1.5}').digest()
     assert canonical_body(b"not json") == (None, None)
+
+
+def test_one_body_with_keys_b_a_and_1_0_binds_the_confirmation_of_a_b_and_1() -> None:
+    """AC-509 (R50.4): Hashed JSON is canonical: the person confirmation and the retry key read {"b": 2, "a": 1.0}
+    and {"a": 1, "b": 2} as one body, the SHA-256 of its RFC 8785 form."""
+    form = hashlib.sha256(b'{"a":1,"b":2}').digest()
+
+    assert canonical_body(b'{"b": 2, "a": 1.0}') == (form, {"a": 1, "b": 2})
+    assert canonical_body(b'{"a":1,"b":2}')[0] == form
+    assert body_digest(b'{"b": 2, "a": 1.0}') == body_digest(b'{"a":1,"b":2}') == form
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b'{"a": {"b": 1, "b": 2}}', b'{"a": 1e400}', b'{"a": 9007199254740992}', b"[" * 100_000 + b"]" * 100_000],
+    ids=["nested-duplicate", "1e400", "2-to-53", "100000-deep"],
+)
+def test_a_body_without_a_full_rfc_8785_form_is_not_confirmable_and_its_retry_key_is_of_its_bytes(body: bytes) -> None:
+    assert canonical_body(body) == (None, None)
+    assert body_digest(body) == hashlib.sha256(body).digest()
 
 
 def test_the_operation_comes_from_the_route_template_and_only_confirmable_ones_have_one() -> None:

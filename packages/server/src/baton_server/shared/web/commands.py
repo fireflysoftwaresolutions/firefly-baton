@@ -15,7 +15,6 @@ refused break, a rejected fencing token) carries an aftermath, run in a unit of 
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -27,6 +26,7 @@ from pyfly.data.transaction import Isolation, TransactionTemplate
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from baton_protocol.canonical import CanonicalValueError, jcs, jcs_loads
 from baton_server.shared.kernel.confirmations import (
     ConfirmableRequest,
     PersonConfirmationGate,
@@ -67,14 +67,11 @@ def route_template(request: Request) -> str:
 
 
 def body_digest(body: bytes) -> bytes:
-    """SHA-256 of the canonical request body (JSON re-encoded with sorted keys; other bodies as sent)."""
+    """SHA-256 of the request body's full RFC 8785 form (ADR 0055); of the bytes as sent for a body without one."""
     try:
-        parsed = json.loads(body) if body else None
-    except ValueError:
+        return hashlib.sha256(jcs(jcs_loads(body) if body else None)).digest()
+    except CanonicalValueError:
         return hashlib.sha256(body).digest()
-    return hashlib.sha256(
-        json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).digest()
 
 
 def to_response(answer: Answer, *, replayed: bool = False) -> Response:
