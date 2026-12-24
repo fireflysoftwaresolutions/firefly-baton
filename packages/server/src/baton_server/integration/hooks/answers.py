@@ -125,6 +125,8 @@ class Lost:
     at: dt.datetime
     new_holder: HolderInfo | None
     free: bool
+    what: str | None = None
+    """What the claim covered, as people read it: a path claim's first pattern; None when it is not named."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,12 +288,21 @@ def conflict_wire(conflict: ConflictView) -> dict[str, Any]:
     }
 
 
+def _lost_claim(item: Lost) -> str:
+    claim = encode("clm", item.claim_id)
+    if item.what is None:
+        return f"your claim {claim}"
+    return f"your claim on {sanitize_inline(item.what, 200)} ({claim})"
+
+
 def lost_line(lost: Sequence[Lost]) -> str:
-    """Each lost claim, at most 3 and the count of the rest: why and when it ended, and who holds it now (R4.9)."""
+    """Each lost claim, at most 3 and the count of the rest: what it covered, why and when it ended, and who holds
+    it now (R4.9, R13.5)."""
     if not lost:
         return ""
     parts = [
-        f"your claim {encode('clm', item.claim_id)} {item.reason} at {clock_time(item.at)}"
+        _lost_claim(item)
+        + f" {item.reason} at {clock_time(item.at)}"
         + (f" and is held by {holder_phrase(item.new_holder)} now" if item.new_holder is not None else "")
         for item in lost[:3]
     ]

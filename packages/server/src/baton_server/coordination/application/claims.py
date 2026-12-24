@@ -195,6 +195,9 @@ class LostToken:
     reason: str
     successor: Claim | None
     at: dt.datetime | None = None
+    what: str | None = None
+    """What the ended claim covered, as people read it (``Claim.resource_text``); None for a token the caller never
+    held, whose claim is not named to it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1364,7 +1367,7 @@ class ClaimService:
                 ClaimState.BROKEN: "broken",
                 ClaimState.RELEASED: "released",
             }.get(claim.state, "expired")
-            lost.append(LostToken(claim.id, reason, successor, claim.ended_at or now))
+            lost.append(LostToken(claim.id, reason, successor, claim.ended_at or now, claim.resource_text()))
         return tuple(lost)
 
     async def _held_now(self, org_id: uuid.UUID, claim: Claim, caller: Holder, now: dt.datetime) -> Claim | None:

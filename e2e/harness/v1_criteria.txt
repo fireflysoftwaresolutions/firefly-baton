@@ -479,7 +479,7 @@ AC-481	named	A shell command that writes a file is caught at commit
 AC-482	named	Adapters are tested on recorded payloads, and an unknown shape lets the action through
 AC-483	named	A hook ends within its network budget plus 200 ms
 AC-484	named	pre-push checks only the commits the remote does not have
-AC-485	open	pre-commit tells a session whose claim ended
+AC-485	named	pre-commit tells a session whose claim ended
 AC-486	open	The SDK is typed and covers the contract
 AC-487	named	The served routes are the contract's operations
 AC-488	named	Each token kind has its lifetime

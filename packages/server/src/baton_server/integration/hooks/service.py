@@ -534,6 +534,7 @@ class HookService:
                 item.at or now,
                 holders.get(item.successor.id) if item.successor is not None else None,
                 item.successor is None,
+                item.what,
             )
             for item in lost
         ]

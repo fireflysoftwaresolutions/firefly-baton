@@ -458,7 +458,7 @@ async def test_a_pre_commit_check_denies_paths_others_hold_in_enforce() -> None:
 
 
 async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_when() -> None:
-    """AC-485 (in part: text names no path or time): pre-commit tells a session whose claim ended."""
+    """AC-485: pre-commit tells a session whose claim ended: its claim on the committed path, why and when."""
     world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
     ana = await world.session_of("ana")
     held = await world.coordination.claims.request(
@@ -485,7 +485,7 @@ async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_whe
     assert [(item["claim"], item["reason"], item["at"]) for item in wire["lost"]] == [
         (encode("clm", held.claim.id), "broken", format_time(START))
     ]
-    assert f"your claim {encode('clm', held.claim.id)} broken at {START:%H:%M}" in wire["text"]
+    assert f"your claim on src/a.py ({encode('clm', held.claim.id)}) broken at 10:00" in wire["text"]
 
 
 async def test_a_commit_hook_records_the_commit_with_its_author_and_never_the_email_hash() -> None:
