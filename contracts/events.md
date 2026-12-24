@@ -250,7 +250,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `sign_in.refusals_counted` | org | `from: time`, `until: time` (the hour), `counts: {reason: int}` (the refusals past the hour's first 60, by the reasons of `sign_in.refused`), `providers: [uuid]` (sorted; the deployment provider is not listed) | `system` (the hourly job, for an hour that went over) |
 | `member.sign_in_suspended` | member | `provider: uuid`, `since: time` (when the window ran out; written once per suspension by the job that sends the notice 2 days before) | `system` (R61.10, D297) |
 | `team.mapping_kept_lead` | team | `member: uuid`, `provider: uuid` (a mapping would have taken out the team's last lead; the leads and the admins get a notice, R61.7) | `/auth/callback` |
-| `member.deactivated` | member | `successor: uuid\|null`, `handoff: uuid\|null` (both `null` only for a deactivation that `baton-server erasures reapply` applies again after a restore when the restored database does not hold its successor as another active person: nothing is handed over, and every admin gets an inbox notice naming the member and their open work, D766) | `deactivateMember`; `system` (a deactivation applied again after a restore, [ADR 0037](../docs/adr/0037-resilience-and-recovery.md)) |
+| `member.deactivated` | member | `successor: uuid\|null`, `handoff: uuid\|null` (both `null` only for a deactivation that `baton-server erasures reapply` applies again after a restore when the restored database does not hold its successor as another active person: nothing is handed over, and every other active admin gets an inbox notice that names the member by the pseudonym their erasure gives and says their open work (items, claims and runs) stays with them until an admin hands it to another member, D766) | `deactivateMember`; `system` (a deactivation applied again after a restore, [ADR 0037](../docs/adr/0037-resilience-and-recovery.md)) |
 | `member.reactivated` | member | — | `reactivateMember` |
 | `member.capacity_changed` | member | `capacity: int`, `by_lead: bool` (a lead of a team the person belongs to set it, R59.5) | `setMemberWork` |
 | `member.capabilities_changed` | member | `capabilities: [str]` (sorted, D158) | `setMemberWork` |
@@ -535,9 +535,10 @@ so old hashes stay valid forever.
 
 - **Changed:** `member.deactivated.successor` and `handoff` are `uuid|null`: both are `null` only when
   `baton-server erasures reapply` applies a deactivation again after a restore and the restored database does not hold
-  its successor as another active person. Nothing is handed over, and every admin gets an inbox notice naming the
-  member and their open work (D766). Every other deactivation names both, as before. No release has written the
-  entry, so `type_version` stays 1.
+  its successor as another active person. Nothing is handed over, and every other active admin gets an inbox notice
+  that names the member by the pseudonym their erasure gives and says their open work (items, claims and runs) stays
+  with them until an admin hands it to another member (D766). Every other deactivation names both, as before. No
+  release has written the entry, so `type_version` stays 1.
 
 ### 2026-12-24: one instance per part
 
