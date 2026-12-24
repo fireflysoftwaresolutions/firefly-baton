@@ -59,4 +59,15 @@ and only advises; the git hooks and the [pull request check](../github-action/RE
 | `baton hooks install --git … failed` | Run `baton doctor` in the task's terminal: it names the cause |
 | `git older than 2.54 installs hooks per repository` | Run the script from the repository's checkout |
 
+## Release check
+
+Before each release, a maintainer sets up an environment as this page says, with their own connector token and
+their own ChatGPT Plus or Pro account, which includes Codex, runs a cloud task, and makes a claim from it that shows
+on the console board ([Release a version](../../docs/operations/release.md#2-check-each-surface-on-a-real-account)).
+The table holds the last check:
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| Codex cloud | None yet | – | – | Not checked yet |
+
 See also: [the Codex plugin](../codex-plugin/README.md), [Claude Code cloud sessions](../claude-code-cloud/README.md).

@@ -92,13 +92,68 @@ port on the internal network ([Monitor a deployment](monitor.md#the-management-p
 Keycloak must reach the replicas' `/auth/broker/token` and `/auth/broker/jwks` at the address its realm names, the
 public URL or `BATON_BACK_CHANNEL_URL`: allow that path from Keycloak through your network rules.
 
-## 5. Create the organization and its first admin
+## 5. Let Claude, ChatGPT, and cloud sessions reach baton
+
+Claude's and ChatGPT's connectors call baton from the vendors' own servers, never from the person's computer, and
+cloud sessions call it from the vendors' cloud. Skip this step when your people use only the console and agents on
+their own devices, such as Claude Code and Codex.
+
+### Publish two hosts over HTTPS on port 443
+
+The vendors reach baton from the public internet over HTTPS on port 443, so publish both hosts there, on the default
+port, with no port in their addresses, and with a certificate from a public certificate authority:
+
+| Host | What the vendors call there |
+| --- | --- |
+| baton's public URL, `PYFLY_BATON_PUBLIC_URL`, such as `https://baton.example.org` | The tools at `/mcp` and `/mcp/all`, and the protected resource metadata under `/.well-known/oauth-protected-resource`, which names the realm |
+| Keycloak's public host, the one `PYFLY_BATON_MCP_OAUTH_ISSUER` names | The realm under `/realms/baton`, where a connector registers its client and gets its tokens. Publish only `/realms/` and `/resources/` there ([the Keycloak guide](../../deploy/keycloak/README.md)) |
+
+People's browsers reach the same two hosts when they connect a chat: Keycloak's sign-in page, then baton's broker
+and console. An address on a private network, or on another port, works only for agents on people's own devices.
+
+### Allow the vendors through your firewall
+
+Skip this when nothing limits who connects to the two hosts. When a firewall or an IP allowlist does, allow each
+vendor's published ranges on both hosts:
+
+| Vendor | Its servers call baton for | Allowlist entry |
+| --- | --- | --- |
+| Anthropic | Claude connectors: claude.ai, Claude Desktop, Cowork, and the mobile apps | The ranges that [Anthropic's IP addresses page](https://platform.claude.com/docs/en/api/ip-addresses) lists for connectors, among its outbound addresses |
+| OpenAI | The ChatGPT app | The ranges in [`chatgpt-connectors.json`](https://openai.com/chatgpt-connectors.json), which [OpenAI's IP egress ranges page](https://developers.openai.com/api/docs/guides/ip-addresses) names for ChatGPT's plugins and connectors |
+
+OpenAI's ranges change as its infrastructure changes, so fetch the file regularly and update your allowlist from it.
+This prints one range a line:
+
+```bash
+curl -fsSL https://openai.com/chatgpt-connectors.json | jq -r '.prefixes[] | .ipv4Prefix // .ipv6Prefix'
+```
+
+Every customer of a vendor shares its ranges: a call from them shows that it came through the vendor, not who sent
+it. baton still checks every call's token and its scopes.
+
+### Tell people the entry for their cloud sessions
+
+A cloud session reaches baton only through its environment's network allowlist, which each person sets for their
+own environment:
+
+| Cloud platform | Allowlist entry |
+| --- | --- |
+| Claude Code on the web and cloud sessions, on Anthropic's cloud | baton's host, such as `baton.example.org`, under the environment's **Network access**, **Limited**, **Allowed domains** ([Claude Code cloud sessions](../../integrations/claude-code-cloud/README.md#set-up-the-cloud-environment)) |
+| Codex cloud, on OpenAI's cloud | baton's host, such as `baton.example.org`, in the environment's **Internet access** allowlist ([Codex cloud](../../integrations/codex-cloud/README.md#set-up-the-environment)) |
+
+Both also allow the hosts their setup script downloads baton from, which their pages list. Neither needs Keycloak's
+host: a cloud session signs in with the person's connector token.
+
+What each individual plan allowed on each surface at the last release check is on that surface's page, under
+**Release check**, such as [Connect Claude](../connect-claude.md#release-check).
+
+## 6. Create the organization and its first admin
 
 Create the admin's account in the realm, then the organization, as
 [Operations: create the organization](../operations.md#create-the-organization) shows. The admin's first sign-in
 makes them the organization's admin; they invite everyone else from **Organization**, then **People**.
 
-## 6. Watch it and back it up
+## 7. Watch it and back it up
 
 Scrape the metrics, load the alert rules, and set up daily base backups and continuous WAL archiving:
 [Monitor a deployment](monitor.md) and [Back up and restore](back-up-and-restore.md).

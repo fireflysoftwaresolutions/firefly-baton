@@ -81,4 +81,16 @@ codex plugin add baton@firefly-baton
 To remove baton, run `codex plugin remove` with the same plugin id, and `baton hooks uninstall --codex` for the
 hooks and the MCP server. Your records in baton stay.
 
+## Release check
+
+Before each release, a maintainer installs this plugin with their own ChatGPT Plus or Pro account, which includes
+Codex, signs the device in, and makes a claim from Codex that shows on the console board
+([Release a version](../../docs/operations/release.md#2-check-each-surface-on-a-real-account)). The table holds the
+last check:
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| The Codex CLI | None yet | – | – | Not checked yet |
+| The Codex app | None yet | – | – | Not checked yet |
+
 See also: [cloud tasks in Codex](../codex-cloud/README.md), [the portable skill](../skill/README.md).

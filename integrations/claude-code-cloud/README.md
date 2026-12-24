@@ -82,4 +82,15 @@ shared environment and never in the repository. When you stop, revoke it in the 
 | The briefing says "baton unreachable: working uncoordinated" | The baton host is not in **Allowed domains** | Add the host as in step 2, then start a new session |
 | The briefing says the device is not signed in | `BATON_URL` or `BATON_TOKEN` is missing | Set both as in step 3; a running session reads them again only after its VM restarts |
 
+## Release check
+
+Before each release, a maintainer sets up an environment as this page says, with their own connector token and
+their own account on an individual Claude plan, starts a cloud session, and makes a claim from it that shows on the
+console board ([Release a version](../../docs/operations/release.md#2-check-each-surface-on-a-real-account)). The
+table holds the last check:
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| Claude Code on the web | None yet | – | – | Not checked yet |
+
 See also: [the Claude Code plugin](../claude-code-plugin/README.md), [Codex cloud](../codex-cloud/README.md).

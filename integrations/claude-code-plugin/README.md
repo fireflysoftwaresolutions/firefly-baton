@@ -73,4 +73,16 @@ claude plugin update baton@firefly-baton
 
 To remove it, run `claude plugin uninstall` with the same plugin id. Your records in baton stay.
 
+## Release check
+
+Before each release, a maintainer installs this plugin with their own account on an individual Claude plan, signs
+the device in, makes a claim from Claude Code that shows on the console board, and opens the MCP App board where the
+host renders it ([Release a version](../../docs/operations/release.md#2-check-each-surface-on-a-real-account)). The
+table holds the last check:
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| Claude Code in the terminal | None yet | – | – | Not checked yet |
+| Claude Code in the Code tab of Claude Desktop | None yet | – | – | Not checked yet |
+
 See also: [cloud sessions of Claude Code](../claude-code-cloud/README.md), [the portable skill](../skill/README.md).

@@ -37,6 +37,8 @@ Tags are `vYY.MM.PATCH`.
   immutable releases on in the repository's settings first.
 - The repository's settings hold what the release workflow relies on ([below](#repository-settings-the-release-relies-on)).
 - You have `dev` and uv, and you are a required reviewer of the `release` and `homebrew` environments.
+- For the surface check, you have your own Claude account on an individual plan (Free, Pro, Max, or Ultra) and your
+  own ChatGPT Plus or Pro account, which includes Codex.
 
 ## Repository settings the release relies on
 
@@ -95,7 +97,48 @@ copies the skill into both plugins and stamps the CLI's version on the plugins, 
 Then move the CHANGELOG's **Unreleased** entries under a section for the version, such as
 `## [26.12.0] - 2026-12-29`. That section becomes the release notes.
 
-## 2. Check the release before the tag
+## 2. Check each surface on a real account
+
+The automated suite reaches no vendor account, so before the tag you use each surface with your own account on an
+individual plan, and write what you saw on the surface's page. Nothing here needs a Team, Business, or Enterprise
+plan ([ADR 0023](../adr/0023-individual-plans-only.md)).
+
+1. Run the release branch's server where the vendors reach it, as
+   [the connector release check](../security/connector-release-check.md#before-you-start) says, with Claude
+   connectors and the ChatGPT app switched on for your organization
+   ([Deploy baton](deploy.md#5-let-claude-chatgpt-and-cloud-sessions-reach-baton)).
+2. On each surface of the table below, connect baton as its page says, then check three things: you sign in, a
+   claim you make there shows on the console board, and the MCP App board shows in the chat where the host renders
+   it. For the Claude and ChatGPT connectors, follow [the connector release check](../security/connector-release-check.md)
+   too.
+3. On the surface's page, fill the surface's row of the **Release check** table: the release's tag, your plan, the
+   date, and the result.
+
+| Surfaces | Their page | When one does not pass |
+| --- | --- | --- |
+| claude.ai on the web, Claude Desktop chat, Cowork | [Connect Claude](../connect-claude.md#release-check) | The release waits for a fix |
+| ChatGPT on the web and in the desktop app | [Connect ChatGPT](../connect-chatgpt.md#release-check) | Write what the account allowed, such as the read tools only; the release goes on, since ChatGPT is best effort |
+| Claude Code in the terminal and in the Code tab of Claude Desktop | [The Claude Code plugin](../../integrations/claude-code-plugin/README.md#release-check) | The release waits for a fix |
+| Claude Code on the web | [Claude Code cloud sessions](../../integrations/claude-code-cloud/README.md#release-check) | The release waits for a fix |
+| The Codex CLI and the Codex app | [The Codex plugin](../../integrations/codex-plugin/README.md#release-check) | The release waits for a fix |
+| Codex cloud | [Codex cloud](../../integrations/codex-cloud/README.md#release-check) | The release waits for a fix |
+
+A filled row names the tag, the plan with its vendor's name, such as `Claude Pro` or `ChatGPT Plus`, and the date as
+`YYYY-MM-DD`:
+
+```markdown
+| claude.ai on the web | v26.12.0 | Claude Pro | 2026-12-29 | Passed: sign-in, a claim on the console board, the MCP App board |
+```
+
+Then check that every page names this release, a plan, and a date for each of its surfaces:
+
+```bash
+BATON_SURFACE_CHECK=1 uv run pytest e2e/packaging/test_surface_pages.py
+```
+
+It fails naming each row that does not. Commit the pages to the release branch, so the release ships them.
+
+## 3. Check the release before the tag
 
 ```bash
 uv run python tools/release_version.py check v26.12.0
@@ -106,7 +149,7 @@ lists each problem, such as
 `packages/cli/pyproject.toml: firefly-baton-cli is '26.12.0.dev0', not '26.12.0'`, and ends with
 `v26.12.0 must not be published from this commit`. Run the test gate of the delivery policy (`dev ci --run`) too.
 
-## 3. Merge, then tag
+## 4. Merge, then tag
 
 Open one pull request for the release branch, and merge it with `dev pr merge` once CI is green. When the restore
 drill and the performance check have passed on the merged commit, tag it:
@@ -121,7 +164,7 @@ workflow has built its files, immutable releases keep that release empty for goo
 the version can never ship. `dev release` refuses a tag that breaks the delivery policy, a release without CI
 evidence, and open work items of the merged branches.
 
-## 4. Approve the publication
+## 5. Approve the publication
 
 The tag starts the release workflow, which works in this order:
 
@@ -143,7 +186,7 @@ The tag starts the release workflow, which works in this order:
 The Homebrew jobs stay off until the `HOMEBREW_TAP` variable names the tap. Then they run after the release is
 published and its install checks passed, and the formula takes baton's four wheels from the release's addresses.
 
-## 5. Check what was published
+## 6. Check what was published
 
 On a clean machine, install the release with its tag's address, as a person would. On macOS or Linux:
 

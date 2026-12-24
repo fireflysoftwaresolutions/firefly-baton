@@ -140,8 +140,11 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   time travel, identity and sign-in, and resilience; how-to guides for each step of organization sign-in, from
   setting up Entra ID, Google Workspace, or another provider to break-glass and refused sign-ins; references for
   every configuration key and MCP tool, generated from the code and the
-  contract, and for problem types, exit codes, and limits; and operator's guides to deploy, verify the image,
-  upgrade, back up and restore, monitor, rotate keys, and release.
+  contract, and for problem types, exit codes, and limits; a page for each surface, Claude, ChatGPT, the Claude Code
+  and Codex plugins, and their cloud sessions, with a **Release check** table of the release, plan, and date of the
+  surface's last check on a real account; and operator's guides to deploy, with how Claude, ChatGPT, and cloud
+  sessions reach a self-hosted baton over HTTPS on port 443 and each vendor's and cloud's allowlist entry, verify the
+  image, upgrade, back up and restore, monitor, rotate keys, and release.
 - **Signed releases.** Install the `baton` command with one paste command on macOS, Windows 11, and Linux: the
   release's `install.sh` or `install.ps1` installs it from the files of the GitHub release, never from a package
   index, and checks every file by its hash; run it again to upgrade. `baton doctor` opens with **installed by**,

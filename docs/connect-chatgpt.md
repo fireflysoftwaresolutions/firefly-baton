@@ -141,6 +141,20 @@ your OpenAI account's terms. Never the contents of your documents, files, prompt
 In the console, open **My agents**, select **Manage** on a row under the connector or the device, and select
 **Revoke this device…**. Its tokens stop working within 5 seconds; your records in baton are kept.
 
+## Release check
+
+Before each release, a maintainer connects ChatGPT with their own ChatGPT Plus or Pro account, signs in, makes a
+claim that shows on the console board, and opens the MCP App board in the chat
+([Release a version](operations/release.md#2-check-each-surface-on-a-real-account)). ChatGPT is best effort: when
+the account does not allow a step, the result says what it allowed, such as the read tools only, and the release
+goes on. The table holds the last check; Codex's is on
+[the Codex plugin's page](../integrations/codex-plugin/README.md#release-check).
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| ChatGPT on the web | None yet | – | – | Not checked yet |
+| ChatGPT desktop app | None yet | – | – | Not checked yet |
+
 ## See also
 
 [Connect Claude](connect-claude.md) · [Work together](work-together.md) · [Command reference](cli.md) ·

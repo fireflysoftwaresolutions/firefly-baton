@@ -19,6 +19,9 @@ yours. Claude never has more than you do, and a change to another person's work 
 baton runs on individual Claude plans. Free, Pro, Max, and Ultra all allow custom connectors, and Free allows one.
 Each person adds the connector to their own account; nothing needs a Team or Enterprise plan.
 
+Claude in Chrome needs no setup of its own: it controls the browser for a claude.ai or Claude Code session, and that
+session's connection to baton carries its work.
+
 ## Before you begin
 
 - Your baton has a public HTTPS address, such as `https://baton.example.org`. Claude's servers open the connector,
@@ -127,6 +130,19 @@ Claude account's terms. Never the contents of your documents, files, prompts, or
 In the console, open **My agents**, select **Manage** on a row under the connector or the device, and select
 **Revoke this device…**. Its tokens stop working on every replica within 5 seconds; your records in baton are kept.
 An admin revokes anyone's device or connector in the organization's **Agents and devices** page.
+
+## Release check
+
+Before each release, a maintainer connects these surfaces with their own account on an individual Claude plan, signs
+in, makes a claim that shows on the console board, and opens the MCP App board in the chat
+([Release a version](operations/release.md#2-check-each-surface-on-a-real-account)). The table holds the last check;
+Claude Code's is on [the Claude Code plugin's page](../integrations/claude-code-plugin/README.md#release-check).
+
+| Surface | Release | Plan | Date | Result |
+| --- | --- | --- | --- | --- |
+| claude.ai on the web | None yet | – | – | Not checked yet |
+| Claude Desktop chat | None yet | – | – | Not checked yet |
+| Cowork | None yet | – | – | Not checked yet |
 
 ## See also
 
