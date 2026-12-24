@@ -3,7 +3,7 @@ import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 test.describe('My agents, and the organization’s Agents and devices', () => {
   test.skip(realServer, 'Runs on the fixture world until the server seeds the same devices.');
 
-  test('lists each agent under where it runs, and revokes a computer no agent has run on, which counts none (AC-433)', async ({page, world}) => {
+  test('lists each agent under where it runs, and revokes a computer no agent has run on, which counts none (AC-433)', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/my-agents');
     const context = page.locator('.page-head .context');
@@ -17,6 +17,17 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     await expect(page.getByRole('list', {name: 'lea-studio · macOS 15'}).getByRole('listitem')).toContainText('No agent has run here. Your own baton commands ran here last on Dec 18.');
     await expect(page.locator('.page-head .page-actions .btn')).toHaveText(['Connect in your chats', 'Connect on a computer']);
     await expectAccessible(page);
+    if (isMobile) {
+      // On a phone Manage starts at the row's edge, with the labels of the lines above it.
+      const row = page.getByRole('list', {name: 'lea-mbp · macOS 15'}).getByRole('listitem').first();
+      const label = await row.locator('[data-label="Can do"]').evaluate((cell) => cell.getBoundingClientRect().left);
+      const manage = await row.getByRole('button', {name: /^Manage/}).evaluate((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return range.getBoundingClientRect().left;
+      });
+      expect(Math.abs(manage - label)).toBeLessThanOrEqual(1);
+    }
     await page.getByRole('button', {name: 'Manage lea-studio'}).click();
     const sheet = page.getByRole('dialog', {name: 'lea-studio'});
     await sheet.getByRole('button', {name: 'Revoke this device…'}).click();

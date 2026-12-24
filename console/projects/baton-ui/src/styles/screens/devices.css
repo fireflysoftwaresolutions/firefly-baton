@@ -16,6 +16,10 @@
   .agents-by-place .empty-line{grid-column:1}
   /* Every line of an agent's row carries its label on a phone, Can do then Now, as People labels its rows. */
   .agents-by-place .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
+  /* Manage starts at the row's edge with the labels above it: no inline padding; its touch area reaches 4 px past it
+     (past its 1 px border), as the plans' text actions do. */
+  .agents-by-place .row-item > .cell.end > .btn.quiet{position:relative;padding-inline:0}
+  .agents-by-place .row-item > .cell.end > .btn.quiet::after{content:"";position:absolute;inset:calc(-1px - var(--space-1))}
 }
 /* Rows with and without their Revoke button keep one height. */
 .devices-list .row-item{min-height:calc(var(--layout-control) + 2 * var(--space-2))}
