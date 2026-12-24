@@ -31,7 +31,48 @@ Tags are `vYY.MM.PATCH`.
 
   The answer must say `"enabled":true`. While it says `false`, no release ships: a repository administrator turns
   immutable releases on in the repository's settings first.
-- You have `dev`, uv, and rights to review the `release` environment of the repository.
+- The repository's settings hold what the release workflow relies on ([below](#repository-settings-the-release-relies-on)).
+- You have `dev` and uv, and you are a required reviewer of the `release` and `homebrew` environments.
+
+## Repository settings the release relies on
+
+The release workflow publishes only from a `v*` tag on the main branch, after a reviewer approves. These settings of
+the repository make that hold: without them, anyone with write access could push to the main branch, move a tag, or
+publish with no approval.
+
+| Setting | What it holds |
+| --- | --- |
+| Ruleset `main: pull request and ci passed`, on the default branch | Every change arrives through a pull request, with 0 approvals required. The pull request merges only when the `ci passed` check from GitHub Actions passed: the last job of `ci.yml`, which fails when any other job failed, was cancelled or was skipped. No force push and no deletion. Nobody bypasses it, administrators included: `dev pr merge` merges a pull request once its checks pass and needs no bypass. |
+| Ruleset `release tags: never moved or deleted`, on `refs/tags/v*` | Nobody updates or deletes a `v*` tag, administrators included. |
+| Ruleset `release tags: created by repository admins only`, on `refs/tags/v*` | Only a repository administrator creates a `v*` tag. |
+| Environment `release` | The `ghcr` and `github-release` jobs wait for the repository owner, its required reviewer. It deploys only from `v*` tags, and administrators cannot bypass the review. |
+| Environment `homebrew` | The same reviewer, `v*` tags only, and no bypass, for the `homebrew-tap` job. It alone holds the secret `HOMEBREW_TAP_TOKEN` ([the tap](../../packaging/README.md)). |
+| Immutable releases | On: no published file and no release tag can change. |
+| Actions: full-SHA pinning required | GitHub refuses a workflow that uses an action by a tag or a branch instead of a full commit SHA. |
+| Actions: default token permissions read | A workflow or job without a `permissions` block gets a read-only `GITHUB_TOKEN`, and the token cannot approve pull requests. Every workflow here sets its own block. |
+
+The person who pushes the tag may approve its run, since one person maintains releases today. When a second
+release maintainer joins, add them as a reviewer of both environments and turn on **Prevent self-review**, so that
+no one approves their own release.
+
+Read the settings back before the first tag of a new repository, and after any change to them:
+
+```bash
+gh api repos/fireflysoftwaresolutions/firefly-baton/rules/branches/main
+gh api repos/fireflysoftwaresolutions/firefly-baton/rulesets --jq '.[] | {name, target, enforcement}'
+gh api repos/fireflysoftwaresolutions/firefly-baton/environments \
+  --jq '.environments[] | {name, can_admins_bypass, protection_rules}'
+gh api repos/fireflysoftwaresolutions/firefly-baton/environments/release/deployment-branch-policies
+gh api repos/fireflysoftwaresolutions/firefly-baton/environments/homebrew/deployment-branch-policies
+gh api repos/fireflysoftwaresolutions/firefly-baton/actions/permissions
+gh api repos/fireflysoftwaresolutions/firefly-baton/actions/permissions/workflow
+```
+
+The first answer lists `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` with the context
+`ci passed`. The rulesets answer lists the three rulesets, each `"enforcement":"active"`. Each environment answers
+`"can_admins_bypass":false` and a `required_reviewers` rule, and each deployment policy is `{"name":"v*","type":"tag"}`.
+The Actions answers say `"sha_pinning_required":true` and `"default_workflow_permissions":"read"`. A job name
+changed in `ci.yml` must change the required check too, or no pull request can merge.
 
 ## 1. Prepare the release branch
 
@@ -67,11 +108,14 @@ Open one pull request for the release branch, and merge it with `dev pr merge` o
 drill has passed on the merged commit, tag it:
 
 ```bash
-dev release
+dev release --draft
 ```
 
-`dev release` refuses a tag that breaks the delivery policy, a release without CI evidence, and open work items of
-the merged branches.
+`dev release --draft` tags the merged commit, pushes the tag, and creates the tag's release as a draft with the
+CHANGELOG section as its notes. Always pass `--draft`: without it, `dev release` publishes the release before the
+workflow has built its files, immutable releases keep that release empty for good, and the workflow stops at it, so
+the version can never ship. `dev release` refuses a tag that breaks the delivery policy, a release without CI
+evidence, and open work items of the merged branches.
 
 ## 4. Approve the publication
 
