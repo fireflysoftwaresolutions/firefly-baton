@@ -72,6 +72,7 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.versions import require_version
 
 NOTE_LIMIT = 2000
@@ -434,11 +435,25 @@ class RunService:
         for step in run.steps:
             if run.answers_by_default(step):
                 change = RoleChange(accountable=default, reason=reason.text)
-                assignment = await self._assignments.decide_as(run.org_id, actor, run, step, change, plan=plan)
+                try:
+                    assignment = await self._assignments.decide_as(run.org_id, actor, run, step, change, plan=plan)
+                except Forbidden:
+                    raise Forbidden(await self._default_refused(run)) from None
                 events += run.assign_step(step.id, assignment, reason=reason)
         if events:
             await self._runs.save(run, based_on)
             await self._record(principal, run.project_id, events)
+
+    async def _default_refused(self, run: ProgressRun) -> str:
+        """Why the plan's default may not take a run's steps from this mover: the role it takes on the run's own
+        project, which a maintainer of another of the plan's projects lacks (D790)."""
+        assert run.project_id is not None  # noqa: S101 - a plan's default applies to a run of a project only
+        found = (await self._projects.project_names(run.org_id, [run.project_id])).get(run.project_id)
+        project = sanitize_inline(found.name) if found is not None else "the run's project"
+        return (
+            f"Handing this run's open steps to the plan's default accountable takes a maintainer of {project}, an "
+            "admin, the plan's owner or the run's owner."
+        )
 
     async def update_step(
         self,

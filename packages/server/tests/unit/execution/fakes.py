@@ -636,6 +636,8 @@ class Projects:
         self.project = project
         self.outsiders: set[uuid.UUID] = set()
         self.maintainers: set[uuid.UUID] = set()
+        self.maintainers_in: dict[uuid.UUID, set[uuid.UUID]] = {}
+        """Members who maintain one project only, by project."""
         self.viewers: set[uuid.UUID] = set()
         """Members who only view the projects (ADR 0048)."""
         self.viewers_in: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -690,7 +692,10 @@ class Projects:
             return None
         if principal.member_id in self.viewers or principal.member_id in self.viewers_in.get(project_id, set()):
             return ProjectRole.VIEWER
-        return ProjectRole.MAINTAINER if principal.member_id in self.maintainers else ProjectRole.CONTRIBUTOR
+        maintains = principal.member_id in self.maintainers or principal.member_id in self.maintainers_in.get(
+            project_id, set()
+        )
+        return ProjectRole.MAINTAINER if maintains else ProjectRole.CONTRIBUTOR
 
     async def members_with_role(
         self,

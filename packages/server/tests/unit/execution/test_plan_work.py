@@ -13,7 +13,7 @@ import pytest
 from baton_server.execution.domain.work import ProgressRun, RunState, Step, StepState
 from baton_server.shared.kernel.assignment import Holder, Via
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from baton_server.shared.kernel.errors import NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from packages.server.tests.unit.execution.world import (
@@ -201,20 +201,22 @@ async def test_an_agent_moving_its_persons_run_into_a_plan_hands_its_open_steps_
 
 
 @pytest.mark.parametrize(
-    "mover",
+    ("mover", "maintainer"),
     [
-        pytest.param(lambda: console_principal(CARLA, OrgRole.ADMIN), id="an admin in the console"),
-        pytest.param(lambda: admin_token_principal(CARLA, uuid.uuid4()), id="an admin token"),
-        pytest.param(lambda: console_principal(CARLA), id="a maintainer of the project"),
+        pytest.param(lambda: console_principal(CARLA, OrgRole.ADMIN), False, id="an admin in the console"),
+        pytest.param(lambda: admin_token_principal(CARLA, uuid.uuid4()), False, id="an admin token"),
+        pytest.param(lambda: console_principal(CARLA), True, id="a maintainer of the project"),
     ],
 )
 async def test_an_admin_or_a_maintainer_who_owns_neither_the_plan_nor_the_run_moves_it_with_the_plans_default(
-    mover: Any,
+    mover: Any, maintainer: bool
 ) -> None:
-    """The plan's default is judged with the mover's own rights, as the person: an admin's or a maintainer's."""
+    """The plan's default is judged with the mover's own rights, as the person: an admin's, who maintains nothing
+    here, or a project maintainer's."""
     world = World()
     world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
-    world.projects.maintainers.add(CARLA)
+    if maintainer:
+        world.projects.maintainers.add(CARLA)
     world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=BEN, default_accountable=BEN)
     loose = run_in(world, step(1), plan=None)
     principal: Principal = mover()
@@ -230,6 +232,30 @@ async def test_an_admin_or_a_maintainer_who_owns_neither_the_plan_nor_the_run_mo
 
     assert moved == [loose.id]
     assert [world.state.runs[loose.id].accountable_of(found) for found in world.state.runs[loose.id].steps] == [BEN]
+
+
+async def test_a_maintainer_of_another_member_project_is_told_this_projects_maintainer_hands_its_steps_over() -> None:
+    """An initiative's plan (D790): Carla maintains another member project only, so the plan's default for a run of
+    Payments needs a maintainer of Payments, an admin, the plan's owner or the run's owner, and the refusal says so."""
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
+    world.projects.also_visible.add(OTHER_PROJECT)
+    world.projects.maintainers_in[OTHER_PROJECT] = {CARLA}
+    world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=BEN, default_accountable=BEN)
+    loose = run_in(world, step(1), plan=None)
+
+    with pytest.raises(Forbidden) as refused:
+        await world.api.move_runs_to_plan(
+            console_principal(CARLA),
+            [loose.id],
+            PLAN,
+            reason=TextField("reason", "Part of the EU fee launch plan"),
+            within={PROJECT.project_id, OTHER_PROJECT},
+            leaving=None,
+        )
+
+    assert "a maintainer of Payments" in str(refused.value.detail)
+    assert world.state.runs[loose.id].steps[0].accountable_member_id != BEN
 
 
 async def test_a_step_added_to_a_run_in_a_plan_answers_to_its_default_accountable_while_they_may_work() -> None:
