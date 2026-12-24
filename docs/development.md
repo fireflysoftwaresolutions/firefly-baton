@@ -64,9 +64,12 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
   an absolute link, or through a relative one into a linked entry such as `docs/`, would write the real tree. The
   tool refuses such a link before anything runs. A link that stays inside the copy, such as one into `contracts/`,
   is kept.
-- **Changes are written only in the copy.** Each change is made in the copy and undone after its run, always as a
-  file of the copy, even when a test turned it into a link. A change to a file that a test turned into a link out of
-  the copy is refused. The copy is removed at the end; `--keep` keeps it, for a closer look.
+- **Changes are written only in the copy.** Each change is made in the copy and undone after its run, always as a file
+  of the copy, even when a test turned it into a link. A change to a file that a test turned into a link out of the copy
+  is refused. What Python and pytest cached of the file, in the copy's own `__pycache__` folders (the runs leave out
+  `PYTHONPYCACHEPREFIX`), is removed after the change is written and after it is undone, because Python trusts a cached
+  `.pyc` while the file keeps its size and its time to the second, so a change of the same size would otherwise run the
+  code of the version before it. The copy is removed at the end; `--keep` keeps it, for a closer look.
 - **The copy has its own environment.** `uv run --frozen pytest` runs in the copy, with the copy's `packages/*/src`
   first on `PYTHONPATH`. A test that starts Python itself imports the copy's code too. Integration tests start
   PostgreSQL with Testcontainers as usual. With a `--pytest` from the real environment, such as

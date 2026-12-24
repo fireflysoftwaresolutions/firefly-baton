@@ -32,8 +32,10 @@ A failure on a ``SyntaxError`` or an ``ImportError`` (``ModuleNotFoundError`` to
 test never reached the behavior, so it counts as survived. A ``.py`` change that does not compile is refused before
 anything runs, and a run that takes longer than ``--timeout`` is stopped and counts as an error, never as caught.
 Every change is written only inside the copy, and undone after its run as a file of the copy, even when a test made
-it a link; a change whose file a test turned into a link out of the copy is refused. The copy is removed at the end
-unless ``--keep``.
+it a link; a change whose file a test turned into a link out of the copy is refused. What Python and pytest cached of
+the file is removed after the change is written and after it is undone: a cached .pyc is trusted while the size and
+the mtime in whole seconds match, so a change of the same size would otherwise run another version's code. The copy
+is removed at the end unless ``--keep``.
 
 Usage: uv run python tools/prove_in_copy.py --test <file or node id> [--test …]
            [--without FILE] [--baseline FILE=SAVED|HEAD] [--mutant FILE:LINE:OLD=>NEW] [--package NAME]
@@ -262,9 +264,11 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
                 target.unlink()
             else:
                 target.write_bytes(change.content)
+            _forget_bytecode(copy, target)
             results = runner.run(change.label) or [Result("(pytest)", "error", runner.last_words)]
         finally:
             _undo(copy, change, target, before)
+            _forget_bytecode(copy, target)
         failed = [result for result in results if result.outcome == "failed"]
         errors = sum(result.outcome == "error" for result in results)
         if any(result.outcome == "timeout" for result in results):
@@ -317,6 +321,17 @@ def _undo(copy: Path, change: Change, target: Path, before: bytes) -> None:
         raise _leads_out(change, target.resolve())
     target.unlink(missing_ok=True)
     target.write_bytes(before)
+
+
+def _forget_bytecode(copy: Path, target: Path) -> None:
+    """Remove what Python and pytest cached of ``target`` in the copy. They trust a cached .pyc while the source keeps
+    its size and its mtime in whole seconds, so a change of the same size written in the same second as the run before
+    it would run the code that run cached: the file as it was, or the change before it once undone."""
+    cache = target.parent / "__pycache__"
+    if cache.resolve().is_relative_to(copy.resolve()):  # never through a link out of the copy
+        for cached in cache.glob("*.pyc"):
+            if cached.name.startswith(f"{target.stem}."):  # prices.cpython-313.pyc, prices.cpython-313-pytest-9.2.0.pyc
+                cached.unlink(missing_ok=True)
 
 
 def _leads_out(change: Change, resolved: Path) -> ProveError:
@@ -557,7 +572,8 @@ class _Runner:
         environment = {
             name: value
             for name, value in os.environ.items()
-            if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")  # the copy's environment, never the real one
+            # the copy's environment, never the real one; its bytecode in the copy, where _forget_bytecode finds it
+            if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPYCACHEPREFIX")
         }
         given = environment.get("PYTHONPATH")
         environment["PYTHONPATH"] = os.pathsep.join([*sources, str(plugin), *([given] if given else [])])

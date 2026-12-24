@@ -501,6 +501,30 @@ def test_a_change_whose_tests_hang_is_stopped_and_never_caught(tree: Path, capsy
     assert took < 30, f"the hung pytest was waited for: {took:.0f} s"
 
 
+def test_a_change_runs_its_own_code_never_the_bytecode_cached_for_its_file_before_it(
+    tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python trusts a cached .pyc while its source keeps the same size and the same mtime in whole seconds. Here each
+    run pins prices.py's mtime, as a change written in the same second as the run before it does: the mutant of the
+    same size must run, and once it is undone, the next change must not run the mutant's bytecode. Python writes
+    bytecode, as it does by default, and a cache folder of the developer's must not take it out of the copy."""
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)  # a test runner may turn bytecode off
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "pycache"))
+    pinned = f'touch -t 202601010000 {PRICES_FILE} && {shlex.quote(sys.executable)} -m pytest "$@"'
+    same_second = shlex.join(["sh", "-c", pinned, "sh"])
+
+    code = _prove(
+        tree,
+        *("--pytest", same_second, "--test", TOTAL),
+        *("--mutant", f"{PRICES_FILE}:5:sum(items)=>max(items)", "--mutant", f"{DISCOUNT_FILE}:2:10=>20"),
+    )
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 1
+    assert f"mutant {PRICES_FILE}:5 sum(items) => max(items): caught, 1 of 1 failed" in lines
+    assert f"mutant {DISCOUNT_FILE}:2 10 => 20: survived, no selected test failed" in lines
+
+
 @pytest.mark.parametrize("keep", [False, True])
 def test_the_copy_goes_at_the_end_unless_it_is_kept(tree: Path, keep: bool) -> None:
     code = _prove(tree, *(["--keep"] if keep else []), "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
