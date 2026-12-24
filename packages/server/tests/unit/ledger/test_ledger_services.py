@@ -30,7 +30,14 @@ from baton_server.ledger.application.commands import (
 from baton_server.ledger.application.findings import FindingService
 from baton_server.ledger.application.handlers import GetResultHandler, RecordResultHandler
 from baton_server.ledger.application.marks import MarkReader
-from baton_server.ledger.application.ports import FindingRepository, NodeFacts, Planned, ProducingSession, WorkSite
+from baton_server.ledger.application.ports import (
+    FindingRepository,
+    NodeFacts,
+    Planned,
+    ProducingSession,
+    TraceEdge,
+    WorkSite,
+)
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import RESTRICTED_LABEL, TraceService
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
@@ -487,6 +494,30 @@ async def test_another_members_session_older_than_a_day_is_restricted(harness: H
     anas = next(n for n in ana.nodes if n.ref == session)
     assert (leas.restricted, leas.label, leas.state) == (True, RESTRICTED_LABEL, None)
     assert (anas.restricted, anas.label) == (False, "Claude Code on ana-mbp")
+
+
+async def test_a_walk_leaves_out_a_plan_the_reader_may_not_see_and_the_edge_that_reaches_it(harness: Harness) -> None:
+    """An edge with no project can lead from a commit the reader sees to a plan of an initiative it may not read:
+    the answer names neither that plan nor its id, and keeps every node and edge the reader may see."""
+    await harness.commit(item=harness.item)
+    hidden = NodeRef.parse("plan:P-iihidden0plan")
+    harness.graph.edges.append(
+        TraceEdge(
+            uuid.uuid4(),
+            ORG,
+            NodeRef.parse(f"commit:{SHA}"),
+            Relation.IMPLEMENTS,
+            hidden,
+            uuid.uuid4(),
+            harness.clock.current,
+        )
+    )
+
+    view = await harness.trace.walk(WalkTrace(principal(LEA), f"commit:{SHA}", PageRequest.of(50, None)))
+
+    assert hidden not in {node.ref for node in view.nodes}
+    assert all(hidden not in (edge.edge.from_ref, edge.edge.to_ref) for edge in view.edges)
+    assert f"item:{harness.item}" in {str(node.ref) for node in view.nodes}
 
 
 async def test_a_walk_from_a_node_the_reader_cannot_see_is_not_found(harness: Harness) -> None:

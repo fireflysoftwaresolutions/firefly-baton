@@ -58,6 +58,9 @@ RESTRICTED_LABEL = "Session of another member"
 _WORK_NODES = frozenset({NodeType.ITEM, NodeType.PLAN, NodeType.REQUIREMENT})
 _PORTFOLIO_NODES = frozenset({NodeType.INITIATIVE, NodeType.PROJECT})
 _LEDGER_NODES = RESULT_NODES | {NodeType.CHECK, NodeType.APPROVAL}
+_SEEN_NODES = _WORK_NODES | _PORTFOLIO_NODES
+"""The records a walk shows only to a reader who may see them: a node of these that ``describe`` leaves out is left
+out of the walk too, never shown by its id."""
 _IMPORTED_NODES = frozenset({NodeType.ITEM, NodeType.PLAN})
 """The nodes an imported devkit audit record names by its target (imported.audit_record.target)."""
 
@@ -282,9 +285,16 @@ class TraceService:
         )
         reached = {ref for step in page.items for ref in (step.edge.from_ref, step.edge.to_ref)} - set(starts)
         described = await self.describe(principal, reached)
-        nodes = [described.get(ref, NodeView(ref, ref.id)) for ref in sorted(reached, key=str)]
+        # A record of work or of the portfolio the reader may not see (a plan of an initiative it may not read,
+        # reached through an edge with no project) is left out with the edges that reach it: its id is never shown.
+        hidden = {ref for ref in reached if ref.type in _SEEN_NODES and ref not in described}
+        nodes = [described.get(ref, NodeView(ref, ref.id)) for ref in sorted(reached - hidden, key=str)]
         nodes.extend(start_views[ref] for ref in starts[1:] if ref in start_views)
-        edges = [EdgeView(step.edge, step.depth) for step in page.items]
+        edges = [
+            EdgeView(step.edge, step.depth)
+            for step in page.items
+            if step.edge.from_ref not in hidden and step.edge.to_ref not in hidden
+        ]
         return TraceView(start_views[starts[0]], nodes, edges, page.next_cursor)
 
     async def link(self, command: CreateTraceLink) -> EdgeView:
