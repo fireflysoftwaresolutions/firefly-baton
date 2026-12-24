@@ -62,7 +62,7 @@ from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
-from baton_server.work.application.api import WorkApi
+from baton_server.work.application.api import PlanSummary, WorkApi
 
 DEFAULT_LEASE_MINUTES = 10
 
@@ -476,12 +476,26 @@ class WorkRunWork(RunWork):
         return await self._work.get().admit_run(principal, plan, project_id)
 
 
+def plan_facts(plan: PlanSummary) -> PlanTakeFacts:
+    return PlanTakeFacts(
+        plan.human_id,
+        plan.owner_member_id,
+        plan.open_to_take,
+        superseded=plan.state == SUPERSEDED_PLAN,
+        default_accountable_member_id=plan.default_accountable_member_id,
+    )
+
+
 @component
 class WorkItems(ItemDirectory):
     """Items by their human ids from work's item directory. Lazy, as the ledger's: work reads execution back."""
 
     def __init__(self, items: Provider[WorkItemDirectory]) -> None:
         self._items = items
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
+        plan = await self._items.get().plan_summary(org_id, plan_id)
+        return plan_facts(plan) if plan is not None else None
 
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]:
         if not human_ids:
@@ -523,9 +537,7 @@ class StepTakeGateway(TakeGateway):
         plan = await self._items.get().plan_summary(org_id, plan_id)
         if plan is None:
             return None
-        return PlanTakeFacts(
-            plan.human_id, plan.owner_member_id, plan.open_to_take, superseded=plan.state == SUPERSEDED_PLAN
-        )
+        return plan_facts(plan)
 
     async def availability(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]

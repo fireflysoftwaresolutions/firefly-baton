@@ -186,6 +186,13 @@ async def test_a_start_in_a_plan_joins_the_plan_and_a_new_item_joins_it_too() ->
     assert world.items.created == [("research", "EU heat pumps", PROJECT.project_id, "P-ii8hy6i0cnzb")]
 
 
+async def test_a_run_started_in_a_plan_answers_to_the_plans_default_accountable() -> None:
+    world = World()
+    world.items.plan("P-ii8hy6i0cnzb", default_accountable=BEN)
+    _, run = await started(world, plan="P-ii8hy6i0cnzb")
+    assert {run.accountable_of(found) for found in run.steps} == {BEN}
+
+
 async def test_a_start_refuses_a_plan_beside_an_existing_item_and_a_title_without_an_item_type() -> None:
     world = World()
     world.items.plan("P-ii8hy6i0cnzb")

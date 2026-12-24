@@ -230,6 +230,7 @@ class PlaybookRuns:
         calibration = await self._runs.calibration(
             principal, project_id=start.project_id, kind_of_work=procedure.name or None, estimate=None
         )
+        default_accountable = await self._runs.plan_default_accountable(principal.org_id, plan_id, start.project_id)
         if new_item_type is not None and start.title is not None:
             item_id = await self._run_work.create_item(
                 principal, project_id=start.project_id, item_type=new_item_type, title=start.title, plan=start.plan
@@ -254,6 +255,7 @@ class PlaybookRuns:
                 inputs=inputs,
                 unassigned_steps=tuple(unassigned),
             ),
+            default_accountable=default_accountable,
         )
         events += await self._skip_at_start(principal, run, start)
         await self._run_rows.add(run)

@@ -998,14 +998,30 @@ class Items:
         self.projects: dict[uuid.UUID, uuid.UUID | None] = {}
         self.served: dict[uuid.UUID, RunItem] = {}
         self.plans: dict[str, uuid.UUID] = {}
+        self.plan_facts_by_id: dict[uuid.UUID, PlanTakeFacts] = {}
         self.created: list[tuple[str, str, uuid.UUID, str | None]] = []
         """Each item a playbook start created: its type, title, project and plan (``RunWork.create_item``)."""
         self.created_ids: list[str] = []
 
-    def plan(self, human_id: str) -> uuid.UUID:
-        """A plan new runs may join (``RunWork.admit_run``); any other plan is unknown."""
-        self.plans[human_id] = uuid.uuid5(uuid.NAMESPACE_URL, f"plan:{human_id}")
-        return self.plans[human_id]
+    def plan(
+        self,
+        human_id: str,
+        plan_id: uuid.UUID | None = None,
+        *,
+        owner: uuid.UUID | None = None,
+        default_accountable: uuid.UUID | None = None,
+    ) -> uuid.UUID:
+        """A plan new runs may join (``RunWork.admit_run``), with its owner and default accountable
+        (``plan_facts``); any other plan is unknown."""
+        found = plan_id or uuid.uuid5(uuid.NAMESPACE_URL, f"plan:{human_id}")
+        self.plans[human_id] = found
+        self.plan_facts_by_id[found] = PlanTakeFacts(
+            human_id, owner, open_to_take=False, superseded=False, default_accountable_member_id=default_accountable
+        )
+        return found
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
+        return self.plan_facts_by_id.get(plan_id)
 
     async def create_item(
         self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None

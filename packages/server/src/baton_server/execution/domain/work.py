@@ -468,10 +468,13 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         steps: Sequence[Step] = (),
         calibration_ratio: float | None = None,
         playbook: PinnedProcedure | None = None,
+        default_accountable: uuid.UUID | None = None,
     ) -> tuple[ProgressRun, list[EntryDraft]]:
         """The run at version 1 with its first steps; ``run.started`` names how many and the calibration shown.
         ``goal`` is the stored text the run and its entry both reference. A playbook run names its pinned version,
-        the item it serves, its inputs and the steps nobody could take at the start (R45.2, R49.2)."""
+        the item it serves, its inputs and the steps nobody could take at the start (R45.2, R49.2). A step nobody
+        named an accountable for answers to ``default_accountable`` (its plan's, ADR 0044 decision 3), else to the
+        owner."""
         if not 1 <= len(goal.text) <= 2000:
             raise ValidationFailed("A goal is 1 to 2,000 characters.", errors=[("/goal", "length")])
         run = cls(
@@ -493,7 +496,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             run.item_id = playbook.item_id
             run.plan_id = playbook.plan_id
             run.inputs = playbook.inputs
-        added = run._append_steps(steps)
+        added = run._append_steps(steps, default_accountable)
         if playbook is not None:
             payload = {
                 "playbook": playbook.ref,
@@ -628,8 +631,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
 
     # -- changes ---------------------------------------------------------------------------------------------------
 
-    def _append_steps(self, steps: Sequence[Step]) -> list[EntryDraft]:
-        """Steps are numbered in order; a dependency names an earlier step (no cycles, no forward references)."""
+    def _append_steps(self, steps: Sequence[Step], default_accountable: uuid.UUID | None = None) -> list[EntryDraft]:
+        """Steps are numbered in order; a dependency names an earlier step (no cycles, no forward references). A step
+        nobody named an accountable for answers to ``default_accountable``, else to the run's owner."""
         if len(self.steps) + len(steps) > MAX_STEPS:
             raise ValidationFailed("A run has at most 500 steps.", errors=[("/steps", "too many")])
         known = {step.number for step in self.steps}
@@ -649,7 +653,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                     "A step name is 1 to 200 characters.", errors=[(f"/steps/{number}/name", "length")]
                 )
             step.name = name
-            step.accountable_member_id = step.accountable_member_id or self.owner_member_id
+            step.accountable_member_id = step.accountable_member_id or default_accountable or self.owner_member_id
             self.steps.append(step)
             known.add(number)
             events.append(
@@ -667,9 +671,14 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             )
         return events
 
-    def add_steps(self, steps: Sequence[Step]) -> list[EntryDraft]:
+    def add_steps(self, steps: Sequence[Step], default_accountable: uuid.UUID | None = None) -> list[EntryDraft]:
         self._require_live("add_steps")
-        return self._append_steps(steps)
+        return self._append_steps(steps, default_accountable)
+
+    def answers_by_default(self, step: Step) -> bool:
+        """An open step that answers to the run's owner, as a step nobody named another accountable for does: the
+        steps a plan's default accountable takes over when the run joins the plan (ADR 0044 decision 3)."""
+        return not step.state.closed and self.accountable_of(step) == self.owner_member_id
 
     def accountable_of(self, step: Step) -> uuid.UUID:
         """The one person a step answers to: its own, else the run's owner, as steps from before the roles read

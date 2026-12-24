@@ -138,6 +138,46 @@ async def test_a_run_joins_only_a_plan_of_its_projects_and_leaves_only_the_plan_
     assert (ours.plan_id, theirs.plan_id, elsewhere.plan_id) == (None, None, OTHER_PLAN)
 
 
+async def test_a_run_that_joins_a_plan_hands_its_open_steps_to_the_plans_default_accountable() -> None:
+    """A step nobody named another accountable for answers to its plan's default accountable (ADR 0044 decision 3);
+    a step with its own accountable keeps it, and a closed step stays as it closed."""
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
+    world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=ANA, default_accountable=BEN)
+    named = Step(id=uuid.uuid4(), number=0, name="Check the figures", accountable_member_id=CARLA)
+    loose = run_in(world, step(1), named, step(3, StepState.DONE), plan=None)
+    reason = TextField("reason", "Part of the EU fee launch plan")
+
+    await world.api.move_runs_to_plan(
+        device_principal(), [loose.id], PLAN, reason=reason, within={PROJECT.project_id}, leaving=None
+    )
+
+    run = world.state.runs[loose.id]
+    assert [run.accountable_of(found) for found in run.steps] == [BEN, CARLA, ANA]
+    (changed,) = [
+        entry
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "step.roles_changed"
+    ]
+    assert (changed.subject_id, changed.payload["accountable"]) == (
+        str(run.steps[0].id),
+        {"from": str(ANA), "to": str(BEN)},
+    )
+
+
+async def test_a_step_added_to_a_run_in_a_plan_answers_to_its_default_accountable_while_they_may_work() -> None:
+    world = World()
+    world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=ANA, default_accountable=BEN)
+    run = run_in(world, step(1))
+
+    (added,) = await world.runs.add_steps(device_principal(), run.id, [Step(uuid.uuid4(), 0, "Check the sources")])
+    world.projects.viewers.add(BEN)
+    (later,) = await world.runs.add_steps(device_principal(), run.id, [Step(uuid.uuid4(), 0, "Write the summary")])
+
+    assert (added.accountable_member_id, later.accountable_member_id) == (BEN, ANA)
+
+
 async def test_the_runs_in_flight_of_a_project_are_its_running_and_blocked_runs() -> None:
     world = World()
     running = run_in(world, step(1))

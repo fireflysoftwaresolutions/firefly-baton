@@ -502,9 +502,10 @@ class ExecutionApi:
     ) -> list[uuid.UUID]:
         """Runs into a plan, or out of one (None), in the caller's unit (addPlanWork, removePlanWork, supersedePlan):
         the runs moved, in the order given; a run already there is left alone. The plan's own entry
-        (``plan.work_added``, ``plan.work_removed``, ``plan.superseded``) records the move and ``reason``, so the
-        runs write none of their own. Each run is read as a write: 404 when the caller may not see it, 403 to a
-        viewer of its project (D425). A plan holds only work of its own scope: 422 at ``/runs/{n}`` for a run of a
+        (``plan.work_added``, ``plan.work_removed``, ``plan.superseded``) records the move and ``reason``; a run's
+        open steps that answer to its owner answer to the plan's default accountable from then on, each in its
+        ``step.roles_changed`` with the reason. Each run is read as a write: 404 when the caller may not see it, 403
+        to a viewer of its project (D425). A plan holds only work of its own scope: 422 at ``/runs/{n}`` for a run of a
         project outside ``within`` (the plan's project, or its initiative's member projects) or, with ``leaving``,
         a run that is not in that plan; nothing moves until every run passes."""
         runs = [await self.runs.writable_run(principal, run_id) for run_id in dict.fromkeys(run_ids)]
@@ -521,6 +522,7 @@ class ExecutionApi:
                 continue
             await self._run_rows.move_to_plan(run.org_id, run.id, plan_id)
             run.plan_id = plan_id
+            await self.runs.take_plan_default(principal, run, reason)
             moved.append(run.id)
         return moved
 

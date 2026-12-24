@@ -686,7 +686,12 @@ class PlaybookRegistry(Protocol):
 
 
 class ItemDirectory(Protocol):
-    """Work items as the contract names them, by human id (``T-…``), from the work context (``WorkApi``)."""
+    """Work items as the contract names them, by human id (``T-…``), and the plans runs belong to, from the work
+    context (``WorkApi``)."""
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
+        """The plan's owner, whether it is open to take, and its default accountable; None for an unknown plan."""
+        ...
 
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]: ...
     async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
@@ -791,12 +796,14 @@ class KnowledgeGateway(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class PlanTakeFacts:
-    """What a take of a run step reads of the plan its run belongs to (work's plans, R56.1, R56.3)."""
+    """What a take of a run step reads of the plan its run belongs to (work's plans, R56.1, R56.3), and who answers
+    for its new steps (ADR 0044 decision 3)."""
 
     human_id: str
     owner_member_id: uuid.UUID | None
     open_to_take: bool
     superseded: bool
+    default_accountable_member_id: uuid.UUID | None = None
 
 
 class Addressed(Protocol):

@@ -240,6 +240,39 @@ async def test_a_start_with_a_title_in_a_plan_creates_the_study_in_the_plan_and_
     assert len(units) == 1 + len(run["steps"])
 
 
+async def test_the_steps_of_a_run_started_in_a_plan_answer_to_the_plans_default_accountable(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """ADR 0044 decision 3: Ana's plan names Ben its default accountable, so every step of the market study she
+    starts in it answers to Ben, not to her as the run's owner."""
+    await join_team(baton, organization)
+    ben = await add_member(baton, organization, "Ben")
+    token = await issue(organization)
+    plan = await new_plan(application, token, organization, "EU tablet study")
+    async with http(token) as rest:
+        settings = await rest.patch(
+            f"{application.url}/v1/plans/{plan}/settings",
+            json={"default_accountable": encode("mbr", ben.member_id), "base_version": 1},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+        assert settings.status_code == 200, settings.text
+        async with connected(application.url, token, MODERN) as client:
+            session = await session_in(client, organization)
+        started = await rest.post(
+            f"{application.url}/v1/playbooks/baton/market-research:start",
+            json={
+                "project": encode("prj", organization.project_id),
+                "session": session,
+                "plan": plan,
+                "inputs": {"question": QUESTION},
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    assert started.status_code == 201, started.text
+    accountable = {step["accountable"]["id"] for step in started.json()["steps"]}
+    assert accountable == {encode("mbr", ben.member_id)}
+
+
 async def test_a_free_step_of_a_market_study_is_taken_for_the_person_through_baton_take(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:

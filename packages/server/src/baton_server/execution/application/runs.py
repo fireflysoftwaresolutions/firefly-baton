@@ -366,13 +366,49 @@ class RunService:
         return run
 
     async def add_steps(self, principal: Principal, run_id: uuid.UUID, steps: Sequence[Step]) -> list[Step]:
+        """New steps of the owner's run; in a plan, a step nobody named an accountable for answers to the plan's
+        default accountable (ADR 0044 decision 3)."""
         run = await self._owned_run(principal, run_id)
         await self._initial_assignees(principal, run, steps)
+        default = await self.plan_default_accountable(run.org_id, run.plan_id, run.project_id)
         based_on = run.revision
-        events = run.add_steps(steps)
+        events = run.add_steps(steps, default)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
         return list(steps)
+
+    async def plan_default_accountable(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID | None, project_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """Who answers for a new step of a run of ``project_id`` in the plan ``plan_id`` when nobody is named: the
+        plan's default accountable while they may work in the project (a contributor or more, never a viewer, ADR
+        0048); None, so the run's owner does, for a run in no plan, a plan without one, or a person who may not."""
+        plan = await self._items.plan_facts(org_id, plan_id) if plan_id is not None else None
+        member = plan.default_accountable_member_id if plan is not None else None
+        if member is None or project_id is None:
+            return None
+        working = await self._projects.members_with_role(org_id, project_id, ProjectRole.CONTRIBUTOR, among=[member])
+        return member if member in working else None
+
+    async def take_plan_default(self, principal: Principal, run: ProgressRun, reason: TextField) -> None:
+        """A run that joined a plan: each open step that answers to the run's owner, as a step nobody named another
+        accountable for does, answers to the plan's default accountable from now on, through the assignment rule
+        with the move's reason (``step.roles_changed``, ADR 0044 decision 3); a step with its own accountable keeps
+        it, and a closed step stays as it closed."""
+        default = await self.plan_default_accountable(run.org_id, run.plan_id, run.project_id)
+        if run.plan_id is None or default is None or default == run.owner_member_id:
+            return
+        plan = await self._items.plan_facts(run.org_id, run.plan_id)
+        based_on = run.revision
+        events: list[EntryDraft] = []
+        for step in run.steps:
+            if run.answers_by_default(step):
+                change = RoleChange(accountable=default, reason=reason.text)
+                assignment = await self._assignments.decide(principal, run, step, change, plan=plan)
+                events += run.assign_step(step.id, assignment, reason=reason)
+        if events:
+            await self._runs.save(run, based_on)
+            await self._record(principal, run.project_id, events)
 
     async def update_step(
         self,

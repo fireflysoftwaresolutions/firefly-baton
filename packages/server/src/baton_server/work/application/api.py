@@ -100,6 +100,7 @@ class PlanSummary:
     version: int
     owner_member_id: uuid.UUID | None = None
     open_to_take: bool = False
+    default_accountable_member_id: uuid.UUID | None = None
 
 
 def _plan_summary(plan: Plan) -> PlanSummary:
@@ -114,6 +115,7 @@ def _plan_summary(plan: Plan) -> PlanSummary:
         plan.version,
         owner_member_id=plan.owner_member_id,
         open_to_take=plan.open_to_take,
+        default_accountable_member_id=plan.default_accountable_member_id,
     )
 
 
