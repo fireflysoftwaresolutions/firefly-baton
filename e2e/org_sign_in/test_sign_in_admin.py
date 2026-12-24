@@ -173,6 +173,9 @@ def test_an_invitation_to_an_active_members_email_invites_nobody(acme_org: Organ
     nora = invite(omar, "nora.kim@acme.example")
 
     assert (taken.status, taken.problem) == (409, "already-member")
+    assert taken.json()["detail"] == (
+        "Lea Park is already a member of Acme. Send them a link from Organization > Sign-in to move their sign-in."
+    )  # the words Omar reads
     assert open_after_refusal == []
     assert nora.status == 201, nora.body
     assert [item["email"] for item in open_invitations(omar)] == ["nora.kim@acme.example"]
