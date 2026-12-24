@@ -134,7 +134,7 @@ describe('InboxItem', () => {
   describe('on a phone', () => {
     afterEach(async () => page.viewport(1440, 900));
 
-    it('keeps the kind, the project and the deadline whole, and cuts only who sent it', async () => {
+    it('wraps the meta line rather than cut it: who sent it first, then the kind, the project and the deadline, each whole', async () => {
       await page.viewport(390, 844);
       const fixture = TestBed.createComponent(Host);
       fixture.componentInstance.who.set('Benedikt Okafor-Lindqvist');
@@ -142,15 +142,12 @@ describe('InboxItem', () => {
       fixture.componentInstance.project.set('EU fee launch');
       await fixture.whenStable();
       const meta = fixture.nativeElement.querySelector('.cell.quiet') as HTMLElement;
-      const whole = (selector: string) => {
-        const part = meta.querySelector(selector) as HTMLElement;
-        return part.scrollWidth <= part.clientWidth;
-      };
-      expect(visibleText(meta.querySelector('.kindword') as HTMLElement)).toBe('Handoff request');
-      expect(whole('.kindword')).toBe(true);
-      expect(whole('.project')).toBe(true);
-      expect(whole('.deadline')).toBe(true);
-      expect(whole('.sender')).toBe(false);
+      const part = (selector: string) => meta.querySelector(selector) as HTMLElement;
+      const whole = (selector: string) => part(selector).scrollWidth <= part(selector).clientWidth;
+      expect(visibleText(part('.kindword'))).toBe('Handoff request');
+      for (const selector of ['.sender', '.kindword', '.project', '.deadline']) expect(whole(selector), selector).toBe(true);
+      // The deadline goes to the next line whole, under who sent it.
+      expect(part('.deadline').getBoundingClientRect().top).toBeGreaterThan(part('.sender').getBoundingClientRect().top);
     });
 
     it('wraps a long ask to two lines, its kind tile beside the first, and cuts it only after the second', async () => {
@@ -229,14 +226,18 @@ describe('InboxItem', () => {
     await fixture.whenStable();
     const meta: HTMLElement = fixture.nativeElement.querySelector('.cell.quiet');
     expect(visibleText(meta)).toBe('Ana Ruiz, Handoff request · EU fee launch · expires Dec 22, 02:00');
-    // Narrow enough that the line cannot show whole: who it is from is cut, the project and the deadline are not.
+    // Narrow enough that the line cannot show whole: it wraps, and the project and the deadline stay whole.
     (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:360px';
     await fixture.whenStable();
     const project = meta.querySelector<HTMLElement>('.project')!;
     expect(project.scrollWidth).toBeLessThanOrEqual(project.clientWidth);
     expect(visibleText(project)).toBe('· EU fee launch');
+    // Only a name longer than the whole line is cut, and it is the only part cut.
+    fixture.componentInstance.who.set('Benedikt Okafor-Lindqvist von Hohenberg of the Northern Office');
+    await fixture.whenStable();
     const who = meta.querySelector<HTMLElement>('.trunc')!;
     expect(who.scrollWidth).toBeGreaterThan(who.clientWidth);
+    expect(project.scrollWidth).toBeLessThanOrEqual(project.clientWidth);
   });
 
   it('says the line the screen words in place of who and the kind, as for lessons to confirm, which ask like a request', async () => {
