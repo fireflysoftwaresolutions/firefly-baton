@@ -196,6 +196,67 @@ async def test_a_cut_tail_is_found_as_a_head_mismatch() -> None:
     assert result.failure is Failure.HEAD_MISMATCH
 
 
+async def test_a_copied_entry_is_found_as_reordered_at_its_sequence() -> None:
+    harness = Harness()
+    chain = await write_some(harness)
+    entries = harness.memory.entries_by_chain[chain]
+    entries.insert(2, entries[1])
+    result = await harness.service.verify_chain(ORG, chain)
+    assert (result.verified, result.failure, result.at_seq) == (False, Failure.REORDERED, 2)
+
+
+async def test_a_head_whose_hash_was_changed_is_a_head_mismatch() -> None:
+    harness = Harness()
+    chain = await write_some(harness)
+    harness.memory.heads[chain] = dataclasses.replace(harness.memory.heads[chain], hash="0" * 64)
+    result = await harness.service.verify_chain(ORG, chain)
+    assert (result.verified, result.failure) == (False, Failure.HEAD_MISMATCH)
+
+
+async def test_a_prefix_whose_last_entry_was_removed_is_missing_that_entry() -> None:
+    harness = Harness()
+    chain = await write_some(harness)
+    del harness.memory.entries_by_chain[chain][1]
+    result = await harness.service.verify_chain(ORG, chain, to_seq=2)
+    assert (result.verified, result.failure, result.at_seq) == (False, Failure.MISSING, 2)
+
+
+async def test_a_prefix_that_ends_on_a_checkpoint_checks_that_checkpoint() -> None:
+    harness = Harness()
+    chain = await write_some(harness)
+    await harness.writer.write(harness.memory.summary(chain), CheckpointReason.HOURLY, ORG)
+    await write_some(harness, 2)
+    # An operator rewrites entry 2 and re-hashes every later entry and the head, as AB-56 does.
+    rehash_from(harness, chain, 1)
+    result = await harness.service.verify_chain(ORG, chain, to_seq=3)
+    assert (result.verified, result.failure, result.at_seq) == (False, Failure.CHECKPOINT_MISMATCH, 3)
+
+
+async def test_a_prefix_asked_past_a_cut_head_still_checks_the_checkpoints_beyond_the_head() -> None:
+    harness = Harness()
+    chain = await write_some(harness, 6)
+    await harness.writer.write(harness.memory.summary(chain), CheckpointReason.HOURLY, ORG)
+    # An operator cuts the chain back to two entries and moves the head with it.
+    entries = harness.memory.entries_by_chain[chain]
+    del entries[2:]
+    harness.memory.heads[chain] = dataclasses.replace(harness.memory.heads[chain], seq=2, hash=entries[-1].hash)
+    result = await harness.service.verify_chain(ORG, chain, to_seq=4)
+    assert (result.verified, result.failure, result.at_seq) == (False, Failure.CHECKPOINT_MISMATCH, 6)
+
+
+def rehash_from(harness: Harness, chain: uuid.UUID, changed_index: int) -> None:
+    entries = harness.memory.entries_by_chain[chain]
+    prev = entries[changed_index - 1].hash
+    for index in range(changed_index, len(entries)):
+        changed = dataclasses.replace(
+            entries[index], payload={"mode": "shared"} if index == changed_index else entries[index].payload
+        )
+        changed = dataclasses.replace(changed, prev_hash=prev, hash=recompute_hash(changed.content(), prev))
+        entries[index] = changed
+        prev = changed.hash
+    harness.memory.heads[chain] = dataclasses.replace(harness.memory.heads[chain], hash=prev)
+
+
 async def test_a_recomputed_chain_fails_against_the_external_checkpoint() -> None:
     harness = Harness()
     chain = await write_some(harness)
@@ -278,6 +339,43 @@ async def test_retention_keeps_the_chain_verifying_from_the_first_retained_entry
     result = await harness.service.verify_chain(ORG, chain)
     assert result.verified
     assert result.entries == 1
+
+
+async def retained_with_checkpoints(harness: Harness) -> tuple[uuid.UUID, list[str]]:
+    """Two hourly checkpoints, then retention removes entries 1 and 2 and writes its own checkpoint."""
+    await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(1)], attribution())
+    chain = await harness.project_chain()
+    await harness.writer.write(harness.memory.summary(chain), CheckpointReason.HOURLY, ORG)
+    await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(2)], attribution())
+    await harness.writer.write(harness.memory.summary(chain), CheckpointReason.HOURLY, ORG)
+    harness.clock.advance(days=400)
+    await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(3)], attribution())
+    assert await harness.service.apply_retention(ORG, retention_months=13) == [(chain, 2)]
+    by_seq = sorted(harness.sink.written.values(), key=lambda checkpoint: (checkpoint.last_seq, checkpoint.issued_at))
+    return chain, [checkpoint.sink_name for checkpoint in by_seq]
+
+
+async def test_after_retention_the_checkpoints_before_its_own_are_not_checked() -> None:
+    harness = Harness()
+    chain, (_, second_hourly, retention) = await retained_with_checkpoints(harness)
+    assert harness.sink.written[retention].reason is CheckpointReason.RETENTION
+    del harness.sink.written[second_hourly]
+    result = await harness.service.verify_chain(ORG, chain)
+    assert result.verified
+    assert result.checkpoints_checked == 1
+
+
+async def test_a_retention_that_removed_every_entry_checks_its_checkpoint_against_the_kept_hash() -> None:
+    harness = Harness()
+    chain = await write_some(harness)
+    harness.clock.advance(days=400)
+    assert await harness.service.apply_retention(ORG, retention_months=13) == [(chain, 3)]
+    assert harness.memory.heads[chain].first_retained_seq == 4
+    assert (await harness.service.verify_chain(ORG, chain)).verified
+    (retention,) = harness.sink.written
+    harness.sink.written[retention] = dataclasses.replace(harness.sink.written[retention], last_hash="0" * 64)
+    result = await harness.service.verify_chain(ORG, chain)
+    assert (result.verified, result.failure, result.at_seq) == (False, Failure.CHECKPOINT_MISMATCH, 3)
 
 
 async def test_a_legal_hold_blocks_retention() -> None:

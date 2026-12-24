@@ -12,6 +12,7 @@ from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.bodies import entry_body
 from baton_server.journal.application.ports import EntryQuery, SessionSubject, TextView
+from baton_server.journal.domain.access import Reader
 from baton_server.journal.domain.entries import ChainHead, Entry, seal
 from baton_server.journal.domain.verification import Failure, verify_chain
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
@@ -280,3 +281,22 @@ async def test_a_token_limited_to_one_project_reads_that_project_only_even_for_a
     organization = await harness.memory.chain_id(ORG, ChainRef.organization(ORG))
     with pytest.raises(Forbidden):
         await exported(harness.service, delegated, organization)
+
+
+async def test_an_admin_whose_token_is_limited_to_a_project_exports_it_without_its_texts() -> None:
+    harness = Harness()
+    await team(harness)
+    harness.readers.projects[IDA] = frozenset({PROJECT})
+    chain = await harness.project_chain()
+    whole = await exported(harness.service, caller(IDA, OrgRole.ADMIN), chain)
+    assert any("texts" in line for line in whole)
+    delegated = dataclasses.replace(caller(IDA, OrgRole.ADMIN), project_ids=frozenset({PROJECT}))
+    lines = await exported(harness.service, delegated, chain)
+    assert [line["entry"]["payload"]["fencing_token"] for line in lines if "entry" in line] == [1, 2]
+    assert all("texts" not in line for line in lines)
+
+
+def test_a_reader_with_no_member_sees_no_entry_that_has_no_member_either() -> None:
+    nobody = Reader.of(None, None, frozenset())
+    assert not nobody.sees_entry(project_id=OTHER_PROJECT, member_id=None)
+    assert Reader.of(None, None, frozenset({OTHER_PROJECT})).sees_entry(project_id=OTHER_PROJECT, member_id=None)
