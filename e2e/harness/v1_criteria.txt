@@ -203,8 +203,8 @@ AC-203	named	[e2e] A synced folder and its library URI are one resource
 AC-204	open	One folder at two local paths is one source
 AC-205	open	A source address with credentials is refused
 AC-206	named	[e2e] Two agents on one document section
-AC-207	open	Cell ranges overlap only when they share a cell
-AC-208	open	Partitions cover the partitions that add keys
+AC-207	named	Cell ranges overlap only when they share a cell
+AC-208	named	Partitions cover the partitions that add keys
 AC-209	named	[e2e] A refresh waits for a running analysis, and a later version flags it
 AC-210	open	A finding needs a citation and keeps only the passage's hash
 AC-211	named	[e2e] A changed or missing source fails the fact check

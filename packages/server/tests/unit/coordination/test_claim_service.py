@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.coordination.application.claims import ClaimService, ClaimSpec, HeldToken, PartSpec
+from baton_server.coordination.application.claims import ClaimService, ClaimSpec, DatasetSpec, HeldToken, PartSpec
 from baton_server.coordination.domain.claims import ClaimState, Holder, Mode, ResourceKind
 from baton_server.coordination.domain.events import (
     CarriedClaimsReleased,
@@ -725,6 +725,48 @@ async def test_a_claim_on_the_whole_document_waits_behind_another_agents_section
     assert [claim.state for claim in granted] == [ClaimState.GRANTED, ClaimState.GRANTED]
     tokens = [claim.fencing_token or 0 for claim in granted]
     assert 0 < tokens[0] < tokens[1], "Spain first, then the whole document"
+
+
+FORECAST = "https://acme.sharepoint.com/sites/finance/forecast.xlsx"
+
+
+def forecast(sheet: str, cells: str | None = None) -> ClaimSpec:
+    """A sheet of the forecast, or a range of its cells, claimed without waiting."""
+    part = PartSpec(scheme="range", sheet=sheet, range=cells) if cells else PartSpec(scheme="sheet", sheet=sheet)
+    return ClaimSpec(kind=ResourceKind.DOC_PART, doc_uri=FORECAST, project_id=PROJECT, part=part)
+
+
+async def test_cell_ranges_conflict_only_when_they_share_a_cell_and_a_sheet_covers_its_ranges() -> None:
+    """AC-207 (R43.2): Ben holds Summary!B2:D40 of the forecast; Cara's D40:F50 shares the cell D40 and the sheet
+    Summary holds it, so both conflict with Ben's claim, while E1:E10 shares no cell and is granted."""
+    world = World()
+    held = await world.service.request(BEN, forecast("Summary", "B2:D40"))
+    sharing = await world.service.request(CAI, forecast("Summary", "D40:F50"))
+    apart = await world.service.request(CAI, forecast("Summary", "E1:E10"))
+    sheet = await world.service.request(CAI, forecast("Summary"))
+    assert held.outcome is Outcome.GRANT
+    assert (sharing.outcome, [claim.id for claim in sharing.conflicts]) == (Outcome.DENY, [held.claim.id])
+    assert apart.outcome is Outcome.GRANT
+    assert (sheet.outcome, held.claim.id in [claim.id for claim in sheet.conflicts]) == (Outcome.DENY, True)
+
+
+def orders(**partition: str) -> ClaimSpec:
+    """The warehouse's sales.orders, or one partition of it, claimed exclusive without waiting."""
+    pairs = tuple({"key": key, "value": value} for key, value in partition.items())
+    dataset = DatasetSpec("postgres://warehouse.acme.example:5432", "sales.orders", pairs)
+    return ClaimSpec(kind=ResourceKind.DATASET, dataset=dataset, project_id=PROJECT)
+
+
+async def test_a_partition_covers_the_partitions_that_add_keys_to_it_and_no_other() -> None:
+    """AC-208 (R43.3): Ana holds region=eu of sales.orders; Ben's region=eu/date=2026-12-01 adds a key to it and
+    conflicts, while region=us agrees on no shared key and is granted."""
+    world = World()
+    held = await world.service.request(ANA, orders(region="eu"))
+    narrower = await world.service.request(BEN, orders(region="eu", date="2026-12-01"))
+    other = await world.service.request(BEN, orders(region="us"))
+    assert held.outcome is Outcome.GRANT
+    assert (narrower.outcome, [claim.id for claim in narrower.conflicts]) == (Outcome.DENY, [held.claim.id])
+    assert other.outcome is Outcome.GRANT
 
 
 async def test_a_release_grants_a_waiter_only_when_nothing_else_still_blocks_it() -> None:
