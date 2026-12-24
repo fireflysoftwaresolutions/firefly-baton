@@ -51,7 +51,7 @@ test.describe('Inbox', () => {
     const line = (href: string) => region.locator('bt-inbox-item').filter({has: page.locator(`a[href="${href}"]`)}).locator('.cell.quiet');
     await expect(line('/inbox/inb_decision')).toHaveText('Ben Okafor, Decision · Payments · due 17:00');
     await expect(line('/inbox/inb_eu_decision')).toHaveText('Ana Ruiz, Decision · EU fee launch');
-    await expect(region.getByRole('link', {name: /round JPY refunds up or down\?$/})).toBeVisible();
+    await expect(region.getByRole('link', {name: /Round JPY refunds up or down\?$/})).toBeVisible();
     // Lessons to confirm are an ask for those who may confirm them, saying who wrote them (D69).
     await expect(region.getByRole('link', {name: 'Lessons to confirm: Confirm 2,403 agent lessons for Payments'})).toBeVisible();
     await expect(line('/inbox/inb_lessons')).toHaveText('From 3 agents and the import · Payments');

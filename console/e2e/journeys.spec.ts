@@ -47,7 +47,7 @@ test.describe('Journeys', () => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
     const waiting = page.getByRole('region', {name: 'Waiting for you'});
-    await waiting.getByRole('link', {name: /Cara Lind asks you to hand over src\/ledger\/export\.py/}).click();
+    await waiting.getByRole('link', {name: /Cara waits for src\/ledger\/export\.py/}).click();
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeVisible();
     await detail.getByRole('button', {name: 'Hand it over…'}).click();

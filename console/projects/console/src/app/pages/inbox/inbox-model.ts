@@ -1,4 +1,4 @@
-import {absoluteTime, count, firstName, listOf, possessive, type Claim, type InboxItem, type Lesson} from 'baton-ui';
+import {absoluteTime, capitalize, claimList, count, firstName, listOf, possessive, resourceWords, type Claim, type InboxItem, type Lesson} from 'baton-ui';
 import {asksReader} from '../../core/inbox-count';
 
 /** What the console read behind an inbox item, for its row: who it concerns and when it is due or expires. */
@@ -13,6 +13,8 @@ export interface RowFacts {
   readonly noun: string;
   /** What the row says in place of who and the kind: who wrote the lessons that wait. */
   readonly line?: string | null;
+  /** The row's title built from its record, in place of the server's summary: "Ben waits for 3 Fees by country". */
+  readonly title?: string | null;
 }
 
 export interface InboxRowView {
@@ -53,6 +55,27 @@ export function inboxAnswer(waiting: readonly InboxRowView[], now: Date, zone: s
   const time = absoluteTime(new Date(first.facts.due), now, zone);
   const whose = first.facts.noun === 'handoff' ? `the handoff from ${first.facts.who ?? 'someone'}` : `${first.facts.who ? possessive(first.facts.who) : 'a'} ${first.facts.noun}`;
   return `${head}; ${whose} ends first, at ${time}`;
+}
+
+/**
+ * A handoff row's title, as Needs you names it (console.md, Inbox): who sent it and its work, "Handoff from Ana Ruiz:
+ * Refunds API"; with no work item, its parts by their claim labels (AC-466), "Handoff from Lea Park: EU fee
+ * study.docx › Market sizing/Europe and Question: eu-fees-de".
+ */
+export function handoffTitle(sender: string | null, items: readonly string[], claims: readonly Claim[]): string {
+  const from = `Handoff from ${sender ?? 'someone'}`;
+  if (items.length) return `${from}: ${items.length <= 2 ? items.join(' and ') : `${items[0]} and ${items.length - 1} more items`}`;
+  return claims.length ? `${from}: ${claimList(claims)}` : from;
+}
+
+/** Someone waits for a claim of the reader's, as Needs you names it: "Ben waits for 3 Fees by country". */
+export function waitTitle(who: string | null, claim: Claim): string {
+  return `${who ? firstName(who) : 'Someone'} waits for ${resourceWords(claim.resource, claim.source).label}`;
+}
+
+/** A decision by its question: "Include NL in the summary?". */
+export function decisionTitle(question: string): string {
+  return capitalize(question.trim());
 }
 
 /** One name for a request to take work (console.md, Names): "Asked to take X" from Ana reads "Ana asks to take X". */

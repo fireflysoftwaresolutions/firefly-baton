@@ -1,6 +1,6 @@
 import type {Claim, InboxItem} from 'baton-ui';
 import {claim} from 'baton-ui/testing';
-import {askedToTake, inboxAnswer, isWaiting, lessonsLine, releasedLine, sortRows, type InboxRowView} from './inbox-model';
+import {askedToTake, decisionTitle, handoffTitle, inboxAnswer, isWaiting, lessonsLine, releasedLine, sortRows, waitTitle, type InboxRowView} from './inbox-model';
 
 const zone = 'Europe/Madrid';
 const now = new Date('2026-12-21T09:42:05Z');
@@ -9,6 +9,29 @@ const row = (id: string, kind: InboxItem['kind'], due: string | null, who: strin
   item: item(id, kind, created),
   waiting,
   facts: {who, due, dueWord: noun === 'handoff' ? 'expires' : 'due', label: kind, noun},
+});
+
+describe('the title of a row, from its record (console.md, Inbox), never the server’s summary', () => {
+  const pricing = 'https://acme.sharepoint.com/sites/pricing';
+  const europe = claim({id: 'clm_europe', resource: {kind: 'doc_part', document: 'EU fee study.docx', uri: `${pricing}/EU fee study.docx`, part: {scheme: 'heading', path: ['Market sizing', 'Europe'], label: 'Market sizing/Europe'}, branches: '**'}});
+  const question = claim({id: 'clm_question', resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}});
+  const fees = claim({id: 'clm_fees', resource: {kind: 'doc_part', document: 'EU fee report.docx', uri: `${pricing}/EU fee report.docx`, part: {scheme: 'heading', path: ['3 Fees by country'], label: '3 Fees by country'}, branches: '**'}});
+
+  it('names a handoff by who sent it and its work, else its parts by their claim labels (AC-466)', () => {
+    expect(handoffTitle('Lea Park', [], [europe, question])).toBe('Handoff from Lea Park: EU fee study.docx › Market sizing/Europe and Question: eu-fees-de');
+    expect(handoffTitle('Ana Ruiz', ['Refunds API'], [europe])).toBe('Handoff from Ana Ruiz: Refunds API');
+    expect(handoffTitle('Ana Ruiz', ['Refunds API', 'Partial refunds', 'Refund rounding'], [])).toBe('Handoff from Ana Ruiz: Refunds API and 2 more items');
+    expect(handoffTitle(null, [], [])).toBe('Handoff from someone');
+  });
+
+  it('names who waits for a claim of the reader’s by first name and the part, as Needs you does', () => {
+    expect(waitTitle('Ben Okafor', fees)).toBe('Ben waits for 3 Fees by country');
+    expect(waitTitle(null, fees)).toBe('Someone waits for 3 Fees by country');
+  });
+
+  it('names a decision by its question, its first letter upper case', () => {
+    expect(decisionTitle('include NL in the summary?')).toBe('Include NL in the summary?');
+  });
 });
 
 describe('inbox model', () => {

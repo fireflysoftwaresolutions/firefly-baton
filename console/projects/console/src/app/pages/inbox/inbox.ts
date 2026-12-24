@@ -28,7 +28,7 @@ import {ConsoleSession} from '../../core/session';
 import {Shortcuts} from '../../shell/shortcuts';
 import {PageHead} from '../../ui/page-head';
 import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
-import {type InboxRowView, type RowFacts, askedToTake, inboxAnswer, isWaiting, lessonsLine, sortRows} from './inbox-model';
+import {type InboxRowView, type RowFacts, askedToTake, decisionTitle, handoffTitle, inboxAnswer, isWaiting, lessonsLine, sortRows, waitTitle} from './inbox-model';
 
 const RETRY_MS = 10_000;
 /** Navigation state: the list takes focus once it loads, after the last waiting item was answered (D167). */
@@ -96,7 +96,8 @@ export class InboxPage {
   protected readonly rows = computed<InboxRowView[]>(() =>
     (this.items() ?? []).map((item) => {
       const facts = this.facts().get(item.id) ?? fallbackFacts(item);
-      return {item: {...item, summary: askedToTake(item.summary, facts.who)}, waiting: isWaiting(item), facts};
+      // The row's title from its record (console.md, Inbox); the server's summary only where the record adds nothing.
+      return {item: {...item, summary: facts.title ?? askedToTake(item.summary, facts.who)}, waiting: isWaiting(item), facts};
     }),
   );
   protected readonly sorted = computed(() => sortRows(this.rows()));
@@ -213,18 +214,26 @@ export class InboxPage {
     switch (item.kind) {
       case 'handoff': {
         const handoff = await firstValueFrom(this.api.get('/v1/handoffs/{handoffId}', {path: {handoffId: item.ref}}));
-        return {who: handoff.sender.member?.display_name ?? null, due: handoff.expires_at.at, dueWord: 'expires', label: 'Handoff', noun: 'handoff'};
+        // Its work by title; with none, its parts by their claim labels (AC-466).
+        const items = await Promise.all((handoff.items ?? []).map((id) => firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: id}})).then((found) => found.title, () => null)));
+        const sender = handoff.sender.member?.display_name ?? null;
+        const titles = items.filter((title): title is string => !!title);
+        return {who: sender, due: handoff.expires_at.at, dueWord: 'expires', label: 'Handoff', noun: 'handoff', title: handoffTitle(sender, titles, handoff.claims ?? [])};
       }
       case 'request': {
         const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
         const noun = request.kind === 'handoff' ? 'request' : request.kind === 'take' ? 'request to take work' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
         const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
-        return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun};
+        // Someone waits for a claim of the reader's: "Ben waits for 3 Fees by country", as Needs you says it.
+        const claimId = request.kind === 'handoff' && request.subject?.startsWith('claim:') ? request.subject.slice('claim:'.length) : null;
+        const claim = claimId ? await firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : null;
+        const title = claim?.resource ? waitTitle(request.from.member?.display_name ?? null, claim) : null;
+        return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun, title};
       }
       case 'decision': {
         const decision = await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}));
         // When it is due comes with the item (ends_at, D196), shown once on the row's line.
-        return {who: decision.question.author?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Decision', noun: 'decision'};
+        return {who: decision.question.author?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Decision', noun: 'decision', title: decisionTitle(decision.question.text)};
       }
       case 'approval': {
         // A run step's approval names its step (ref step:<stp_>): the run's owner asks it (approveStep, D115).

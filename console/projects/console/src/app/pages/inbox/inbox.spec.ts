@@ -1,7 +1,7 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {Decision, Handoff, InboxItem, Lesson, Request} from 'baton-ui';
-import {ana, expectNoAxeViolations, run, visibleText} from 'baton-ui/testing';
+import {ana, claim, expectNoAxeViolations, run, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -18,7 +18,8 @@ const items = [
   item('inb_request', 'request', 'req_export', 'Cara Lind asks you to hand over src/ledger/export.py.', '2026-12-21T09:00:00Z'),
   item('inb_old', 'mention', 'T-1#cmt_1', 'Ana Ruiz mentioned you in Refunds API.', '2026-12-20T09:00:00Z'),
 ];
-const handoff = {id: 'hof_refunds', sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'}, receiver: {kind: 'member', member: lea}, expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
+const handoff = {id: 'hof_refunds', sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'}, receiver: {kind: 'member', member: lea}, items: ['T-ihu5d1refund'], claims: [], expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
+const exportClaim = claim({id: 'clm_lea_export', resource: {kind: 'path', patterns: ['src/ledger/export.py'], branches: '**', source: 'github.com/acme/payments'}});
 const request = {id: 'req_export', kind: 'handoff', from: {member: cara}, to: {kind: 'member', member: lea}, due_at: '2026-12-21T11:00:00Z', subject: 'claim:clm_lea_export'} as unknown as Request;
 const decision = {id: 'dec_jpy', question: {text: 'Round JPY refunds up or down?', author: {id: 'mbr_ben', display_name: 'Ben Okafor'}}} as unknown as Decision;
 /** Lessons that wait in Payments: one by Ben's agent, one by the reader's, then the import's (listLessons). */
@@ -37,6 +38,8 @@ async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 
       else if (url === '/v1/inbox') open.flush({items: inbox, next_cursor: null});
       else if (url === '/v1/handoffs/hof_refunds') open.flush(handoff);
       else if (url === '/v1/requests/req_export') open.flush(request);
+      else if (url === '/v1/claims/clm_lea_export') open.flush(exportClaim);
+      else if (url === '/v1/items/T-ihu5d1refund') open.flush({id: 'T-ihu5d1refund', title: 'Refunds API'});
       else if (url === '/v1/decisions/dec_jpy') open.flush(decision);
       else if (url === '/v1/lessons' && open.request.params.get('recorded_trust') === 'imported') open.flush({items: waitingLessons.slice(2), next_cursor: null});
       else if (url === '/v1/lessons') open.flush({items: waitingLessons, next_cursor: null});
@@ -71,6 +74,8 @@ describe('InboxPage', () => {
     expect(visibleText(element.querySelector('.card.list .meta'))).toBe('From every project, the newest on top');
     const lists = [...element.querySelectorAll('.card.list .row-list')];
     expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_handoff', '/inbox/inb_request']);
+    // Each title comes from its record, as Needs you words it, never the server's long summary.
+    expect([...lists[0].querySelectorAll('a')].map((link) => visibleText(link))).toEqual(['Handoff from Ana Ruiz: Refunds API', 'Cara waits for src/ledger/export.py']);
     // Each row names its project after who sent it (D470).
     expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Ana Ruiz, Handoff · Payments · expires Dec 22, 02:00', 'Cara Lind, Handoff request · Payments · due 12:00']);
     expect([...lists[1].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Mention · Payments', 'Mention · Payments']);
