@@ -472,6 +472,48 @@ ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "Cap EU fees in the fee engine": (("ben",), ("lea",)),
 }
 
+
+@dataclass(frozen=True)
+class DoneEvidence:
+    """What a done item's template requires before done (its required checks and approvals), as its people give it:
+    the producer's result on the item, a passed check by someone independent, and an approval when the template asks
+    for one (items.ts ``results``: 1 Summary's approved document version)."""
+
+    kind: Literal["finding", "document_version"]
+    producer: str
+    details: dict[str, Any]
+    check: str
+    checker: str
+    approver: str | None = None
+
+
+DONE_EVIDENCE: dict[str, DoneEvidence] = {
+    "Desk research": DoneEvidence(
+        "finding",
+        "ana",
+        {
+            "statement": "EU card fees differ most for consumer debit cards.",
+            "uri": "https://www.ecb.europa.eu/pub/card-fees-2026.html",
+            "quote": "consumer debit cards",
+        },
+        "fact_check",
+        "ben",
+    ),
+    "1 Summary": DoneEvidence(
+        "document_version",
+        "lea",
+        {
+            "uri": f"{PRICING_SITE}/EU%20fee%20report.docx",
+            "provider_id": "sharepoint:pricing/EU-fee-report.docx",
+            "document_version_id": "1",
+            "content_hash": hashlib.sha256(b"EU fee report.docx, 1 Summary, version 1").hexdigest(),
+        },
+        "peer_review",
+        "ana",
+        approver="cara",
+    ),
+}
+
 HANDOFF: dict[str, Any] = {
     "session": "ses-ana-drafts",
     "claim": "drafts",
@@ -1224,6 +1266,8 @@ def _move_to(world: DemoWorld, seed: ItemSeed, step: Step) -> None:
     if seed.blocked_by and seed.state == "blocked":
         _depend(world, seed, step)  # before the state, so a rerun counts the dependency the first run added
     if item["state"] == seed.state:
+        if seed.title in DONE_EVIDENCE:
+            step("exists", f"{DONE_EVIDENCE[seed.title].kind} of {seed.title}")
         step("exists", f"{seed.title} is {seed.state}")
         return
     if position is None:
@@ -1231,6 +1275,8 @@ def _move_to(world: DemoWorld, seed: ItemSeed, step: Step) -> None:
         return
     for event in path[position:]:
         if event == "done" and not _criteria_checked(api, item_id, seed, step):
+            return
+        if event == "done" and seed.title in DONE_EVIDENCE and not _done_evidence(world, seed, item_id, step):
             return
         body: dict[str, Any] = {"event": event}
         if event == "block":
@@ -1267,6 +1313,82 @@ def _criteria_checked(api: Api, item_id: str, seed: ItemSeed, step: Step) -> boo
     )
     if answer.status != 200:
         step("refused", f"updateItem criteria of {seed.title}", refusal(answer))
+        return False
+    return True
+
+
+def _done_evidence(world: DemoWorld, seed: ItemSeed, item_id: str, step: Step) -> bool:
+    """Record what the item's template requires before done (R41.4, R49.5): the producer's result on the item, a
+    passed check on it by someone independent, and the approval the template asks for."""
+    evidence = DONE_EVIDENCE[seed.title]
+    producer = world.api(evidence.producer)
+    found = next(iter(every(producer, "listResults", item=item_id, kind=evidence.kind)), None)
+    if found is None:
+        if evidence.kind == "finding":
+            answer = producer.call(
+                "recordFinding",
+                body={
+                    "statement": evidence.details["statement"],
+                    "confidence": "high",
+                    "project": world.projects[LAUNCH],
+                    "item": item_id,
+                    "citations": [
+                        {
+                            "uri": evidence.details["uri"],
+                            "retrieved_at": RETRIEVED_AT,
+                            "selector": {"type": "TextQuoteSelector", "exact": evidence.details["quote"]},
+                        }
+                    ],
+                },
+                idempotency_key=idempotency("done-evidence", seed.title),
+            )
+        else:
+            answer = producer.call(
+                "recordResult",
+                body={
+                    "kind": evidence.kind,
+                    "details": evidence.details,
+                    "project": world.projects[LAUNCH],
+                    "item": item_id,
+                },
+                idempotency_key=idempotency("done-evidence", seed.title),
+            )
+        if answer.status != 201:
+            step("refused", f"{evidence.kind} of {seed.title}", refusal(answer))
+            return False
+        recorded = answer.json()
+        found = recorded["result"] if evidence.kind == "finding" else recorded
+        step("created", f"{evidence.kind} of {seed.title}")
+    else:
+        step("exists", f"{evidence.kind} of {seed.title}")
+    result_id = str(found["id"])
+    check_body: dict[str, Any] = {"kind": evidence.check, "outcome": "passed"}
+    if evidence.check == "fact_check":
+        finding = producer.call("getFinding", path={"resultId": result_id}).expect(200).json()
+        check_body["evidence"] = {
+            "citations": [{"citation": citation["id"], "outcome": "unchanged"} for citation in finding["citations"]]
+        }
+    check = world.api(evidence.checker).call(
+        "recordCheck",
+        path={"resultId": result_id},
+        body=check_body,
+        idempotency_key=idempotency("done-check", seed.title),
+    )
+    if check.status != 201:
+        step("refused", f"recordCheck {evidence.check} of {seed.title}", refusal(check))
+        return False
+    if evidence.approver is None:
+        return True
+    approver = world.api(evidence.approver)
+    version = approver.call("getResult", path={"resultId": result_id}).expect(200).json()["version"]
+    approval = approver.call(
+        "approveResult",
+        path={"resultId": result_id},
+        body={"evidence": [str(check.json()["id"])], "covers_version": version},
+        idempotency_key=idempotency("done-approval", seed.title),
+    )
+    if approval.status != 201:
+        step("refused", f"approveResult of {seed.title}", refusal(approval))
         return False
     return True
 
