@@ -310,6 +310,17 @@ def test_parts_name_only_a_running_many_step_that_has_no_other_instance_yet() ->
     assert again.value.extensions["errors"] == [{"pointer": "/parts", "message": "the step has other instances"}]
 
 
+def test_two_equal_parts_are_refused_at_parts_and_add_no_instance() -> None:
+    run = run_of(chapters())
+    outline, first = run.steps
+    run.transition_step(outline.id, "start", now=START, session_id=SESSION)
+    run.transition_step(outline.id, "close", now=START, glyph="✓", text=TextField("evidence", "Outline agreed"))
+    with pytest.raises(ValidationFailed) as twice:
+        run.name_parts(first.id, [part("Pricing"), part("Market size"), part("Pricing")])
+    assert twice.value.extensions["errors"] == [{"pointer": "/parts", "message": "1 to 100 different names"}]
+    assert (len(run.steps), first.part) == (2, None)
+
+
 def test_the_added_instances_keep_who_is_consulted_and_informed_the_parts_scope_and_the_estimate() -> None:
     run = run_of(chapters())
     outline, first = run.steps
