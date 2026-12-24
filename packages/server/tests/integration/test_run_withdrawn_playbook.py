@@ -176,3 +176,43 @@ async def test_a_run_pinned_to_a_withdrawn_version_reads_that_versions_steps_aft
         "org:playbook/vendor-review@2",
         ["Review", "Security review"],
     )
+
+
+async def test_a_new_version_leaves_a_running_run_on_its_own_and_the_next_run_follows_it(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """AC-216 (R49.2): run U-7 follows the vendor review's version 1; Omar publishes version 2, which adds a security
+    step, and Ana then starts U-8 naming no version. U-7 keeps its one step and shows version 1, and U-8 follows
+    version 2 with both steps."""
+    await join_team(baton, organization)
+    admin = await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN_SCOPES)
+    token = await issue(organization)
+    url, project = application.url, encode("prj", organization.project_id)
+    versions = f"{url}/v1/schemas/playbook/vendor-review/versions"
+    start = f"{url}/v1/playbooks/org/vendor-review:start"
+    async with http(admin) as rest:
+        first = await posted(rest, versions, {"document": vendor_review(), "reason": REASON})
+    async with http(token) as rest:
+        session = await session_in_project(application, token, organization)
+        u7 = await posted(rest, start, {"project": project, "session": session})
+    review, security = step("review", "Review", "security"), step("security", "Security review", "end")
+    async with http(admin) as rest:
+        await posted(
+            rest,
+            versions,
+            {"document": vendor_review(steps=[review, security]), "reason": REASON, "based_on": first["ref"]},
+        )
+    async with http(token) as rest:
+        later = await session_in_project(application, token, organization)  # a session holds one live run
+        u8 = await posted(rest, start, {"project": project, "session": later})
+        u7_now = (await rest.get(f"{url}/v1/runs/{u7['id']}")).json()
+
+    def shown(run: dict[str, Any]) -> tuple[str, list[str]]:
+        return run["playbook"], [found["definition_key"] for found in run["steps"]]
+
+    one_step = [found["definition_key"] for found in u7["steps"]]
+    assert shown(u7_now) == shown(u7) == ("org:playbook/vendor-review@1", one_step)
+    assert shown(u8) == ("org:playbook/vendor-review@2", ["review", "security"])

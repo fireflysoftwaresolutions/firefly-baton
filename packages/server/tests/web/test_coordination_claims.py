@@ -132,6 +132,27 @@ async def test_a_retried_claim_with_its_key_changes_nothing_and_the_key_with_ano
     assert len(web.world.store.rows) == 1
 
 
+async def test_a_retried_claim_answers_the_first_answer_marked_replayed_and_another_body_is_refused(web: Web) -> None:
+    """AC-250 (R50.5): a claim with idempotency key K, sent again with the same body, then with another path: the
+    second answer is the first one with ``Idempotency-Replayed: true`` and no second claim, and the third is refused."""
+    headers = bearer("ben", **{"Idempotency-Key": "k-250"})
+    sent = web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=headers)
+    first = answer(sent, "createClaim", 200)
+    retried = web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=headers)
+    other = web.client.post("/v1/claims", json=path_claim("src/b.py"), headers=headers)
+
+    def replayed(headers: dict[str, str]) -> str | None:
+        return next((value for name, value in headers.items() if name.lower() == "idempotency-replayed"), None)
+
+    assert (answer(retried, "createClaim", 200), replayed(retried.headers), replayed(sent.headers)) == (
+        first,
+        "true",
+        None,
+    )
+    assert [[p.pattern.pattern for p in claim.patterns] for claim in web.world.store.rows.values()] == [["src/a.py"]]
+    assert answer(other, "createClaim", 422)["slug"] == "idempotency-key-reuse"
+
+
 async def test_a_stale_token_is_refused_and_the_current_one_releases_and_grants_the_waiter(web: Web) -> None:
     held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
     waiting = answer(

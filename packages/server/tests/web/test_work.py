@@ -388,6 +388,28 @@ async def test_an_item_id_of_11_characters_as_devkit_writes_it_is_accepted(web: 
     assert answer(web.client.get("/v1/items/T-ihu5cyodam7", headers=bearer("ana")), "getItem", 200)["imported"]
 
 
+async def test_imported_devkit_items_keep_their_ids_as_the_built_in_types_their_prefixes_name(web: Web) -> None:
+    """AC-243 (R41.7), the server half: devkit's ``T-ihu5cyodam75``, ``F-ii2b7k1x0aaa``, ``B-fx0e6yhytfv`` and
+    ``S-ii0c3m5q2bbb`` imported are of the built-in types task, feature, bug and spike with the same ids; the reading
+    half is in packages/devkit-import/tests/test_item_states.py."""
+    importer = dataclasses.replace(principal(ANA), trust=TrustLevel.IMPORTED)
+    sent = {"T-ihu5cyodam75": "task", "F-ii2b7k1x0aaa": "feature", "B-fx0e6yhytfv": "bug", "S-ii0c3m5q2bbb": "spike"}
+    for human_id, kind in sent.items():
+        await web.harness.service.import_item(
+            importer, human_id=human_id, type=kind, title=f"Imported {kind}", state="ready", bucket="next",
+            priority="normal", body="", version=1, project_id=web.harness.project,
+        )  # fmt: skip
+
+    read = {
+        human_id: answer(web.client.get(f"/v1/items/{human_id}", headers=bearer("ana")), "getItem", 200)
+        for human_id in sent
+    }
+
+    assert {human_id: (item["id"], item["type"]) for human_id, item in read.items()} == {
+        human_id: (human_id, kind) for human_id, kind in sent.items()
+    }
+
+
 def test_an_item_of_a_registry_type_takes_its_prefix_template_and_validated_fields(web: Web) -> None:
     refused = create(web, type="research", title="Vendor landscape", fields={"due": "21 December"})
     assert [e["pointer"] for e in answer(refused, "createItem", 422)["errors"]] == ["/fields/due"]

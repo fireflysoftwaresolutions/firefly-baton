@@ -27,7 +27,7 @@ from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running ser
     organization,
     port,
 )
-from packages.server.tests.mcp.support import http
+from packages.server.tests.mcp.support import http, path_claim
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -138,3 +138,43 @@ async def test_a_heartbeat_of_a_session_with_no_project_answers_200(
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["state"] == "active"
+
+
+async def test_a_clock_an_hour_ahead_decides_no_lease_and_its_time_is_kept_only_as_reported(
+    baton: Any,
+    application: Running,  # noqa: F811 - the running server's fixture
+    organization: Organization,  # noqa: F811 - the running server's fixture
+    issue: Callable[..., Any],  # noqa: F811 - the running server's fixture
+) -> None:
+    """AC-229 (in part: the heartbeat does not store the reported time yet, B-iienbm9yosxj): Ana's laptop clock is an
+    hour ahead. Her session claims ``src/a.py`` with the 10-minute lease and sends a heartbeat reporting its turn's
+    start by that clock: the lease ends 10 minutes after the database time of the grant and of the heartbeat, and the
+    reported time moves nothing."""
+    token = await issue(organization)
+    session_id = await started(application, organization, token, project=organization.project_id)
+    body = path_claim(organization, "src/a.py", session=encode("ses", session_id))
+    async with http(token, **{"Idempotency-Key": uuid.uuid4().hex}) as client:
+        claimed = await client.post(f"{application.url}/v1/claims", json=body)
+    assert claimed.status_code in (200, 201), claimed.text
+
+    async def lease() -> Any:
+        async with baton.transaction("baton_app", organization.id) as connection:
+            return await connection.fetchrow(
+                "SELECT s.lease_end, s.last_heartbeat_at, s.turn_started_at, c.granted_at FROM sessions s "
+                "JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.id = $1",
+                session_id,
+            )
+
+    granted = await lease()
+    ahead = granted["granted_at"] + dt.timedelta(hours=1)
+    async with http(token) as client:
+        beat = await client.post(
+            f"{application.url}/v1/sessions/{encode('ses', session_id)}/heartbeat",
+            json={"activity": True, "turn_started_at": ahead.isoformat()},
+        )
+    assert beat.status_code == 200, beat.text
+    renewed = await lease()
+
+    ten_minutes = dt.timedelta(minutes=10)
+    assert granted["lease_end"] == granted["granted_at"] + ten_minutes
+    assert renewed["lease_end"] == renewed["last_heartbeat_at"] + ten_minutes < ahead

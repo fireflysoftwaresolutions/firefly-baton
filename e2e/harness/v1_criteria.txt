@@ -212,7 +212,7 @@ AC-212	named	[e2e] A report from several people traces every finding and the one
 AC-213	named	An analysis keeps its notebook as a URI and a hash
 AC-214	named	[e2e] The market research playbook starts with its steps assigned by capability
 AC-215	open	A step closes only with its required evidence
-AC-216	open	A new playbook version leaves running runs on theirs
+AC-216	named	A new playbook version leaves running runs on theirs
 AC-217	named	An agent without the capability cannot be assigned
 AC-218	named	[e2e] A chat agent does research through MCP alone
 AC-219	named	[e2e] The watcher records a save and warns on a claim, on each platform
@@ -239,14 +239,14 @@ AC-239	open	An open circuit breaker fails at once
 AC-240	open	A restore meets the recovery targets
 AC-241	open	A budget miss blocks the release
 AC-242	named	A new organization has the built-in types and playbooks
-AC-243	open	devkit items keep their types and prefixes
+AC-243	named	devkit items keep their types and prefixes
 AC-244	open	A dataset is an address only, and a corpus is versioned
 AC-245	named	A research question queues like a file
 AC-246	open	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
 AC-248	open	An organization adds a check kind
 AC-249	open	The contract test fails on a difference
-AC-250	open	A retried command answers the first answer; another body is refused
+AC-250	named	A retried command answers the first answer; another body is refused
 AC-251	open	The choice of lessons is fixed, and no model decides
 AC-252	open	Moments baton cannot answer are refused
 AC-253	named	[e2e] A crashed hook process resumes its session
