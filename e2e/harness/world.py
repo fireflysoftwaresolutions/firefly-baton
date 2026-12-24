@@ -204,11 +204,24 @@ class DocumentSeat:
             yield client
 
 
-def document_seat(acme: Acme, owner: str, surface: str, project: str = "acme/eu-fee-launch") -> DocumentSeat:
-    """``owner``'s Claude connector (``surface`` names it, such as "Claude Cowork"), limited to the document project."""
+CONNECTOR_SCOPES = ("read", "claims", "work", "handoffs", "inbox")
+
+
+def document_seat(
+    acme: Acme,
+    owner: str,
+    surface: str,
+    project: str = "acme/eu-fee-launch",
+    *,
+    scopes: tuple[str, ...] = CONNECTOR_SCOPES,
+) -> DocumentSeat:
+    """``owner``'s Claude connector (``surface`` names it, such as "Claude Cowork"), limited to the document project.
+
+    A tool whose scope the token lacks is refused with HTTP 403 and the step-up challenge, which the MCP client
+    reports as an internal error: a scenario that records activities, results or findings adds ``ledger``."""
     member = acme.members[owner]
     chosen = acme.projects[project]
-    body = {"name": surface, "scopes": ["read", "claims", "work", "handoffs", "inbox"], "project_ids": [chosen.id]}
+    body = {"name": surface, "scopes": list(scopes), "project_ids": [chosen.id]}
     issued = member.api.call("createConnectorToken", body=body).expect(201).json()
     return DocumentSeat(acme, member, str(issued["token"]), str(issued["token_info"]["id"]), chosen)
 
