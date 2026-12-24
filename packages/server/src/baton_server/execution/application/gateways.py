@@ -388,6 +388,9 @@ class InboxDecisions(InboxGateway):
     async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
         return await self._inbox.get().withdraw_step_approval_requests(org_id, step_id, reason)
 
+    async def step_approval_recorded(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        return await self._inbox.get().step_approval_recorded(org_id, step_id)
+
     async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
         return await self._inbox.get().step_approvers(org_id, step_id)
 

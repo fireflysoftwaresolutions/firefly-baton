@@ -23,7 +23,7 @@ from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.errors import Conflict, StaleVersion
+from baton_server.shared.kernel.errors import Conflict, DomainError, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.portfolio.fakes import AgentRow, FakeDirectory
@@ -254,11 +254,18 @@ class StepFacts:
         self.steps: dict[uuid.UUID, StepApprovalState] = {}
         self.after: dict[uuid.UUID, StepApprovalState] = {}
         """The facts of a step once the ledger records an approval of it, as a test sets them."""
+        self.refusals: dict[tuple[uuid.UUID, uuid.UUID | None], DomainError] = {}
+        """What ``require_approver`` refuses, by step and member, as a test sets it; it lets every other one pass."""
 
     def recorded(self, step_id: uuid.UUID) -> None:
         """The ledger recorded an approval of the step: its facts are what the test gave for after it."""
         if step_id in self.after:
             self.steps[step_id] = self.after.pop(step_id)
+
+    async def require_approver(self, org_id: uuid.UUID, step_id: uuid.UUID, member_id: uuid.UUID | None) -> None:
+        refusal = self.refusals.get((step_id, member_id))
+        if refusal is not None:
+            raise refusal
 
     async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
         return self.steps.get(step_id)

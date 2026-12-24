@@ -735,6 +735,18 @@ class PlaybookRuns:
             given_by=facts.approvers,
         )
 
+    async def require_approver(self, org_id: uuid.UUID, step_id: uuid.UUID, member_id: uuid.UUID | None) -> None:
+        """approveStep's check of an approver, for an answer in the inbox (``Procedures.require_approver``): a step
+        that waits for approvals its definition names refuses an approval that would count for nothing."""
+        site = (await self._run_rows.step_sites(org_id, [step_id])).get(step_id)
+        run = await self._run_rows.get(org_id, site[0]) if site is not None else None
+        if run is None:
+            return
+        step = run.step(step_id)
+        definition = await self._procedures.definition(run, step)
+        if definition is not None and definition.approvals and step.awaiting_approvals:
+            await self._procedures.require_approver(run, step, definition, member_id)
+
     async def reopen_approvals_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
         """Who may approve changed in the project (R37.13): each step that waits for approvals asks those who may
         now; answers how many steps were asked again."""
@@ -776,3 +788,6 @@ class PlaybookStepApprovals(StepApprovalFacts):
 
     async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
         return await self._playbooks.approval_state(org_id, step_id)
+
+    async def require_approver(self, org_id: uuid.UUID, step_id: uuid.UUID, member_id: uuid.UUID | None) -> None:
+        await self._playbooks.require_approver(org_id, step_id, member_id)

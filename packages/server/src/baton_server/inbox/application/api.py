@@ -185,6 +185,13 @@ class InboxApi:
         go to them; an empty set for a role nobody may give, so its needs say so (D121, D848)."""
         return await self.steps.approvers(org_id, step_id)
 
+    async def step_approval_recorded(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        """An approval of the step was recorded and it still waits (approveStep): each approval meets one role only
+        (D859), so the requests whose members can no longer give one that counts are withdrawn
+        (``approver_ineligible``), and who can give a role still missing is asked, or the run's owner is told that
+        nobody can, as at the step's start (D861). An answer in the inbox does the same itself."""
+        return await self.steps.approval_recorded(org_id, step_id)
+
     async def withdraw_step_approval_requests(
         self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str = STEP_LEFT_RUNNING
     ) -> int:

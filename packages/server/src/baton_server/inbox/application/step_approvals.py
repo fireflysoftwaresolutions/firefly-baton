@@ -103,15 +103,15 @@ class StepApprovalService:
         self._ledger = ledger
 
     async def holders(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
-        """Who may still give each role whose approvals the step still needs (D848): the role's holders on the run's
-        project, or the run's starter for ``requester`` (an approval step's own assignee included, D127), but never
-        a member whose approval counts already: it meets one role only (D859, D861). The starter's own approval
-        always meets ``requester`` while it lacks one, so only a project role can still be held by such a member."""
+        """Who may still give each role whose approvals the step still needs (D848): the run's starter for
+        ``requester`` (an approval step's own assignee included, D127), else the role's holders on the run's project;
+        never a member whose approval counts already, for it meets one role only, even where a role needs two
+        approvals (D859, D861)."""
         found: dict[str, frozenset[uuid.UUID]] = {}
         for role in state.missing_roles:
             if role == REQUESTER:
                 held = {state.requester_member_id} if state.requester_member_id is not None else set[uuid.UUID]()
-                found[role] = frozenset(held)
+                found[role] = frozenset(held) - state.given_by
             elif state.project_id is None:
                 found[role] = frozenset()
             else:
@@ -160,6 +160,27 @@ class StepApprovalService:
         state = await self._facts.get().step_approval(org_id, step_id)
         if state is None or not state.running or state.approvals_needed <= 0:
             return StepApprovalOpening()
+        return await self._open(org_id, state)
+
+    async def approval_recorded(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        """An approval of the step was recorded through approveStep and it still waits: the follow-up an answer in
+        the inbox runs itself (``_follow``)."""
+        state = await self._facts.get().step_approval(org_id, step_id)
+        if state is None or not state.running or state.approvals_needed <= 0:
+            return StepApprovalOpening()
+        return await self._follow(org_id, state)
+
+    async def _follow(self, org_id: uuid.UUID, state: StepApprovalState) -> StepApprovalOpening:
+        """After an approval that leaves the step waiting: each approval meets one role only (D859), so withdraw the
+        requests whose members can no longer give one that counts, then ask who can give a role still missing and
+        has no request, or tell the run's owner that nobody can (D861)."""
+        await self._withdraw_unneeded(org_id, state)
+        return await self._open(org_id, state)
+
+    async def _open(self, org_id: uuid.UUID, state: StepApprovalState) -> StepApprovalOpening:
+        """One request to each member who may give an approval the step still needs and has none open, and the
+        owner's notice naming the roles nobody may give (D121)."""
+        step_id = state.step_id
         by_role = await self.eligible(org_id, state)
         approvers = frozenset[uuid.UUID]().union(*by_role.values())
         unasked = [role for role, members in by_role.items() if not members]
@@ -170,7 +191,7 @@ class StepApprovalService:
             await self._notice_once(
                 org_id,
                 state.owner_member_id,
-                f"no-approver:{step_ref}",
+                f"no-approver:{step_ref}:{'+'.join(unasked)}",
                 ("step", step_ref),
                 f"No member can approve step {label} as {' or '.join(unasked)} now.",
                 state.project_id,
@@ -227,12 +248,12 @@ class StepApprovalService:
             withdrawn += 1
         return withdrawn
 
-    async def _withdraw_unneeded(self, org_id: uuid.UUID, state: StepApprovalState, *, keep: uuid.UUID) -> None:
+    async def _withdraw_unneeded(self, org_id: uuid.UUID, state: StepApprovalState) -> None:
         """After an approval that leaves the step waiting: withdraw each open request whose member may give none of
         the approvals it still needs (``approver_ineligible``, D848)."""
         eligible = frozenset[uuid.UUID]().union(*(await self.eligible(org_id, state)).values())
         for request in await self._d.requests.open_about(org_id, subject_of(state.step_id)):
-            if request.id != keep and request.to.member_id not in eligible:
+            if request.to.member_id not in eligible:
                 await self._withdraw(request, APPROVER_INELIGIBLE)
 
     async def _withdraw(self, request: Request, reason: str) -> None:
@@ -272,6 +293,12 @@ class StepApprovalService:
         if approve is None:
             raise ValidationFailed("Approve or reject the step.", errors=[("/approve", "required")])
         org_id = principal.org_id
+        step_id = step_of(request)
+        state = await self._facts.get().step_approval(org_id, step_id)
+        if state is None or not state.running:
+            raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "The step no longer waits for approvals.")
+        # approveStep's own check, so both ways refuse an answer that would count for nothing alike (D861).
+        await self._facts.get().require_approver(org_id, step_id, principal.member_id)
         note = (
             await self._d.journal.store_text(
                 org_id, "answer", text, author_member_id=principal.member_id, limit=STEP_TEXT_LIMIT
@@ -288,13 +315,6 @@ class StepApprovalService:
             is not Channel.AGENT
         )
         events = request.answer_approval(note, approve=approve, by=attribution, as_person=as_person, now=now)
-        step_id = step_of(request)
-        state = await self._facts.get().step_approval(org_id, step_id)
-        if state is None or not state.running:
-            raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "The step no longer waits for approvals.")
-        holds = {role for role, held in (await self.holders(org_id, state)).items() if principal.member_id in held}
-        if not holds:
-            raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "You no longer hold what this step's approval needs.")
         approval = await self._ledger.approve_step(
             principal,
             step_id=step_id,
@@ -321,7 +341,7 @@ class StepApprovalService:
             reason = STEP_APPROVED if approve else STEP_LEFT_RUNNING
             await self.withdraw_requests(org_id, step_id, reason, keep=request.id)
         else:
-            await self._withdraw_unneeded(org_id, left, keep=request.id)
+            await self._follow(org_id, left)
         await self._d.bus.publish(
             StepApprovalAnswered(
                 org_id=org_id,

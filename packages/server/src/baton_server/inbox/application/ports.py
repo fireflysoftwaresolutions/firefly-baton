@@ -321,6 +321,12 @@ class StepApprovalFacts(Protocol):
         """The step's approval facts; None for a step that is not a playbook run's step."""
         ...
 
+    async def require_approver(self, org_id: uuid.UUID, step_id: uuid.UUID, member_id: uuid.UUID | None) -> None:
+        """approveStep's check of an approver, for an answer in the inbox: 403 ``forbidden`` naming in ``missing``
+        the approvals the step still needs when ``member_id``'s approval would count toward none of them (D858,
+        D861)."""
+        ...
+
 
 class StepLedger(Protocol):
     """The ledger context's step approvals (``ledger.application.api.LedgerApi``)."""

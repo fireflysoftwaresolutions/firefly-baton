@@ -20,7 +20,7 @@ from baton_server.inbox.domain.requests import Request, RequestState
 from baton_server.ledger.application.api import EvidenceKind, Verdict
 from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Conflict, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.principal import Principal, Surface
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, Harness, chat, principal
 from packages.server.tests.unit.shared.transactions import memory_transactions
@@ -234,6 +234,99 @@ async def test_an_approval_that_meets_one_role_leaves_the_requests_for_the_other
     assert harness.entries("request.withdrawn") == []
 
 
+async def test_once_the_owners_approval_counts_nobody_may_give_a_second_one_by_the_requester(harness: Harness) -> None:
+    """A step may need two approvals by the requester, a role only the run's owner holds: once Ana's first counts,
+    nobody may give the second, so she is not asked again and hears which role (D861)."""
+    harness.ledger.producers[STEP] = set()
+    harness.facts.steps[STEP] = state(
+        harness, roles=needing("requester"), owner_member_id=ANA, requester_member_id=ANA, given_by=frozenset({ANA})
+    )
+    org_id = principal(ANA).org_id
+    assert await harness.api.step_approvers(org_id, STEP) == {"requester": frozenset()}
+    opening = await harness.api.open_step_approval_requests(org_id, STEP)
+    assert (opening.nobody, harness.requests.rows) == (True, {})
+    (notice,) = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert notice.summary == "No member can approve step 6. Review and approve as requester now."
+
+
+async def test_an_approval_that_leaves_the_step_waiting_withdraws_the_requests_that_cannot_count(
+    harness: Harness,
+) -> None:
+    """Ana started the run and leads the team, so she and Ben, a contributor, are asked. Her approval through
+    approveStep meets the requester (D859): the step then withdraws her request, as she can give nothing more, keeps
+    Ben's and asks nobody twice."""
+    harness.ledger.producers[STEP] = set()
+    harness.facts.steps[STEP] = state(harness, roles=needing("requester", "contributor"), requester_member_id=ANA)
+    org_id = principal(ANA).org_id
+    await harness.api.open_step_approval_requests(org_id, STEP)
+    ana, ben = requests(harness)
+    harness.facts.steps[STEP] = state(
+        harness,
+        roles=(RoleApprovals("requester", 0), RoleApprovals("contributor", 1)),
+        requester_member_id=ANA,
+        given_by=frozenset({ANA}),
+    )
+    await harness.api.step_approval_recorded(org_id, STEP)
+    await harness.api.step_approval_recorded(org_id, STEP)
+    assert [harness.requests.rows[r.id].state for r in (ana, ben)] == [RequestState.WITHDRAWN, RequestState.OPEN]
+    (entry,) = harness.entries("request.withdrawn")
+    assert (entry.subject_id, entry.payload["reason"]) == (str(ana.id), "approver_ineligible")
+    assert (len(harness.requests.rows), [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]) == (
+        2,
+        [],
+    )
+
+
+async def test_an_approval_that_leaves_a_role_nobody_else_can_give_tells_the_owner_which(harness: Harness) -> None:
+    """Ana started the run and is the project's only maintainer: once her approval meets the requester, nobody may
+    give the maintainer's, and she hears it."""
+    harness.ledger.producers[STEP] = set()
+    harness.facts.steps[STEP] = state(
+        harness, roles=needing("requester", "maintainer"), owner_member_id=ANA, requester_member_id=ANA
+    )
+    org_id = principal(ANA).org_id
+    await harness.api.open_step_approval_requests(org_id, STEP)
+    harness.facts.steps[STEP] = state(
+        harness,
+        roles=(RoleApprovals("requester", 0), RoleApprovals("maintainer", 1)),
+        owner_member_id=ANA,
+        requester_member_id=ANA,
+        given_by=frozenset({ANA}),
+    )
+    opening = await harness.api.step_approval_recorded(org_id, STEP)
+    assert opening.nobody
+    (notice,) = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert (notice.member_id, notice.summary) == (
+        ANA,
+        "No member can approve step 6. Review and approve as maintainer now.",
+    )
+
+
+async def test_a_role_that_nobody_can_give_later_is_told_to_the_owner_as_a_cause_of_its_own(harness: Harness) -> None:
+    """Carl, the requester, wrote the report, so from the start nobody may give the requester's approval, and Ben,
+    the run's owner, hears it. Once Ana, the only maintainer, gives the first of two maintainer approvals, nobody may
+    give the second either: Ben hears that too, once."""
+    harness.ledger.producers[STEP] = {CARL}
+    harness.facts.steps[STEP] = state(
+        harness, roles=(RoleApprovals("requester", 1), RoleApprovals("maintainer", 2)), requester_member_id=CARL
+    )
+    org_id = principal(ANA).org_id
+    await harness.api.open_step_approval_requests(org_id, STEP)
+    harness.facts.steps[STEP] = state(
+        harness,
+        roles=(RoleApprovals("requester", 1), RoleApprovals("maintainer", 1)),
+        requester_member_id=CARL,
+        given_by=frozenset({ANA}),
+    )
+    await harness.api.step_approval_recorded(org_id, STEP)
+    await harness.api.step_approval_recorded(org_id, STEP)
+    notices = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert [(n.member_id, n.summary) for n in notices] == [
+        (BEN, "No member can approve step 6. Review and approve as requester now."),
+        (BEN, "No member can approve step 6. Review and approve as requester or maintainer now."),
+    ]
+
+
 # -- answers -----------------------------------------------------------------------------------------------------
 
 
@@ -254,6 +347,43 @@ async def test_the_approver_approves_in_the_console_against_checks_and_the_step_
     assert recorded["requires_checks"] is True
     (fact,) = harness.answered  # type: ignore[attr-defined]
     assert (fact.step_id, fact.approved, fact.approvals_needed) == (STEP, True, 1)
+
+
+async def test_an_answer_that_leaves_a_role_nobody_else_can_give_tells_the_owner_which(harness: Harness) -> None:
+    """Ana started the run and is the project's only maintainer: her answer in the inbox meets the requester, so
+    nobody may give the maintainer's, and she hears it, as after an approval through approveStep."""
+    harness.ledger.producers[STEP] = set()
+    harness.facts.steps[STEP] = state(
+        harness, roles=needing("requester", "maintainer"), owner_member_id=ANA, requester_member_id=ANA
+    )
+    harness.facts.after[STEP] = state(
+        harness,
+        roles=(RoleApprovals("requester", 0), RoleApprovals("maintainer", 1)),
+        owner_member_id=ANA,
+        requester_member_id=ANA,
+        given_by=frozenset({ANA}),
+    )
+    asked = await opened(harness)
+    await harness.steps.answer(console(ANA), asked.id, text=None, approve=True, evidence=[CHECK])
+    (notice,) = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert notice.summary == "No member can approve step 6. Review and approve as maintainer now."
+
+
+async def test_an_answer_the_playbook_runs_would_not_count_is_refused_before_anything_is_recorded(
+    harness: Harness,
+) -> None:
+    """The inbox records an answer only when the playbook runs would count it, by the check approveStep makes: their
+    refusal reaches the approver as it is, the ledger records nothing and the request stays open (D861)."""
+    asked = await opened(harness)
+    refusal = Forbidden(
+        "Your approval of step 6 counts already; it still needs 1 approval by contributor from another member.",
+        extensions={"missing": ["1 approval by contributor"]},
+    )
+    harness.facts.refusals[(STEP, ANA)] = refusal
+    with pytest.raises(Forbidden) as refused:
+        await harness.steps.answer(console(ANA), asked.id, text=None, approve=True, evidence=[CHECK])
+    assert refused.value.extensions["missing"] == ["1 approval by contributor"]
+    assert (harness.ledger.approvals, harness.requests.rows[asked.id].state) == ([], RequestState.OPEN)
 
 
 async def test_the_last_approval_withdraws_the_steps_other_requests_and_an_answer_to_one_changes_nothing(

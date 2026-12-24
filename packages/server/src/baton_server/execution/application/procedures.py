@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Final
 
 from pyfly.container import service
@@ -33,10 +33,13 @@ from baton_server.execution.domain.procedures import (
     StepDefinition,
     StepFacts,
     TemplateRequirements,
+    approval_needs,
     approvals_counted,
+    approvals_missing,
 )
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.ledger.application.api import EvidenceApproval
+from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 CACHED_VERSIONS: Final = 256
@@ -157,20 +160,45 @@ class Procedures:
         self, run: ProgressRun, definition: StepDefinition, approvers: frozenset[uuid.UUID]
     ) -> tuple[tuple[str, int], ...]:
         """For each role the step's approvals name, how many of ``approvers`` count toward it, each toward one role
-        it holds now (D859): the run's starter holds ``requester``, the members with at least a project role on the
-        run's project hold that role, as the inbox asks them (D848)."""
+        it holds now (D859, ``holders``)."""
         held: dict[uuid.UUID, set[str]] = {member: set() for member in approvers}
-        for approval in definition.approvals:
-            if not approvers:
-                holders: frozenset[uuid.UUID] = frozenset()
-            elif approval.role == REQUESTER:
-                holders = approvers & {run.owner_member_id}
-            elif run.project_id is None:
-                holders = frozenset()
-            else:
-                holders = await self._projects.members_with_role(
-                    run.org_id, run.project_id, ProjectRole(approval.role), among=approvers
-                )
-            for member in holders:
-                held[member].add(approval.role)
+        if approvers:
+            for approval in definition.approvals:
+                for member in await self.holders(run, approval.role, approvers):
+                    held[member].add(approval.role)
         return approvals_counted(definition.approvals, held)
+
+    async def holders(self, run: ProgressRun, role: str, among: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:
+        """Who of ``among`` holds ``role`` now, as the inbox asks them (D848): the run's starter holds ``requester``,
+        and the members with at least a project role on the run's project that role."""
+        if role == REQUESTER:
+            return frozenset(among) & {run.owner_member_id}
+        if run.project_id is None:
+            return frozenset()
+        return await self._projects.members_with_role(run.org_id, run.project_id, ProjectRole(role), among=among)
+
+    async def require_approver(
+        self, run: ProgressRun, step: Step, definition: StepDefinition, member: uuid.UUID | None
+    ) -> None:
+        """403 ``forbidden``, before anything is recorded, naming in ``missing`` the approvals the step still needs
+        when ``member``'s approval would count toward none of them (D858): they hold none of their roles, or their
+        approval counts already, and an approval meets one role only (D859, D861). approveStep and an answer in the
+        inbox make this one check."""
+        facts = await self.facts(run, step, definition)
+        roles = [role for role, missing in approvals_missing(definition, facts) if missing > 0]
+        if not roles:
+            return
+        missing = [need.detail for need in approval_needs(definition, facts)]
+        listed = " and ".join(missing)
+        if member is not None and member in facts.approvers:
+            raise Forbidden(
+                f"Your approval of step {step.number} counts already; it still needs {listed} from another member.",
+                extensions={"missing": missing},
+            )
+        if member is not None:
+            for role in roles:
+                if await self.holders(run, role, [member]):
+                    return
+        raise Forbidden(
+            f"Step {step.number} still needs {listed}, which you cannot give.", extensions={"missing": missing}
+        )

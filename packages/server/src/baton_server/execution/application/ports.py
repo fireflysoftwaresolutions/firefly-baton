@@ -836,6 +836,12 @@ class InboxGateway(Protocol):
         """Withdraw the step's open approval requests with ``reason`` (``step_left_running``, ``step_approved``)."""
         ...
 
+    async def step_approval_recorded(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        """After an approval that leaves the step waiting: withdraw the requests whose members can no longer give one
+        that counts, then ask who can give a role still missing and has no request, or tell the run's owner that
+        nobody can (D859, D861)."""
+        ...
+
     async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
         """For each role whose approvals the step still needs, the members who may give them now, as its approval
         requests go to them; an empty set for a role nobody may give now (D121, D848)."""

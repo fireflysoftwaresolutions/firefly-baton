@@ -1036,6 +1036,8 @@ class Inbox:
         """Who may give each role's approvals of a step now (``step_approvers``); a step not named has someone for
         each role."""
         self.withdrawn: list[tuple[uuid.UUID, str]] = []
+        self.followed: list[uuid.UUID] = []
+        """Steps an approval left waiting, in order (``step_approval_recorded``)."""
         self.reasons: list[tuple[uuid.UUID, str | None, uuid.UUID | None]] = []
         """Each entry's reason and its author, in the order ``told`` holds them."""
 
@@ -1049,6 +1051,10 @@ class Inbox:
     async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
         self.withdrawn.append((step_id, reason))
         return 0
+
+    async def step_approval_recorded(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        self.followed.append(step_id)
+        return StepApprovalOpening()
 
     async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
         return self.approvers.get(step_id, {})
