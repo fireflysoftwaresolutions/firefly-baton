@@ -1,5 +1,5 @@
 import type {ItemType, PlaybookSummary, SchemaVersion} from 'baton-ui';
-import {doneNeeds, fromWords, playbookSteps, playbooksContext, playbooksInOrder, refParts, typeFacts, typesContext, typesInOrder, versionRows} from './definitions-model';
+import {doneNeeds, fromWords, noRegistryMatch, playbooksContext, playbooksInOrder, playbookSteps, refParts, registryContext, registryFrom, typeFacts, typesContext, typesInOrder, versionRows} from './definitions-model';
 
 const type = (key: string, overrides: Partial<ItemType> = {}): ItemType =>
   ({
@@ -140,5 +140,20 @@ describe('definitions model', () => {
       {version: 1, label: 'Version 1', state: 'withdrawn', line: 'Fixed by version 2 on Dec 20: “Step 4 asked for a legal review.” Omar Haddad'},
     ]);
     expect(versionRows([version(1, {namespace: 'baton', published_by: null})], 1, now, zone)[0].line).toBe('baton, Dec 20');
+  });
+
+  it('says an organization with no document of its own uses the built-in ones, one per document whatever versions are listed', () => {
+    const doc = (ref: string, version: number, extra: Partial<SchemaVersion> = {}) => ({ref, namespace: ref.split(':')[0], kind: 'item-type', name: ref.split('/')[1].split('@')[0], version, title: 't', digest: 'd', published_at: '2026-11-02T09:00:00Z', ...extra}) as SchemaVersion;
+    expect(registryContext([doc('baton:item-type/research@1', 1), doc('baton:item-type/task@2', 2), doc('baton:item-type/task@1', 1)], 'Acme')).toBe('Acme uses the 2 built-in definitions');
+    // A project playbook comes from its project, by name, or from a project the reader cannot name.
+    const project = doc('org:playbook/eu-review@1', 1, {kind: 'playbook', project: 'prj_01jfb0q4z6x8n2m4k6h8g0f2d4'});
+    expect(registryFrom(project, 'Acme', () => 'EU fee launch')).toBe('EU fee launch');
+    expect(registryFrom(project, 'Acme', () => null)).toBe('A project');
+  });
+
+  it('says what the Registry’s filters left out in plain words, keeping an acronym as it is', () => {
+    expect(noRegistryMatch('mcp-tool', 'baton', 'Acme')).toBe('No MCP tool built in');
+    expect(noRegistryMatch('result-kind', null, 'Acme')).toBe('No result kind');
+    expect(noRegistryMatch(null, 'org', 'Acme')).toBe('Nothing from Acme');
   });
 });

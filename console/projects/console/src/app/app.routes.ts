@@ -94,6 +94,8 @@ export const routes: Routes = withIcons([
       {path: 'org/sign-in', title: 'Sign-in · baton', loadComponent: () => import('./pages/sign-in-settings/sign-in-settings').then((m) => m.SignInSettingsPage)},
       {path: 'org/work-types', title: 'Work types · baton', data: {tab: 'types'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
       {path: 'org/work-types/playbooks', title: 'Work types · baton', data: {tab: 'playbooks'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
+      // Before org/work-types/:key, which would read registry as a work type.
+      {path: 'org/work-types/registry', title: 'Work types · baton', data: {tab: 'registry'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
       {path: 'org/work-types/playbooks/:namespace/:name', title: 'Playbook · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
       {path: 'org/work-types/:key', title: 'Work type · baton', data: {kind: 'type'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
       {path: '**', title: 'Not found · baton', loadComponent: () => import('./pages/not-found/not-found').then((m) => m.NotFoundPage)},

@@ -52,6 +52,28 @@ test.describe('Organization, Work types', () => {
     await expectAccessible(page);
   });
 
+  test('the Registry lists every document by its reference, narrows by kind and shows a withdrawn version with its fix', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/org/work-types');
+    await page.getByRole('navigation', {name: 'Types and playbooks'}).getByRole('link', {name: 'Registry'}).click();
+    await expect(page).toHaveURL(/\/org\/work-types\/registry$/);
+    await expect(page.getByRole('heading', {level: 1, name: 'Work types'})).toBeVisible();
+    await expect(page.locator('.page-head .context')).toHaveText('55 definitions: 53 built in and 2 of Acme’s');
+    const registry = page.getByRole('region', {name: 'Registry'});
+    // The definitions first, Acme's own first in each kind: Market brief leads the item types.
+    await expect(registry.locator('.row-item').first()).toContainText('org:item-type/market-brief@1');
+    await expect(registry.locator('footer')).toHaveText('Payload schemas are built by baton from its contracts; they change only with a release.');
+    await expectAccessible(page);
+    await page.getByRole('combobox', {name: 'Kind'}).selectOption({label: 'Playbook'});
+    await expect(registry.locator('.row-item').first()).toContainText('org:playbook/vendor-due-diligence@2');
+    await expect(registry.locator('footer')).toHaveCount(0);
+    await page.getByLabel('Only the latest version').uncheck();
+    await expect(registry.locator('.row-item').filter({hasText: 'vendor-due-diligence@1'})).toContainText('Version 1, withdrawn Dec 20, fixed by version 2');
+    await registry.getByRole('button', {name: 'Copy the reference org:playbook/vendor-due-diligence@1'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'org:playbook/vendor-due-diligence@1'})).toBeVisible();
+    await expect(page.locator('main .btn.primary')).toHaveCount(0);
+  });
+
   test('the sidebar’s foot leads to the organization, whose place block lists Work types', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

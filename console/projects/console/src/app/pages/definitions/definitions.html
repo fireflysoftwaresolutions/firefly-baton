@@ -7,7 +7,7 @@
     <button actions type="button" class="btn" (click)="load()">Retry</button>
   </bt-banner>
 } @else if (!loaded()) {
-  <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" btSkeleton>
+  <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" [class.defs-reg]="tab() === 'registry'" btSkeleton>
     <div class="row-list lined">
       @for (row of [1, 2, 3, 4]; track row) {
         <div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
@@ -34,7 +34,7 @@
         }
       </div>
     </section>
-  } @else {
+  } @else if (tab() === 'playbooks') {
     <section class="card list defs-pb" aria-label="Playbooks">
       <div class="row-head" aria-hidden="true"><span>Playbook</span><span>Serves</span><span>Steps</span><span>From</span></div>
       <div class="row-list lined" btRows>
@@ -48,6 +48,45 @@
         }
       </div>
       <footer><span class="meta">Start one from your agent, or with <span class="key">baton playbook start</span> and its name.</span></footer>
+    </section>
+  } @else {
+    <!-- The Registry: every document of every kind, by the reference agents and the CLI name it with (console.md). -->
+    <div class="toolbar reg-tools">
+      <label class="field" for="reg-kind">Kind
+        <select id="reg-kind" [value]="kindFilter() ?? ''" (change)="kindFilter.set($any($event.target).value || null)">
+          <option value="">All kinds</option>
+          @for (kind of registryKinds(); track kind) {
+            <option [value]="kind">{{ kindWords(kind) }}</option>
+          }
+        </select>
+      </label>
+      <label class="field" for="reg-from">From
+        <select id="reg-from" [value]="fromFilter() ?? ''" (change)="fromFilter.set($any($event.target).value || null)">
+          <option value="">Anywhere</option>
+          <option value="baton">Built in</option>
+          <option value="org">{{ organization() }}</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" [checked]="latestOnly()" (change)="latestOnly.set($any($event.target).checked)" />Only the latest version</label>
+    </div>
+    <section class="card list defs-reg" aria-label="Registry" [attr.aria-busy]="registryBusy() ? 'true' : null">
+      <div class="row-head" aria-hidden="true"><span>Definition</span><span>Kind</span><span>From</span><span>Version</span><span></span></div>
+      <div class="row-list lined" btRows>
+        @for (version of registryRows(); track version.ref) {
+          <div class="row-item">
+            <span class="cell"><span class="trunc key">{{ version.ref }}</span></span>
+            <span class="cell" data-label="Kind"><span class="trunc">{{ kindWords(version.kind) }}</span></span>
+            <span class="cell" [class.quiet]="version.namespace === 'baton' && !version.project" data-label="From"><span class="trunc">{{ registryFrom(version) }}</span></span>
+            <span class="cell" data-label="Version"><span class="trunc">{{ versionWords(version) }}</span></span>
+            <span class="cell end"><button type="button" class="btn quiet icon reveal" [attr.aria-label]="'Copy the reference ' + version.ref" btTip="Copy the reference" (click)="copyRef(version.ref)"><bt-icon name="copy" /></button></span>
+          </div>
+        } @empty {
+          <div class="row-item"><span class="cell quiet empty-line"><span class="trunc">{{ registryEmpty() }}</span></span></div>
+        }
+      </div>
+      @if (payloadsShown()) {
+        <footer><span class="meta">Payload schemas are built by baton from its contracts; they change only with a release.</span></footer>
+      }
     </section>
   }
 }

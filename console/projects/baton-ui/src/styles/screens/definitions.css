@@ -4,7 +4,21 @@
 /* ------------------------------------------------------------ types and playbooks */
 .defs{--cols:minmax(0,1.3fr) 5rem minmax(0,1.4fr) minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
 .defs-pb{--cols:minmax(0,1.6fr) minmax(0,1fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
-.defs-reg{--cols:minmax(0,2fr) 8rem 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
+/* The Registry: a document's reference, kind, where it comes from and its version, then its reference to copy. */
+.defs-reg{--cols:minmax(0,2fr) 9rem 7rem minmax(0,1.2fr) var(--layout-control);--cols-phone:minmax(0,1fr) var(--layout-control)}
+/* On a phone a row's reference to copy sits beside the reference, on the first line, and every value under it reads
+   with its caption: Kind too, which the lists' phone rule leaves bare beside a title. */
+@media (max-width:759px){
+  .defs-reg .row-item > .cell.end{grid-row:1;grid-column:2}
+  .defs-reg .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
+  /* A phone has no hover to read a cut reference, so a reference wider than the row wraps onto a second line. */
+  .defs-reg .row-item > .cell:first-child > .trunc{white-space:normal;overflow-wrap:anywhere}
+}
+/* A withdrawn version says when and by which version it was fixed: its words wrap rather than being cut. */
+.defs-reg .cell[data-label="Version"] > .trunc{white-space:normal;text-wrap:pretty}
+.defs-reg .empty-line{grid-column:1/-1}
+/* The Registry's filters on one line above its list, each label beside its control. */
+.reg-tools .field{display:flex;align-items:center;gap:var(--space-2)}
 .versions{--cols:minmax(0,1fr) auto}
 .versions .row-item{row-gap:0}
 .versions .under-line{grid-column:1/-1}

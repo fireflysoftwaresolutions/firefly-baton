@@ -1,4 +1,5 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
+import {page} from 'vitest/browser';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {ItemType, Playbook, PlaybookSummary, SchemaVersion} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
@@ -69,7 +70,7 @@ describe('Types and playbooks', () => {
     await serve(fixture, lists);
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 kinds of work: 1 built in and 1 of Acme’s');
-    expect([...element.querySelectorAll('nav.tabs a')].map((link) => visibleText(link))).toEqual(['Work item types 2', 'Playbooks 2']);
+    expect([...element.querySelectorAll('nav.tabs a')].map((link) => visibleText(link))).toEqual(['Work item types 2', 'Playbooks 2', 'Registry']);
     expect(visibleText(element.querySelector('bt-banner'))).toContain('You can read every type and playbook');
     const rows = [...element.querySelectorAll('.defs .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
     expect(rows).toEqual([
@@ -96,6 +97,125 @@ describe('Types and playbooks', () => {
       ['Market and desk research', 'Research', '3 steps', 'Built in'],
     ]);
     expect(element.querySelectorAll('.defs-pb a.row-link')[0].getAttribute('href')).toBe('/org/work-types/playbooks/org/vendor-due-diligence');
+  });
+
+  describe('the Registry tab', () => {
+    const doc = (ref: string, kind: SchemaVersion['kind'], title: string, published_at: string, extra: Partial<SchemaVersion> = {}): SchemaVersion => {
+      const [namespace, rest] = ref.split(':');
+      const [name, number] = rest.split('/')[1].split('@');
+      return {ref, namespace, kind, name, version: Number(number), title, digest: 'd'.repeat(64), published_at, published_by: null, ...extra} as SchemaVersion;
+    };
+    // listSchemas answers in its own order (kind, namespace, name): the page puts the definitions first.
+    const latest = [
+      doc('baton:handoff-package/handoff-package@1', 'handoff-package', 'Handoff package', '2026-11-02T09:00:00Z'),
+      doc('baton:item-type/research@1', 'item-type', 'Research', '2026-11-02T09:00:00Z'),
+      doc('org:item-type/market-brief@3', 'item-type', 'Market brief', '2026-12-20T09:12:00Z'),
+      doc('baton:playbook/market-research@1', 'playbook', 'Market and desk research', '2026-11-02T09:00:00Z'),
+      doc('baton:result-kind/finding@1', 'result-kind', 'Finding', '2026-11-02T09:00:00Z'),
+    ];
+    const withdrawn = doc('org:item-type/market-brief@2', 'item-type', 'Market brief', '2026-12-12T15:30:00Z', {withdrawn_at: '2026-12-20T09:12:00Z', withdrawn_by: 'org:item-type/market-brief@3'});
+
+    async function openRegistry(asked: string[] = []) {
+      await signIn('member');
+      const fixture = TestBed.createComponent(DefinitionsPage);
+      fixture.componentRef.setInput('tab', 'registry');
+      const replyTo = async () => {
+        for (let round = 0; round < 6; round++) {
+          for (const request of http().match(() => true) as TestRequest[]) {
+            const url = request.request.url;
+            if (url === '/v1/schemas') {
+              asked.push(request.request.urlWithParams);
+              request.flush({items: request.request.params.get('latest') === 'false' ? [...latest, withdrawn] : latest, next_cursor: null});
+            } else request.flush(((lists as Record<string, unknown>)[url] ?? {items: [], next_cursor: null}) as object);
+          }
+          await fixture.whenStable();
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+      };
+      await replyTo();
+      const element = fixture.nativeElement as HTMLElement;
+      const rows = () => [...element.querySelectorAll('.defs-reg .row-item')].map((row) => [...row.querySelectorAll('.cell:not(.end)')].map((cell) => visibleText(cell)));
+      return {fixture, element, rows, replyTo};
+    }
+
+    it('lists every document by its reference, kind, where it comes from and its version, the definitions first and Acme’s own first in each kind', async () => {
+      const {element, rows} = await openRegistry();
+      expect([...element.querySelectorAll('nav.tabs a')].map((link) => visibleText(link))).toEqual(['Work item types 2', 'Playbooks 2', 'Registry']);
+      expect(element.querySelector('nav.tabs a[aria-current="page"]')?.getAttribute('href')).toBe('/org/work-types/registry');
+      expect(visibleText(element.querySelector('.page-head .context'))).toBe('5 definitions: 4 built in and 1 of Acme’s');
+      expect(rows()).toEqual([
+        ['org:item-type/market-brief@3', 'Item type', 'Acme', 'Version 3, Dec 20'],
+        ['baton:item-type/research@1', 'Item type', 'Built in', 'Version 1, Nov 2'],
+        ['baton:playbook/market-research@1', 'Playbook', 'Built in', 'Version 1, Nov 2'],
+        ['baton:result-kind/finding@1', 'Result kind', 'Built in', 'Version 1, Nov 2'],
+        ['baton:handoff-package/handoff-package@1', 'Handoff package', 'Built in', 'Version 1, Nov 2'],
+      ]);
+      // Each reference to copy, as agents and the CLI name versions; baton's payload schemas change only with a release.
+      expect(element.querySelector('.defs-reg .row-item button')?.getAttribute('aria-label')).toBe('Copy the reference org:item-type/market-brief@3');
+      expect(visibleText(element.querySelector('.defs-reg footer'))).toBe('Payload schemas are built by baton from its contracts; they change only with a release.');
+      // Read only: nothing to publish here.
+      expect(element.querySelector('.btn.primary')).toBeNull();
+      await expectNoAxeViolations(element);
+    });
+
+    it('labels each value of a row on a phone, Kind as well as From and Version', async () => {
+      await page.viewport(390, 844);
+      try {
+        const {fixture, element} = await openRegistry();
+        const row = element.querySelector('.defs-reg .row-item') as HTMLElement;
+        const captions = [...row.querySelectorAll('.cell[data-label]')].map((cell) => getComputedStyle(cell, '::before').content);
+        expect(captions).toEqual(['"Kind"', '"From"', '"Version"']);
+        // A phone has no hover to read a cut value: a long reference wraps instead.
+        (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:358px';
+        await fixture.whenStable();
+        const cut = [...element.querySelectorAll('.defs-reg .row-item .trunc')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.textContent?.trim());
+        expect(cut).toEqual([]);
+      } finally {
+        await page.viewport(1440, 900);
+      }
+    });
+
+    it('narrows the list by kind and by where a document comes from, and says when nothing matches', async () => {
+      const {fixture, element, rows} = await openRegistry();
+      const pick = async (label: string, value: string) => {
+        const select = [...element.querySelectorAll('label.field')].find((one) => visibleText(one).startsWith(label))!.querySelector('select') as HTMLSelectElement;
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+        await fixture.whenStable();
+      };
+      await pick('Kind', 'item-type');
+      expect(rows().map((row) => row[0])).toEqual(['org:item-type/market-brief@3', 'baton:item-type/research@1']);
+      await pick('From', 'org');
+      expect(rows().map((row) => row[0])).toEqual(['org:item-type/market-brief@3']);
+      await pick('Kind', 'playbook');
+      expect(rows()).toEqual([['No playbook from Acme']]);
+    });
+
+    it('lists every version, a withdrawn one with its fix, once Only the latest is off', async () => {
+      const asked: string[] = [];
+      const {fixture, element, rows, replyTo} = await openRegistry(asked);
+      expect(asked).toEqual(['/v1/schemas?latest=true&limit=500']);
+      const only = [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
+      only.focus();
+      only.click();
+      await fixture.whenStable();
+      // The list stays while every version loads, so the filters and the reader's focus stay where they were.
+      expect(element.querySelector('.reg-tools')).not.toBeNull();
+      await replyTo();
+      expect(asked.at(-1)).toBe('/v1/schemas?latest=false&limit=500');
+      expect(document.activeElement).toBe(only);
+      expect(rows().slice(0, 2)).toEqual([
+        ['org:item-type/market-brief@3', 'Item type', 'Acme', 'Version 3, Dec 20'],
+        ['org:item-type/market-brief@2', 'Item type', 'Acme', 'Version 2, withdrawn Dec 20, fixed by version 3'],
+      ]);
+      // At 1440 px, beside the sidebar, the withdrawn version's words read whole.
+      (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:1136px';
+      await fixture.whenStable();
+      const version = element.querySelectorAll('.defs-reg .row-item [data-label="Version"] .trunc')[1] as HTMLElement;
+      expect(version.scrollWidth).toBeLessThanOrEqual(version.clientWidth + 1);
+      // The context still counts definitions, one per name.
+      expect(visibleText(element.querySelector('.page-head .context'))).toBe('5 definitions: 4 built in and 1 of Acme’s');
+    });
   });
 
   it('says what still works when the lists cannot load', async () => {

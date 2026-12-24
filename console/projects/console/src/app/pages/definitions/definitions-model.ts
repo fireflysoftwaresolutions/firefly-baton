@@ -202,3 +202,78 @@ export function versionRows(versions: readonly SchemaVersion[], current: number,
     return {version: version.version, label: `Version ${version.version}`, state: version.version === current ? 'current' : 'older', line: `${by}, ${day(version.published_at, now, zone)}`};
   });
 }
+
+/** A registry document's kind, as listSchemas names it. */
+export type RegistryKind = SchemaVersion['kind'];
+
+/**
+ * The registry's kinds in the order people read them: the definitions an organization publishes, then baton's payload
+ * schemas, then the meta-schemas. listSchemas answers in key order, which would put Briefing first.
+ */
+const REGISTRY_KINDS: readonly RegistryKind[] = ['item-type', 'playbook', 'result-kind', 'check-kind', 'evidence-kind', 'capability', 'handoff-package', 'briefing', 'journal-payload', 'live-event', 'webhook', 'mcp-tool', 'hook-event', 'meta'];
+const KIND_WORDS: Record<RegistryKind, string> = {
+  'item-type': 'Item type',
+  playbook: 'Playbook',
+  'result-kind': 'Result kind',
+  'check-kind': 'Check kind',
+  'evidence-kind': 'Evidence kind',
+  capability: 'Capability',
+  'handoff-package': 'Handoff package',
+  briefing: 'Briefing',
+  'journal-payload': 'Journal payload',
+  'live-event': 'Live event',
+  webhook: 'Webhook',
+  'mcp-tool': 'MCP tool',
+  'hook-event': 'Hook event',
+  meta: 'Meta-schema',
+};
+/** baton's payload schemas: built from its contracts at start, so they change only with a release (ADR 0033). */
+const PAYLOAD_KINDS = new Set<RegistryKind>(['handoff-package', 'briefing', 'journal-payload', 'live-event', 'webhook', 'mcp-tool', 'hook-event']);
+
+export const kindWords = (kind: RegistryKind): string => KIND_WORDS[kind] ?? capitalize(kind.replace(/-/g, ' '));
+export const isPayloadSchema = (kind: RegistryKind): boolean => PAYLOAD_KINDS.has(kind);
+/** The kinds in the registry's reading order. */
+export const registryKinds = (versions: readonly SchemaVersion[]): RegistryKind[] => REGISTRY_KINDS.filter((kind) => versions.some((one) => one.kind === kind));
+
+/** One document by its name: a version of the same definition is the same document. */
+const nameOf = (version: SchemaVersion) => `${version.namespace}:${version.kind}/${version.name}${version.project ? `#${version.project}` : ''}`;
+
+/** The registry in its reading order: kind, the organization's own before the built-in ones, name, newest version first. */
+export function registryInOrder(versions: readonly SchemaVersion[]): SchemaVersion[] {
+  const rank = (kind: RegistryKind) => {
+    const at = REGISTRY_KINDS.indexOf(kind);
+    return at < 0 ? REGISTRY_KINDS.length : at;
+  };
+  const own = (one: SchemaVersion) => (one.namespace === 'org' ? 0 : 1);
+  return [...versions].sort((a, b) => rank(a.kind) - rank(b.kind) || own(a) - own(b) || a.name.localeCompare(b.name) || b.version - a.version);
+}
+
+/** "56 definitions: 53 built in and 3 of Acme’s", counting one per document whatever versions are listed. */
+export function registryContext(versions: readonly SchemaVersion[], organization: string): string {
+  const names = new Map(versions.map((one) => [nameOf(one), one]));
+  const own = [...names.values()].filter((one) => one.namespace === 'org').length;
+  const builtIn = names.size - own;
+  if (!own) return `${organization} uses the ${builtIn} built-in ${builtIn === 1 ? 'definition' : 'definitions'}`;
+  return `${count(names.size, 'definition')}: ${builtIn} built in and ${own} of ${possessive(organization)}`;
+}
+
+/** "Version 3, Dec 20"; a withdrawn one says when and by which version it was fixed. */
+export function registryVersionWords(version: SchemaVersion, now: Date, zone: string): string {
+  if (!version.withdrawn_at) return `Version ${version.version}, ${day(version.published_at, now, zone)}`;
+  const fixed = version.withdrawn_by ? refParts(version.withdrawn_by)?.version : null;
+  return `Version ${version.version}, withdrawn ${day(version.withdrawn_at, now, zone)}${fixed ? `, fixed by version ${fixed}` : ''}`;
+}
+
+/** Where a document comes from: built in, the organization, or the project a project playbook belongs to. */
+export function registryFrom(version: SchemaVersion, organization: string, projectName: (id: string) => string | null): string {
+  if (version.project) return projectName(version.project) ?? 'A project';
+  return version.namespace === 'org' ? organization : 'Built in';
+}
+
+/** What the list says when its filters leave nothing: "No playbook from Acme", "Nothing built in", "No item type". */
+export function noRegistryMatch(kind: RegistryKind | null, from: 'baton' | 'org' | null, organization: string): string {
+  const noun = kind ? kindWords(kind) : null;
+  const what = noun ? `No ${/^[A-Z]{2}/.test(noun) ? noun : noun.charAt(0).toLowerCase() + noun.slice(1)}` : 'Nothing';
+  if (!from) return noun ? what : 'No definition yet';
+  return from === 'org' ? `${what} from ${organization}` : `${what} built in`;
+}

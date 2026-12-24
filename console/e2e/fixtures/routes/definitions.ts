@@ -1,9 +1,37 @@
 // The Types and playbooks pages for the fixture world, read only: one item type (getItemType), the playbooks and one
-// playbook with its document (listPlaybooks, getPlaybook), and the versions of a definition (listSchemaVersions).
-// The item types list and a template's document are answered by create-item.ts. Every other request falls through.
+// playbook with its document (listPlaybooks, getPlaybook), the versions of a definition (listSchemaVersions) and the
+// registry's documents (listSchemas). The item types list and a template's document are answered by create-item.ts.
+// Every other request falls through.
+import {readFileSync, readdirSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import type {SchemaVersion} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule} from '../server.ts';
 import {PLAYBOOKS, summaryOf, versionsOf} from '../worlds/definitions.ts';
 import {DOCUMENTS, typeOf} from './create-item.ts';
+
+const SCHEMAS = join(dirname(fileURLToPath(import.meta.url)), '../../../../contracts/schemas');
+const BUILT = '2026-11-02T09:00:00Z';
+
+/** The built-in documents of the other definition kinds, as contracts/schemas holds them (version 1 of each). */
+const OTHERS: SchemaVersion[] = (['result-kinds', 'check-kinds', 'evidence-kinds', 'capabilities'] as const).flatMap((folder) =>
+  readdirSync(join(SCHEMAS, folder))
+    .filter((name) => name.endsWith('.v1.json'))
+    .map((name) => JSON.parse(readFileSync(join(SCHEMAS, folder, name), 'utf8')) as {ref: string; kind: SchemaVersion['kind']; name: string; version: number; title: string; meta: string})
+    .map((one) => ({ref: one.ref, namespace: 'baton', kind: one.kind, name: one.name, version: one.version, title: one.title, digest: '3e91c0b4'.padEnd(64, '0'), meta: one.meta, published_at: BUILT, published_by: null}) as SchemaVersion),
+);
+
+/** baton's payload schemas, which it builds from its contracts at start. */
+const PAYLOADS: SchemaVersion[] = (['handoff-package', 'briefing', 'journal-payload', 'live-event', 'webhook', 'mcp-tool', 'hook-event'] as const).map(
+  (kind) => ({ref: `baton:${kind}/${kind}@1`, namespace: 'baton', kind, name: kind, version: 1, title: kind.replace(/-/g, ' '), digest: '3e91c0b4'.padEnd(64, '0'), published_at: BUILT, published_by: null}) as SchemaVersion,
+);
+
+/** Every version of every document, in listSchemas' order: kind, namespace, name, the newest version first. */
+function registry(): SchemaVersion[] {
+  const types = DOCUMENTS.flatMap((one) => versionsOf('item-type', one.key, {ref: one.ref, title: one.title, version: one.version}));
+  const playbooks = PLAYBOOKS.flatMap((one) => versionsOf('playbook', one.name, one));
+  return [...types, ...playbooks, ...OTHERS, ...PAYLOADS].sort((a, b) => a.kind.localeCompare(b.kind) || a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) || b.version - a.version);
+}
 
 const definitions: RouteModule = ({path, method, url, json, problem, scenario}) => {
   if (method !== 'GET') return false;
@@ -23,6 +51,13 @@ const definitions: RouteModule = ({path, method, url, json, problem, scenario}) 
   if (playbook) {
     const found = PLAYBOOKS.find((one) => one.name === playbook[2] && one.ref.startsWith(`${playbook[1]}:`));
     return found ? (json(200, {summary: summaryOf(found), digest: '3e91c0b4'.padEnd(64, '0'), document: found}), true) : (problem(404, 'not-found'), true);
+  }
+  if (path === '/v1/schemas') {
+    if (scenario === 'error') return (problem(500, 'unavailable'), true);
+    const all = registry();
+    // latest: the newest version of each name that is not withdrawn.
+    const items = url.searchParams.get('latest') === 'true' ? all.filter((one) => !one.withdrawn_at && !all.some((other) => other !== one && !other.withdrawn_at && other.kind === one.kind && other.namespace === one.namespace && other.name === one.name && other.version > one.version)) : all;
+    return (json(200, {items, next_cursor: null}), true);
   }
   const versions = /^\/v1\/schemas\/(item-type|playbook)\/([a-z][a-z0-9_-]*)\/versions$/.exec(path);
   if (versions) {
