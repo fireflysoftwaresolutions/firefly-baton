@@ -3262,7 +3262,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a step against named evidence
-         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123). This operation is never through a token an agent holds (403 person-required; a chat approver uses baton_step_approve, which the host confirms); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). The approver may answer from a session of any project, or from the console: an approval is the approver's answer, not running the step, so run-in-another-project never applies to it (R54.12, D543).
+         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). An approval meets one role only: it counts toward the most exclusive role its member holds that still lacks approvals (requester, then maintainer, contributor, viewer), so a step that needs the requester's and a maintainer's approval needs two members, even when the run's owner also maintains the project (D859). While the step waits for its approvals, an approval that would count toward none of those still needed answers 403 forbidden before anything is recorded, with the approvals still needed in missing (for example ["1 approval by maintainer"]): the caller holds none of their roles (requester: the run's owner; a project role: its holders on the run's project), or their approval counts already (D858, D861). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123). This operation is never through a token an agent holds (403 person-required; a chat approver uses baton_step_approve, which the host confirms); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). The approver may answer from a session of any project, or from the console: an approval is the approver's answer, not running the step, so run-in-another-project never applies to it (R54.12, D543).
          */
         post: operations["approveStep"];
         delete?: never;
@@ -8970,7 +8970,7 @@ export interface components {
             criterion?: {
                 [key: string]: unknown;
             };
-            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing */
+            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing; forbidden from approveStep: the approvals the step still needs, none of which the caller's approval would count toward */
             missing?: string[];
             /** @description capability-missing: the capability the assignee lacks */
             capability?: string;
@@ -9348,7 +9348,7 @@ export interface components {
              * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             run: string | null;
-            /** @description getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request; omitted in lists and in a read with as_of */
+            /** @description getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request, and for a reader who holds no role on the run's project now: the request stays readable to its addressee and the run's owner, the project's results do not (R1.5); omitted in lists and in a read with as_of */
             approver_inputs?: components["schemas"]["ApproverInputs"] | null;
             /** @description Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system */
             from: components["schemas"]["Attribution"];
@@ -10445,7 +10445,7 @@ export interface components {
             /** @description The marks of the results the step uses and produced (input_changed, source_changed, source_missing), computed at read time, which an approver reads before approving (R37.9, R44.4, R44.5) */
             marks?: components["schemas"]["ResultMark"][];
             last_checkpoint?: components["schemas"]["StepCheckpoint"] | null;
-            /** @description The step's approvals, oldest first (the console's Run view, D94) */
+            /** @description The step's approvals, oldest first (the console's Run view, D94); each counts toward one role the step's approvals name (D859) */
             approvals?: components["schemas"]["Approval"][];
             /** @description The results recorded for the step, oldest first */
             results?: string[];

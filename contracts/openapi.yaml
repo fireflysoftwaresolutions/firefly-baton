@@ -8623,7 +8623,14 @@ paths:
         it (D127, ADR 0043). When no member may, baton opens none: the step''s needs name the role and say that no
         member can now, and the run''s owner gets an inbox notice (D121). Answering the request with answerRequest or
         baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks
-        the approval relies on when the step requires any, else the results the step produced (D124). The last
+        the approval relies on when the step requires any, else the results the step produced (D124). An approval
+        meets one role only: it counts toward the most exclusive role its member holds that still lacks approvals
+        (requester, then maintainer, contributor, viewer), so a step that needs the requester''s and a maintainer''s
+        approval needs two members, even when the run''s owner also maintains the project (D859). While the step waits
+        for its approvals, an approval that would count toward none of those still needed answers 403 forbidden
+        before anything is recorded, with the approvals still needed in missing (for example ["1 approval by
+        maintainer"]): the caller holds none of their roles (requester: the run''s owner; a project role: its holders
+        on the run''s project), or their approval counts already (D858, D861). The last
         approval the step needs closes it with the outcome approved, and the run follows that transition in the same
         transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step''s other open
         approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due
@@ -8662,9 +8669,10 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: a member the step's approvals name (their project role on the run's project, or the run's starter for
-          requester), never a producer of what it approves; never through a token an agent holds (403 person-required)
+          requester) whose approval counts toward one the step still needs (403 forbidden naming the missing ones),
+          never a producer of what it approves; never through a token an agent holds (403 person-required)
         viewer: refused
-      x-baton-problems: [self-approval, transition-not-allowed, person-required, person-confirmation-required]
+      x-baton-problems: [forbidden, self-approval, transition-not-allowed, person-required, person-confirmation-required]
   /v1/runs/{runId}/steps/{stepId}:assign:
     post:
       operationId: assignStep
@@ -20899,7 +20907,8 @@ components:
         missing:
           type: array
           items: {type: string}
-          description: 'exit-criteria-unmet: every result kind, check kind and approval still missing'
+          description: 'exit-criteria-unmet: every result kind, check kind and approval still missing; forbidden from
+            approveStep: the approvals the step still needs, none of which the caller''s approval would count toward'
         capability: {type: string, description: 'capability-missing: the capability the assignee lacks'}
         run_project:
           type: object
@@ -21609,8 +21618,9 @@ components:
           - {$ref: '#/components/schemas/ApproverInputs'}
           - {type: 'null'}
           description: 'getRequest of a step approval request to a member: what the step uses that the member wrote and
-            what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request;
-            omitted in lists and in a read with as_of'
+            what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request,
+            and for a reader who holds no role on the run''s project now: the request stays readable to its addressee and
+            the run''s owner, the project''s results do not (R1.5); omitted in lists and in a read with as_of'
         from:
           $ref: '#/components/schemas/Attribution'
           description: 'Who asked; for a request baton opens itself (a run step''s approval request), the run''s owner as
@@ -23423,7 +23433,8 @@ components:
         approvals:
           type: array
           items: {$ref: '#/components/schemas/Approval'}
-          description: The step's approvals, oldest first (the console's Run view, D94)
+          description: 'The step''s approvals, oldest first (the console''s Run view, D94); each counts toward one role
+            the step''s approvals name (D859)'
         results:
           type: array
           items: {type: string, pattern: '^res_[0-9a-hjkmnp-tv-z]{26}$'}

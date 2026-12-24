@@ -7959,7 +7959,7 @@
        "type": "null"
       }
      ],
-     "description": "getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request; omitted in lists and in a read with as_of"
+     "description": "getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request, and for a reader who holds no role on the run's project now: the request stays readable to its addressee and the run's owner, the project's results do not (R1.5); omitted in lists and in a read with as_of"
     },
     "from": {
      "$ref": "#/$defs/Attribution",
@@ -11374,7 +11374,7 @@
      "items": {
       "$ref": "#/$defs/Approval"
      },
-     "description": "The step's approvals, oldest first (the console's Run view, D94)"
+     "description": "The step's approvals, oldest first (the console's Run view, D94); each counts toward one role the step's approvals name (D859)"
     },
     "results": {
      "type": "array",
