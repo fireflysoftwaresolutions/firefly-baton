@@ -46,7 +46,7 @@ AC-41	named	[e2e] Replay never grants back in time
 AC-42	named	Replay is idempotent and never overwrites newer records
 AC-43	named	[e2e] An altered entry breaks the chain at that entry
 AC-44	named	A deleted entry is detected
-AC-45	named	Erasure keeps the journal verifiable
+AC-45	open	Erasure keeps the journal verifiable
 AC-46	named	An unnamed commit with two live sessions is ambiguous
 AC-47	named	The journal holds no content
 AC-48	named	Queries by path match by overlap
