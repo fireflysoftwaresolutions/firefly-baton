@@ -62,6 +62,7 @@ async function serve(fixture: ComponentFixture<Host>, record: Handoff, sessions:
       else if (url === '/v1/sessions') request.flush({items: sessions, next_cursor: null});
       else if (url === '/v1/sessions/ses_ana_cc') request.flush(session({id: 'ses_ana_cc', state: 'ended'}));
       else if (url === '/v1/handoffs/hof_rollout:accept') request.flush({...record, state: 'accepted', claims_parked_until: '2026-12-21T17:42:05Z'});
+      else if (url === '/v1/items/T-ihu5cyodam75') request.flush({id: 'T-ihu5cyodam75', title: 'Refunds API', type: 'task', project: {id: 'prj_payments', key: 'acme/payments'}});
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
     }
     await fixture.whenStable();
@@ -171,6 +172,18 @@ async function openLock(posts: {url: string; body: unknown}[]) {
 const button = (element: HTMLElement, name: string) => [...element.querySelectorAll('button')].find((one) => visibleText(one) === name) as HTMLButtonElement | undefined;
 
 describe('InboxDetail', () => {
+  it('names the work a handoff carries as its card does, by its title, never its id first', async () => {
+    const {element} = await render({...handoff([]), items: ['T-ihu5cyodam75', 'T-ihu5gone0001']}, []);
+    const carried = [...element.querySelectorAll('.carries .work')];
+    const link = carried[0].querySelector('a') as HTMLAnchorElement;
+    expect(visibleText(link)).toBe('Refunds API');
+    expect(link.getAttribute('href')).toBe('/items/T-ihu5cyodam75');
+    expect(visibleText(carried[0].querySelector('.sub'))).toBe('Task · Payments');
+    expect(element.querySelector('.carries')!.textContent).not.toContain('T-ihu5cyodam75');
+    // Work the reader cannot read is named by its id, the one thing known about it.
+    expect(visibleText(carried[1])).toBe('T-ihu5gone0001');
+  });
+
   it('asks the holder of a lock that ends to renew it or let it go, saying what happens otherwise and what else renews it', async () => {
     const {fixture, element} = await openLock([]);
     expect(fixture.componentInstance.detail().title()).toBe('Your lock on Fee elasticity notes ends at 18:00');

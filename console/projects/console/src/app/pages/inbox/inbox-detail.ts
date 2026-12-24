@@ -63,7 +63,7 @@ import {inUseLink, settingsLink} from '../../core/routes';
 export type InboxSelection = {readonly kind: 'item'; readonly item: InboxItem} | {readonly kind: 'sent-handoff'; readonly id: string} | {readonly kind: 'sent-request'; readonly id: string};
 
 type Loaded =
-  | {readonly kind: 'handoff'; readonly item: InboxItem | null; readonly handoff: Handoff; readonly mine: boolean; readonly sessions: readonly Session[]; readonly waiters: readonly Claim[]; readonly items: readonly string[]; readonly runs: readonly string[]; readonly senderLive: boolean; readonly maxHoldHours: number; readonly connectorLeaseMinutes: number}
+  | {readonly kind: 'handoff'; readonly item: InboxItem | null; readonly handoff: Handoff; readonly mine: boolean; readonly sessions: readonly Session[]; readonly waiters: readonly Claim[]; readonly items: readonly string[]; readonly works: readonly (WorkItem | null)[]; readonly runs: readonly string[]; readonly senderLive: boolean; readonly maxHoldHours: number; readonly connectorLeaseMinutes: number}
   | {readonly kind: 'request'; readonly item: InboxItem | null; readonly request: Request; readonly mine: boolean; readonly claim: Claim | null; readonly askerSession: Session | null; readonly windowHours: number; readonly plan: {readonly id: string; readonly version: number | null} | null}
   | {readonly kind: 'take'; readonly item: InboxItem | null; readonly request: Request; readonly mine: boolean; readonly work: {readonly title: string; readonly link: readonly string[] | null}}
   | {readonly kind: 'decision'; readonly item: InboxItem; readonly decision: Decision}
@@ -411,7 +411,7 @@ export class InboxDetail {
   private async readHandoff(id: string, item: InboxItem | null): Promise<Loaded> {
     const handoff = await firstValueFrom(this.api.get('/v1/handoffs/{handoffId}', {path: {handoffId: id}}));
     const mine = handoff.receiver.member?.id === this.readerId() || (!!handoff.receiver.team && handoff.sender.member?.id !== this.readerId());
-    const [sessions, waiters, items, sender, policy] = await Promise.all([
+    const [sessions, waiters, works, sender, policy] = await Promise.all([
       mine && handoff.project
         ? firstValueFrom(this.api.get('/v1/sessions', {query: {project: handoff.project, member: 'me', live: true, limit: 50}}))
             .then((page) => page.items)
@@ -426,13 +426,7 @@ export class InboxDetail {
               .catch(() => null),
           ),
       ).then((found) => found.filter((one): one is Claim => !!one)),
-      Promise.all(
-        handoff.items.map((itemId) =>
-          firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}}))
-            .then((found) => found.title)
-            .catch(() => itemId),
-        ),
-      ),
+      Promise.all(handoff.items.map((itemId) => firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}})).catch(() => null))),
       handoff.sender.session
         ? firstValueFrom(this.api.get('/v1/sessions/{sessionId}', {path: {sessionId: handoff.sender.session.id}}))
             .then((session) => ({live: session.state !== 'ended', run: session.run ?? null}))
@@ -442,9 +436,11 @@ export class InboxDetail {
         ? firstValueFrom(this.api.get('/v1/projects/{projectId}/policy', {path: {projectId: handoff.project}})).catch(() => null)
         : Promise.resolve(null),
     ]);
+    // Its work by title, or by id where the reader cannot read it.
+    const items = works.map((work, index) => work?.title ?? handoff.items[index]);
     // A run is named by its headline when the sender's session runs it ("Refunds split"), else by its id.
     const runs = handoff.runs.map((runId) => (sender.run?.id === runId ? sender.run.headline : runId));
-    return {kind: 'handoff', item, handoff, mine, sessions, waiters, items, runs, senderLive: sender.live, maxHoldHours: Math.round((policy?.effective.max_hold_minutes ?? 480) / 60), connectorLeaseMinutes: policy?.effective.connector_claim_lease_minutes ?? 60};
+    return {kind: 'handoff', item, handoff, mine, sessions, waiters, items, works, runs, senderLive: sender.live, maxHoldHours: Math.round((policy?.effective.max_hold_minutes ?? 480) / 60), connectorLeaseMinutes: policy?.effective.connector_claim_lease_minutes ?? 60};
   }
 
   private async readRequest(id: string, item: InboxItem | null): Promise<Loaded> {

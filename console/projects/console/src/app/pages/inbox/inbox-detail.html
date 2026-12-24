@@ -31,8 +31,17 @@
             <p class="released">{{ line }}</p>
           }
           <ul class="carries">
-            @for (title of loaded.items; track $index) {
-              <li class="line"><code>{{ loaded.handoff.items[$index] }}</code> {{ title === loaded.handoff.items[$index] ? '' : title }}</li>
+            <!-- Each piece of work as its board card names it: the title as the link, its type and project; the id
+                 only for work the reader cannot read. -->
+            @for (work of loaded.works; track $index) {
+              <li class="work">
+                @if (work) {
+                  <a class="work-title" [routerLink]="['/items', work.id]">{{ work.title }}</a>
+                  <p class="sub">{{ typeWord(work.type) }} · {{ projectName() }}</p>
+                } @else {
+                  <code>{{ loaded.handoff.items[$index] }}</code>
+                }
+              </li>
             }
             @if (loaded.handoff.claims.length) {
               <li class="claims">
