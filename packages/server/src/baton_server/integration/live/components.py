@@ -32,7 +32,7 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_server.coordination.domain.events import HolderNotice
 from baton_server.execution.application.ports import IdentityGateway, ProjectResolver, SessionFilter, SessionRepository
-from baton_server.identity.domain.events import MemberDeactivated
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.integration.live.stream import (
     LEASE_WARNINGS,
     TYPE_PREFIX,
@@ -275,6 +275,11 @@ class LiveFanOut:
 
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
+        self.hub.close_member(fact.org_id, fact.member_id)
+
+    @app_event_listener
+    async def on_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        """Deactivated again after a restore with no successor: their streams close as at any deactivation."""
         self.hub.close_member(fact.org_id, fact.member_id)
 
 

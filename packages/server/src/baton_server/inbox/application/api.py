@@ -25,7 +25,12 @@ from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
 from baton_server.coordination.domain.events import ItemLockRenewed
-from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered, MemberDeactivated
+from baton_server.identity.domain.events import (
+    ConnectorTokenExpiring,
+    DeviceRegistered,
+    MemberDeactivated,
+    MemberDeactivatedWithoutHandoff,
+)
 from baton_server.inbox.application.asks import StandingAsks
 from baton_server.inbox.application.bodies import InboxBodies
 from baton_server.inbox.application.ports import MentionTarget, RoleApprovals, StepApprovalFacts, StepApprovalState
@@ -195,6 +200,11 @@ class InboxApi:
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
         """A deactivated member approves nothing: their open step approval requests are withdrawn (OQ-83)."""
+        await self.steps.member_left(fact.org_id, fact.member_id)
+
+    @app_event_listener
+    async def on_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        """Deactivated again after a restore with no successor: they approve nothing either."""
         await self.steps.member_left(fact.org_id, fact.member_id)
 
     @app_event_listener

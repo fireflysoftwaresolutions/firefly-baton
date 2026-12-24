@@ -23,7 +23,7 @@ from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
 from baton_server.identity.application.api import IdentityApi
-from baton_server.identity.domain.events import MemberDeactivated
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.inbox.application.asks import StandingAsks
 from baton_server.inbox.application.ports import InboxRepository
 from baton_server.journal.application.api import Entry, EntryObserver
@@ -105,6 +105,11 @@ class PlaceholderAsks(EntryObserver):
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
         """A deactivated admin is asked nothing."""
+        await self._restaff(fact.org_id, await self._admins(fact.org_id))
+
+    @app_event_listener
+    async def on_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        """Deactivated again after a restore with no successor: asked nothing either."""
         await self._restaff(fact.org_id, await self._admins(fact.org_id))
 
     async def _admins(self, org_id: uuid.UUID) -> frozenset[uuid.UUID]:

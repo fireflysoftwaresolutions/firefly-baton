@@ -26,7 +26,12 @@ from pyfly.container import Provider, component, service
 from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
-from baton_server.identity.domain.events import MemberDeactivated, TeamMemberLowered, TeamMemberRemoved
+from baton_server.identity.domain.events import (
+    MemberDeactivated,
+    MemberDeactivatedWithoutHandoff,
+    TeamMemberLowered,
+    TeamMemberRemoved,
+)
 from baton_server.journal.application.api import Entry, EntryObserver
 from baton_server.knowledge.application.ports import (
     AskInbox,
@@ -151,8 +156,16 @@ class LessonAsks:
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
         """The projects the member held a role in: a former member is asked nothing."""
-        held = await self._d.portfolio.projects_of_members(fact.org_id, [fact.member_id])
-        self.changed(fact.org_id, held.get(fact.member_id, frozenset()))
+        await self._left(fact.org_id, fact.member_id)
+
+    @app_event_listener
+    async def on_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        """Deactivated again after a restore with no successor: asked nothing either."""
+        await self._left(fact.org_id, fact.member_id)
+
+    async def _left(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
+        held = await self._d.portfolio.projects_of_members(org_id, [member_id])
+        self.changed(org_id, held.get(member_id, frozenset()))
 
     async def roles_changed(
         self, org_id: uuid.UUID, *, teams: Collection[uuid.UUID], members: Collection[uuid.UUID]

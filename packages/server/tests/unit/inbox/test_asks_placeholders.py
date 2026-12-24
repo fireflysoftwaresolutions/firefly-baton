@@ -11,7 +11,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.identity.application.imports import ImportIdentities
 from baton_server.identity.application.people import record
-from baton_server.identity.domain.events import MemberDeactivated
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.inbox.application.asks import StandingAsks
 from baton_server.inbox.application.placeholder_asks import PlaceholderAsks
@@ -156,6 +156,15 @@ async def test_the_ask_follows_who_is_an_admin(placeholders: Placeholders) -> No
     assert placeholders.admins_asked(found) == {ANA, CARL}
     placeholders.state.members[CARL].status = MemberStatus.DEACTIVATED
     await placeholders.asks.on_member_deactivated(MemberDeactivated(ORG, CARL, ANA, uuid.uuid4()))
+    assert placeholders.admins_asked(found) == {ANA}
+
+
+async def test_an_admin_deactivated_again_after_a_restore_with_no_successor_is_asked_nothing(
+    placeholders: Placeholders,
+) -> None:
+    found = await placeholders.imported()
+    placeholders.state.members[BEN].status = MemberStatus.DEACTIVATED
+    await placeholders.asks.on_member_deactivated_without_handoff(MemberDeactivatedWithoutHandoff(ORG, BEN))
     assert placeholders.admins_asked(found) == {ANA}
 
 

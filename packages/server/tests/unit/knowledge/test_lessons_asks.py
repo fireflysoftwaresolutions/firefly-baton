@@ -10,7 +10,12 @@ import pytest
 from pyfly.data.transaction import TransactionTemplate
 
 from baton_protocol.ids import encode
-from baton_server.identity.domain.events import MemberDeactivated, TeamMemberLowered, TeamMemberRemoved
+from baton_server.identity.domain.events import (
+    MemberDeactivated,
+    MemberDeactivatedWithoutHandoff,
+    TeamMemberLowered,
+    TeamMemberRemoved,
+)
 from baton_server.knowledge.adapters.persistence.units import PyflyUnitAsks
 from baton_server.knowledge.application.asks import LessonAskDeps, LessonAsks, ask_summary
 from baton_server.knowledge.application.lessons import LessonDeps, LessonService
@@ -267,6 +272,16 @@ async def test_a_deactivated_member_is_no_longer_asked(asks: AskHarness) -> None
     await asks.waiting_lesson()
     del asks.people.roles[BEN]  # identity counts a former member as no active person
     await asks.asks.on_member_deactivated(MemberDeactivated(ORG, BEN, ANA, uuid.uuid4()))
+    await asks.unit.commit()
+    assert asks.asked() == {ANA}
+
+
+async def test_a_member_deactivated_again_after_a_restore_with_no_successor_is_no_longer_asked(
+    asks: AskHarness,
+) -> None:
+    await asks.waiting_lesson()
+    del asks.people.roles[BEN]
+    await asks.asks.on_member_deactivated_without_handoff(MemberDeactivatedWithoutHandoff(ORG, BEN))
     await asks.unit.commit()
     assert asks.asked() == {ANA}
 

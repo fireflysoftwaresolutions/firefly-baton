@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.integration.live.components import LiveFanOut
 from baton_server.integration.live.controller import events
 from baton_server.integration.live.stream import (
@@ -249,6 +250,19 @@ async def test_revocations_close_the_streams_they_name() -> None:
     assert (by_token.closed, by_console.closed, other.closed) == (True, True, False)
     assert streams.close_member(ORG, BEN) == 1
     assert other.closed
+
+
+@pytest.mark.parametrize("successor", [True, False], ids=["with-successor", "without-successor"])
+async def test_a_deactivated_member_loses_their_streams_with_a_successor_or_without(successor: bool) -> None:
+    source = Source([])
+    fan_out = LiveFanOut(source, None, None)  # pyright: ignore[reportArgumentType] - the hub below reads neither
+    fan_out.hub = StreamHub(source, Rights(), resolved, clock=Clock())
+    hers, other = fan_out.hub.open(reader(BEN), StreamFilter()), fan_out.hub.open(reader(), StreamFilter())
+    if successor:
+        await fan_out.on_member_deactivated(MemberDeactivated(ORG, BEN, uuid.uuid4(), uuid.uuid4()))
+    else:
+        await fan_out.on_member_deactivated_without_handoff(MemberDeactivatedWithoutHandoff(ORG, BEN))
+    assert (hers.closed, other.closed) == (True, False)
 
 
 async def test_a_stopping_replica_ends_every_open_stream_and_opens_no_new_one() -> None:
