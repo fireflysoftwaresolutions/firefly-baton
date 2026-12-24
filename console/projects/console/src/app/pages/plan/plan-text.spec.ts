@@ -75,6 +75,7 @@ describe('PlanText', () => {
     await expectNoAxeViolations(element);
   });
 
+  // AC-101: the changelog line of the revision that reset an approval names the version that approval covered
   it('lists revisions newest first with a way to read an older version, read only', async () => {
     const element = await render();
     const rows = [...element.querySelectorAll('.revisions .row-item')] as HTMLElement[];

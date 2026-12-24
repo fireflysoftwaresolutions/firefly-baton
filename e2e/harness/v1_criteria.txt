@@ -38,12 +38,12 @@ AC-33	open	A kind that needs no claim is not checked
 AC-34	named	Advise warns, lets the edit through and grants only intent
 AC-35	named	Lockfiles are exempt
 AC-36	named	Shared-by-default files take shared automatic claims
-AC-37	open	A policy change waits for the next renewal
+AC-37	named	A policy change waits for the next renewal
 AC-38	named	Fail closed pauses covered edits only
 AC-39	named	Ignored paths are never sent
 AC-40	named	[e2e] Fail open allows, warns and replays
 AC-41	named	[e2e] Replay never grants back in time
-AC-42	open	Replay is idempotent and never overwrites newer records
+AC-42	named	Replay is idempotent and never overwrites newer records
 AC-43	named	[e2e] An altered entry breaks the chain at that entry
 AC-44	named	A deleted entry is detected
 AC-45	named	Erasure keeps the journal verifiable
@@ -100,7 +100,7 @@ AC-97	named	A dependency cycle is refused
 AC-98	named	A parent with open children cannot be done
 AC-99	named	A mention notifies
 AC-100	named	Search shows only what the reader may see
-AC-101	open	A changed approved plan goes back to draft
+AC-101	named	A changed approved plan goes back to draft
 AC-102	named	A revision with the same body keeps the approval
 AC-103	open	Requirement ids in a plan are addressable
 AC-104	open	Presence shows sessions and locks
@@ -325,7 +325,7 @@ AC-326	named	Leaving a team hands the open work over
 AC-327	open	[e2e] The team view shows each person with their agents, availability and load
 AC-328	open	Away people are offered no work, and their notes stay private
 AC-329	open	[e2e] The lock of work that is not code renews while the work goes on
-AC-330	open	devkit's crew roles map to step roles, and no agent is accountable
+AC-330	named	devkit's crew roles map to step roles, and no agent is accountable
 AC-331	open	A team takes its work, and an agent needs a person who may work in the project
 AC-332	open	Steps take the plan's default accountable, or the run's owner
 AC-333	open	The overview a lead reads counts what needs her

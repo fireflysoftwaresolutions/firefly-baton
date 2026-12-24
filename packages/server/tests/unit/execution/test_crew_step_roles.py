@@ -14,8 +14,7 @@ RAJ, RAJS_AGENT = OWNER, BEN_AGENT
 
 
 def test_lane_steps_answer_to_the_runs_owner_and_no_lane_or_agent_becomes_accountable() -> None:
-    """AC-330 (in part: devkit has no field to name the crew member it makes accountable for a kind of work, so the
-    review step's responsible is set by the lane devkit names for it, not taken from that accountable): Raj's run has
+    """AC-330: devkit's crew roles map to step roles through assignStep (D944): Raj's run has
     "api" worked by the lane backend and "review" by the lane code reviewer; each step answers to Raj; making the
     code reviewer's lane or Raj's agent the api step's accountable is refused with "The accountable is one person."
     and changes nothing."""
