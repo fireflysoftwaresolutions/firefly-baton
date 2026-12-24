@@ -10,6 +10,8 @@ The levels:
   decision 15). One deployment per scenario; nothing is seeded.
 - **integration**: a server test against a real PostgreSQL (`packages/server/tests/integration`).
 - **unit**: a server or console test of one rule (`packages/server/tests/unit`, the console's `*.spec.ts`).
+- **web**: a server test of the HTTP layer and the answers it builds, checked against `contracts/openapi.yaml`, with
+  no database (`packages/server/tests/web`).
 - **console**: the console's Playwright suite against its own fixture server (`console/e2e`).
 
 The state:
