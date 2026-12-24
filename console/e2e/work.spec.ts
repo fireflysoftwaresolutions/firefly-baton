@@ -20,6 +20,19 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('keeps every card’s footer inside its card, its due line wrapping rather than running out', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    await expect(page.locator('.wcard').first()).toBeVisible();
+    const outside = await page.locator('.wcard').evaluateAll((cards) =>
+      cards.flatMap((card) => {
+        const edge = card.getBoundingClientRect().right;
+        return [...card.querySelectorAll('footer *')].filter((part) => part.getBoundingClientRect().right > edge + 0.5).map((part) => `${card.querySelector('.wtitle')?.textContent?.trim()}: ${part.textContent?.trim()}`);
+      }),
+    );
+    expect(outside).toEqual([]);
+  });
+
   test('keeps the column heads in view while the board scrolls, where every column fits', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'A phone shows one column at a time, each cell naming its column.');
     await world('full', 'lea');
