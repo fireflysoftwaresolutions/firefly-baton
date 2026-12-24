@@ -50,6 +50,8 @@ test('accepts a handoff from the keyboard, through the host, and moves focus to 
   await expect(board.getByText('1 thing waits for you: a handoff from Lea Park')).toBeVisible();
   const choice = board.getByRole('radio', {checked: true});
   await expect(choice).toHaveAccessibleName(/Claude Cowork/);
+  // The outcome line writes a section's place as the console does, file › section.
+  await expect(board.locator('.consequence').first()).toContainText('EU fee report.docx › 3 Fees by country');
   await choice.focus();
   await page.keyboard.press('Tab');
   await expect(board.getByRole('button', {name: 'Accept handoff'})).toBeFocused();
