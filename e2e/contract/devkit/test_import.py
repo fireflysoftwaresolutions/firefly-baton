@@ -156,6 +156,7 @@ def test_a_note_heading_baton_has_no_kind_for_is_served_as_a_section_of_kind_oth
     assert sections["purpose"] == (None, "Card and bank payments for the shop.")
 
 
+@pytest.mark.criteria("AC-115")
 def test_a_work_item_keeps_its_id_state_and_history_without_a_live_lock(imported: Imported) -> None:
     item = read(imported.api, "getItem", itemId="T-iabc00aaaaaa")
     assert (item["id"], item["title"], item["state"]) == ("T-iabc00aaaaaa", "[API] Refund endpoint", "in_progress")
@@ -164,6 +165,9 @@ def test_a_work_item_keeps_its_id_state_and_history_without_a_live_lock(imported
     changelog = every(imported.api, "listItemChangelog", path={"itemId": "T-iabc00aaaaaa"})
     originals = sorted(moment(e["original_time"]) for e in changelog if e.get("original_time"))
     assert originals == [moment("2026-11-19T08:00:00Z"), moment("2026-11-19T10:00:00Z"), moment("2026-11-20T09:00:00Z")]
+    history = [e for e in changelog if e.get("original_time")]
+    assert len(history) == item["version"], "one changelog line per version, as devkit kept them"
+    assert {e["attribution"]["trust"] for e in history} == {"imported"}, "each line is marked imported"
 
 
 def test_devkit_states_map_to_batons_and_old_ids_keep_their_eleven_characters(imported: Imported) -> None:
@@ -200,6 +204,7 @@ def test_lessons_keep_their_provenance(imported: Imported) -> None:
     assert bens["scope"]["kind"] == "global"
 
 
+@pytest.mark.criteria("AC-197")
 def test_the_reports_say_whom_the_lessons_reach_and_split_the_waiting_ones(imported: Imported) -> None:
     # Ana wrote two lessons of globex/billing herself: one devkit archived, which reaches nobody (D444), and one open,
     # which reaches the project's readers; an agent wrote her third; Ben's identity stays a placeholder. The imported
