@@ -11,6 +11,8 @@ export interface ProblemContext {
   readonly organization?: string;
   /** The kind of source the claim is in: a watched folder's root reads "the whole folder", a git source's "the whole repository". */
   readonly sourceKind?: NonNullable<Claim['source']>['kind'];
+  /** A maintainer of the project to ask, by name: "Lea Park". */
+  readonly maintainer?: string;
   readonly now?: Date;
   readonly zone?: string;
 }
@@ -73,8 +75,11 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
       return 'You cannot approve work done on your own behalf. Ask another maintainer.';
     case 'archived-project':
       return `${project} is archived: it takes no new claims or changes.`;
-    case 'root-claim-needs-maintainer':
-      return `Claiming the whole ${context.sourceKind === 'folder' ? 'folder' : 'repository'} needs a maintainer in an enforce project.`;
+    case 'root-claim-needs-maintainer': {
+      // Maintainers and organization admins may claim a source's root (claims.py); a kind not known reads "source".
+      const whole = context.sourceKind === 'folder' ? 'folder' : context.sourceKind === 'git' ? 'repository' : 'source';
+      return `Claiming the whole ${whole} needs a maintainer of ${project} or an admin, because ${project} stops conflicting edits. Claim the part you work on, or ask ${context.maintainer ?? 'a maintainer'}.`;
+    }
     case 'carried-elsewhere':
       return 'This claim is already in another handoff.';
     case 'already-accepted':

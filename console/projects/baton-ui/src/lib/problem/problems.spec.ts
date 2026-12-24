@@ -30,12 +30,22 @@ describe('problem sentences', () => {
     expect(problemSentence(problem('legal-hold'), {organization: 'Acme'})).toBe('Acme is under a legal hold, so this cannot be removed now.');
   });
 
-  it('names the whole folder when a claim on a watched folder’s root needs a maintainer', () => {
-    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'folder'})).toBe('Claiming the whole folder needs a maintainer in an enforce project.');
+  it('names the whole folder, who may claim it, why, and the next step when a claim on a watched folder’s root needs a maintainer', () => {
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'folder', project: 'Payments', maintainer: 'Lea Park'})).toBe(
+      'Claiming the whole folder needs a maintainer of Payments or an admin, because Payments stops conflicting edits. Claim the part you work on, or ask Lea Park.',
+    );
   });
 
   it('names the whole repository when a claim on a git source’s root needs a maintainer', () => {
-    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'git'})).toBe('Claiming the whole repository needs a maintainer in an enforce project.');
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'git', project: 'Payments', maintainer: 'Lea Park'})).toBe(
+      'Claiming the whole repository needs a maintainer of Payments or an admin, because Payments stops conflicting edits. Claim the part you work on, or ask Lea Park.',
+    );
+  });
+
+  it('names a whole source of another kind, or of no known kind, with a neutral word and asks a maintainer when none is named', () => {
+    const sentence = 'Claiming the whole source needs a maintainer of this project or an admin, because this project stops conflicting edits. Claim the part you work on, or ask a maintainer.';
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}))).toBe(sentence);
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'documents'})).toBe(sentence);
   });
 
   it('takes the retry time of a rate limit from the problem', () => {
