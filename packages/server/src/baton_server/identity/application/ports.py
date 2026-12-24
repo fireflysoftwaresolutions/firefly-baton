@@ -212,6 +212,11 @@ class MemberRepository(Protocol):
         counted under it (data-model.md)."""
         ...
 
+    async def lock_merged_into(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[Member]:
+        """The import placeholders merged into the member (R32.3), oldest first, their rows locked for the rest of
+        the unit (``FOR UPDATE``)."""
+        ...
+
     async def capabilities(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, tuple[str, ...]]:

@@ -5,7 +5,8 @@ and erasure"), in the erasure's unit:
 - the idempotency rows of the member's tokens and console sessions (stored answers can hold their name);
 - in every import whose identity map names the member, the ``user@machine`` identities mapped to them become the
   pseudonym, as keys of the map and wherever the report names them: chain breaks' files, problem lines, and the chain
-  names of its private state;
+  names of its private state; so does the identity of each import placeholder merged into her (R32.3), in every
+  import whose report names it;
 - in every member's inbox, done or not, each name the member had, now or in an earlier version of her record,
   becomes the pseudonym wherever baton worded it into a summary ("Lea Park broke your claim on …", "DOC-3 is no
   longer yours, changed by Lea Park"): a summary keeps words, not the ids it was written from, so the name identity
@@ -105,10 +106,20 @@ OTHERS_TEXTS: Final = (
     "UNION ALL SELECT c.summary_text_id FROM baton.person_confirmations c WHERE c.org_id = :org_id "
     "AND strpos(c.path, :member_typeid) > 0))"
 )
-NAMING: Final = (
-    "SELECT m.id, m.identity_map, m.report FROM baton.imports m WHERE m.org_id = :org_id AND EXISTS "
+# The imports whose map names her, or whose report names the identity of a placeholder merged into her (a map names
+# only a person, so a placeholder's identity is one the import's records named and its map left out), on the
+# organization's range of imports_pkey.
+NAMING: Final = text(
+    "SELECT m.id, m.identity_map, m.report FROM baton.imports m WHERE m.org_id = :org_id AND (EXISTS "
     "(SELECT 1 FROM jsonb_each(m.identity_map) AS e (identity, target) WHERE e.target ->> 'member' = :member) "
+    "OR coalesce(m.report -> '_state' -> 'applied_identities', '[]'::jsonb) ?| CAST(:merged AS text[])) "
     "ORDER BY m.id FOR UPDATE"
+)
+# The identity of each placeholder merged into her, on the organization's range of members_pkey: a placeholder keeps
+# the identity it was made for until its erasure, which rewrites its history too.
+MERGED: Final = text(
+    "SELECT m.placeholder_identity FROM baton.members m WHERE m.org_id = :org_id "
+    "AND m.merged_into_member_id = :member_id AND m.placeholder_identity IS NOT NULL ORDER BY 1"
 )
 # Every name she had, now and in each version of her history (one probe of members_history_pkey per partition): the
 # history version that holds a name lasts at least until the summaries worded with it were written, and both follow
@@ -294,6 +305,10 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                 named.setdefault(row["id"], []).append(row["name"])
         return named
 
+    async def merged_identities(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        rows = await self._require_session().execute(MERGED, {"org_id": org_id, "member_id": member_id})
+        return [row["placeholder_identity"] for row in rows.mappings().all()]
+
     async def sweep(
         self,
         org_id: uuid.UUID,
@@ -301,6 +316,7 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
         pseudonym: str,
         names: Collection[str] = (),
         devices: Mapping[uuid.UUID, Collection[str]] | None = None,
+        merged: Collection[str] = (),
     ) -> Swept:
         session = self._require_session()
         params = {"org_id": org_id, "member_id": member_id}
@@ -314,9 +330,10 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
             )
         ).rowcount  # type: ignore[attr-defined]
         renamed = await self._renamed(org_id, devices)
-        rows = (await session.execute(text(NAMING), {"org_id": org_id, "member": member})).mappings().all()
+        params = {"org_id": org_id, "member": member, "merged": sorted(merged)}
+        rows = (await session.execute(NAMING, params)).mappings().all()
         for row in rows:
-            identities = mapped_to(row["identity_map"] or {}, member)
+            identities = mapped_to(row["identity_map"] or {}, member) | set(merged)
             identity_map = replaced(devices_renamed(row["identity_map"], identities, renamed), identities, pseudonym)
             await session.execute(
                 REWRITE,

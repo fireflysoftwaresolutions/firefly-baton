@@ -234,3 +234,69 @@ async def test_an_erasure_leaves_no_device_name_of_hers_beside_her_identity_in_a
         gone: {"member": hers},
         "ben@m-e5f6g7h8": {"member": his, "device_name": "Ben's laptop"},
     }
+
+
+async def test_an_erasure_erases_each_placeholder_merged_into_her(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """Ben imports a shared history whose records name ana@old-laptop, which his map leaves out: it becomes a
+    placeholder with a device, and an admin merges it into Ana (R32.3). Her erasure leaves her old laptop's identity
+    nowhere: not as the placeholder's identity, now or in its history, and not in Ben's import report; the
+    placeholder's device has a pseudonym."""
+    ana = await add_member(baton, organization, "Ana Ruiz")
+    ben = await add_member(baton, organization, "Ben Okafor")
+    placeholder, device = uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.members (org_id, id, kind, status, org_role, display_name, placeholder_identity) "
+            "VALUES ($1, $2, 'placeholder', 'active', 'member', 'unmapped person 1', 'ana@old-laptop')",
+            organization.id,
+            placeholder,
+        )
+        await connection.execute(
+            "INSERT INTO baton.devices (org_id, id, member_id, kind, name) "
+            "VALUES ($1, $2, $3, 'local', 'imported device 1')",
+            organization.id,
+            device,
+            placeholder,
+        )
+    imported = await started(
+        baton, organization, ben.member_id, {"ben@m-e5f6g7h8": {"member": encode("mbr", ben.member_id)}}, done=True
+    )
+    report = {
+        "problems": [{"message": "2 records of ana@old-laptop name no member: they are a placeholder's"}],
+        "_state": {"applied_identities": ["ana@old-laptop", "ben@m-e5f6g7h8"]},
+    }
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE baton.imports SET report = $3::jsonb WHERE org_id = $1 AND id = $2",
+            organization.id,
+            imported,
+            json.dumps(report),
+        )
+        await connection.execute(  # the merge, as identity's Member.merge_into writes it
+            "UPDATE baton.members SET merged_into_member_id = $3, status = 'deactivated', version = version + 1 "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            placeholder,
+            ana.member_id,
+        )
+
+    await erase(application, baton, organization, ana.member_id)
+
+    async with baton.transaction("baton_app", organization.id, journaled=False) as connection:
+        kept = await connection.fetchval(
+            "SELECT count(*) FROM (SELECT placeholder_identity FROM baton.members WHERE org_id = $1 "
+            "UNION ALL SELECT placeholder_identity FROM baton.members_history WHERE org_id = $1) p "
+            "WHERE placeholder_identity = 'ana@old-laptop'",
+            organization.id,
+        )
+        named = await connection.fetchval(
+            "SELECT name FROM baton.devices WHERE org_id = $1 AND id = $2", organization.id, device
+        )
+        stored = await connection.fetchval(
+            "SELECT report::text FROM baton.imports WHERE org_id = $1 AND id = $2", organization.id, imported
+        )
+    assert (kept, named, "ana@old-laptop" in stored) == (0, "former device 1", False)

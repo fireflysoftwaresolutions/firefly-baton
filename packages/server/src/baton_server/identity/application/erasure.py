@@ -34,7 +34,7 @@ from baton_server.identity.application.ports import (
     SignInPolicyRepository,
     UnlinkReason,
 )
-from baton_server.identity.domain.organization import MemberStatus
+from baton_server.identity.domain.organization import Member, MemberStatus
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -111,6 +111,8 @@ class MemberErasure:
         await self._policies.forget_break_glass_admin(org_id, member.id)
         await self._provider_tests.delete_started_by(org_id, member.id)
         await self._members.erase_history(org_id, member.id)
+        # each import placeholder merged into her is part of her (R32.3), and its identity is her user@machine
+        placeholders = [await self._erased_placeholder(org_id, merged) for merged in await self._merged_into(member)]
         unlinked = [
             EntryDraft(
                 "member.identity_unlinked",
@@ -130,7 +132,24 @@ class MemberErasure:
             [
                 *unlinked,
                 EntryDraft("member.erased", "member", member.id, {"pseudonym_no": number, "texts_erased": texts}),
+                *placeholders,
             ],
             Attribution.system(org_id),
         )
         return ErasedMember(member.id, number, texts)
+
+    async def _merged_into(self, member: Member) -> list[Member]:
+        merged = await self._members.lock_merged_into(member.org_id, member.id)
+        return [placeholder for placeholder in merged if placeholder.status is not MemberStatus.ERASED]
+
+    async def _erased_placeholder(self, org_id: uuid.UUID, placeholder: Member) -> EntryDraft:
+        """A merged placeholder erased as its person is: its own pseudonym (``erased:<n>`` its identity), its devices
+        renamed, the texts its imported records carried and its history; journaled ``member.erased``."""
+        previous = placeholder.version
+        number = await self._organizations.next_pseudonym(org_id)
+        placeholder.erase(pseudonym_no=number, now=await self._clock.now())
+        await self._members.save(placeholder, previous)
+        await self._devices.pseudonymize_for_member(org_id, placeholder.id)
+        texts = await self._journal.erase_member_texts(org_id, placeholder.id)
+        await self._members.erase_history(org_id, placeholder.id)
+        return EntryDraft("member.erased", "member", placeholder.id, {"pseudonym_no": number, "texts_erased": texts})

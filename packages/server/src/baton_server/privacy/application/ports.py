@@ -116,6 +116,11 @@ class ErasureSweep(Protocol):
         identity gives them pseudonyms: a handoff's notice words the name of the moment after hers."""
         ...
 
+    async def merged_identities(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        """The ``user@machine`` identity of each import placeholder merged into the member (R32.3), read before
+        identity erases them: an import's report names it."""
+        ...
+
     async def sweep(
         self,
         org_id: uuid.UUID,
@@ -123,6 +128,7 @@ class ErasureSweep(Protocol):
         pseudonym: str,
         names: Collection[str] = (),
         devices: Mapping[uuid.UUID, Collection[str]] | None = None,
+        merged: Collection[str] = (),
     ) -> Swept:
         """What an erasure removes outside identity and the journal (data-model.md, "Retention, partitions and
         erasure"): the member's search documents, the idempotency rows of their tokens and console sessions, their
@@ -130,7 +136,9 @@ class ErasureSweep(Protocol):
         her data requests, her notices of them and her project grants (body and salt cleared, D707), and ``names``,
         the member's names as ``names`` read them before identity erased them, wherever baton worded one into an
         inbox summary, replaced by ``pseudonym``; and ``devices``, her devices' names as ``device_names`` read them,
-        where a summary words one after her name, each replaced by the pseudonym identity gave that device."""
+        where a summary words one after her name, each replaced by the pseudonym identity gave that device; and
+        ``merged``, the identities of the placeholders merged into her, in every import whose report names one,
+        replaced by ``pseudonym`` as her own are."""
         ...
 
 

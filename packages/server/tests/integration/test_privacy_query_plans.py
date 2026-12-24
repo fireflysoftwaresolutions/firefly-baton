@@ -37,6 +37,7 @@ from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
 from baton_server.identity.adapters.persistence.identity import (
     SqlConnectorRevocations,
     SqlInvitations,
+    SqlMembers,
     SqlRunnerSubjects,
 )
 from baton_server.identity.adapters.persistence.sign_in import SqlIdentityLinks
@@ -686,6 +687,20 @@ PLANNED = [
             "DELETE",
         ),
         frozenset({"invitations_pkey"}),
+    ),
+    Planned(
+        "erasure: the placeholders merged into her, locked",
+        lambda org: first_sent(
+            SqlMembers, lambda members: members.lock_merged_into(org.id, org.member_id), "FOR UPDATE"
+        ),
+        frozenset({"members_pkey"}),
+    ),
+    Planned(
+        "erasure: the identities of the placeholders merged into her",
+        lambda org: first_sent(
+            SqlErasureSweep, lambda sweep: sweep.merged_identities(org.id, org.member_id), "placeholder_identity"
+        ),
+        frozenset({"members_pkey"}),
     ),
     Planned(
         "erasure: every name each of her devices had, now and in its history",

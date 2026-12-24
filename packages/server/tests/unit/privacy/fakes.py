@@ -294,6 +294,9 @@ class MemorySweep:
     async def device_names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
         return {}
 
+    async def merged_identities(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        return []
+
     async def sweep(
         self,
         org_id: uuid.UUID,
@@ -301,6 +304,7 @@ class MemorySweep:
         pseudonym: str,
         names: Collection[str] = (),
         devices: Mapping[uuid.UUID, Collection[str]] | None = None,
+        merged: Collection[str] = (),
     ) -> Swept:
         self.calls.append((member_id, pseudonym))
         self.given.append(tuple(names))

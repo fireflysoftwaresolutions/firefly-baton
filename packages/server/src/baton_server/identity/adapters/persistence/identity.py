@@ -764,6 +764,18 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
         )
         return _mapper.project(row, Member) if row is not None else None
 
+    async def lock_merged_into(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[Member]:
+        """The placeholders merged into the member, on the organization's range of members_pkey (an organization's
+        members are few, and only an erasure asks)."""
+        rows = await self._require_session().scalars(
+            select(MemberModel)
+            .where(MemberModel.org_id == org_id, MemberModel.merged_into_member_id == member_id)
+            .order_by(MemberModel.created_at, MemberModel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return [_mapper.project(row, Member) for row in rows]
+
     async def capabilities(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, tuple[str, ...]]:

@@ -514,10 +514,11 @@ class DataRequestWork:
         # into inbox summaries
         names = await self._sweep.names(org_id, member_id)
         devices = await self._sweep.device_names(org_id, member_id)
+        merged = await self._sweep.merged_identities(org_id, member_id)
         erased_member = await self._people.erase_member(org_id, member_id)
         left_over = await self._journal.erase_member_texts(org_id, member_id)
         pseudonym = f"former member {erased_member.pseudonym_no}"
-        swept = await self._sweep.sweep(org_id, member_id, pseudonym, names, devices)
+        swept = await self._sweep.sweep(org_id, member_id, pseudonym, names, devices, merged)
         artifacts = await self._requests.drop_artifacts_of(org_id, member_id)
         _log.info(
             message,

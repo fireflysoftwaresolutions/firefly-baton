@@ -205,6 +205,10 @@ class Members:
     async def lock(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
         return await self.get(org_id, member_id)
 
+    async def lock_merged_into(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[Member]:
+        merged = [m for m in self.state.members.values() if m.org_id == org_id and m.merged_into_member_id == member_id]
+        return sorted(merged, key=lambda m: (m.created_at, m.id))
+
     async def capabilities(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, tuple[str, ...]]:
