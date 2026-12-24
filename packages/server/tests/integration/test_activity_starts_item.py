@@ -12,6 +12,8 @@ import pytest
 
 from baton_server.execution.application.runs import RunService
 from baton_server.identity.application.authentication import Authenticator
+from baton_server.identity.domain.tokens import AGENT_SCOPES
+from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_execution_heartbeat import started
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
@@ -75,3 +77,52 @@ async def test_starting_an_activity_in_a_ready_item_starts_the_item_under_the_st
         )
     assert (state, [row["holder_member_id"] for row in holders]) == ("in_progress", [org.member_id])
     assert (activity_entries, item_entries) == (1, 1)
+
+
+async def test_an_activity_started_with_a_token_without_the_work_scope_starts_and_leaves_its_item_ready(
+    baton: Any,
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """A token that may not change work items still starts its activity: T-2 is ready; Ben's session, whose token
+    lacks the work scope, starts an activity in T-2; the activity is journaled, and T-2 stays ready with no lock."""
+    org = organization
+    token = await issue(org, scopes=AGENT_SCOPES - {Scope.WORK})
+    session_id = await started(application, org, token, project=org.project_id)
+    item_id = uuid.uuid4()
+    human_id = f"T-{item_id.hex[:12]}"
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO team_members (org_id, team_id, member_id, role) VALUES ($1, $2, $3, 'member') "
+            "ON CONFLICT DO NOTHING",
+            org.id,
+            org.team_id,
+            org.member_id,
+        )
+        await connection.execute(
+            "INSERT INTO work_items (org_id, id, human_id, type, project_id, title, state) "
+            "VALUES ($1, $2, $3, 'task', $4, 'Show rounded refunds', 'ready')",
+            org.id,
+            item_id,
+            human_id,
+            org.project_id,
+        )
+    principal = await application.bean(Authenticator).authenticate_bearer(token, "req-no-work")
+    runs = application.bean(RunService)
+
+    activity = await application.in_unit(
+        org.id,
+        org.member_id,
+        lambda: runs.start_activity(principal, item=human_id, title="Read the refund tests", session_id=session_id),
+    )
+
+    async with baton.transaction("baton_app", org.id) as connection:
+        state = await connection.fetchval("SELECT state FROM work_items WHERE id = $1", item_id)
+        locks = await connection.fetchval(
+            "SELECT count(*) FROM claims WHERE item_id = $1 AND kind = 'item' AND state = 'granted'", item_id
+        )
+        activity_entries = await connection.fetchval(
+            "SELECT count(*) FROM journal_entries WHERE subject_id = $1 AND type = 'activity.started'", str(activity.id)
+        )
+    assert (state, locks, activity_entries) == ("ready", 0, 1)

@@ -21,7 +21,13 @@ from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.errors import Conflict, PersonRequired, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    PersonRequired,
+    TransitionNotAllowed,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.work_units import RunItem
@@ -362,9 +368,10 @@ class WorkApi:
             await self.service.transition_item(
                 principal, found.human_id, TransitionInput("start", session_id=session_id)
             )
-        except (ValidationFailed, PersonRequired, Conflict):
+        except (ValidationFailed, PersonRequired, Conflict, Forbidden, TransitionNotAllowed):
             # The start's refusals of the starter come before it writes anything: who takes the item is decided, and
-            # the lock taken, ahead of the item's save.
+            # the lock taken, ahead of the item's save. A token without the work scope (403) and a start the item's
+            # state machine refuses leave the item as it is too; the activity starts all the same.
             return
 
     # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
