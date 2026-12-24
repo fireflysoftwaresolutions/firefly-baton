@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, signal, viewChild} from '@angular/core';
 import {Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Icon, Toasts, listOf, type ItemType, type Team} from 'baton-ui';
+import {Icon, Toasts, listOf, teamName, type ItemType, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {Projects} from '../../core/projects';
@@ -62,7 +62,8 @@ export class NewProjectDialog {
   protected readonly target = computed<Team | null>(() => this.team() ?? this.teams().find((one) => one.id === this.chosenTeam()) ?? null);
   /** A lead of several teams, and an admin, pick the team first; the title then names no team. */
   protected readonly picksTeam = computed(() => !this.team() && this.teams().length > 1);
-  protected readonly heading = computed(() => (this.picksTeam() || !this.target() ? 'New project' : `New project for the ${this.target()!.name} team`));
+  protected readonly teamName = teamName;
+  protected readonly heading = computed(() => (this.picksTeam() || !this.target() ? 'New project' : `New project for the ${teamName(this.target()!.name)}`));
   protected readonly zones = computed(() => {
     const zone = this.session.me()?.organization.time_zone || 'UTC';
     return timeZoneChoices(zone, this.organization(), typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC']);

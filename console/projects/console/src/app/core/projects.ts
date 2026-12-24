@@ -1,7 +1,7 @@
 import {DestroyRef, Injectable, computed, effect, inject, signal, untracked} from '@angular/core';
 import {NavigationEnd, ResolveEnd, Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import type {Project, TrailStep} from 'baton-ui/core';
+import {teamName, type Project, type TrailStep} from 'baton-ui/core';
 import {ApiError, BatonApi, toApiError} from './api';
 import {PLACE_NAMES, Preferences} from './preferences';
 import {projectLink, projectPathOf} from './routes';
@@ -73,7 +73,7 @@ const word = (place: Place) => (place.kind === 'project' ? place.key : place.kin
 
 /** A project's team as the place block names it: "Payments team", never "Payments team team". */
 export function teamLine(team: string): string {
-  return /team$/i.test(team) ? team : `${team} team`;
+  return teamName(team);
 }
 
 /**

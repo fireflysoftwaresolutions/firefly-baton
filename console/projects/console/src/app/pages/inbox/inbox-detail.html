@@ -16,7 +16,7 @@
         </div>
         <p class="sub">
           @if (loaded.handoff.receiver.team) {
-            To the {{ loaded.handoff.receiver.team.name }} team. The first to accept takes it.
+            To the {{ teamName(loaded.handoff.receiver.team.name) }}. The first to accept takes it.
           } @else {
             To {{ receiverName() }}
           }

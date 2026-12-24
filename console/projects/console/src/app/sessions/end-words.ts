@@ -1,4 +1,4 @@
-import {claimPattern, count, firstName, ordinal, possessive, type Claim, type Handoff} from 'baton-ui';
+import {claimPattern, count, firstName, ordinal, possessive, teamName, type Claim, type Handoff} from 'baton-ui';
 
 /** "Ben Okafor, 1st waiting, gets src/api/users.py." from the first waiter's own request (C11). */
 export function waiterGetsWhenEnded(queue: readonly Claim[]): string | null {
@@ -11,7 +11,7 @@ export function waiterGetsWhenEnded(queue: readonly Claim[]): string | null {
 export function receiverName(handoff: Handoff, readerId: string | null): string {
   const receiver = handoff.receiver;
   if (receiver.member) return receiver.member.id === readerId ? 'you' : receiver.member.display_name;
-  if (receiver.team) return `the ${receiver.team.name} team`;
+  if (receiver.team) return `the ${teamName(receiver.team.name)}`;
   return 'its receiver';
 }
 

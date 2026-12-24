@@ -41,3 +41,8 @@ export function listOf(names: readonly string[]): string {
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/** A team as people name it, with the word team once: "Payments team", "Steam team", "Platform Team" as written. */
+export function teamName(name: string): string {
+  return /\bteam$/i.test(name) ? name : `${name} team`;
+}

@@ -1,6 +1,13 @@
-import {count, firstName, listOf, ordinal, possessive} from './words';
+import {count, firstName, listOf, ordinal, possessive, teamName} from './words';
 
 describe('words', () => {
+  it('names a team with the word team once, adding it unless the name ends in the word team', () => {
+    expect(teamName('Payments')).toBe('Payments team');
+    expect(teamName('Steam')).toBe('Steam team');
+    expect(teamName('Platform Team')).toBe('Platform Team');
+    expect(teamName('Data team')).toBe('Data team');
+  });
+
   it('takes the first name of a display name', () => {
     expect(firstName('Ana Ruiz')).toBe('Ana');
     expect(firstName('  Lea  Park ')).toBe('Lea');

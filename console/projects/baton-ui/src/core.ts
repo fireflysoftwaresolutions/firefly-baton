@@ -16,7 +16,7 @@ export {ICON_TABLE, registerIcons, type IconTable} from './lib/icon/icon-table';
 export {LiveAnnouncer} from './lib/live/live-announcer';
 export {LiveRegion} from './lib/live/live-region';
 export {SheetHost} from './lib/sheet/sheet-host';
-export {capitalize, count, firstName, listOf, ordinal, possessive} from './lib/text/words';
+export {capitalize, count, firstName, listOf, ordinal, possessive, teamName} from './lib/text/words';
 // Whether a record is the person herself, never an agent (D726): the start-up Directory leaves her out of its agents.
 export {isDirect} from './lib/attribution/agents';
 export {Clock, FixedClock, READER_TIME_ZONE, provideFixedClock} from './lib/time/clock';

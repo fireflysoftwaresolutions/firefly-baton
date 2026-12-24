@@ -6,6 +6,7 @@ import {
   Banner,
   Icon,
   problemSentence,
+  teamName,
   type Agent,
   type ItemType,
   type Milestone,
@@ -172,7 +173,7 @@ export class AddItemDialog {
     };
     const others = [...people].filter(([id]) => id !== reader?.id).sort((a, b) => a[1].localeCompare(b[1]));
     const options: PickOption[] = [...(reader ? [person(reader.id, reader.display_name)] : []), ...others.map(([id, name]) => person(id, name))];
-    if (team) options.push({key: `team:${team.id}`, group: 'team', name: `${team.name} team`, sub: `${team.members?.length ?? 0} members; the first to take it holds it`, write: {team: team.id}});
+    if (team) options.push({key: `team:${team.id}`, group: 'team', name: teamName(team.name), sub: `${team.members?.length ?? 0} members; the first to take it holds it`, write: {team: team.id}});
     const agents = this.directory
       .agents()
       .filter((agent: Agent) => !!agent.member && people.has(agent.member.id))

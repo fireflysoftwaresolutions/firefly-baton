@@ -45,11 +45,11 @@
       <label class="opt">
         <input type="radio" [name]="id + '-visibility'" value="organization" [checked]="visibility() === 'organization'" (change)="visibility.set('organization')" />
         <span>Everyone in {{ organization() }}</span>
-        <span class="explain">Anyone in the organization reads it; {{ target() ? 'the ' + target()!.name + ' team' : 'its team' }} works in it</span>
+        <span class="explain">Anyone in the organization reads it; {{ target() ? 'the ' + teamName(target()!.name) : 'its team' }} works in it</span>
       </label>
       <label class="opt">
         <input type="radio" [name]="id + '-visibility'" value="team" [checked]="visibility() === 'team'" (change)="visibility.set('team')" />
-        <span>Only {{ target() ? 'the ' + target()!.name + ' team' : 'its team' }}</span>
+        <span>Only {{ target() ? 'the ' + teamName(target()!.name) : 'its team' }}</span>
         <span class="explain">Nobody else sees its board, its work or its claims</span>
       </label>
     </fieldset>

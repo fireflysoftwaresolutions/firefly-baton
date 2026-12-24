@@ -1,6 +1,7 @@
 import {
   capitalize,
   firstName,
+  teamName,
   type AssigneeRef,
   type Board,
   type BoardCard,
@@ -80,7 +81,7 @@ export function shortDate(date: string): string {
 /** In text the person comes first: "Ana Ruiz · Claude", "Payments team", "Nobody yet". */
 export function assigneeWords(who: AssigneeRef | null | undefined): string {
   if (!who) return 'Nobody yet';
-  if (who.kind === 'team') return `${who.team?.name ?? 'A'} team`;
+  if (who.kind === 'team') return teamName(who.team?.name ?? 'A');
   const person = who.member?.display_name ?? 'A former member';
   return who.agent ? `${person} · ${who.agent.label ?? 'an agent'}` : person;
 }

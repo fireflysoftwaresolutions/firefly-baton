@@ -21,6 +21,7 @@ import {
   claimPattern,
   count,
   firstName,
+  teamName,
   possessive,
   problemSentence,
   problemSlug,
@@ -829,6 +830,7 @@ export class InboxDetail {
   }
 
   protected readonly firstName = firstName;
+  protected readonly teamName = teamName;
   protected readonly possessiveName = possessive;
 
   protected holderWhere(claim: Claim): string {
