@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -90,8 +91,16 @@ def _hook(
     *,
     clock: Callable[[], float] | None = None,
     spawns: Spawns | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> Any:
-    out = run([host, "x"], json.dumps(payload).encode(), environment, now=clock or Clock(), spawn=spawns or Spawns())
+    out = run(
+        [host, "x"],
+        json.dumps(payload).encode(),
+        environment,
+        now=clock or Clock(),
+        spawn=spawns or Spawns(),
+        clock=monotonic,
+    )
     assert out.isascii()
     return json.loads(out)
 
@@ -498,6 +507,39 @@ def test_session_end_releases_fire_and_forget_and_stops_the_heartbeat(
     assert out == {}
     assert server.requests[-1].body == {"reason": "host_end"}
     assert sleeper.wait(timeout=5) != 0
+
+
+@pytest.mark.parametrize(
+    ("spent", "tokens"),
+    [(0.0, ["Bearer btn_ses_secret", "Bearer btn_dev_secret"]), (0.85, ["Bearer btn_ses_secret"])],
+)
+def test_a_session_ending_past_its_tokens_12_hours_is_ended_with_the_device_token(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], spent: float, tokens: list[str]
+) -> None:
+    """An idle session's stored token expired after 12 hours: the end it refuses is sent again with the device
+    token, which may end its device's own sessions (C-BE-12), so the claims are released at once instead of staying
+    held until the lease runs out; never past the end's 900 ms budget, which the host times."""
+    _start(server, repository, signed_in)
+    times = iter([0.0])
+    ends: list[Recorded] = []
+
+    def end(request: Recorded) -> Reply:
+        ends.append(request)
+        if request.headers["authorization"] == "Bearer btn_ses_secret":
+            return Reply(401, {"type": PROBLEMS + "token-expired", "status": 401})
+        return Reply(202)
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}:end")] = end
+
+    _hook(
+        "claude-code",
+        _payload("claude-code-2.1.353/SessionEnd.json", repository),
+        signed_in,
+        monotonic=lambda: next(times, spent),  # the hook's start, then the time spent since
+    )
+
+    assert [request.headers["authorization"] for request in ends] == tokens
+    assert all(request.body == {"reason": "host_end"} for request in ends)
 
 
 def test_a_session_the_server_ended_is_started_again_and_the_event_resent(

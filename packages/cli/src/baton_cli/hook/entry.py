@@ -363,22 +363,36 @@ class HookRun:
         if session is None:
             self._offline(cache, event, origin)
             return "{}"
-        token = self._session_token(selection, origin, session)
-        if token:
-            budget = self.left(END_BUDGET[self.declared])
-            with contextlib.suppress(Unreachable):  # fire and forget: the lease expires if it never arrives (R12.10)
-                call(
-                    "POST",
-                    origin,
-                    f"/v1/sessions/{session}:end",
-                    token=token,
-                    environment=self.environment,
-                    body={"reason": "host_end"},
-                    idempotency_key=event.client.idempotency_key,
-                    budget=budget,
-                    connect=min(0.5, budget),
-                )
+        stored = self._stored_token(selection, origin, session)
+        token = stored or self._standing_token(selection, origin)
+        if not token:
+            return "{}"
+        answer = self._end_call(origin, session, token, event, self.left(END_BUDGET[self.declared]))
+        if stored and answer is not None and answer.status == 401 and problem_slug(answer) == "token-expired":
+            # Kept past its 12 hours: the device token ends its device's own session (C-BE-12), within what remains
+            # of the end's budget and never past it.
+            rest = END_BUDGET[self.declared] - (self.clock() - self.started) - AFTER_NETWORK
+            device = read_secret(device_item(origin), self.environment) if rest > 0 else None
+            if device:
+                self._end_call(origin, session, device, event, rest)
         return "{}"
+
+    def _end_call(self, origin: str, session: str, token: str, event: HookEvent, budget: float) -> Response | None:
+        """Fire and forget: the lease expires if the end never arrives (R12.10); None when unreachable."""
+        try:
+            return call(
+                "POST",
+                origin,
+                f"/v1/sessions/{session}:end",
+                token=token,
+                environment=self.environment,
+                body={"reason": "host_end"},
+                idempotency_key=event.client.idempotency_key,
+                budget=budget,
+                connect=min(0.5, budget),
+            )
+        except Unreachable:
+            return None
 
     def _unknown(self, cache: SessionCache, event: HookEvent, selection: Selection) -> str:
         """Report an unknown host shape once per session with its key names, then work uncoordinated (R12.6)."""
