@@ -112,6 +112,10 @@ block that blocks its run does (`step.transitioned` and `run.state_changed`).
 | `imported` | devkit history brought in by the importer | reported |
 | `device_watch` | `baton watch` on a registered device: the file change is observed, its actor is the signal's inference (ADR 0039) | observed for the file, reported for the actor |
 
+An entry carries the trust of the call that wrote it, never the trust its session started with: a write made at
+`/mcp` is `mcp_device` or `mcp_connector` even when it acts in a session the hooks or the CLI started, and a hook
+event or CLI command in a session an MCP call started keeps `device_hook` or `device_cli` (D752).
+
 ## Hash chain
 
 ```text
@@ -526,6 +530,11 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: trust follows the call
+
+- **Changed:** an entry's `trust` is the writing call's, never its session's starting trust, so a status, lane or
+  other session write made at `/mcp` is `mcp_device` or `mcp_connector` (D752).
 
 ### 2026-12-23: a compromised token's period
 
