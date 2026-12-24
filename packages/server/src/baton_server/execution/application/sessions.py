@@ -662,10 +662,37 @@ class SessionService(ConsoleSessionStarter):
             moment=moment,
         )
         visible = await self.visible_projects(principal)
-        return Page(
-            [s for s in found.items if other or own_history or sees(principal, s.project_id, s.member_id, visible)],
-            found.next_cursor,
-        )
+        items = [s for s in found.items if other or own_history or sees(principal, s.project_id, s.member_id, visible)]
+        if moment is not None and ended_since is not None:
+            items = await self._within_window(principal, items, ended_since, query.access_reason)
+        return Page(items, found.next_cursor)
+
+    async def _within_window(
+        self, principal: Principal, items: list[Session], ended_since: dt.datetime, reason: str | None
+    ) -> list[Session]:
+        """As of a past moment, others' sessions that have ended over 24 hours before now, counted on their row of
+        today, as today's rights decide (D51, D81): an admin or auditor who gives the access reason reads them, one
+        access.member_history_read entry per member whose history it shows; anyone else reads them left out."""
+        others = [s.id for s in items if s.member_id != principal.member_id]
+        today = await self._sessions.many(principal.org_id, others) if others else {}
+        beyond = {
+            session_id
+            for session_id, session in today.items()
+            if session.state is SessionState.ENDED and session.ended_at is not None and session.ended_at < ended_since
+        }
+        if not beyond:
+            return items
+        if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR) and reason is not None:
+            for member in dict.fromkeys(s.member_id for s in items if s.id in beyond and s.member_id is not None):
+                await self._identity.permit_history_read(
+                    principal,
+                    subject_member_id=member,
+                    operation=HistoryOperation.LIST_SESSIONS.value,
+                    filters=["as_of"],
+                    reason_header=reason,
+                )
+            return items
+        return [s for s in items if s.id not in beyond]
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._projects.visible(principal)
