@@ -483,6 +483,64 @@ def test_a_reserved_claims_line_says_reserved_within_the_budget_whatever_its_nam
         assert "baton_request_handoff" not in rendered
 
 
+def held_by(holder: str, index: int, pattern: str, reason: str | None = None) -> dict[str, Any]:
+    """A conflict with a real claim id that ``holder``'s session holds on ``pattern``, with ``reason``."""
+    return {
+        "claim": f"{CLAIM_ID}{index}",
+        "holder": {"member": {"id": "m", "display_name": holder}, "your_other_session": False},
+        "mode": "exclusive",
+        "patterns": [pattern],
+        "reason": authored(reason, holder) if reason is not None else None,
+        "lease_class": "session",
+        "lease_end": {"at": "2026-12-22T14:31:00Z", "seconds_remaining": 600},
+    }
+
+
+def test_five_conflicts_name_three_count_the_other_two_and_keep_the_closing_line() -> None:
+    """R6.2, as the hook answer reads it: with more than three conflicting claims the text names three and counts
+    the rest, and the ways on close it, within 600 characters."""
+    conflicts = [held_by("Ben Okafor", index, f"docs/part-{index}.md") for index in range(5)]
+    rendered = problem_text({"slug": "claim-conflict", "title": "Conflict", "detail": "", "conflicts": conflicts})
+    assert len(rendered) <= 600
+    assert rendered.split("\n") == [
+        "Refused (claim-conflict): Conflict.",
+        *(
+            f"- docs/part-{index}.md: exclusive claim {CLAIM_ID}{index} held by Ben Okafor until "
+            "2026-12-22T14:31:00Z (in 10 min)"
+            for index in range(3)
+        ),
+        "- and 2 more conflicting claims in the structured answer",
+        "Wait for it (baton_claim with wait), ask for a handoff (baton_request_handoff) or pick other work.",
+    ]
+
+
+@settings(max_examples=300)
+@given(st.lists(st.tuples(hostile, hostile, hostile, st.booleans()), min_size=1, max_size=7))
+def test_any_conflicts_keep_the_closing_line_and_count_what_they_do_not_name(
+    conflicts: list[tuple[str, str, str, bool]],
+) -> None:
+    """With one to seven conflicts, real claim ids and hostile names, patterns and reasons, the text stays within
+    600 characters, ends with the ways on, names at most three conflicts, and counts every conflict it does not
+    name, so the model knows the structured answer holds more."""
+    problem = {
+        "slug": "claim-conflict",
+        "title": "Conflict",
+        "detail": "",
+        "conflicts": [
+            held_by(holder, index, pattern, reason if with_reason else None)
+            for index, (holder, pattern, reason, with_reason) in enumerate(conflicts)
+        ],
+    }
+    rendered = problem_text(problem)
+    lines = FRAME.sub("quoted", rendered).split("\n")
+    named = sum(1 for index in range(len(conflicts)) if f"claim {CLAIM_ID}{index} " in rendered)
+    assert len(rendered) <= 600
+    assert lines[-1].startswith("Wait for it (baton_claim with wait)")
+    assert named <= 3
+    left = len(conflicts) - named
+    assert (f"- and {left} more conflicting claims in the structured answer" in lines) is (left > 0)
+
+
 @settings(max_examples=60)
 @given(hostile, hostile)
 def test_a_problems_detail_keeps_to_one_line_without_removed_code_points(title: str, detail: str) -> None:

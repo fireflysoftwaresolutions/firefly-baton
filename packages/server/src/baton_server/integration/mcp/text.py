@@ -92,10 +92,12 @@ def quoted(text: object, limit: int = QUOTE_LIMIT, *, author: object = None) -> 
 
 
 class Lines:
-    """The lines of one text part, within its budget."""
+    """The lines of one text part, within its budget. ``reserve`` keeps room for the count of the lines left out; a
+    caller that fits every line itself and counts what it leaves out, as the conflict text does, passes 0."""
 
-    def __init__(self, budget: int = ANSWER_LIMIT) -> None:
+    def __init__(self, budget: int = ANSWER_LIMIT, *, reserve: int = RESERVE) -> None:
         self._budget = min(budget, ANSWER_LIMIT)
+        self._reserve = reserve
         self._lines: list[str] = []
         self._used = 0
         self._left_out = 0
@@ -108,12 +110,12 @@ class Lines:
         """The characters the next line may still take."""
         if self._left_out:
             return 0
-        return max(0, self._budget - RESERVE - self._used - (1 if self._lines else 0))
+        return max(0, self._budget - self._reserve - self._used - (1 if self._lines else 0))
 
     def add(self, line: str) -> Lines:
         """Add one line; once one does not fit, every later line counts as left out."""
         cost = len(line) + (1 if self._lines else 0)
-        if self._left_out or self._used + cost > self._budget - RESERVE:
+        if self._left_out or self._used + cost > self._budget - self._reserve:
             self._left_out += 1
             return self
         self._lines.append(line)

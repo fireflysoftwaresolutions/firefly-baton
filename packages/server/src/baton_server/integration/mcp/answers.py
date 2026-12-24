@@ -36,6 +36,8 @@ REASON = "; reason "
 MIN_REASON = 20
 # Coordination's conflict detail names the first three conflicts, each reason framed at 120 characters.
 DETAIL_CONFLICTS = 3
+NAMED_CONFLICTS = 3
+"""The text names at most three conflicting claims and counts the rest (R6.2), as the hook answer does."""
 DETAIL_REASON_LIMIT = 120
 START_A_SESSION = "Start a baton session first: call baton_session."
 PARKED = "parked"
@@ -159,6 +161,23 @@ def ways_on(conflicts: list[Mapping[str, Any]]) -> str:
     return WAYS_ON_BESIDE_RESERVED if parked else WAYS_ON
 
 
+def rest_line(rest: int) -> str:
+    """The count of the conflicting claims the text does not name (R6.2)."""
+    return f"- and {rest} more conflicting claims in the structured answer"
+
+
+def tail_of(every: list[Mapping[str, Any]], named: int) -> list[str]:
+    """What closes a conflict text that names ``named`` of ``every`` conflict: the count of the rest, then the ways on,
+    which count every conflict (a held one past the named can still be handed over)."""
+    rest = len(every) - named
+    return ([rest_line(rest)] if rest else []) + [ways_on(every)]
+
+
+def cost(lines: list[str]) -> int:
+    """The characters ``lines`` take after a line already written, each after its newline."""
+    return sum(len(line) + 1 for line in lines)
+
+
 def lines_that_fit(candidates: list[str], room: int) -> int:
     """How many of ``candidates``, from the first, fit in ``room`` characters, each after a newline but the first."""
     used = 0
@@ -197,7 +216,8 @@ def problem_text(problem: Mapping[str, Any]) -> str:
     on its line in what the budget leaves once the holder lines after it are kept.
     """
     conflict = problem.get("slug") == CLAIM_CONFLICT
-    lines = Lines(CONFLICT_LIMIT if conflict else 1200)
+    # A conflict text fits each of its lines below and counts the conflicts it leaves out, so it keeps no reserve.
+    lines = Lines(CONFLICT_LIMIT, reserve=0) if conflict else Lines(1200)
     if problem.get("slug") == SESSION_REQUIRED:
         lines.add(START_A_SESSION)
     title = baton_line(str(problem.get("title") or "Refused"), 40 if conflict else 120)
@@ -207,27 +227,34 @@ def problem_text(problem: Mapping[str, Any]) -> str:
         lines.add(f"Refused ({slug}): {title}. {detail}".rstrip())
         return lines.extend(person_next(problem)).text()
     lines.add(f"Refused ({slug}): {title}.")
-    conflicts = cast("list[Mapping[str, Any]]", problem.get("conflicts") or [])[:5]
+    every = cast("list[Mapping[str, Any]]", problem.get("conflicts") or [])
+    if not every:
+        return lines.text()
+    conflicts = every[:NAMED_CONFLICTS]
     held_lines = [conflict_line(held) for held in conflicts]
     detail = baton_line(str(problem.get("detail") or "")).strip()
-    # The detail goes first only when the conflict lines still fit after it, so it never crowds out the holder and
-    # the lease; otherwise the conflict lines carry the reasons.
-    fits = bool(detail) and len(detail) + sum(len(line) + 1 for line in held_lines) <= lines.room()
+    # The detail goes first only when the conflict lines and the closing lines still fit after it, so it never
+    # crowds out the holder and the lease; otherwise the conflict lines carry the reasons.
+    fits = bool(detail) and len(detail) + cost(held_lines) + cost(tail_of(every, len(held_lines))) <= lines.room()
     if fits:
         lines.add(detail)
-    kept = lines_that_fit(held_lines, lines.room())
-    for index, (held, line) in enumerate(zip(conflicts, held_lines, strict=True)):
+    # The closing lines are always kept: the conflict lines take what they leave, and a conflict line that does not
+    # fit is counted with the rest. ``room()`` already counts the newline before the next line, which ``cost`` adds.
+    kept = next(
+        count
+        for count in range(len(held_lines), -1, -1)
+        if cost(held_lines[:count]) + cost(tail_of(every, count)) <= lines.room() + 1
+    )
+    tail = tail_of(every, kept)
+    for index, (held, line) in enumerate(zip(conflicts[:kept], held_lines[:kept], strict=True)):
         reason = held.get("reason")
         framed = fits and index < DETAIL_CONFLICTS and reason_in_detail(held, detail)
         if reason and not framed:
-            # A reason the detail does not carry takes what is left once the holder lines after it are kept.
-            later = sum(len(after) + 1 for after in held_lines[index + 1 : kept])
+            # A reason the detail does not carry takes what is left once the lines after it are kept.
+            later = cost(held_lines[index + 1 : kept]) + cost(tail)
             line += framed_reason(reason, lines.room() - later - len(line))
         lines.add(line)
-    if conflicts:
-        # Every conflict counts, not only the five named: a held one past them can still be handed over.
-        lines.add(ways_on(cast("list[Mapping[str, Any]]", problem["conflicts"])))
-    return lines.text()
+    return lines.extend(tail).text()
 
 
 def refusal(problem: Mapping[str, Any], meta: Mapping[str, Any] | None = None) -> types.CallToolResult:

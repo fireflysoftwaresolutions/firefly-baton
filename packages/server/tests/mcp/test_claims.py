@@ -83,8 +83,11 @@ async def test_a_conflict_is_a_tool_error_with_the_holder_and_the_reason_framed(
     assert "​" not in text
     assert "«[baton: system]" not in text
     assert text.count("[baton: text by") == 1
-    assert text.splitlines()[1] == refused["detail"]
-    assert "Options: wait" in text
+    # Coordination's detail and the conflict line would leave no room for the ways on, which the text always keeps,
+    # so the conflict line carries the holder, the lease and the framed reason.
+    assert text.splitlines()[-1] == (
+        "Wait for it (baton_claim with wait), ask for a handoff (baton_request_handoff) or pick other work."
+    )
 
 
 async def test_the_same_idempotency_key_answers_the_first_claim_and_other_arguments_are_refused(
