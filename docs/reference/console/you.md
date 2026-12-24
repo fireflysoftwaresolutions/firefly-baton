@@ -17,22 +17,32 @@ for you.
 
 ## Inbox
 
-The Inbox is the only list of what waits for you; no other page repeats it. Its sections are **Waiting for you**,
-**For your information**, **Waiting on others** (what you sent), and **Done**.
+The Inbox is the only list of what waits for you; no other page repeats it. It has three tabs:
 
-| An item that is | Comes from | Your answers |
+| Tab | What it lists |
+| --- | --- |
+| **To you**, with the count of what waits | **Waiting for you**: what asks you to act, from every project, who waits on you now first, then what ends first. **For your information**: notices that ask nothing of you |
+| **Done** | What you answered or marked done, for a day |
+| **Sent by you** | **Waiting on others**: the handoffs and requests you sent, until someone answers them |
+
+Select a row to open its item in a sheet beside the list, or over it on a phone. `j` and `k` move between items.
+After you answer one, the sheet opens the next item that waits for you.
+
+| An item that is | Comes from | In its sheet |
 | --- | --- | --- |
-| A handoff | A teammate, or your own earlier session, passing claims, items, or runs to you with context | **Accept**, or **Decline…** with a reason the sender reads |
-| A request to hand over | Someone who meets your claim and asks for it | **Hand it over…**, or decline |
+| A handoff | A teammate, or your own earlier session, passing claims, items, or runs to you with context | Choose where its claims go, then **Accept handoff**; or **Decline…** with a reason the sender reads |
+| A request for a claim you hold | Someone who meets your claim and asks for it | **Hand it over…**, **Answer**, or **Decline…** with a reason |
+| A question or a review request | A teammate or an agent that needs your answer | **Answer**, or **Decline…** with a reason |
+| A request to approve a plan | A teammate who asks you to approve a version of a plan | The console does not approve plans yet: run the `baton plan approve` command the sheet shows, or ask your agent. **Read version …** opens the plan; **Decline…** needs a reason |
 | A request to take work | Someone who **asks to take** work you are accountable for | **Accept** makes them responsible; **Decline…** needs a reason |
-| An approval | A run's step that needs your approval | **Approve** or **Reject…**, against the step's evidence. baton never asks it of whoever produced what the step approves; in this release the request does not list which of the step's inputs you wrote |
-| A question or a decision | A teammate or an agent that needs your answer | **Answer** or **Decide** |
-| A lesson to confirm | An agent's lesson that reaches only its author until a person confirms it | Open it in Agent lessons |
-| Work your team may take | An item given to your team, not to a person | **Take it** |
-| A notice | A mention, a connector's first call, a token that ends soon, a handoff that lost claims | **Mark done** |
+| A decision | A teammate or an agent that needs your choice | Choose an option, the recommended one marked, and select **Decide** |
+| An approval of a result | A result that needs your approval | **Approve** against the checks you keep selected, or **Reject…** |
+| An approval of a step | A run's step that needs your approval | **Approve** against the evidence you keep selected, or **Reject…**. baton never asks it of whoever produced what the step approves; in this release the request does not list which of the step's inputs you wrote |
+| Agent lessons to confirm | An agent's lessons, which reach only their author until a person confirms them | **Open Agent lessons**; the item leaves the Inbox when no lesson waits |
+| Work given to your team | An item given to your team, not to a person | **Take it** |
+| A notice | A mention, a claim of yours that was broken, a session of yours that an admin ended, a conflict in your work, a change not applied, a new device or connector of yours, a connector token that ends soon, a result of yours that was rejected | A link to what it is about, such as **Open the item**, and **Mark done**, which moves it to **Done** |
 
-Requests you sent wait under **Waiting on others**, where **Withdraw…** takes one back. `j` and `k` move between
-items.
+Under **Sent by you**, open a handoff or a request and select **Withdraw…** to take it back.
 
 ## My work
 

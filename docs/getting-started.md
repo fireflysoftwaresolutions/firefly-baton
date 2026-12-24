@@ -150,18 +150,19 @@ Here you see the team's work the way its lead does.
 1. Open `http://127.0.0.1:8000` in your browser. The page says **Sign in to Acme**.
 2. Select **Sign in**. Keycloak's page, **Sign in to your account**, opens on `localhost:8080`. Sign in as `lea`
    with the password from the last step.
-3. The console opens on the **Board**: "4 people and 7 agent sessions in Acme," what each session works in, and the
-   claims it holds. Lea's Claude Cowork holds the sections **2 Market size** and **3 Fees by country** of EU fee
-   report.docx. At the top of the page, **Needs you** shows the newest requests for Lea.
+3. The console opens on Lea's **Inbox**. Under **To you**, **Waiting for you** lists what waits for her from every
+   project. Among them, Ana's Claude Code hands her the `drafts/` folder of Pricing share, and Ana asks to take
+   **Source review for FR fees**. Select a row to open it in a sheet beside the list.
 
 Look around, in the menu on the left:
 
+- **Live**, under **EU fee launch**, shows who works in the project now, what each session works in, and the claims
+  it holds. Lea's Claude Cowork holds the sections **2 Market size** and **3 Fees by country** of EU fee
+  report.docx.
 - **Work**, under **EU fee launch**, shows the project's work board. **In progress** holds 4 cards, over its limit
   of 3; one of them is Ana's market research item, **EU fee benchmarks**.
-- **Inbox** holds 4 things for Lea. Among them, Ana's Claude Code hands her the `drafts/` folder of Pricing share,
-  and Ana asks to take **Source review for FR fees**.
-- **Plans**, then **EU fee launch plan**, shows who does what: the responsible and the accountable person of each
-  item, and Ana's request under **Needs you**, with **Accept** and **Decline…**.
+- **Work**, then **Plans**, then **EU fee launch plan**, shows who does what: the responsible and the accountable
+  person of each item. Ana's request shows on its row as **Ana asks to take**, with **Answer in your inbox**.
 
 ## 8. Connect the baton command
 
