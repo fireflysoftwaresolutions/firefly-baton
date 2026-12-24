@@ -270,12 +270,12 @@ class PlanWorkService:
         steps, run_ids = await self.plan_steps(principal, plan, moment=moment)
         units = order_units(views, steps)
         step_takes: dict[uuid.UUID, int] = {}
-        if self._d.inbox is not None:
-            for step in steps:
-                if step.state in OPEN_STEP_STATES:
-                    unit = f"{STEP_UNIT}{_stp(step.step_id)}"
-                    takes = await self._d.inbox.open_takes(principal.org_id, unit, moment=moment)
-                    step_takes[step.step_id] = len(takes)
+        open_steps = {
+            step.step_id: f"{STEP_UNIT}{_stp(step.step_id)}" for step in steps if step.state in OPEN_STEP_STATES
+        }
+        if self._d.inbox is not None and open_steps:  # the open steps' take requests, counted in one read
+            counted = await self._d.inbox.open_take_counts(principal.org_id, set(open_steps.values()), moment=moment)
+            step_takes = {step_id: counted.get(unit, 0) for step_id, unit in open_steps.items()}
         by_state: dict[str, int] = {}
         for unit in units:
             by_state[unit.state] = by_state.get(unit.state, 0) + 1
