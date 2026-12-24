@@ -413,16 +413,16 @@ test.describe('Live', () => {
   test('keeps a place too long for its cell inside a phone screen', async ({page, world, consoleErrors}, info) => {
     test.skip(info.project.name !== 'phone', 'Only a phone’s Working in cell is narrower than a long address.');
     await world('full', 'lea');
-    // A git source named by its full address, as the server names one bound by URL: wider than the cell at 390 px.
+    // A source with a long registered name: wider than the cell at 390 px. (An address reads as its last part.)
     await page.route('**/v1/reports/who*', async (route) => {
       const response = await route.fetch();
       const report = (await response.json()) as {sessions: {session: {id: string; place: {source: {name: string}; part: unknown} | null}}[]};
       const cara = report.sessions.find((row) => row.session.id === 'ses_cara_caps')!.session;
-      cara.place = {...cara.place!, source: {...cara.place!.source, name: 'https://github.com/acme/fee-engine.git'}, part: {kind: 'folder', label: 'tests/caps/'}};
+      cara.place = {...cara.place!, source: {...cara.place!.source, name: 'acme fee engine, the EU launch fork of the pricing rules'}, part: {kind: 'folder', label: 'tests/caps/'}};
       await route.fulfill({response, json: report});
     });
     await signIn(page, '/projects/acme/eu-fee-launch/live');
-    const row = page.getByRole('region', {name: 'People'}).locator('.row-item').filter({hasText: 'https://github.com/acme/fee-engine.git'});
+    const row = page.getByRole('region', {name: 'People'}).locator('.row-item').filter({hasText: 'acme fee engine, the EU launch fork of the pricing rules'});
     await expect(row).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
     expect(consoleErrors).toEqual([]);
