@@ -2,6 +2,7 @@
 R43.5): its path claims lock the library's scope, and a path claim on a synced file and a document or part claim on
 the document it syncs collide, whichever name the document claim uses."""
 
+import dataclasses
 import uuid
 
 import pytest
@@ -118,6 +119,10 @@ async def test_a_folder_that_syncs_nothing_keeps_its_own_path_scope() -> None:
 async def test_the_api_check_finds_a_part_claim_on_the_document_a_synced_file_maps_to() -> None:
     world = World()
     synced(world)
+    # a project whose policy needs claims on documents and their parts, so its checks test them (R8.5)
+    world.store.policy = dataclasses.replace(
+        world.store.policy, kinds_needing_claims=(*world.store.policy.kinds_needing_claims, "doc", "doc_part")
+    )
     held = await world.service.request(BEN, section("3 Fees by country"))
 
     result = await api_of(world).check(

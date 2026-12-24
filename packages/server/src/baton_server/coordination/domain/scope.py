@@ -175,6 +175,9 @@ class PathAnswer(StrEnum):
     EXEMPT = "exempt"
     NOT_COORDINATED = "not_coordinated"
     """The path's source is bound to no project (R2.4): baton checks nothing there."""
+    NO_CLAIM_REQUIRED = "no_claim_required"
+    """The project's policy leaves the kind out of ``kinds_needing_claims`` (R8.5): no claim is checked or taken,
+    though an explicit claim still claims it."""
 
 
 @dataclass(frozen=True, slots=True)

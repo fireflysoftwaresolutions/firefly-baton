@@ -250,6 +250,48 @@ async def test_a_check_answers_each_path_and_auto_claim_needs_the_claims_scope(w
     assert claimed["results"][1]["granted"]["claim"].startswith("clm_")
 
 
+GUIDE = "https://acme.sharepoint.com/sites/payments/Shared%20Documents/guide.docx"
+
+
+async def test_a_check_of_a_document_that_needs_no_claim_answers_no_claim_required_and_claims_nothing(web: Web) -> None:
+    """AC-33 (R8.5): Payments' policy says documents need no claims; Ana's agent checks a document URI under the
+    project's library and hears that no claim is required, and no claim is created."""
+    web.world.store.policy = CoordinationPolicy(kinds_needing_claims=("path", "item", "named"))
+    body = {"resources": [{"kind": "doc", "project": encode("prj", PROJECT), "uri": GUIDE}], "auto_claim": True}
+
+    checked = answer(web.client.post("/v1/checks", json=body, headers=bearer("ana")), "checkPaths", 200)
+
+    assert ([result["status"] for result in checked["results"]], checked["decision"]) == (
+        ["no_claim_required"],
+        "allow",
+    )
+    assert web.world.store.rows == {}
+
+
+async def test_a_path_the_policy_needs_no_claim_for_is_not_checked_though_another_holds_it(web: Web) -> None:
+    web.client.post("/v1/claims", json=path_claim("src/api/**"), headers=bearer("ben"))
+    web.world.store.policy = CoordinationPolicy(kinds_needing_claims=("item", "named"), enforcement=Enforcement.ENFORCE)
+    before = set(web.world.store.rows)
+    body = {"source": encode("src", SOURCE), "branch": "main", "paths": ["src/api/x.py"], "auto_claim": True}
+
+    checked = answer(web.client.post("/v1/checks", json=body, headers=bearer("ana")), "checkPaths", 200)
+
+    assert ([result["status"] for result in checked["results"]], checked["decision"]) == (
+        ["no_claim_required"],
+        "allow",
+    )
+    assert set(web.world.store.rows) == before
+
+
+async def test_a_document_that_needs_no_claim_is_still_claimed_when_asked_explicitly(web: Web) -> None:
+    web.world.store.policy = CoordinationPolicy(kinds_needing_claims=("path", "item", "named"))
+    body = {"resource": {"kind": "doc", "project": encode("prj", PROJECT), "uri": GUIDE}, "mode": "exclusive"}
+
+    granted = answer(web.client.post("/v1/claims", json=body, headers=bearer("ana")), "createClaim")
+
+    assert granted["claim"]["state"] == "granted"
+
+
 async def test_a_claim_made_without_a_branch_scope_covers_every_branch_for_others_and_for_its_own_session(
     web: Web,
 ) -> None:

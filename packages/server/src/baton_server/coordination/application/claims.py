@@ -1162,7 +1162,10 @@ class ClaimService:
             )
             answers.extend(path_answers)
         for spec in resources:
-            probe, _ = await self.build(principal, spec, probe=True)
+            probe, project = await self.build(principal, spec, probe=True)
+            if project is not None and probe.kind.value not in project.policy.kinds_needing_claims:
+                answers.append(PathCheck(probe.resource_key(), PathAnswer.NO_CLAIM_REQUIRED, resource=probe))
+                continue
             candidates = await self._reader.scope_claims(principal.org_id, probe.scope, probe)
             answers.append(check_resource(probe, candidates, caller=caller, mode=mode or probe.mode, now=now))
         await self._journal_meetings(principal, answers)
@@ -1282,6 +1285,8 @@ class ClaimService:
         """The paths of one project, under its policy: one candidate read, the per-path test, then the automatic
         claims; and whether a viewer's auto-claim claimed nothing."""
         policy = project.policy
+        if ResourceKind.PATH.value not in policy.kinds_needing_claims:
+            return [PathCheck(path, PathAnswer.NO_CLAIM_REQUIRED) for path in paths], [], False
         keys = {path: path_key(path, case_sensitive=policy.case_sensitive) for path in paths}
         prefixes = sorted({ancestor for key in keys.values() for ancestor in ancestor_keys(key)})
         candidates = await self._reader.check_candidates(principal.org_id, source_id, prefixes)
