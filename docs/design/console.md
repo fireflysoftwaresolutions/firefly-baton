@@ -1286,7 +1286,8 @@ tile, its name and its kind (**Pricing**, **SharePoint library; edits in other a
 the parts in use, flat, one row each (a document's sections; a corpus's questions and topics; a dataset's tables; a
 folder's paths; a repository's paths), each part one row of three columns: the part (its kind icon, then its name as
 a person names it, file › part for a part of a file, **EU fee report.docx › 2 Market size** (D266, AC-353), keys in
-monospace; screen readers hear **Section 2 Market size of EU fee report.docx**), its holders as pills (amber for an exclusive
+monospace; screen readers hear the visible name first, then its kind, **EU fee report.docx › 2 Market size, section**
+(a partition: **sales.orders › region=EU, partition**), so a speech user can say what they see, WCAG 2.5.3), its holders as pills (amber for an exclusive
 holder, violet for who waits, dashed for intent and parked), and its last change (**10:04, Lea Park**). A part with a
 claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **In use 6**, the answer line
 **Cara’s claim on src/fees/caps/\*\* lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources**
