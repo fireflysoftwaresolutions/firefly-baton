@@ -6,6 +6,7 @@ import {
   AuthoredTextBlock,
   Banner,
   Clock,
+  Icon,
   LiveAnnouncer,
   READER_TIME_ZONE,
   ReasonDialog,
@@ -50,7 +51,7 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-claim-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ReasonDialog, RouterLink, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, Icon, ReasonDialog, RouterLink, Time],
   templateUrl: './claim-detail.html',
   styleUrl: './claim-detail.css',
 })
@@ -128,6 +129,18 @@ export class ClaimDetail {
     const lastSeen = loaded?.session?.last_seen_at ?? null;
     const silence = lastSeen ? shortSpan(Math.max(0, Math.round((this.clock.now().getTime() - new Date(lastSeen).getTime()) / 1000))) : null;
     return {state, silence};
+  });
+  /** A path in a repository: its fencing token is a fact its reader acts on; any other part keeps it for agents. */
+  protected readonly repositoryPath = computed(() => {
+    const claim = this.loaded()?.claim;
+    return !!claim && claim.resource.kind === 'path' && (!claim.source || claim.source.kind === 'git');
+  });
+  /** Who keeps a claim on any other part alive, in Until's words: "Claude Cowork", or the person herself. */
+  protected readonly keptBy = computed(() => {
+    const loaded = this.loaded();
+    if (!loaded) return '';
+    const agent = loaded.session?.agent ?? loaded.claim.holder.agent;
+    return isDirect(agent) ? holderFirst(loaded.claim) : agentOnDevice(agent, loaded.session?.device ?? loaded.claim.holder.device);
   });
   /**
    * A stale holder's warning, first on the sheet (console.md, In use): whose agent was last seen when, and when the

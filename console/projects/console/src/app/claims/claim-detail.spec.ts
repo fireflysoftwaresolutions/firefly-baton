@@ -109,6 +109,33 @@ describe('ClaimDetail', () => {
     expect(element.querySelector('details.for-agents')).toBeNull();
   });
 
+  it('keeps a writer’s section in her words: Until lasts while her agent works on it, and the token waits under For agents', async () => {
+    const cowork = {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const section = claim({
+      id: 'clm_fees',
+      lease_class: 'connector',
+      holder: holder(ana, {agent: cowork, device: {id: 'dev_claude', name: 'Claude', kind: 'connector'}}),
+      resource: {kind: 'doc_part', document: 'EU fee report.docx', uri: 'https://acme.sharepoint.com/sites/pricing/EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country'], label: '3 Fees by country'}, branches: '**'},
+      queue_length: 1,
+    });
+    const {element} = await render(section, {holderSession: session({state: 'active', agent: cowork, host_kind: 'claude', device: {id: 'dev_claude', name: 'Claude', kind: 'connector'}})});
+    const facts = (root: Element) => [...root.querySelectorAll(':scope > dt')].map((term) => [visibleText(term), (term.nextElementSibling as HTMLElement).textContent!.replace(/\s+/g, ' ').trim()]);
+    const main = facts(element.querySelector('.facts')!);
+    expect(main.map(([term]) => term)).toEqual(['Since', 'Until']);
+    expect(main[1][1]).toBe('10:52 (in 9 min), longer while Claude Cowork keeps working on it');
+    const agents = element.querySelector('details.for-agents') as HTMLDetailsElement;
+    expect(agents.open).toBe(false);
+    expect(visibleText(agents.querySelector('summary'))).toBe('For agents');
+    expect(facts(agents.querySelector('dl')!)).toEqual([
+      ['Fencing token', '70'],
+      ['Held at most until', '17:58'],
+    ]);
+    // Who waits reads the part in words too, never in code type.
+    expect(element.querySelector('.queue li')).not.toBeNull();
+    expect(element.querySelector('.queue code')).toBeNull();
+    await expectNoAxeViolations(element);
+  });
+
   it('names a stale holder working in a terminal herself by her session, never as an agent (host_kind direct, D726)', async () => {
     const mbp = {id: 'dev_1', name: 'ana-mbp', kind: 'local' as const};
     const terminal = session({state: 'stale', agent: {id: 'agt_ana_direct', host_kind: 'direct', label: '', device: mbp}, host_kind: 'direct', device: mbp});

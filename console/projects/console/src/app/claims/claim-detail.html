@@ -30,10 +30,14 @@
           <dd>{{ carriedText() }}</dd>
         } @else if (loaded.claim.lease_end; as lease) {
           <dt>Until</dt>
-          <!-- No whitespace between the time and the comma: "10:43 (in 1 min), held at most until 18:02". -->
-          <dd><bt-time [at]="lease.at" [relative]="true" />@if (loaded.claim.hold_until; as hold) {, held at most until <bt-time [at]="hold.at" />}</dd>
+          @if (repositoryPath()) {
+            <!-- No whitespace between the time and the comma: "10:43 (in 1 min), held at most until 18:02". -->
+            <dd><bt-time [at]="lease.at" [relative]="true" />@if (loaded.claim.hold_until; as hold) {, held at most until <bt-time [at]="hold.at" />}</dd>
+          } @else {
+            <dd><bt-time [at]="lease.at" [relative]="true" />, longer while {{ keptBy() }} keeps working on it</dd>
+          }
         }
-        @if (loaded.claim.fencing_token) {
+        @if (loaded.claim.fencing_token && repositoryPath()) {
           <dt>Fencing token</dt>
           <dd><span class="num">{{ loaded.claim.fencing_token }}</span> · renews with heartbeats</dd>
         }
@@ -42,6 +46,22 @@
           <dd><code>{{ branch }}</code></dd>
         }
       </dl>
+      <!-- A section, a table or a question keeps the agents' mechanism out of the reading, one click away. -->
+      @if (!repositoryPath() && (loaded.claim.fencing_token || (!carriedIn() && loaded.claim.lease_end && loaded.claim.hold_until))) {
+        <details class="for-agents">
+          <summary><bt-icon name="chevron-right" [size]="16" />For agents</summary>
+          <dl class="facts">
+            @if (loaded.claim.fencing_token) {
+              <dt>Fencing token</dt>
+              <dd><span class="num">{{ loaded.claim.fencing_token }}</span></dd>
+            }
+            @if (!carriedIn() && loaded.claim.lease_end && loaded.claim.hold_until; as hold) {
+              <dt>Held at most until</dt>
+              <dd><bt-time [at]="hold.at" /></dd>
+            }
+          </dl>
+        </details>
+      }
       @if (loaded.claim.state === 'granted') {
         <section aria-labelledby="queue-title">
           <h3 id="queue-title">Waiting ({{ loaded.queue.length }})</h3>
@@ -52,7 +72,7 @@
                   <span class="pos" aria-hidden="true">{{ $index + 1 }}.</span>
                   <span>
                     <bt-attribution [chain]="waiter.holder" />
-                    <span class="muted"> · {{ waiter.mode === 'exclusive' ? 'Exclusive' : waiter.mode === 'shared' ? 'Shared' : 'Intent' }} on <code>{{ waitedFor(waiter) }}</code></span>
+                    <span class="muted"> · {{ waiter.mode === 'exclusive' ? 'Exclusive' : waiter.mode === 'shared' ? 'Shared' : 'Intent' }} on @if (repositoryPath()) {<code>{{ waitedFor(waiter) }}</code>} @else {{{ waitedFor(waiter) }}}</span>
                   </span>
                 </li>
               }
