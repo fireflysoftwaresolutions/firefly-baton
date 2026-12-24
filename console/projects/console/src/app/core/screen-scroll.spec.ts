@@ -5,7 +5,7 @@ import {provideLocationMocks} from '@angular/common/testing';
 import {NavigationEnd, Router, provideRouter, withInMemoryScrolling} from '@angular/router';
 import {RouterTestingHarness} from '@angular/router/testing';
 import {filter, firstValueFrom} from 'rxjs';
-import {inboxMatcher} from './routes';
+import {inboxMatcher, projectMatcher} from './routes';
 import {provideScreenScroll} from './screen-scroll';
 
 /** A screen taller than the test window, so the window scrolls. */
@@ -24,6 +24,9 @@ describe('the scroll position between screens', () => {
             // A list and its item open in a sheet: one screen, as the console's inbox is.
             {matcher: inboxMatcher, component: Tall},
             {path: 'history', component: Tall},
+            // One route for every item, and one for every project's work: each item and each project is its own screen.
+            {path: 'items/:id', component: Tall},
+            {matcher: projectMatcher(['work']), component: Tall},
           ],
           withInMemoryScrolling({anchorScrolling: 'enabled'}),
         ),
@@ -61,6 +64,21 @@ describe('the scroll position between screens', () => {
     expect(await go(() => harness.navigateByUrl('/inbox/inb_a'))).toBe(600);
     expect(await go(() => harness.navigateByUrl('/inbox/inb_b?tab=done'))).toBe(600);
     expect(await go(() => harness.navigateByUrl('/inbox'))).toBe(600);
+  });
+
+  it('starts another item at its top, though one route shows every item: its path parameter names another screen', async () => {
+    expect(await go(() => harness.navigateByUrl('/items/T-parent'))).toBe(0);
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/items/T-child'))).toBe(0);
+    // The same item with only a query parameter changed stays where the reader was.
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/items/T-child?tab=changes'))).toBe(600);
+  });
+
+  it('starts another project’s page at its top when the reader switches project', async () => {
+    expect(await go(() => harness.navigateByUrl('/projects/acme/eu-fee-launch/work'))).toBe(0);
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/projects/acme/payments/work'))).toBe(0);
   });
 
   it('starts another screen at its top', async () => {

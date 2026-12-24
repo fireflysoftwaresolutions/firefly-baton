@@ -1,6 +1,7 @@
 import {ViewportScroller} from '@angular/common';
 import {DestroyRef, type EnvironmentProviders, Injectable, inject, makeEnvironmentProviders, provideEnvironmentInitializer} from '@angular/core';
 import {type ActivatedRouteSnapshot, NavigationEnd, NavigationStart, type Route, Router} from '@angular/router';
+import {inboxMatcher} from './routes';
 
 /**
  * Where the page scrolls after a navigation. Another screen starts at its top; Back and Forward come back to where
@@ -17,7 +18,7 @@ export class ScreenScroll {
   private readonly positions = new Map<number, [number, number]>();
   private navigation = 0;
   private restoring: number | null = null;
-  private screen: Route | null | undefined = undefined;
+  private screen: Screen | undefined = undefined;
 
   start(): void {
     this.scroller.setHistoryScrollRestoration('manual');
@@ -28,7 +29,7 @@ export class ScreenScroll {
       } else if (event instanceof NavigationEnd) {
         this.navigation = event.id;
         const screen = screenOf(this.router.routerState.snapshot.root);
-        const otherScreen = screen !== this.screen;
+        const otherScreen = !this.screen || screen.route !== this.screen.route || screen.params !== this.screen.params;
         this.screen = screen;
         const position = this.restoring === null ? undefined : this.positions.get(this.restoring);
         const anchor = !!this.router.parseUrl(event.urlAfterRedirects).fragment;
@@ -43,11 +44,27 @@ export class ScreenScroll {
   }
 }
 
-/** The screen a navigation shows: the route of the deepest page in the primary outlet. */
-function screenOf(root: ActivatedRouteSnapshot): Route | null {
+/** A screen: a route definition, and the path parameters that say which item, plan or project it shows. */
+interface Screen {
+  readonly route: Route | null;
+  readonly params: string;
+}
+
+/**
+ * The screen a navigation shows: the route of the deepest page in the primary outlet and the path parameters on the
+ * way to it, so another item, plan or project on the same route is another screen. The inbox's item id is left out:
+ * it opens the item in a sheet over the same list.
+ */
+function screenOf(root: ActivatedRouteSnapshot): Screen {
+  const params: Record<string, string> = {};
   let route = root;
-  while (route.firstChild) route = route.firstChild;
-  return route.routeConfig;
+  for (;;) {
+    Object.assign(params, route.params);
+    if (!route.firstChild) break;
+    route = route.firstChild;
+  }
+  if (route.routeConfig?.matcher === inboxMatcher) delete params['id'];
+  return {route: route.routeConfig, params: JSON.stringify(Object.keys(params).sort().map((key) => [key, params[key]]))};
 }
 
 function rendered(): Promise<void> {
