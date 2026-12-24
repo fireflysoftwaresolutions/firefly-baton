@@ -58,7 +58,7 @@ from baton_server.inbox.application.api import Request as InboxRequest
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.api import KnowledgeApi
-from baton_server.ledger.application.api import LedgerApi, StepEvidence
+from baton_server.ledger.application.api import EvidenceKind, LedgerApi, StepEvidence
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
 from baton_server.shared.kernel.assignment import WorkLimits
@@ -326,6 +326,7 @@ class LedgerApprovals(LedgerGateway):
         run: ProgressRun,
         step_id: uuid.UUID,
         evidence: Sequence[uuid.UUID],
+        evidence_kind: EvidenceKind,
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
@@ -342,6 +343,7 @@ class LedgerApprovals(LedgerGateway):
             producer_member_id=None,
             producer_session_id=None,
             evidence=evidence,
+            evidence_kind=evidence_kind,
             reason=reason,
             covers_version=covers_version,
             session_id=acting_session_id,

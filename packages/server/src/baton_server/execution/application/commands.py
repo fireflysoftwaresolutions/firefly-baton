@@ -20,6 +20,7 @@ from baton_server.execution.application.sessions import SessionQuery
 from baton_server.execution.domain.sessions import EndReason, LaneOutcome, WorkPlace
 from baton_server.execution.domain.work import RunMode, Step
 from baton_server.journal.application.api import AsOf
+from baton_server.ledger.application.api import EvidenceKind
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 
@@ -332,6 +333,7 @@ class ApproveStep(Command[Body]):
     run_id: uuid.UUID
     step_id: uuid.UUID
     evidence: tuple[uuid.UUID, ...] = ()
+    evidence_kind: EvidenceKind = EvidenceKind.CHECK
     reason: str | None = None
     covers_version: int | None = None
     session_id: uuid.UUID | None = None

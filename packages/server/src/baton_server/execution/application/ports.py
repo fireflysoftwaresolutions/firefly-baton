@@ -24,7 +24,7 @@ from baton_server.identity.application.api import Agent, Device, MemberSummary, 
 from baton_server.inbox.application.api import StepApprovalOpening
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
-from baton_server.ledger.application.api import StepEvidence
+from baton_server.ledger.application.api import EvidenceKind, StepEvidence
 from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -728,11 +728,13 @@ class LedgerGateway(Protocol):
         run: ProgressRun,
         step_id: uuid.UUID,
         evidence: Sequence[uuid.UUID],
+        evidence_kind: EvidenceKind,
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
     ) -> Mapping[str, Any]:
-        """Applies the ledger's approval rules (``self-approval``), records the approval; its ``Approval`` body."""
+        """Applies the ledger's approval rules (``self-approval``), records the approval; its ``Approval`` body.
+        ``evidence`` is checks, or with ``evidence_kind`` result the step's results (D124)."""
         ...
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:

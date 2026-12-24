@@ -884,6 +884,7 @@ class ApproveStepHandler(CommandHandler[ApproveStep, Body]):
             command.run_id,
             command.step_id,
             evidence=command.evidence,
+            evidence_kind=command.evidence_kind,
             reason=command.reason,
             covers_version=command.covers_version,
             session_id=command.session_id,

@@ -55,6 +55,7 @@ from baton_server.execution.domain.work import (
     StepState,
 )
 from baton_server.journal.application.api import AsOf, Journal
+from baton_server.ledger.application.api import EvidenceKind
 from baton_server.shared.kernel.assignment import (
     REASON_MAXIMUM,
     Actor,
@@ -873,6 +874,7 @@ class RunService:
         step_id: uuid.UUID,
         *,
         evidence: Sequence[uuid.UUID],
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         reason: str | None,
         covers_version: int | None,
         session_id: uuid.UUID | None,
@@ -907,6 +909,7 @@ class RunService:
             run=run,
             step_id=step_id,
             evidence=evidence,
+            evidence_kind=evidence_kind,
             reason=reason,
             covers_version=covers_version,
             acting_session_id=acting,

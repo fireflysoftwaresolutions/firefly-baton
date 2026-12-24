@@ -70,7 +70,7 @@ from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, Hoo
 from baton_server.integration.hooks.refusals import SignInRefusals
 from baton_server.integration.hooks.service import HolderLookup, HookService
 from baton_server.journal.application.api import Journal
-from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
+from baton_server.ledger.application.api import EvidenceApproval, EvidenceKind, StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import PathMention
@@ -306,6 +306,7 @@ class Approvals(LedgerGateway):
         run: ProgressRun,
         step_id: uuid.UUID,
         evidence: Sequence[uuid.UUID],
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
@@ -316,7 +317,7 @@ class Approvals(LedgerGateway):
             "target": encode("stp", step_id),
             "verdict": "approved",
             "covers_version": covers_version,
-            "evidence": [encode("res", item) for item in evidence],
+            "evidence": [encode("chk" if evidence_kind is EvidenceKind.CHECK else "res", item) for item in evidence],
             "reason": None,
             "approver": {
                 "member": {"id": encode("mbr", principal.member_id), "display_name": "Ben", "former": False}

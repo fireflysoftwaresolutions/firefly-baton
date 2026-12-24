@@ -47,7 +47,7 @@ from baton_server.identity.domain.tokens import TokenKind, generate_token, new_t
 from baton_server.inbox.application.api import StepApprovalOpening
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
-from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
+from baton_server.ledger.application.api import EvidenceApproval, EvidenceKind, StepEvidence
 from baton_server.shared.kernel.assignment import DIRECT_HOST, WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
@@ -1020,6 +1020,7 @@ class Ledger:
         run: ProgressRun,
         step_id: uuid.UUID,
         evidence: Sequence[uuid.UUID],
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
