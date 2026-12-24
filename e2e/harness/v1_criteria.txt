@@ -229,7 +229,7 @@ AC-229	named	A client's clock decides nothing
 AC-230	named	A briefing renders the same twice
 AC-231	named	[e2e] The state agrees with the journal, and a difference is found
 AC-232	named	[e2e] A claim as of yesterday, and an item before it existed
-AC-233	open	A past moment never brings back erased data
+AC-233	named	A past moment never brings back erased data
 AC-234	open	Past sessions of others follow D51
 AC-235	named	The console's time control shows the past without actions
 AC-236	named	[e2e] A replica killed mid-transaction leaves one effect after the retry
@@ -419,7 +419,7 @@ AC-421	named	A step of a run with no item shows the run's goal
 AC-422	named	Market research collects and extracts only after the optional steps its run takes
 AC-423	named	A maintainer ends a run, and the run records who did
 AC-424	named	A trace edge across projects belongs to the project of the work it points to
-AC-425	open	A revocation and a handoff proposed at the same instant never leave a claim held
+AC-425	named	A revocation and a handoff proposed at the same instant never leave a claim held
 AC-426	named	A session born offline is checked from its own start in every replay call
 AC-427	named	An approval keeps the inputs the approver wrote as they were (D862)
 AC-428	open	Withdrawing an invitation is journaled without its email
