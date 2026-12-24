@@ -143,8 +143,11 @@ function chatLine(session: Session, facts: AcceptFacts, code: readonly Claim[], 
   }
   const otherEnds = ends.other ? `: at ${ends.other} unless you use it again` : '';
   if (!code.length) {
-    const waiters = waitersBehind(facts.firstWaiters) ?? 'Nobody waits for them.';
-    return `When you accept, your ${chat} holds ${claimList(other)} with new tokens. They last ${count(minutes, 'minute')} after its last call to baton and renew while you use it${otherEnds}. ${waiters}`;
+    // In the reader's words, never tokens or calls: how long it holds them, and that working on them keeps them.
+    const them = other.length === 1 ? 'it' : 'them';
+    const waiters = waitersBehind(facts.firstWaiters) ?? `No one waits for ${them}.`;
+    const until = ends.other ? `until ${ends.other}` : `for ${count(minutes, 'minute')}`;
+    return `When you accept, your ${chat} holds ${claimList(other)} ${until}, and longer while it keeps working on ${them}. ${waiters}`;
   }
   const codeClaims = code.length === 1 ? `Its claim on ${claimList(code)} ends` : `Its claims on ${claimList(code)} end`;
   const otherLast = other.length === 1 ? 'lasts' : 'last';

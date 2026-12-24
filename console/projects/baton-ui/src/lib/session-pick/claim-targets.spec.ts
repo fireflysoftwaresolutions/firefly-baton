@@ -94,7 +94,11 @@ describe('where accepted claims go', () => {
     expect(ids(alone.choices)).toEqual(['ses_ben_cowork']);
     expect(alone.preselected?.kind === 'session' && alone.preselected.session.id).toBe('ses_ben_cowork');
     expect(acceptOutcome(alone.preselected, study, {code: null, other: '11:42'})).toBe(
-      'When you accept, your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de with new tokens. They last 60 minutes after its last call to baton and renew while you use it: at 11:42 unless you use it again. Nobody waits for them.',
+      'When you accept, your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de until 11:42, and longer while it keeps working on them. No one waits for them.',
+    );
+    // With no end time known, the connector lease says how long: never tokens or calls to baton.
+    expect(acceptOutcome(alone.preselected, study)).toBe(
+      'When you accept, your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de for 60 minutes, and longer while it keeps working on them. No one waits for them.',
     );
     expect(acceptToast(alone.preselected, docs, 'Fee pricing study', null)).toBe('Accepted. Your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de now.');
     const withCoding = claimTargets([cowork, coding], null, docs);

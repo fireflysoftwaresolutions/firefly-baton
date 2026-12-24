@@ -186,7 +186,7 @@ describe('the live board in a chat', () => {
 
   it('says how long a chat’s document claims last from the project’s connector lease', async () => {
     const {text} = await open({...benHandoff, board: {...benHandoff.board, limits: {...benHandoff.board.limits, connector_claim_lease_minutes: 30}}});
-    expect(text()).toContain('They last 30 minutes after its last call to baton and renew while you use it: at 11:12 unless you use it again.');
+    expect(text()).toContain('until 11:12, and longer while it keeps working on them.');
   });
 
   it('opens a handoff’s whole context in place without telling baton anything', async () => {
