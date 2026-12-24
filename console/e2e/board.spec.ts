@@ -294,7 +294,7 @@ test.describe('Live', () => {
     await expectPlace('Project EU fee launch');
   });
 
-  test('shows a past moment with the time control, and nothing can be changed', async ({page, world}) => {
+  test('shows a past moment with the time control, and nothing can be changed', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');
     const control = page.getByRole('button', {name: 'Show a past moment, now showing the present'});
@@ -303,7 +303,23 @@ test.describe('Live', () => {
     await expect(panel).toBeVisible();
     await panel.getByRole('button', {name: 'Yesterday at 17:00'}).click();
     await expect(page).toHaveURL(/as_of=/);
-    await expect(page.getByRole('region', {name: 'Past moment'})).toContainText('nothing here can be changed');
+    const banner = page.getByRole('region', {name: 'Past moment'});
+    if (isMobile) {
+      // A phone keeps one 48 px line in view: the moment and Back to now, a 44 px target. Why, and Pick another
+      // moment, open the page and scroll with it.
+      await expect(banner).toHaveText(/^As of .+\.\s*Back to now$/, {useInnerText: true});
+      expect((await banner.boundingBox())!.height).toBeLessThanOrEqual(48);
+      expect((await banner.getByRole('button', {name: 'Back to now'}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const more = page.locator('main .asof-more');
+      await expect(more).toContainText('nothing here can be changed');
+      await expect(more.getByRole('button', {name: 'Pick another moment'})).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect(more).not.toBeInViewport();
+      await expect(banner).toBeInViewport({ratio: 1});
+    } else {
+      await expect(banner).toContainText('nothing here can be changed');
+      await expect(banner.getByRole('button', {name: 'Pick another moment'})).toBeVisible();
+    }
     await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
     await page.getByRole('region', {name: 'Past moment'}).getByRole('button', {name: 'Back to now'}).click();
     await expect(page).not.toHaveURL(/as_of=/);

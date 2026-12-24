@@ -32,13 +32,20 @@
   @if (time.resolvedMoment(); as moment) {
     <section #asOfRow class="asof" aria-label="Past moment">
       <bt-icon name="history" [size]="20" />
-      <p class="grow" aria-live="polite"><b>As of {{ moment }}.</b> This is {{ pastNoun() }} as it was then; nothing here can be changed.</p>
-      <button type="button" class="btn" popovertarget="bt-time-control">Pick another moment</button>
+      <p class="grow" aria-live="polite"><b>As of {{ moment }}.</b><span class="asof-why"> This is {{ pastNoun() }} as it was then; nothing here can be changed.</span></p>
+      <button type="button" class="btn asof-pick" popovertarget="bt-time-control">Pick another moment</button>
       <button type="button" class="btn" (click)="backToNow()">Back to now</button>
     </section>
   }
   <nav bt-sidebar aria-label="Main" [reader]="nav.reader()" [mine]="nav.mine()" [place]="nav.place()" [foot]="nav.foot()" [(rail)]="rail"><bt-place-switcher place-switch [rail]="rail()" /></nav>
   <main id="main" tabindex="-1">
+    @if (time.resolvedMoment()) {
+      <!-- Below 760 px the banner keeps one line in view; why, and Pick another moment, open the page instead. -->
+      <div class="asof-more">
+        <p>This is {{ pastNoun() }} as it was then; nothing here can be changed.</p>
+        <button type="button" class="btn" popovertarget="bt-time-control">Pick another moment</button>
+      </div>
+    }
     @if (live.state() === 'offline') {
       <bt-banner tone="warning" icon="wifi-off" heading="You are offline.">
         The page shows what baton knew at {{ lastHeard() ?? 'your last visit' }} and updates when you are back.
