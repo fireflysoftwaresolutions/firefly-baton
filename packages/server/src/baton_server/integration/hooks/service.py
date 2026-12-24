@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, cast
@@ -115,25 +115,28 @@ def held_tokens(tokens: Sequence[Mapping[str, Any]]) -> list[HeldToken]:
     return held
 
 
-def wire_paths(event: Mapping[str, Any], *, move_sources: bool = True) -> list[str]:
-    """The event's paths, validated as wire paths, each once. A move is an edit of both its paths, so a check takes
-    its source too (EC-7); the record of a done edit leaves the source out (``move_sources=False``): its moves name
-    it."""
+def wire_paths(
+    event: Mapping[str, Any], *, move_sources: bool = True, valid: Collection[str] = frozenset()
+) -> list[str]:
+    """The event's paths, validated as wire paths, each once, in the order sent. A move is an edit of both its paths,
+    so a check takes its source too (EC-7); the record of a done edit leaves the source out (``move_sources=False``):
+    its moves name it. ``valid`` holds names already validated as wire paths, which are not validated again."""
     entries: list[Mapping[str, Any]] = event.get("paths") or []
     if len(entries) > MAX_PATHS:
         raise ValidationFailed("At most 10,000 paths per event.", slug=ProblemType.TOO_MANY_PATHS)
-    paths: list[str] = []
+    paths: dict[str, None] = {}
     for index, entry in enumerate(entries):
         path = str(entry.get("path", ""))
-        try:
-            validate_wire_path(path)
-        except InvalidPathError as error:
-            raise ValidationFailed(
-                error.detail, errors=[(f"/paths/{index}/path", error.reason)], slug=ProblemType.INVALID_PATH
-            ) from error
-        if path not in paths and (move_sources or entry.get("op") != "move_from"):
-            paths.append(path)
-    return paths
+        if path not in valid:
+            try:
+                validate_wire_path(path)
+            except InvalidPathError as error:
+                raise ValidationFailed(
+                    error.detail, errors=[(f"/paths/{index}/path", error.reason)], slug=ProblemType.INVALID_PATH
+                ) from error
+        if move_sources or entry.get("op") != "move_from":
+            paths.setdefault(path)
+    return list(paths)
 
 
 def branch_of(event: Mapping[str, Any]) -> str | None:
@@ -627,7 +630,7 @@ class HookService:
             checker,
             source_id=source.source_id,
             branch=branch or (session.branch if session else None),
-            paths=wire_paths(event),
+            paths=wire_paths(event, valid=frozenset(names)),
             held_tokens=held_tokens(event.get("held_tokens") or []) if named else [],
         )
         await self._apply_check(checker, session, policy, result, answer, decide=True)

@@ -24,7 +24,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from baton_server.integration.hooks.service import HolderLookup, HookService, client_time
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
@@ -455,6 +455,50 @@ async def test_a_pre_commit_check_denies_paths_others_hold_in_enforce() -> None:
     validate(wire, schema_named("HookAnswer"))
     assert wire["decision"] == "deny"
     assert "is held by Ben" in wire["text"]
+
+
+def push_batch(paths: list[dict[str, str]]) -> dict[str, object]:
+    return {
+        "v": 1,
+        "event": "push.intent",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": None},
+        "paths": paths,
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": "git:push:0"},
+    }
+
+
+async def test_a_push_batch_answers_its_conflicts_in_the_order_sent_a_moves_source_among_them() -> None:
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    ben = await world.session_of("ben")
+    held = {}
+    for path in ("docs/a.md", "docs/b.md", "docs/c.md"):
+        result = await world.coordination.claims.request(
+            ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=(path,), mode=Mode.EXCLUSIVE)
+        )
+        held[path] = encode("clm", result.claim.id)
+    batch = push_batch(
+        [
+            {"path": "docs/c.md", "op": "modify"},
+            {"path": "docs/b.md", "op": "move_from"},
+            {"path": "lib/b.md", "op": "move_to"},
+            {"path": "docs/c.md", "op": "modify"},
+            {"path": "docs/a.md", "op": "create"},
+        ]
+    )
+    wire = (await world.hooks.git_event(device_principal("ana"), batch)).wire()
+    assert wire["decision"] == "deny"
+    assert [item["claim"] for item in wire["conflicts"]] == [held["docs/c.md"], held["docs/b.md"], held["docs/a.md"]]
+
+
+async def test_a_push_batch_with_a_name_that_is_not_a_wire_path_is_refused_naming_its_place() -> None:
+    world = World(CoordinationPolicy())
+    batch = push_batch([{"path": "docs/a.md", "op": "modify"}, {"path": "docs//b.md", "op": "create"}])
+    with pytest.raises(ValidationFailed) as refused:
+        await world.hooks.git_event(device_principal("ana"), batch)
+    assert refused.value.slug == "invalid-path"
+    assert refused.value.extensions["errors"] == [{"pointer": "/paths/1/path", "message": "empty-segment"}]
 
 
 async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_when() -> None:
