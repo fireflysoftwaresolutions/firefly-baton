@@ -4,13 +4,19 @@ answer, problems included, is checked against contracts/openapi.yaml.
 
 The work is a market study (a question about fees on instant payouts), on the built-in playbook."""
 
-from collections.abc import AsyncIterator
+import dataclasses
+import uuid
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
 from pyfly.testing import PyFlyTestClient
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
+from baton_server.identity.application.confirmations import PersonConfirmationService
+from baton_server.identity.domain.confirmations import ConfirmationState
+from baton_server.identity.domain.devices import Device
+from baton_server.shared.kernel.confirmations import PersonConfirmationGate
 from baton_server.shared.kernel.principal import OrgRole
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
@@ -21,6 +27,7 @@ from packages.server.tests.unit.execution.slices import (
     member,
 )
 from packages.server.tests.web.support import answer, bearer, web_client
+from packages.server.tests.web.test_confirmations_web import MemoryConfirmations
 from packages.server.tests.web.test_registry import catalog, web
 from packages.server.tests.web.test_runs_playbooks import move, session_of, start, step
 
@@ -104,3 +111,61 @@ def test_a_reassignment_names_exactly_one_holder(client: PyFlyTestClient) -> Non
     assert refused["slug"] == "validation"
     read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
     assert step(read, "frame")["assignee"] == stopped["assignee"]
+
+
+class SliceMembers:
+    """The members' names as the slice's identity knows them, for a confirmation's summary."""
+
+    def __init__(self, world: Slice) -> None:
+        self._world = world
+
+    async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+        return {found: self._world.identity.names[found] for found in member_ids if found in self._world.identity.names}
+
+
+class SliceDevices:
+    def __init__(self, world: Slice) -> None:
+        self._world = world
+
+    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID, *, moment: Any = None) -> Device | None:
+        return self._world.identity.known_devices.get(device_id)
+
+
+@pytest.fixture
+async def confirming(world: Slice) -> AsyncIterator[tuple[PyFlyTestClient, MemoryConfirmations]]:
+    """The slice with identity's person confirmations as the gate of a device token's writes (ADR 0047)."""
+    confirmations = MemoryConfirmations(world)  # pyright: ignore[reportArgumentType] - it reads only the clock
+    gate = PersonConfirmationService(
+        confirmations,
+        SliceMembers(world),  # pyright: ignore[reportArgumentType] - the summary reads only the names
+        SliceDevices(world),  # pyright: ignore[reportArgumentType]
+        world.journal,
+        world.clock,
+    )
+    overrides = {**world.overrides(), PersonConfirmationGate: gate}
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=overrides) as started:
+        yield started, confirmations
+
+
+def test_a_device_tokens_reassignment_waits_for_the_persons_confirmation_then_runs(
+    confirming: tuple[PyFlyTestClient, MemoryConfirmations], world: Slice
+) -> None:
+    client, confirmations = confirming
+    run, stopped = unverified(client)
+    ben = encode("mbr", member("ben"))
+    body = {"assignee_member": ben, "reason": REASON, "base_version": stopped["version"]}
+    path = f"/v1/runs/{run['id']}/steps/{stopped['id']}:reassign"
+
+    refused = answer(client.post(path, json=body, headers=bearer("ana")), "reassignStep", 403)
+    assert refused["slug"] == "person-confirmation-required"
+    kept = step(answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200), "frame")
+    assert (kept["assignee"], kept["version"]) == (stopped["assignee"], stopped["version"])
+
+    pcf = str(refused["confirmation"]["id"])
+    pending = confirmations.rows[decode(pcf, "pcf")]  # Ana approves it in the console (test_confirmations_web)
+    confirmations.rows[pending.id] = dataclasses.replace(
+        pending, state=ConfirmationState.APPROVED, decided_at=world.clock.current
+    )
+    confirmed = bearer("ana", **{"X-Baton-Confirmation": pcf})
+    reassigned = answer(client.post(path, json=body, headers=confirmed), "reassignStep", 200)
+    assert (reassigned["assignee"]["member"]["id"], reassigned["version"]) == (ben, stopped["version"] + 1)
