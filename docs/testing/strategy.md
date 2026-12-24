@@ -359,6 +359,7 @@ process step, named in the gap, not by a test.
 | AC-59 | R13.8 | `packages/cli/tests/test_install.py::test_a_rebase_onto_a_main_that_changed_300_files_sends_none_of_them_to_baton` | unit | proved | |
 | AC-60 | R5.6, NFR-1 | `packages/cli/tests/hook/test_git_hook.py::test_a_push_of_a_hundred_thousand_paths_is_checked_in_batches_of_ten_thousand_within_fifteen_seconds`, `packages/cli/tests/hook/test_git_hook.py::test_a_very_large_push_is_sent_in_batches` | unit | release check | The server's answer to one 10,000-path check within its share of the 15 seconds is measured for NFR-1 before the release; the tests prove the hook's batches and bound on the loopback |
 | AC-63 | R17.4 | `packages/server/tests/integration/test_compromised_session_token.py::test_a_session_token_reported_compromised_fails_ends_its_session_and_is_annotated` | integration | proved | |
+| AC-67 | R23.4 | `packages/server/tests/web/test_stale_item_current.py::test_bens_title_change_on_version_4_is_refused_with_anas_priority_at_version_5` | web | proved | |
 | AC-70 | R21.2, R21.3 | `packages/server/tests/web/test_portfolio.py::test_two_sections_saved_from_version_7_both_succeed_and_a_later_save_from_7_gets_the_current_text` | web | proved | |
 | AC-71 | R15.2 | `packages/server/tests/web/test_coordination_claims.py::test_a_claim_with_an_invalid_pattern_answers_422_as_problem_details` | web | proved | |
 | AC-72 | R15.3 | `packages/server/tests/integration/test_journal_pages.py::test_a_query_that_1234_entries_match_reads_in_25_pages_of_50_with_each_entry_once` | integration | proved | |

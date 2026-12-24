@@ -6,6 +6,8 @@ use case is the service's, and the handler renders its answer as the contract's 
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
+
 from pyfly.container import service
 from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
 from pyfly.data import Isolation, transactional
@@ -13,6 +15,7 @@ from pyfly.data import Isolation, transactional
 from baton_protocol.ids import encode
 from baton_server.shared.kernel.errors import StaleVersion, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.board import BoardService, MyWorkService
 from baton_server.work.application.bodies import (
     Body,
@@ -76,6 +79,7 @@ from baton_server.work.application.distribution import DistributionService
 from baton_server.work.application.plan_work import PlanWorkService
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.services import WorkService
+from baton_server.work.application.views import ItemView
 from baton_server.work.domain.labels import Label
 from baton_server.work.domain.plans import Anchor, Plan
 
@@ -86,6 +90,17 @@ class _WorkHandler:
         self._work = work
         self._plans = plans
         self._bodies = bodies
+
+    async def _item_written(self, principal: Principal, ref: str, write: Awaitable[ItemView]) -> Body:
+        """The item a versioned write left; a write against an old version is refused with 412 ``stale-version``
+        carrying the current item as ``getItem`` reads it (R23.4), so the client can apply its change again."""
+        try:
+            view = await write
+        except StaleVersion as stale:
+            if "current" not in stale.extensions:
+                stale.extensions["current"] = await self._bodies.item(await self._work.item(principal, ref))
+            raise
+        return await self._bodies.item(view)
 
     async def _added(self, command: AddDependency) -> Body:
         """The ``Dependency`` just added: the blocker the command named, among the item's blockers."""
@@ -118,8 +133,10 @@ class CreateItemHandler(_WorkHandler, CommandHandler[CreateItem, Body]):
 class UpdateItemHandler(_WorkHandler, CommandHandler[UpdateItem, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: UpdateItem) -> Body:
-        return await self._bodies.item(
-            await self._work.update_item(m.principal, m.ref, m.update, based_on=m.based_on, reason=m.reason)
+        return await self._item_written(
+            m.principal,
+            m.ref,
+            self._work.update_item(m.principal, m.ref, m.update, based_on=m.based_on, reason=m.reason),
         )
 
 
@@ -128,7 +145,9 @@ class UpdateItemHandler(_WorkHandler, CommandHandler[UpdateItem, Body]):
 class TransitionItemHandler(_WorkHandler, CommandHandler[TransitionItem, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: TransitionItem) -> Body:
-        return await self._bodies.item(await self._work.transition_item(m.principal, m.ref, m.transition))
+        return await self._item_written(
+            m.principal, m.ref, self._work.transition_item(m.principal, m.ref, m.transition)
+        )
 
 
 @command_handler
@@ -136,8 +155,10 @@ class TransitionItemHandler(_WorkHandler, CommandHandler[TransitionItem, Body]):
 class DelegateItemHandler(_WorkHandler, CommandHandler[DelegateItem, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: DelegateItem) -> Body:
-        return await self._bodies.item(
-            await self._work.delegate_item(m.principal, m.ref, to=m.to, reason=m.reason, based_on=m.based_on)
+        return await self._item_written(
+            m.principal,
+            m.ref,
+            self._work.delegate_item(m.principal, m.ref, to=m.to, reason=m.reason, based_on=m.based_on),
         )
 
 
@@ -363,10 +384,10 @@ class GetItemHandler(_WorkHandler, QueryHandler[GetItem, Body]):
 class MoveItemTemplateHandler(_WorkHandler, CommandHandler[MoveItemTemplate, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: MoveItemTemplate) -> Body:
-        view = await self._work.move_item_template(
+        moved = self._work.move_item_template(
             m.principal, m.ref, template=m.template, fields=m.fields, based_on=m.based_on, reason=m.reason
         )
-        return await self._bodies.item(view)
+        return await self._item_written(m.principal, m.ref, moved)
 
 
 @query_handler

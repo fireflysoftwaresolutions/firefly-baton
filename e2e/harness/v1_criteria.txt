@@ -68,7 +68,7 @@ AC-63	named	A token reported compromised is revoked and annotated
 AC-64	named	A departing member's work goes to a successor
 AC-65	named	[e2e] Commits under a foreign exclusive claim are stopped or warned
 AC-66	named	[e2e] A commit is recorded with its session
-AC-67	open	A change against an old version is refused
+AC-67	named	A change against an old version is refused
 AC-68	named	`baton who` answers in text and JSON with an exit code
 AC-69	named	Installing hooks twice changes nothing and keeps existing hooks
 AC-70	named	Two note sections change at once; one section never loses an update
