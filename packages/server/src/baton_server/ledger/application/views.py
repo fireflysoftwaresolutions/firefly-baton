@@ -153,8 +153,11 @@ class ExportView:
 
 @dataclass(frozen=True, slots=True)
 class Contribution:
-    """A result someone produced, for the team views (knowledge's ``results_since``)."""
+    """A result someone produced, for the team views (knowledge's ``results_since``), with its kind and its title by
+    ``ResultRef.title``'s rule (None when its details name nothing)."""
 
     id: uuid.UUID
     member_id: uuid.UUID | None
     project_id: uuid.UUID | None
+    kind: str | None = None
+    title: str | None = None

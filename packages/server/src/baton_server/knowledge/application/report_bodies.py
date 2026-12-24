@@ -19,6 +19,7 @@ from baton_server.knowledge.application.reports import (
     ProjectOverview,
     ProjectReport,
     StandupReport,
+    StandupTitle,
     TeamReport,
     WhoReport,
 )
@@ -71,7 +72,26 @@ def standup_body(report: StandupReport) -> Body:
             }
             for entry in report.entries
         ],
+        "titles": {ref: _title(title) for ref, title in report.titles.items()},
     }
+
+
+def _title(title: StandupTitle) -> Body:
+    """A ``StandupTitle``: its kind and title, and only its own kind's facts."""
+    body: Body = {"kind": title.kind, "title": title.title}
+    if title.kind == "item":
+        body.update(item_type=title.item_type, item_state=title.item_state)
+    elif title.kind == "result":
+        body["result_kind"] = title.result_kind
+    else:
+        team = title.receiver_team
+        body.update(
+            handoff_state=title.handoff_state,
+            sender=_member(title.sender),
+            receiver=_member(title.receiver),
+            receiver_team={"id": encode("team", team.id), "name": team.name} if team is not None else None,
+        )
+    return body
 
 
 @service

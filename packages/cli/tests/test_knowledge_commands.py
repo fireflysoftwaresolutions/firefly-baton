@@ -325,6 +325,55 @@ def test_the_standup_lists_each_persons_closed_started_and_session_lines(baton: 
     assert "tz=Europe%2FMadrid" in path
 
 
+def test_the_standup_names_each_id_with_the_title_the_report_gives_it(baton: Baton, api: ApiServer) -> None:
+    """Each id comes with its title when the report's titles name it; an id it does not name stays as it is."""
+    result = "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+    api.answer(
+        "reportStandup",
+        {
+            "since": "2026-12-20T09:00:00Z",
+            "time_zone": "UTC",
+            "entries": [
+                {
+                    "member": ANA,
+                    "closed": ["DOC-4d2kq8m1x0a1", "DOC-4d2kq8m1x0a2"],
+                    "started": [],
+                    "blocked": [],
+                    "results": [result],
+                    "handoffs": [HANDOFF],
+                    "session_lines": [],
+                }
+            ],
+            "titles": {
+                "DOC-4d2kq8m1x0a1": {
+                    "kind": "item",
+                    "title": "Desk research",
+                    "item_type": "task",
+                    "item_state": "done",
+                },
+                result: {"kind": "result", "title": "Churn drivers", "result_kind": "finding"},
+                HANDOFF: {
+                    "kind": "handoff",
+                    "title": None,
+                    "handoff_state": "proposed",
+                    "sender": ANA,
+                    "receiver": BEN,
+                    "receiver_team": None,
+                },
+            },
+        },
+    )
+
+    code, out, _ = baton("standup", "--since", "2026-12-20T09:00:00Z")
+
+    assert code == 0
+    assert out.splitlines()[1:] == [
+        "  closed DOC-4d2kq8m1x0a1 Desk research, DOC-4d2kq8m1x0a2",
+        f"  results {result} Churn drivers",
+        f"  handoffs {HANDOFF}",
+    ]
+
+
 def test_a_report_in_markdown_is_batons_own_text(baton: Baton, api: ApiServer) -> None:
     api.answer("reportProject", "# acme/market-study: last 7 days\n\nHealth: on track\n", raw=True)
 

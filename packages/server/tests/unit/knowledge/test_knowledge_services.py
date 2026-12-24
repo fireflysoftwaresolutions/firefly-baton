@@ -20,7 +20,7 @@ from baton_server.knowledge.application.cache import ReplicaLessonCache
 from baton_server.knowledge.application.facts import ProjectNoteFacts
 from baton_server.knowledge.application.lessons import LessonDeps, LessonService, LessonText
 from baton_server.knowledge.application.ports import Contribution, SessionFacts, StepToResume
-from baton_server.knowledge.application.reports import ReportService
+from baton_server.knowledge.application.reports import Person, ReportService, StandupTitle
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery
@@ -176,7 +176,9 @@ class Harness:
         for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
             self.references.person(member, name)
         bodies = WorkBodies(self.references, items)
-        self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api, bodies, load=MemoryLoad(items))
+        self.work_api = WorkApi(
+            self.work, plans, items, search, locks, portfolio_api, bodies, load=MemoryLoad(items), titles=items
+        )
         self.lessons_repo = MemoryLessons()
         self.cache = ReplicaLessonCache(monotonic=lambda: 0.0)
         self.sessions = FakeSessions()
@@ -794,6 +796,55 @@ async def test_the_standup_groups_started_blocked_and_closed_items_by_member(har
         [second],
     )
     assert entry.results == [uuid.UUID(int=9)]
+
+
+async def test_the_standup_names_each_id_it_lists_that_the_reader_may_read(harness: Harness) -> None:
+    """Ana's standup names Ben's started item, his result and his handoff to her in one read. The handoff carries an
+    item of the web team's project, which Ana does not see, then Ben's item: it is named by the first item Ana may
+    read, and the hidden item gets no key."""
+    since = harness.clock.current
+    research_item = (
+        await harness.work.create_item(
+            principal(BEN), NewItem(type="task", title="Desk research", project_id=harness.project)
+        )
+    ).item
+    research = research_item.human_id
+    await harness.work.transition_item(principal(BEN), research, TransitionInput("start", branch="feat/a"))
+    web = await harness.portfolio.register_project(
+        principal(CARL), ProjectRegistration(key="acme/web", name="Web", team_id=OTHER, visibility="team")
+    )
+    hidden = (
+        await harness.work.create_item(
+            principal(CARL), NewItem(type="task", title="Pricing page copy", project_id=web.project.id)
+        )
+    ).item
+    result, handoff = uuid.UUID(int=9), uuid.UUID(int=10)
+    harness.team_sources.results = [Contribution(result, BEN, harness.project, kind="finding", title="Churn drivers")]
+    harness.team_sources.handoffs = [
+        Contribution(
+            handoff,
+            BEN,
+            harness.project,
+            state="proposed",
+            sender_id=BEN,
+            receiver_id=ANA,
+            item_ids=(hidden.id, research_item.id),
+        )
+    ]
+    report = await harness.reports.standup(
+        principal(ANA), since=since, project_id=None, member_id=None, time_zone="Europe/Madrid"
+    )
+    assert report.titles == {
+        research: StandupTitle("item", "Desk research", item_type="task", item_state="in_progress"),
+        encode("res", result): StandupTitle("result", "Churn drivers", result_kind="finding"),
+        encode("hof", handoff): StandupTitle(
+            "handoff",
+            "Desk research",
+            handoff_state="proposed",
+            sender=Person(BEN, "Ben"),
+            receiver=Person(ANA, "Ana"),
+        ),
+    }
 
 
 async def test_the_project_report_flags_blocked_work_as_at_risk(harness: Harness) -> None:

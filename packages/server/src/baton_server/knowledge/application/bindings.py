@@ -248,7 +248,10 @@ class ContextTeamViewSources(TeamViewSources):
         moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
         found = await self._ledger.get().results_since(principal, since, project_ids, member_id, moment=moment)
-        return [Contribution(result.id, result.member_id, result.project_id) for result in found]
+        return [
+            Contribution(result.id, result.member_id, result.project_id, kind=result.kind, title=result.title)
+            for result in found
+        ]
 
     async def handoffs_since(
         self,
@@ -259,10 +262,21 @@ class ContextTeamViewSources(TeamViewSources):
         *,
         moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
-        """Each handoff counts for the member the standup is about, else for its sender (R31.2)."""
+        """Each handoff counts for the member the standup is about, else for its sender (R31.2), with the facts its
+        title shows: its state, its sender and its receiving member or team, and its items."""
         found = await self._handoffs.get().since(principal, since, project_ids, member_id, moment=moment)
         return [
-            Contribution(handoff.id, member_id or handoff.sender.member_id, handoff.project_id) for handoff in found
+            Contribution(
+                handoff.id,
+                member_id or handoff.sender.member_id,
+                handoff.project_id,
+                state=handoff.state.value,
+                sender_id=handoff.sender.member_id,
+                receiver_id=handoff.receiver.member_id,
+                receiver_team_id=handoff.receiver.team_id,
+                item_ids=tuple(handoff.item_ids),
+            )
+            for handoff in found
         ]
 
     async def latest_status(

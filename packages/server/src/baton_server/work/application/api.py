@@ -90,6 +90,15 @@ class ItemSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class ItemName:
+    """An item as a standup names it: its title, its work item type and its state."""
+
+    title: str
+    type: str
+    state: ItemState
+
+
+@dataclass(frozen=True, slots=True)
 class PlanSummary:
     id: uuid.UUID
     human_id: str
@@ -231,6 +240,24 @@ class WorkApi:
             or (row.project_id is None and row.initiative_id is not None and row.initiative_id in initiatives)
         }
         return {ref: readable[ref] for ref in wanted if ref in readable}
+
+    async def item_names(
+        self, principal: Principal, refs: Sequence[str], *, moment: AsOf | None = None
+    ) -> dict[str, ItemName]:
+        """The title, type and state of each item ``refs`` names (human ids) that the principal may read now, by
+        :meth:`item_titles`' rule; as of ``moment``, each as it stood then, and absent if it did not exist then."""
+        readable = await self.item_titles(principal, refs)
+        if not readable:
+            return {}
+        current = await self._items.many_by_human_id(principal.org_id, list(readable))
+        found = current
+        if moment is not None:
+            ids = [item.id for item in current.values()]
+            past = await self.service.history().many(principal.org_id, ids, moment=moment)
+            found = {item.human_id: item for item in past.values()}
+        return {
+            ref: ItemName(found[ref].title, str(found[ref].type), found[ref].state) for ref in readable if ref in found
+        }
 
     # -- the team view and the project overview (R31.6, R31.7, R58.9) ----------------------------------------------
 

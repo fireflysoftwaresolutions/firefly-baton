@@ -17,6 +17,7 @@ from baton_server.execution.application.api import ExecutionApi, OwnSessionFacts
 from baton_server.execution.application.ports import UnverifiedStep
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.handoffs.application.api import HandoffsApi
+from baton_server.handoffs.domain.handoffs import HandoffState, Receiver, ReceiverKind
 from baton_server.inbox.application.api import InboxApi
 from baton_server.knowledge.application.bindings import ContextBriefingSources, ContextTeamViewSources, ContextWorkNow
 from baton_server.knowledge.application.ports import StepToResume
@@ -31,6 +32,8 @@ from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal,
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-bbbbbbbbbbbb")
+SURVEY_TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-7ea300000001")
+GUIDE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-17e300000001")
 SOURCE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-50c000000001")
 SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
 SINCE = dt.datetime(2026, 12, 14, 10, 0, tzinfo=dt.UTC)
@@ -232,6 +235,9 @@ class SentHandoff:
         self.id = handoff_id
         self.project_id = PROJECT
         self.sender = Attribution(org_id=ORG, member_id=sender, trust=TrustLevel.DEVICE_HOOK)
+        self.state = HandoffState.ACKNOWLEDGED
+        self.receiver = Receiver(ReceiverKind.TEAM, team_id=SURVEY_TEAM)
+        self.item_ids = (GUIDE,)
 
 
 class TeamHandoffs:
@@ -268,6 +274,18 @@ async def test_a_handoff_counts_for_the_member_the_standup_is_about_else_for_its
     received = await bound.handoffs_since(ANA_P, SINCE, [PROJECT], BEN)
     assert [(c.member_id, c.project_id) for c in everyone] == [(ANA, PROJECT)]
     assert [c.member_id for c in received] == [BEN]
+
+
+async def test_a_handoff_of_the_standup_carries_what_its_title_shows() -> None:
+    """Its state, its sending member, its receiving member or team, and its items, for the standup's titles."""
+    (handoff,) = await team_sources().handoffs_since(ANA_P, SINCE, [PROJECT], None)
+    assert (handoff.state, handoff.sender_id, handoff.receiver_id, handoff.receiver_team_id, handoff.item_ids) == (
+        "acknowledged",
+        ANA,
+        None,
+        SURVEY_TEAM,
+        (GUIDE,),
+    )
 
 
 def test_the_who_body_names_each_sessions_run_step_and_none_for_a_session_that_runs_none() -> None:

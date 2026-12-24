@@ -414,11 +414,18 @@ def standup(context: Context, options: argparse.Namespace) -> int:
             context.out.write(client.report_standup_markdown(**filters))
             return DONE
         report = client.report_standup(**filters)
+    titles = render.fields(report, "titles")
+
+    def named(ref: str) -> str:
+        """An id with the title the report gives it, when it gives one."""
+        title = render.dig(titles, ref, "title")
+        return f"{ref} {title}" if title else ref
+
     parts: list[str] = []
     for entry in report["entries"]:
         head = render.name(entry.get("member")) if entry.get("member") else "-"
         facts = [
-            f"{label} {', '.join(values)}"
+            f"{label} {', '.join(named(value) for value in values)}"
             for label, values in (
                 ("closed", entry["closed"]),
                 ("started", entry["started"]),

@@ -38,7 +38,7 @@ from baton_server.knowledge.application.handlers import (
     UpdateLessonHandler,
 )
 from baton_server.knowledge.application.lessons import LessonService
-from baton_server.knowledge.application.ports import LessonRepository
+from baton_server.knowledge.application.ports import Contribution, LessonRepository
 from baton_server.knowledge.application.report_bodies import ReportBodies
 from baton_server.knowledge.application.reports import ReportService
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors
@@ -47,6 +47,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.references import References
 from baton_server.shared.web.as_of import ReadPositionFilter, StateReads
 from baton_server.work.application.api import WorkApi
+from baton_server.work.application.services import NewItem, TransitionInput
 from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.knowledge.test_knowledge_services import (
     ANA,
@@ -368,6 +369,45 @@ def test_the_team_views_answer_json_and_markdown(reports: Web) -> None:
     assert markdown.status_code == 200
     assert markdown.headers["content-type"].startswith("text/markdown")
     assert "acme/" in markdown.body.decode()
+
+
+async def test_the_standup_answers_a_title_for_each_kind_of_id_it_lists(reports: Web) -> None:
+    """The standup's titles name an item, a result whose details name nothing and a handoff to a team, each with
+    only its own kind's facts, as StandupTitle declares them."""
+    harness = reports.harness
+    research = (
+        await harness.work.create_item(
+            principal(BEN), NewItem(type="task", title="Desk research", project_id=harness.project)
+        )
+    ).item
+    await harness.work.transition_item(principal(BEN), research.human_id, TransitionInput("start", branch="feat/a"))
+    result, handoff = uuid.UUID(int=9), uuid.UUID(int=10)
+    harness.team_sources.results = [Contribution(result, BEN, harness.project, kind="finding", title=None)]
+    harness.team_sources.handoffs = [
+        Contribution(
+            handoff,
+            BEN,
+            harness.project,
+            state="proposed",
+            sender_id=BEN,
+            receiver_team_id=TEAM,
+            item_ids=(research.id,),
+        )
+    ]
+    standup = reports.client.get("/v1/reports/standup?since=2026-12-01T00:00:00Z", headers=bearer("ana"))
+    titles = answer(standup, "reportStandup", 200)["titles"]
+    assert titles == {
+        research.human_id: {"kind": "item", "title": "Desk research", "item_type": "task", "item_state": "in_progress"},
+        encode("res", result): {"kind": "result", "title": None, "result_kind": "finding"},
+        encode("hof", handoff): {
+            "kind": "handoff",
+            "title": "Desk research",
+            "handoff_state": "proposed",
+            "sender": {"id": encode("mbr", BEN), "display_name": "Ben", "former": False},
+            "receiver": None,
+            "receiver_team": {"id": encode("team", TEAM), "name": "payments"},
+        },
+    }
     refused = reports.client.get("/v1/reports/project?days=7&format=pdf", headers=bearer("ana"))
     assert answer(refused, "reportProject", 422)["errors"] == [
         {"pointer": "/query/format", "message": "json or markdown"}

@@ -166,6 +166,88 @@ async def test_the_standup_reads_what_happened_in_its_window_up_to_the_moment(
     assert then.json()["entries"][0]["session_lines"] == []
 
 
+async def test_the_standup_names_its_items_as_they_were_for_a_reader_who_may_read_them_now(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """The interview guide is renamed after the moment: the standup as of the moment names it as it was, the present
+    one as it is, with the dataset version Ana records and her handoff of the guide to Ben, named by the guide. Ben
+    could read the study then; once he leaves its team and the study is shown to its team only, his standup as of
+    the same moment has no key for the guide, since who may read is decided now."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    ben = await add_member(baton, organization, "Ben Ortiz")
+    bens = await issue(organization, member=ben)
+    url, study = application.url, encode("prj", organization.project_id)
+    standup = f"{url}/v1/reports/standup"
+    window = {"since": (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()}
+    async with http(token) as rest:
+        guide = await item_in(rest, url, study, "Write the interview guide", "start")
+        moment = (await rest.get(standup, params=window)).headers["Baton-Journal-Position"]
+        current = await rest.get(f"{url}/v1/items/{guide}")
+        renamed = await rest.patch(
+            f"{url}/v1/items/{guide}",
+            json={"title": "Write the field guide", "reason": "The guide now covers field visits"},
+            headers={"Idempotency-Key": uuid.uuid4().hex, "If-Match": current.headers["ETag"]},
+        )
+        assert renamed.status_code == 200, renamed.text
+        answers = await sent(
+            rest,
+            f"{url}/v1/results",
+            {
+                "kind": "dataset_version",
+                "details": {
+                    "dataset": {"namespace": "postgres://db.example:5432", "name": "survey.public.answers"},
+                    "tool": "lakefs",
+                    "tool_ref": "main@1a2b3c",
+                    "row_count": 412,
+                    "schema_digest": "a" * 64,
+                },
+                "project": study,
+            },
+        )
+        handoff = await sent(
+            rest,
+            f"{url}/v1/handoffs",
+            {
+                "receiver": {"kind": "member", "member": encode("mbr", ben.member_id)},
+                "project": study,
+                "items": [guide],
+                "context": {"current_state": "The guide is drafted.", "next_steps": "Pilot it with two people."},
+            },
+        )
+        now = (await rest.get(standup, params=window)).json()["titles"]
+        then = (await rest.get(standup, params={**window, "as_of": moment})).json()["titles"]
+    async with http(bens) as rest:
+        bens_before = (await rest.get(standup, params={**window, "as_of": moment})).json()["titles"]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "DELETE FROM team_members WHERE org_id = $1 AND member_id = $2", organization.id, ben.member_id
+        )
+        await connection.execute("UPDATE projects SET visibility = 'team' WHERE id = $1", organization.project_id)
+    async with http(bens) as rest:
+        bens_after = await rest.get(standup, params={**window, "as_of": moment})
+
+    assert (now[guide]["title"], then[guide]["title"]) == ("Write the field guide", "Write the interview guide")
+    assert now[answers["id"]] == {"kind": "result", "title": "survey.public.answers", "result_kind": "dataset_version"}
+    assert {key: now[handoff["id"]][key] for key in ("kind", "title", "handoff_state", "receiver_team")} == {
+        "kind": "handoff",
+        "title": "Write the field guide",
+        "handoff_state": "proposed",
+        "receiver_team": None,
+    }
+    assert (now[handoff["id"]]["sender"]["id"], now[handoff["id"]]["receiver"]["id"]) == (
+        encode("mbr", organization.member_id),
+        encode("mbr", ben.member_id),
+    )
+    assert (then[guide]["kind"], then[guide]["item_state"]) == ("item", "in_progress")
+    assert bens_before[guide]["title"] == "Write the interview guide"
+    assert bens_after.status_code == 200, bens_after.text
+    assert guide not in bens_after.json()["titles"]
+
+
 async def test_the_project_report_reads_its_items_and_window_as_they_were(
     application: Running,  # noqa: F811 - the fixtures imported above
     organization: Organization,  # noqa: F811

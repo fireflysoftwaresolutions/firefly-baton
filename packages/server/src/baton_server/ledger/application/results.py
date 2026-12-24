@@ -81,7 +81,7 @@ from baton_server.ledger.domain.results import (
     SupersedeReason,
     pull_request_number,
 )
-from baton_server.ledger.domain.titles import ResultLabel
+from baton_server.ledger.domain.titles import ResultLabel, result_title
 from baton_server.ledger.domain.values import REASON_LIMIT, parse_enum
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import RegistryApi
@@ -1016,15 +1016,27 @@ class ResultService:
             member_id=member_id,
             since=since,
         )
-        found: list[Contribution] = []
+        found: list[Result] = []
         cursor: str | None = None
         while len(found) < TEAM_VIEW_LIMIT:
             page = await self._results.list(principal.org_id, query, PageRequest.of(500, cursor), moment=moment)
-            found.extend(Contribution(r.id, r.member_id, r.project_id) for r in page.items)
+            found.extend(page.items)
             if page.next_cursor is None:
                 break
             cursor = page.next_cursor
-        return found[:TEAM_VIEW_LIMIT]
+        kept = found[:TEAM_VIEW_LIMIT]
+        finding_ids = [r.id for r in kept if r.kind is ResultKind.FINDING]
+        findings = await self._findings.get().many(principal.org_id, finding_ids, moment=moment) if finding_ids else {}
+        return [
+            Contribution(
+                r.id,
+                r.member_id,
+                r.project_id,
+                r.kind.value,
+                result_title(r.kind, r.details, findings[r.id].topic if r.id in findings else None),
+            )
+            for r in kept
+        ]
 
     async def latest_commits(
         self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None

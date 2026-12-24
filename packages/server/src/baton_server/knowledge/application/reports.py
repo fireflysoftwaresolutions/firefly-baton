@@ -17,22 +17,36 @@ from typing import Any, Final, cast
 
 from pyfly.container import service
 
-from baton_protocol.ids import decode, is_typeid
+from baton_protocol.ids import decode, encode, is_typeid
 from baton_server.identity.application.api import RosterRow
 from baton_server.journal.application.api import AsOf, EntryQuery, Journal
 from baton_server.knowledge.application.lessons import require_scope
-from baton_server.knowledge.application.ports import Directory, OpenStep, PersonNow, TeamViewSources, WorkNowSources
+from baton_server.knowledge.application.ports import (
+    Contribution,
+    Directory,
+    OpenStep,
+    PersonNow,
+    TeamViewSources,
+    WorkNowSources,
+)
 from baton_server.portfolio.application.api import PortfolioApi, ProjectInfo
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
-from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.text import sanitize_inline, sanitize_slot
 from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.api import WorkApi
 
 TRANSITION_PAGE: Final = 500
 MAX_DAYS: Final = 90
+TITLE_LIMIT: Final = 200
+
+
+def _named(title: str | None) -> str | None:
+    """A title people wrote, as a standup names it: through ``sanitize_slot``, ``sanitize_inline``'s removals and
+    escape, cut to 200 characters."""
+    return sanitize_slot(title, TITLE_LIMIT) if title is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,10 +75,33 @@ class StandupEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class TeamName:
+    id: uuid.UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class StandupTitle:
+    """One id of a standup as its reader sees it (``StandupTitle``): its kind, its title, and the facts a standup
+    line shows beside it; the fields of the other kinds stay None."""
+
+    kind: str
+    title: str | None
+    item_type: str | None = None
+    item_state: str | None = None
+    result_kind: str | None = None
+    handoff_state: str | None = None
+    sender: Person | None = None
+    receiver: Person | None = None
+    receiver_team: TeamName | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class StandupReport:
     since: dt.datetime
     time_zone: str
     entries: list[StandupEntry]
+    titles: dict[str, StandupTitle] = field(default_factory=dict[str, StandupTitle])
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,9 +344,11 @@ class ReportService:
             )
             if target is not None and item.human_id not in target:
                 target.append(item.human_id)
-        for result in await self._sources.results_since(principal, since, projects, member_id, moment=moment):
+        results = await self._sources.results_since(principal, since, projects, member_id, moment=moment)
+        for result in results:
             entry(result.member_id, result.project_id).results.append(result.id)
-        for handoff in await self._sources.handoffs_since(principal, since, projects, member_id, moment=moment):
+        handoffs = await self._sources.handoffs_since(principal, since, projects, member_id, moment=moment)
+        for handoff in handoffs:
             entry(handoff.member_id, handoff.project_id).handoffs.append(handoff.id)
         for line in await self._sources.session_lines(principal, since, projects, member_id, moment=moment):
             member_ref = cast("Mapping[str, Any]", line.get("attribution", {})).get("member")
@@ -320,7 +359,49 @@ class ReportService:
         for (member, _), row in entries.items():
             row.member = people.get(member) if member else None
         ordered = sorted(entries.values(), key=lambda r: (r.member.display_name if r.member else "", str(r.project_id)))
-        return StandupReport(since, time_zone or "UTC", ordered)
+        titles = await self._standup_titles(principal, ordered, results, handoffs, moment)
+        return StandupReport(since, time_zone or "UTC", ordered, titles)
+
+    async def _standup_titles(
+        self,
+        principal: Principal,
+        entries: Sequence[StandupEntry],
+        results: Sequence[Contribution],
+        handoffs: Sequence[Contribution],
+        moment: AsOf | None,
+    ) -> dict[str, StandupTitle]:
+        """Each item, result and handoff id the entries name, to what the reader sees for it (``titles``): an item
+        the reader may read now, by ``getItem``'s rule, as it stood at ``moment``; a result or a handoff because the
+        report lists it, a handoff named by the first item it carries that the reader may read. One read per kind."""
+        listed = [ref for row in entries for ref in (*row.closed, *row.started, *row.blocked)]
+        carried_ids = {item for handoff in handoffs for item in handoff.item_ids}
+        human = await self._work.summaries(principal.org_id, carried_ids) if carried_ids else {}
+        carried = {h.id: [human[i].human_id for i in h.item_ids if i in human] for h in handoffs}
+        refs = [*listed, *(ref for refs in carried.values() for ref in refs)]
+        names = await self._work.item_names(principal, list(dict.fromkeys(refs)), moment=moment)
+        parties = {m for h in handoffs for m in (h.sender_id, h.receiver_id) if m is not None}
+        people = await self._people(principal.org_id, parties) if parties else {}
+        team_ids = {h.receiver_team_id for h in handoffs if h.receiver_team_id is not None}
+        teams = await self._directory.team_names(principal.org_id, team_ids) if team_ids else {}
+        titles: dict[str, StandupTitle] = {}
+        for ref in listed:
+            if ref in names:
+                name = names[ref]
+                titles[ref] = StandupTitle("item", _named(name.title), item_type=name.type, item_state=name.state.value)
+        for result in results:
+            titles[encode("res", result.id)] = StandupTitle("result", _named(result.title), result_kind=result.kind)
+        for handoff in handoffs:
+            first = next((names[ref].title for ref in carried[handoff.id] if ref in names), None)
+            team = handoff.receiver_team_id
+            titles[encode("hof", handoff.id)] = StandupTitle(
+                "handoff",
+                _named(first),
+                handoff_state=handoff.state,
+                sender=people.get(handoff.sender_id) if handoff.sender_id is not None else None,
+                receiver=people.get(handoff.receiver_id) if handoff.receiver_id is not None else None,
+                receiver_team=TeamName(team, teams[team]) if team is not None and team in teams else None,
+            )
+        return titles
 
     async def project_report(
         self,

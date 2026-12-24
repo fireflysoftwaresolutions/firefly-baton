@@ -214,6 +214,7 @@ class Directory(Protocol):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
     async def team_roster(self, principal: Principal, team_id: uuid.UUID) -> TeamRoster:
         """The team's people in name order with role, capacity, agents and what this reader may see (D152)."""
         ...
@@ -327,6 +328,20 @@ class Contribution:
     id: uuid.UUID
     member_id: uuid.UUID | None
     project_id: uuid.UUID | None
+    kind: str | None = None
+    """A result's kind."""
+    title: str | None = None
+    """A result's title by ``ResultRef.title``'s rule, None when its details name nothing."""
+    state: str | None = None
+    """A handoff's state."""
+    sender_id: uuid.UUID | None = None
+    """A handoff's sending member, None for an integrating system."""
+    receiver_id: uuid.UUID | None = None
+    """A handoff's receiving member, None when it goes to a team."""
+    receiver_team_id: uuid.UUID | None = None
+    """A handoff's receiving team, when it goes to one."""
+    item_ids: tuple[uuid.UUID, ...] = ()
+    """A handoff's items, in the order it carries them."""
 
 
 class TeamViewSources(Protocol):

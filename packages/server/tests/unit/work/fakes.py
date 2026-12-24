@@ -28,6 +28,7 @@ from baton_server.work.application.ports import (
     MilestoneCounts,
     OpenTake,
     PlanQuery,
+    ScopedTitle,
     SearchHit,
     Seen,
     TitleRow,
@@ -92,6 +93,10 @@ class MemoryItems:
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, WorkItem]:
         wanted = set(human_ids)
         return {i.human_id: copy.deepcopy(i) for i in self.rows.values() if i.org_id == org_id and i.human_id in wanted}
+
+    async def titles_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ScopedTitle]:
+        found = await self.many_by_human_id(org_id, human_ids)
+        return {ref: ScopedTitle(ref, i.title, i.project_id, i.initiative_id) for ref, i in found.items()}
 
     async def many(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, WorkItem]:
         return {i: copy.deepcopy(self.rows[i]) for i in item_ids if i in self.rows}
