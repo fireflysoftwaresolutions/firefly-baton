@@ -175,26 +175,31 @@ def test_an_export_over_a_file_that_cannot_be_made_the_owners_alone_leaves_it_as
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file descriptors")
-@pytest.mark.parametrize("output", ["/dev/stdout", "the file stdout is redirected to"])
-def test_an_export_to_the_file_stdout_appends_to_keeps_what_it_holds(
-    baton: Baton, api: ApiServer, tmp_path: Path, output: str
+@pytest.mark.parametrize(
+    ("stream", "output"),
+    [(1, "/dev/stdout"), (1, "the log"), (2, "/dev/stderr"), (2, "the log")],
+    ids=["/dev/stdout", "the file stdout appends to", "/dev/stderr", "the file stderr appends to"],
+)
+def test_an_export_to_the_file_a_standard_stream_appends_to_keeps_what_it_holds(
+    baton: Baton, api: ApiServer, tmp_path: Path, stream: int, output: str
 ) -> None:
-    """`baton journal export --output /dev/stdout >> export.log` appends, as the shell's redirect says: the export
-    neither empties the log nor changes its mode, whichever name it is given."""
+    """`baton journal export --output /dev/stdout >> export.log` appends, as the shell's redirect says, and so does
+    `--output /dev/stderr 2>> export.log`: the export neither empties the log nor changes its mode, whichever name it
+    is given."""
     api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
     api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
     log = tmp_path / "export.log"
     log.write_text("earlier log line\n", encoding="utf-8")
     log.chmod(0o644)
-    target = "/dev/stdout" if output == "/dev/stdout" else str(log)
-    stdout = os.dup(1)
+    target = output if output.startswith("/dev/") else str(log)
+    kept = os.dup(stream)
     with log.open("a", encoding="utf-8") as appended:
-        os.dup2(appended.fileno(), 1)
+        os.dup2(appended.fileno(), stream)
         try:
             code, _, _ = baton("export", "--output", target)
         finally:
-            os.dup2(stdout, 1)
-            os.close(stdout)
+            os.dup2(kept, stream)
+            os.close(kept)
 
     assert code == 0
     assert log.read_text(encoding="utf-8").splitlines() == ["earlier log line", *export_lines()]
@@ -224,6 +229,69 @@ def test_an_export_with_a_standard_stream_closed_still_makes_the_file_the_owners
     assert code == 0
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8").splitlines() == export_lines()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file descriptors")
+def test_an_export_with_stdin_and_stdout_closed_still_appends_through_stderr(
+    baton: Baton, api: ApiServer, tmp_path: Path
+) -> None:
+    """`baton export --chain … --output export.log <&- >&- 2>> export.log`: the export's file takes descriptor 0, so
+    closed stdout is no stream to compare and the export goes on to stderr, which writes that same file, and
+    appends through it as the redirect says."""
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    log = tmp_path / "export.log"
+    log.write_text("earlier log line\n", encoding="utf-8")
+    log.chmod(0o644)
+    kept = {stream: os.dup(stream) for stream in (0, 1, 2)}
+    with log.open("a", encoding="utf-8") as appended:
+        os.dup2(appended.fileno(), 2)
+        os.close(0)
+        os.close(1)
+        try:
+            code, _, _ = baton("export", "--chain", CHAIN, "--output", str(log))
+        finally:
+            for stream, copy in kept.items():
+                os.dup2(copy, stream)
+                os.close(copy)
+
+    assert code == 0
+    assert log.read_text(encoding="utf-8").splitlines() == ["earlier log line", *export_lines()]
+    assert stat.S_IMODE(log.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipes")
+def test_an_export_to_the_null_device_never_reaches_stdout_where_devices_share_one_identity(
+    baton: Baton, api: ApiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows' fstat gives NUL and the console the same device and inode (0): `baton export --output NUL` must
+    still write to NUL, never to stdout. Here stdout is a pipe, and fstat reports every file that is not a regular
+    file the way Windows does."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    real_fstat = os.fstat
+
+    def windows_fstat(descriptor: int) -> os.stat_result:
+        found = real_fstat(descriptor)
+        if stat.S_ISREG(found.st_mode):
+            return found
+        fields = list(found[:10])
+        fields[1] = fields[2] = 0  # st_ino, st_dev
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "fstat", windows_fstat)
+    reader, writer = os.pipe()
+    kept = os.dup(1)
+    os.dup2(writer, 1)
+    os.close(writer)
+    try:
+        code, _, _ = baton("export", "--output", os.devnull)
+    finally:
+        os.dup2(kept, 1)
+        os.close(kept)
+    with os.fdopen(reader, "rb") as piped:
+        shown = piped.read()
+
+    assert (code, shown) == (0, b"")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")

@@ -206,9 +206,12 @@ def _owner_only(target: Path) -> TextIO:
 
 
 def _standard_stream(descriptor: int) -> int | None:
-    """Stdout's or stderr's descriptor when ``descriptor`` is the same file, otherwise None. With a stream closed
-    (``>&-``), the export's own file takes its number, which is then no stream at all."""
+    """Stdout's or stderr's descriptor when ``descriptor`` is the same regular file, otherwise None. With a stream
+    closed (``>&-``), the export's own file takes its number, which is then no stream at all. Only a regular file is
+    compared: Windows' fstat gives NUL and the console one device and inode, so they would look like one file."""
     opened = os.fstat(descriptor)
+    if not stat.S_ISREG(opened.st_mode):
+        return None
     for stream in (1, 2):
         if stream == descriptor:
             continue
