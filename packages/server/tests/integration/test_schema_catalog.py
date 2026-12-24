@@ -290,6 +290,14 @@ async def test_runtime_role_cannot_rewrite_the_journal_or_truncate_anything(bato
             assert not await connection.fetchval(
                 "SELECT has_table_privilege('baton_app', 'baton.journal_heads', $1)", privilege
             )
+        # the retention marks are the owner's: the runtime only reads them
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            assert not await connection.fetchval(
+                "SELECT has_table_privilege('baton_app', 'baton.history_retention_marks', $1)", privilege
+            ), f"baton_app has {privilege} on history_retention_marks"
+        assert await connection.fetchval(
+            "SELECT has_table_privilege('baton_app', 'baton.history_retention_marks', 'SELECT')"
+        )
         truncatable = await connection.fetch(
             "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
             "WHERE n.nspname IN ('baton', 'pyfly') AND c.relkind IN ('r', 'p') "
