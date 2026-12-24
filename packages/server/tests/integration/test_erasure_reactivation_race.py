@@ -8,6 +8,11 @@ would carry out without a new approval. The member's row is where they queue: th
 the approval locks it after its request and reads Ana's status under it, so it waits for the reactivation and reads
 her active. (An erasure asked for while the reactivation is held waits for it too: the request's foreign key reads
 Ana's row.)
+
+The other order holds because the reactivation locks Ana's row before it asks privacy: an approval held open after
+it saved the approved request keeps that row locked, so the reactivation waits there and then reads the committed
+approval and is refused. A reactivation that read Ana's row without the lock would ask privacy at once, find no
+approved erasure, and make Ana active once the approval commits.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import asyncio
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 import httpx
@@ -25,6 +30,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.identity.adapters.persistence.identity import SqlMembers
 from baton_server.identity.application.people import MemberService
+from baton_server.privacy.adapters.persistence.requests import SqlDataRequests
 from baton_server.privacy.application.services import DataRequestService
 from baton_server.privacy.domain.requests import RequestKind
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -63,22 +69,31 @@ def admin(org_id: uuid.UUID, member_id: uuid.UUID, now: dt.datetime) -> Principa
 
 
 @contextmanager
-def held_before_the_rows_change(members: SqlMembers, held: asyncio.Event, release: asyncio.Event) -> Iterator[None]:
-    """The next member save waits, once, until ``release``: the reactivation has passed privacy's check and holds
-    whatever it locked, and has neither changed Ana's row nor journaled yet."""
-    save = members.save
+def held_at_save(repository: Any, held: asyncio.Event, release: asyncio.Event, *, after: bool) -> Iterator[None]:
+    """The repository's next save waits, once, until ``release``, before the save or ``after`` it; the unit keeps
+    whatever it locked until then and has not committed."""
+    save = repository.save
 
     async def waiting(*args: Any, **kwargs: Any) -> Any:
-        members.save = save
+        repository.save = save
+        saved = await save(*args, **kwargs) if after else None
         held.set()
         await asyncio.wait_for(release.wait(), WAIT)
-        return await save(*args, **kwargs)
+        return saved if after else await save(*args, **kwargs)
 
-    members.save = waiting
+    repository.save = waiting
     try:
         yield
     finally:
-        members.save = save
+        repository.save = save
+
+
+def held_before_the_rows_change(
+    members: SqlMembers, held: asyncio.Event, release: asyncio.Event
+) -> AbstractContextManager[None]:
+    """The next member save waits, once, until ``release``: the reactivation has passed privacy's check and holds
+    whatever it locked, and has neither changed Ana's row nor journaled yet."""
+    return held_at_save(members, held, release, after=False)
 
 
 async def outcome(work: Awaitable[object]) -> str:
@@ -89,7 +104,7 @@ async def outcome(work: Awaitable[object]) -> str:
     return "succeeded"
 
 
-async def blocked_or_done(baton: Any, task: asyncio.Task[str]) -> None:
+async def blocked_or_done(baton: Any, task: asyncio.Task[Any]) -> None:
     """Until ``task`` ends or a unit waits on a lock the held reactivation keeps (the approval queued behind it: at
     the member's row, or, had it read the status unlocked, at its notice's foreign key to that row). The served
     application's jobs take their locks with ``pg_try_advisory_xact_lock``, so nothing else waits here."""
@@ -152,3 +167,55 @@ async def test_a_reactivation_and_an_erasure_approval_of_one_member_cannot_both_
     read = ok(await client.get(f"/v1/data-requests/{encode('dsr', asked.id)}", headers=ada.headers()), 200)
     assert read["state"] == "requested"
     assert (await statuses(baton, acme))["ana"] == ("active", "member")
+
+
+async def test_an_approval_that_saves_first_refuses_the_reactivation_that_waited_for_it(
+    baton: Any,
+    application: Running,  # noqa: F811 - the served application's fixture
+    acme: Acme,  # noqa: F811 - the served application's fixture
+    client: httpx.AsyncClient,  # noqa: F811 - the served application's fixture
+) -> None:
+    """The approval locks Ana's row, saves the approved request and is held before it commits; Ada's reactivation
+    from the console, at the isolation the server runs its commands at, waits at Ana's row, then reads the committed
+    approval and is refused, so Ana stays deactivated."""
+    ana, ada = acme.ana, acme.ada
+    ok(
+        await client.post(
+            f"/v1/members/{encode('mbr', ana.member_id)}:deactivate",
+            json={"successor": encode("mbr", ada.member_id), "reason": "Ana left Acme and asked to be erased."},
+            headers=ada.headers(),
+        ),
+        200,
+    )
+    requests = application.bean(DataRequestService)
+    now = await application.in_unit(acme.org_id, ada.member_id, application.bean(DatabaseClock).now)
+    ada_now = admin(acme.org_id, ada.member_id, now)
+
+    def in_unit(work: Callable[[], Awaitable[Any]]) -> Awaitable[Any]:
+        return application.in_unit(acme.org_id, ada.member_id, work)
+
+    asked = await in_unit(lambda: requests.ask(ada_now, RequestKind.ERASURE, ana.member_id, "Erase me"))
+
+    held, release = asyncio.Event(), asyncio.Event()
+    with held_at_save(application.bean(SqlDataRequests), held, release, after=True):
+        approval = asyncio.create_task(
+            outcome(in_unit(lambda: requests.answer(ada_now, asked.id, approve=True, reason=None)))
+        )
+        reactivation: asyncio.Task[httpx.Response] | None = None
+        try:
+            await asyncio.wait_for(held.wait(), WAIT)
+            reactivation = asyncio.create_task(
+                client.post(f"/v1/members/{encode('mbr', ana.member_id)}:reactivate", headers=ada.headers())
+            )
+            await blocked_or_done(baton, reactivation)
+        finally:
+            release.set()
+        approved = await asyncio.wait_for(approval, WAIT)
+        reactivated = await asyncio.wait_for(reactivation, WAIT)
+
+    assert approved == "succeeded"
+    assert reactivated.status_code == 409, reactivated.text
+    assert reactivated.json()["type"].endswith("/transition-not-allowed")
+    read = ok(await client.get(f"/v1/data-requests/{encode('dsr', asked.id)}", headers=ada.headers()), 200)
+    assert read["state"] == "approved"
+    assert (await statuses(baton, acme))["ana"] == ("deactivated", "member")
