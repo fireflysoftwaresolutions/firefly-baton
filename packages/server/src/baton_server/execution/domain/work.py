@@ -792,12 +792,15 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         outcomes: Sequence[str] = (DONE_OUTCOME,),
         transition_to: str | None = None,
         session_id: uuid.UUID | None = None,
+        part: TextField | None = None,
     ) -> list[EntryDraft]:
         """R28.2, R28.3: close only with evidence and after the dependencies; skip and reopen need a reason; a
         reopened step flags its closed dependents for a recheck (R28.5). A close names one of the step's
         ``outcomes`` (``done`` unless its playbook declares others, R49.4); a playbook step records it, and the
         entry names ``transition_to``, the step key or ``end`` the run follows. ``start`` binds the step to the
-        session that runs it (ADR 0037)."""
+        session that runs it (ADR 0037). ``part``: on the start that names the parts of a step of instances many
+        (``name_parts``), the part its first instance works on, journaled as ``part_text`` with the part in
+        ``texts``, never in the payload (D849)."""
         self._require_live(event)
         step = self.step(step_id)
         if event not in _STEP_EVENTS:
@@ -854,7 +857,8 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if target is StepState.DONE:
             step.needs_recheck = False
         step.version += 1
-        texts = tuple(item for item in (text, reason) if item is not None)
+        named = part if event == "start" else None
+        texts = tuple(item for item in (text, reason, named) if item is not None)
         payload: dict[str, Any] = {
             "from": before.value,
             "to": target.value,
@@ -864,6 +868,8 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         }
         if event == "close" and step.outcome is not None:
             payload |= {"outcome": step.outcome, "transition_to": transition_to}
+        if named is not None:
+            payload["part_text"] = named.text_id
         events = [self._step_event(step, "step.transitioned", payload, texts)]
         events.extend(self._refresh_state())
         return events
@@ -889,7 +895,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         ADR 0034): it is the first instance and works on the first part; one pending step for each other part is
         added after the run's steps, with the same playbook step, name, dependencies, estimate, scope, responsible,
         accountable, consulted and informed, numbered by instance in the parts' order, each journaled ``step.added``
-        with its part in ``texts``. 422 at
+        with its part in ``texts``; the start journals the first instance's part (``transition_step``). 422 at
         ``/parts`` for a step of instances one, one that has other instances, one that is not pending, and parts
         that are not 1 to 100 different names."""
         self._require_live("start")

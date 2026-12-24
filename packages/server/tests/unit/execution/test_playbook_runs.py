@@ -5,6 +5,7 @@ resume, and the facts the inbox reads of a step's approvals (ADR 0034, ADR 0037,
 
 import dataclasses
 import datetime as dt
+import json
 import uuid
 from typing import Any
 
@@ -603,6 +604,32 @@ async def test_a_step_started_with_parts_runs_one_instance_per_part_and_the_run_
     await world.runs.transition_step(principal, run.id, second.id, "start")
     await world.runs.transition_step(principal, run.id, second.id, "close", glyph="✓", text="Pricing written")
     assert (await world.runs.run(principal, run.id)).state is RunState.DONE
+
+
+async def test_the_start_that_names_the_parts_journals_the_part_of_the_first_instance() -> None:
+    """``step.transitioned`` of that start carries ``part_text``, the texts id of the part the first instance works
+    on, never the text; the ``step.added`` entries name the other instances' parts (D849)."""
+    world = World()
+    _, run = await by_chapter(world, "Market size", "Pricing")
+    first = step_of(run, "chapters")
+    assert first.part is not None
+
+    def starts_of(step_id: uuid.UUID) -> list[Any]:
+        return [
+            entry
+            for entries in world.journal_store.entries_by_chain.values()
+            for entry in entries
+            if entry.type == "step.transitioned"
+            and entry.subject_id == str(step_id)
+            and entry.payload["to"] == "running"
+        ]
+
+    (start,) = starts_of(first.id)
+    assert start.payload["part_text"] == str(first.part.text_id)
+    assert first.part.text_id in {text_id for _, text_id, _ in start.text_refs}
+    assert "Market size" not in json.dumps(dict(start.payload), default=str)
+    (outline,) = starts_of(step_of(run, "outline").id)
+    assert "part_text" not in outline.payload  # a start that names no parts carries none
 
 
 async def test_parts_are_named_only_by_the_start_of_a_step_of_instances_many() -> None:

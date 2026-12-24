@@ -784,6 +784,7 @@ class RunService:
                 transition_to=definition.target(landing) if definition is not None and landing is not None else None,
                 session_id=principal.session_id
                 or (run.session_id if principal.member_id == run.owner_member_id else None),
+                part=named[0] if named else None,
             )
             # a skip moves the work on as a close with the forward outcome does (an approval sent back in an earlier
             # pass is pending again when the proof before it is skipped on the next one); a step of instances many
