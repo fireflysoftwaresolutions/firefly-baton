@@ -13,7 +13,10 @@ the `mcp-oauth` step, the claims map review and the security re-check of 2026-12
 EP-26 to EP-29, T10, TB10, E20, TM-30 to TM-33), then for the broker built on 2026-12-23 (EP-26, E20, E11);
 refreshed again in the [release security review](#release-security-review-2026-12-23) of 2026-12-23 (TM-34), and
 corrected after the red team's sign-in probes of 2026-12-23 (E4, E20, the invitations section: the login cookie that
-binds every callback to the browser that started it, D502).
+binds every callback to the browser that started it, D502), and refreshed on 2026-12-24 for
+[ADR 0054](../adr/0054-clients-ship-from-the-github-release-never-an-index.md): the clients ship from the GitHub
+release and never from a package index (EP-22, EP-33, TB9, E19, E22, TM-17, TM-34, TM-36, the
+[distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)).
 
 ## Contents
 
@@ -84,7 +87,7 @@ console meet at the device approval page; the scheduler inside the server runs s
 | A7 | Work content: item text, plan bodies, notes, handoff context, comments, lessons | Confidential project knowledge | `texts`, `search_documents`; vendor model contexts |
 | A8 | Organization configuration: roles, grants, policy, surface switches, runner environments, delegations | Changes here change who may do what | identity and portfolio tables |
 | A9 | The integrity of agents' context | Text baton places in an agent's context steers an agent that can run shell commands | Hook answers, MCP tool results, briefings |
-| A10 | Client installation and the hook command | Runs on every member machine with the member's rights | PyPI package, plugins, marketplaces, git hook configuration |
+| A10 | Client installation and the hook command | Runs on every member machine with the member's rights | The GitHub release's files (wheels, `install.sh`, `install.ps1`, the requirements file), the install folder (`<root>/cli/<V>/`, `current`, the launcher), plugins, marketplaces, git hook configuration |
 | A11 | Database credentials and the migrator role | `baton_owner` can rewrite the journal | Secret manager |
 
 ## Attackers
@@ -97,7 +100,7 @@ console meet at the device approval page; the scheduler inside the server runs s
 | T4 | Malicious or careless member | Valid member rights in their projects | Read beyond their projects, escalate, inject into colleagues' agents, hoard claims, forge history |
 | T5 | Thief of a token or a device | Holds a copied token, a lost laptop, a leaked CI variable | Act as the member until revocation |
 | T6 | Database or platform operator | `baton_owner`, superuser, or backup access | Rewrite or truncate the journal, read personal data |
-| T7 | Supply chain attacker | Compromises a dependency, an action, a tag, a marketplace, or the PyPI publication | Code execution on every member's machine or in CI |
+| T7 | Supply chain attacker | Compromises a dependency, an action, a tag, a marketplace or a release file; registers baton's unclaimed names on a package index (ADR 0054) | Code execution on every member's machine or in CI |
 | T8 | Vendor cloud (honest but curious) | Sees every tool result and hook answer that reaches its model | Holds colleagues' personal data and project text under each member's consumer terms |
 | T9 | Malicious repository | A cloned repository with crafted files, paths, `.claude/settings.json`, `.mcp.json` | Code execution through hooks, token redirection |
 | T10 | Organization admin who is not the operator (ADR 0049) | Sets up their organization's own identity provider: chooses its issuer URL, controls every claim its ID tokens carry and every text its error answers carry, adds domains and group mappings | Reach the operator's network through baton's outbound fetches, take over people of another organization, pass a judgment that needs the deployment provider (second factor, sign-in time) |
@@ -114,7 +117,7 @@ console meet at the device approval page; the scheduler inside the server runs s
 | TB6 | Server to PostgreSQL | SQL as `baton_app`; definer functions; NOTIFY | The database enforces RLS, append-only journal and grants even against a compromised server |
 | TB7 | Server to checkpoint sink | Checkpoint objects | The sink is out of the database operator's reach (D38) |
 | TB8 | Integrations to server | Service, delegated, and runner tokens | The server trusts their scopes only; their sessions are source **reported** |
-| TB9 | Distribution to device | PyPI wheels, plugins, marketplaces, git hook configuration | The device trusts what it installs; this boundary is the widest blast radius (A10) |
+| TB9 | Distribution to device | The GitHub release's files, uv's archive and its managed CPython, third-party wheels from PyPI (or an organization's mirror), plugins, marketplaces, git hook configuration | The device trusts what it installs, so every file is checked by a SHA-256 it already holds: the install script embeds uv's and the requirements file's, the requirements file holds every wheel's; the script itself rests on TLS to `github.com` and immutable releases. This boundary is the widest blast radius (A10) |
 | TB10 | Server to organization identity providers (ADR 0049) | Discovery, key set and token requests to an issuer an organization admin entered; their ID tokens and error answers | The provider is trusted for its own organization's people only, through the issuer and the kind's claims; its host, its texts and its `amr`, `acr` are not trusted |
 | TB11 | Synced folder to `baton watch` (inside the device; ADR 0039) | File names, folder links and file contents that other people's sync clients wrote into a mapped folder; the conflicts the server answers, shown on the desktop | The watcher trusts only the folder's real root: a path counts when its parent, every link resolved, is the root or under it; names from the server are data for a notification, never a script or markup |
 
@@ -145,7 +148,7 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-19 | `baton admin bootstrap` on the server host | Database credentials | E14 |
 | EP-20 | Database connections (`baton_app`, `baton_owner`, `baton_readonly`, `baton_backup`) | SCRAM over TLS | E14 |
 | EP-21 | Checkpoint sink writes and reads | Sink credentials | E15 |
-| EP-22 | Distribution: PyPI, Homebrew tap, plugin marketplaces, the CI pipeline | Publisher identity | E19 |
+| EP-22 | Distribution: the GitHub release `v<V>` (wheels, sdists, the requirements file, `install.sh`, `install.ps1`, the integration zips, `SHA256SUMS` and its signature), the Homebrew tap (off until `HOMEBREW_TAP` names one, D774), plugin marketplaces, the CI and release pipelines. Never a package index (ADR 0054) | The release workflow at the tag: Sigstore keyless signature, build provenance attestations, GitHub's release attestation; immutable releases | E19 |
 | EP-23 | Health, readiness and `GET /v1/meta` | None | E5 |
 | EP-24 | Keycloak's admin API of the baton realm (`/admin/realms/baton/…`), called by baton's scheduled cleanup and its revocation after a commit | Client credentials of the confidential `baton-resource`; its token carries the admin API audience (`kc-admin-api`) and three `realm-management` roles | E11 |
 | EP-25 | Person confirmations (D169, ADR 0047): `X-Baton-Confirmation` on the 29 person-only writes, `getPersonConfirmation`, `approvePersonConfirmation`, `declinePersonConfirmation` under `/v1/auth/confirmations/{id}`, and the console page `/confirm/<pcf_ id>` | Device token (the refused write, the header, reads and declines of its own device's confirmations); console session and CSRF header (approve, decline, the page) | E1, E4, E5, E8 |
@@ -156,6 +159,7 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-30 | `POST /v1/watch/events` (`postWatchEvents`, ADR 0039 decision 4) | Device token with the `claims` scope; no session, connector or console caller | E21 |
 | EP-31 | The `baton watch` process on the device: file system hints and the 5-minute sweep of mapped folders, the files it hashes, its agent definition (LaunchAgent, scheduled task, `systemd --user` unit), `watch/agent.log`, `BATON_WATCH_NOTIFY_FILE`, desktop notifications | Runs as the member; reads the device token from the credential store | E21 |
 | EP-32 | `baton-server job run <name>` and `baton-server job ls` on the server host | The server's configuration and database credentials | E16 |
+| EP-33 | The install scripts on the device (ADR 0054): the paste commands (`curl … \| sh`, `irm … \| iex`), the files they download (uv's archive, the requirements file, every wheel, uv's managed CPython), their settings (`BATON_INSTALL_DIR`, `BATON_BIN_DIR`, `BATON_NO_MODIFY_PATH`, `BATON_PYPI_MIRROR`, `BATON_ACTION`) and what they inherit (`UV_*`, `PIP_*`, uv and pip configuration files, proxy and CA variables, `PATH`, the shell profile); the cloud setup scripts with `BATON_REF` and `BATON_INSTALL_SHA256`; a program's dependency on the SDK wheel's URL | None: runs as the person, or as root in a Claude Code cloud setup; trusts TLS to `github.com` and the hashes it embeds | E22, E19 |
 
 ## STRIDE per element
 
@@ -404,16 +408,18 @@ R40 leaves only Claude Code self-hosted environments with a runner identity; Cod
 | STRIDE | Threat and abuse case | Control | Owner | Status |
 | --- | --- | --- | --- | --- |
 | T | The pyfly git tag `v26.11.08` is moved to another commit | `uv.lock` pins the commit; CI runs `uv sync --locked`; a check fails when the tag no longer points at the locked commit (C-CI-01) | Release engineer | added |
-| T | A member's `uv tool install firefly-baton-cli` resolves unpinned transitive dependencies | Installation pinned to the version, with a hashed requirements file published per release; PyPI trusted publishing with attestations (C-CI-02) | Release engineer, DevEx | added: built except the protected environment (C-CI-11) |
+| T | Dependency confusion: an install resolves one of baton's four names (`firefly-baton-protocol`, `-sdk`, `-devkit-import`, `-cli`) from a package index, where nobody holds them and anyone can register them (ADR 0054) | Nothing is published to an index; each release wheel and sdist names the others by the release's wheel URL with `#sha256=` (`tools/release_dists.py build`, and `check`, which refuses an `==` pin, another URL or another hash); the requirements file names the four by URL with `--hash` and is read only with `--require-hashes --only-binary :all:`; programs depend on the SDK wheel's URL, so their lock records both hashes; Homebrew names every resource by URL and hash (C-CI-02) | Release engineer | built: `release_dists.py` (d9c94933), no PyPI job (42984df2), every spelling an installer accepts read as baton's (143ba0c7, [distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)) |
 | T | A plugin marketplace entry on a mutable tag ships changed hooks to every member | Marketplace entries pin a commit SHA; the plugin repository has branch protection and required review (C-CI-03) | DevEx, Release engineer | added |
 | T | A third-party action or `npx --yes` fetches changed code in CI | Actions pinned by SHA, `permissions: contents: read`, zizmor; CLI tools as locked dev dependencies, not `npx --yes` (C-CI-05) | Release engineer | added |
 | T | The weekly "latest Claude Code and Codex" job runs vendor installers with a write token | Capture job with no secrets and `contents: read`; a separate job with `issues: write` consumes only a validated artifact (C-CI-06) | Release engineer | added |
-| S | Name squatting of the five `firefly-baton-*` names on PyPI before the first release | Reserve the names with trusted publishing before announcing (C-CI-02) | Release engineer | added |
+| S | Someone registers baton's names on PyPI, and a person or an agent types `pip install firefly-baton-cli`, `uv tool install` or pipx from habit or from an old guide, and runs that project's code | No placeholder projects (D769: a placeholder is a publication); no document, message or hint names an index install, only the paste command (`baton_cli.installation`); the install script refuses to write over a `baton` it did not write (exit 6); `baton doctor` fails a baton CLI whose `direct_url.json` names no file of the release (C-DX-24). Limit: a squatter's package is the squatter's code, so its `baton doctor` is not baton's; doctor finds baton's own code installed by name, never the squatter | Tech lead, DevEx | accepted ([residual risks](#accepted-residual-risks)) |
 | T | A pull request's code reaches a token or a secret in CI | `pull_request` and `push` to `main` only; `permissions: {}` at the top and `contents: read` per job; `persist-credentials: false` on all 12 checkouts; no secrets used; no `${{ }}` of event data in any `run:` | Release engineer | built: `.github/workflows/ci.yml` (26821a6); zizmor clean |
 | T | A changed action, image or scanner runs in CI | Every action pinned by SHA with its version; gitleaks and trivy images pinned by digest; semgrep and zizmor by exact version through `uvx`; Dependabot updates uv, actions, npm, the image, compose and pre-commit weekly, grouped, with a 14-day cooldown that security updates skip, and never moves pyfly | Release engineer | built; residual: `uvx` and `npx --yes @redocly/cli@2.97.0` resolve their own dependencies without a lockfile (C-CI-05) |
 | E | A required check passes without running | `ci passed` needs every job and fails on any result but success; a draft skips it, and a draft cannot merge | Release engineer | built |
-| T, E | A release publishes code that no reviewer approved: a push to `main` and a `v*` tag by any account with write access starts `release.yml`, and the environments `pypi`, `release` and `homebrew` hold no reviewer | `release.yml` publishes only from a tag on `main`, after every build job, from environments; the repository's settings must carry the rest: `main` protected (pull request, `ci passed`, no force push), a tag ruleset on `v*`, the three environments with required reviewers who cannot approve their own run and deployments only from `v*` tags, PyPI trusted publishers bound to `release.yml` and environment `pypi` (C-CI-11) | Release engineer, tech lead | gap: on 2026-12-23 the repository is private on GitHub's free plan, `main` is unprotected, no environment exists (a job that names one creates it with no protection), and rulesets and required reviewers are not available on that plan |
-| T | A built release file is changed between its build and its publication, or after it | Each publish job takes the artifact its build job checked; PyPI files carry PEP 740 attestations verified after the upload; the image is pushed by digest, signed keyless and its SPDX SBOM attested, then verified against this workflow's identity; the release files' `SHA256SUMS` is signed and checked again after a fresh download; the Homebrew formula pins the SHA-256 of every wheel it names, is written before any build code runs, and is pushed by a job that runs none | Release engineer | built: `release.yml` (reviewed 2026-12-23) |
+| T, E | A release publishes code that no reviewer approved: a push to `main` and a `v*` tag by any account with write access starts `release.yml`, and the environments `release` and `homebrew` hold no reviewer | `release.yml` publishes only from a tag on `main`, after every build job, from environments; the repository's settings must carry the rest: `main` protected (pull request, `ci passed`, no force push), a tag ruleset on `v*`, both environments with required reviewers who cannot approve their own run and deployments only from `v*` tags, immutable releases (C-CI-11) | Release engineer, tech lead | gap: on 2026-12-24 the repository is public (so rulesets and required reviewers are available on its plan) and immutable releases are on (`enabled: true`), but `main` is unprotected (404), and there are 0 rulesets and 0 environments, so the first run would create both environments unprotected |
+| T | A built release file is changed between its build and its publication, or after it | Each publish job takes the artifact its build job checked; the workflow creates the release as a draft, uploads every file, attests each file's build provenance (`actions/attest-build-provenance`), writes and signs `SHA256SUMS` (the install scripts and the requirements file listed) and only then publishes it; immutable releases then fix every file and the tag, and GitHub adds its own release attestation (D770, D773); the image is pushed by digest, signed keyless and its SPDX SBOM attested; the Homebrew formula pins the SHA-256 of every wheel and runs after the release is published (C-CI-14) | Release engineer | built: draft, signed `SHA256SUMS` checked after a fresh download, immutable releases on; open: the provenance attestations and the check job after publication are not in `release.yml` yet |
+| T | A GitHub release for the tag exists before the workflow runs, made by `dev release` or by a person with write access: published early, it is locked by immutable releases before all its files land; as a draft, it keeps any file the workflow never built, which the release then serves beside the signed ones | The workflow creates the release itself as a draft, stops when the tag's release is already published, and refuses a draft that holds a file not among its own; `dev release` tags only (C-CI-14) | Release engineer | open (Medium): `github-release` uploads with `--clobber` into an existing release and publishes only one it created |
+| T | The paste command's script is replaced, or a cloud environment runs another tag's script | Immutable releases: no published file or tag changes; `install.sh` and `install.ps1` carry provenance attestations and are listed in the signed `SHA256SUMS`, which organizations check with `gh attestation verify` before they run the script; the cloud setup scripts carry the SHA-256 of their tag's `install.sh` and refuse another tag without its own `BATON_INSTALL_SHA256` (C-DX-23) | Release engineer, DevEx | built: immutable releases, the scripts (2af21e92), the stamped setups (dfebeac9); open: `release.yml` writing, attesting and uploading them |
 
 ### E20 Organization sign-in through its own provider (TB3, TB10; ADR 0049)
 
@@ -507,6 +513,31 @@ server side. These rows are ADR 0039's threats, reviewed.
 | E | The agent runs with more than the member's rights | A macOS LaunchAgent in the member's GUI session, a Windows task at the member's logon with `LeastPrivilege` and `InteractiveToken`, a `systemd --user` unit; no administrator rights anywhere (C-DX-22) | DevEx | built: `watch/agent.py`; `test_agent.py` asserts the exact commands per platform |
 | S | An agent's edit attributed to the wrong session, or to a session without evidence | `agent_report` only from a PostToolUse the hook saw within 10 seconds; `agent_claim` only for a live session of the member that holds a covering claim (D471); the server keeps a session only when it is live on the device | DevEx, Migration engineer | built |
 
+### E22 Install scripts and the release's files on the device (TB9, TB1; ADR 0054)
+
+`install.sh` (macOS, Linux) and `install.ps1` (Windows 11), written for one release by `tools/release_installers.py`,
+and the cloud setup scripts that run `install.sh`. They run as the person (as root in a Claude Code cloud setup), and
+often inside an agent's shell, so the environment they start in is untrusted input (T3). The steps are in
+[packaging.md](../../contracts/packaging.md#the-install-scripts). Reviewed on 2026-12-24 on the Release engineer's
+work: the templates and their generator landed in 2af21e92 (approved); the rows marked open land with the rest of
+the dist-release step.
+
+| STRIDE | Threat and abuse case | Control | Owner | Status |
+| --- | --- | --- | --- | --- |
+| T | A download cut short runs half a script: `curl … \| sh` and `irm … \| iex` execute what arrived | The body is one function (one script block in `install.ps1`) called on the last line, so a cut anywhere runs nothing: a cut inside the body is a parse error, a cut before the last line defines and calls nothing (C-CI-13) | Release engineer | built (2af21e92): `test_the_body_is_one_function_called_on_the_last_line` and `test_a_truncated_download_runs_nothing` (cut at a quarter, a half, nine tenths and before the call) (AB-81) |
+| T | A replaced uv archive or requirements file, from the network, a mirror or a cache folder | The script embeds the SHA-256 of uv 0.13.7's archive for each platform and of the release's requirements file, checks each before use, and stops with exit 4 having changed nothing; an archive kept in `<root>/uv/` is used only when its hash matches; the script never runs another uv (C-CI-13) | Release engineer | built (2af21e92): the two exit 4 tests, nothing written |
+| T | A replaced wheel, baton's or a third party's, or an sdist that runs code at install time | `uv pip install --require-hashes --only-binary :all:` from the checked requirements file: every file must match a listed hash, and no sdist is built; baton's four come by the release's URL with `--hash`, and their metadata names each other by URL with `#sha256=` (C-CI-02) | Release engineer | built (2af21e92): `tools/release_tamper.py` changes the hash of a pin written by URL; open: the release's install check on three systems (AB-82) |
+| T, E | The person's or an agent's configuration turns off hashes, allows sdists or names another index: `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL`, `UV_INDEX`, `UV_INSECURE_HOST`, `UV_NO_VERIFY_HASHES`, `UV_CONFIG_FILE`, `UV_PYTHON_INSTALL_MIRROR`, any `PIP_*`, a `uv.toml` or `pyproject.toml` in the working folder or the user's configuration | The script drops every `UV_*` and `PIP_*` variable for its own calls (`install.ps1` puts them back at its end) and runs every uv command with `--no-config`; `UV_PYTHON_INSTALL_DIR` is set by the script only (C-CI-13) | Release engineer | built (2af21e92): the real install test runs with `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `UV_NO_VERIFY_HASHES`, `UV_OFFLINE`, `PIP_INDEX_URL` and a user `uv.toml` naming a dead index and `no-binary`, and installs from the release (AB-80) |
+| T | Proxy and CA variables (`HTTPS_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) still apply to the script's downloads | Accepted: they let a proxy watch or block the downloads, never change a file the hashes cover; an organization's proxy needs them. The script itself, fetched before any of this runs, rests on TLS to `github.com` | Security engineer | accepted |
+| T | `BATON_PYPI_MIRROR` names a hostile index, or an organization's index proxy serves a squatted `firefly-baton-protocol` | The mirror serves third-party packages only, `https://` only (exit 2 otherwise), each file still checked by hash; baton's four never come from it, since every install names them by URL; the mirror learns the package names, which are public | Release engineer | designed; AB-83 |
+| T | A setting redirects where the script downloads baton's files from, to a test server or an attacker's host | No such setting: the base URL and uv's are written into the script by the generator, `--url-base` of `tools/release_installers.py` takes `https://` or a loopback `http://` for a test only, and the release must ship the scripts written for the tag's `https` base with the committed `uv.json` (C-CI-13) | Release engineer | built (2af21e92): `release_installers.py --check` refuses a script for another base or another uv; open: `release.yml` running it (AB-84) |
+| E | `BATON_INSTALL_DIR` or `BATON_BIN_DIR` holds shell syntax (`"`, `$`, a backtick, a backslash, a newline) that the script writes into the line it adds to `~/.zshrc`, `~/.bashrc` or `~/.profile`, so it runs at every new shell | Refuse those characters in both settings with exit 2 (`;` too in the Windows `Path` entry) before anything is written (C-CI-13) | Release engineer | fixed (2af21e92): `install.sh` refuses `"`, `$`, a backtick, a backslash and a line break in both, `install.ps1` a semicolon, a double quote, a backtick and a line break; `test_a_setting_with_a_wrong_value_stops_it_with_exit_2` |
+| T, D | An upgrade leaves a half-installed CLI under the hooks, or writes over a `baton` that `uv tool` or pipx installed | Each version installs into its own folder `<root>/cli/<V>/`, and `current` switches to it (a rename, or a junction on Windows) only after its Python reports `<V>` and `baton --help` runs; a failure removes the new folder and keeps the current install (exit 5); a `baton` in `<bin>` the script did not write stops it before any change to `<bin>`, with the command that removes it (exit 6) | Release engineer | designed |
+| S | A squatter's package is installed by name (E19) | The paste command is the only documented install; the script refuses a foreign `baton`; `baton doctor` fails a baton CLI whose `direct_url.json` names no file of the release (C-DX-24) | DevEx | built: `baton_cli.installation` (a16865ad); open (Low): doctor checks the CLI's own `direct_url.json` only, not the protocol, SDK and importer installed beside it |
+| S, T | A cloud environment runs a moved or another tag's script, or the repository's own setup copy | The release's zips carry setup scripts stamped with the tag and the SHA-256 of that tag's `install.sh`; `BATON_REF` must be a release tag (`vYY.MM.PATCH`), and another tag than the stamped one needs its own `BATON_INSTALL_SHA256`; the copies under `integrations/` carry no hash and refuse to run without one (C-DX-23) | DevEx, Release engineer | built (dfebeac9): both setups, the stamp in `tools/build_integrations.py` and the hash in the two cloud zips only (`tools/release_bundle.py --installer-sha256`); AB-85 |
+| T | uv's managed CPython 3.13 is replaced on its way from python-build-standalone | uv checks the archive against the checksums built into uv 0.13.7, whose own archive the script checked | Security engineer | accepted: not verified at the pinned version (secondary sources, ADR 0054); the release's install check on three systems runs it |
+| T | A program that depends on the SDK resolves the protocol by name, or takes a replaced wheel | The SDK wheel's metadata names the protocol by URL and `#sha256=`; the program's `uv.lock` records both hashes and `uv sync --locked` checks them; on pip, both wheels by URL with `--hash` and `--require-hashes`. The git tag with `#subdirectory` is no supported source (its `==` pins ask an index) | Release engineer, Technical writer | designed; AB-83 |
+
 ## Ranked risks
 
 Severity combines impact and likelihood for v1 as designed plus the controls marked **designed**; it falls to the
@@ -532,7 +563,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 16 | TM-28 | An agent with a shell makes its person's own writes (capacity, away periods, others' work, plans, projects, board limits): through the device token (D169) or through Claude Desktop's stored connector tokens (D170) | Medium | Medium | Person confirmations bound to one exact request and approved in the console; `person-required` at `/mcp`; the browser-automation and Claude Desktop paths accepted (D182, D170); DPoP next release | Backend, DevEx, Frontend, AI | none yet: the Red team tester adds them to abuse-cases.md |
 | 17 | TM-29 | A person-only write at `/mcp` counted as the person from a session that is not the person's own chat: a kernel rule that trusts its caller's flags, a client name taken for a chat host, a chat grant reached through the vendor from a coding host | Medium | Low | `own_chat_session` (built); the rule checks the principal (C-BE-36); exact chat host names (C-AI-10); the vendor path verified in the connector release check | AI, Backend, Security engineer | none yet: the Red team tester adds them to abuse-cases.md |
 | 18 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
-| 19 | TM-17 | Supply chain: mutable tags, unpinned client installs, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06 | Release engineer, DevEx | AB-70 |
+| 19 | TM-17 | Supply chain: mutable tags, an install that resolves one of baton's names from an index (dependency confusion, ADR 0054), a replaced release file, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06, C-CI-14 | Release engineer, DevEx | AB-70, AB-82, AB-83, AB-86 |
 | 20 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
 | 21 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
 | 22 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
@@ -547,8 +578,9 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 31 | TM-31 | Cross-organization or cross-tenant takeover through an organization's provider: another tenant's token, a guest, an unverified email, a lookalike domain, `amr` or `auth_time` asserted by an organization's provider | High | Low | Kind checks (`tid`, `ver`, `acct`, `xms_edov`, `hd`), the identity key, verified email only, exact domains, D308 | Security engineer | AB-76; the Red team tester adds the rest to abuse-cases.md |
 | 32 | TM-32 | Client secrets of organization providers exposed through the database, backups or logs | Medium | Low | AES-256-GCM with a key ring outside the database, row-bound associated data, prod refuses to start without the ring | Security engineer, SRE | none yet: the Red team tester adds them to abuse-cases.md |
 | 33 | TM-33 | An organization locked out or kept in by a bad provider change, a lost secret or a person removed at the provider | Medium | Low | Staged changes applied by a passing test, turn on within 24 hours of a pass, break-glass admins, the suspension window | Security engineer | none yet: the Red team tester adds them to abuse-cases.md |
-| 34 | TM-34 | A release published without a person's approval, or from code that skipped review: unprotected `main`, unprotected `v*` tags and environments without reviewers (release security review) | High | Low | `release.yml` as built; the repository settings of C-CI-11 | Tech lead, Release engineer | none yet: the Red team tester adds them to abuse-cases.md |
+| 34 | TM-34 | A release published without a person's approval, or from code that skipped review: unprotected `main`, unprotected `v*` tags and environments without reviewers (release security review; on 2026-12-24 still open but for visibility and immutable releases) | High | Low | `release.yml` as built; the repository settings of C-CI-11 | Tech lead, Release engineer | AB-87 |
 | 35 | TM-35 | `baton watch` reports or shows what it should not: files outside the folder through a link, contents, a downloaded placeholder, a notification that carries a script or markup, forged observations (ADR 0039) | Medium | Low | C-DX-17 to C-DX-22, C-MG-05 to C-MG-07 | DevEx, Migration engineer | AB-71 to AB-74 |
+| 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 
 ## Analyses by topic
 
@@ -690,6 +722,11 @@ accepted; the other expires. Low; a later revision can key the index on the norm
 
 The review before the first release, on `feat/platform-foundation` with every crew member's uncommitted work. Each
 part is approved, or approved once the named finding is fixed; findings are ranked High, Medium, Low.
+
+Superseded in part on 2026-12-24 by [ADR 0054](../adr/0054-clients-ship-from-the-github-release-never-an-index.md):
+nothing is published to PyPI, so the `pypi` job and environment, trusted publishing, the PEP 740 attestations and
+the reserved names below no longer exist; the [distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)
+holds what replaced them. The record below stays as it was reviewed.
 
 **1. Release pipeline and policy: approved as written; the release waits for the repository settings (High).**
 `ci.yml`, `restore-drill.yml` and `release.yml` set `permissions: {}` at the top and the least each job needs
@@ -840,7 +877,10 @@ replica holds it (the two-replica integration tests pass). The key space is shar
 by hashing only: accepted as Low. D484 binds `0.0.0.0` only for a Linux developer with chat connectors on, with the
 firewall instruction: accepted as Low.
 
-**4. Release files (C-CI-02, C-CI-12, D485, D487): approved.** Each release builds
+**4. Release files (C-CI-02, C-CI-12, D485, D487): approved; superseded on 2026-12-24 by ADR 0054**, which drops
+`uv tool install`, pipx and the installs back from PyPI (see the
+[distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)).
+As reviewed then: Each release builds
 `firefly-baton-cli-requirements.txt` from `uv.lock` (every file's hash) and the release's own wheels (their
 SHA-256; no sdist, so no build from source), keeps it out of `dist/`, lists it in the signed `SHA256SUMS` and
 installs the CLI from it with `uv tool install` and pipx; a changed hash of the CLI's wheel (from `dist/`) or of
@@ -895,6 +935,62 @@ chain that counts the records naming another actor over all the import's batches
 | Low | `baton-server job run` falls back to an in-process lock that always succeeds when the context has no lock bean, and `PYFLY_SCHEDULING_LOCK_PROVIDER=none` makes the scheduler and the command run unlocked without a word | Refuse to start the prod profile, and `job run`, with an in-process lock, or at least log a warning at startup that names it (C-SRE-01) | SRE |
 | Low (fixed) | The tampered-hash check proves `uv pip install` refuses, while the install guide's hash-checked path is pipx (pip) | Fixed: the `python` job runs a changed hash of the CLI's wheel and of httpx through `uv pip`, pipx's uv backend and pipx's pip backend, and greps each refusal at that package's hash (`tools/release_tamper.py`, `tools/tests/test_release_tamper.py`) (C-CI-02, AB-70) | Release engineer |
 | Info | Semgrep `detect-non-literal-regexp` at `console/e2e/inbox.spec.ts` line 34 | False positive: the test escapes every regular expression character of its own literal before it builds the expression. Inline `// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp` with the reason | Frontend engineer |
+
+### Distribution from the GitHub release (reviewed 2026-12-24)
+
+[ADR 0054](../adr/0054-clients-ship-from-the-github-release-never-an-index.md) (D768 to D770, D773) and
+[packaging.md](../../contracts/packaging.md#distribution): the developer decided that baton is never published on PyPI
+or any other index. The Security engineer agreed the design with the Software architect before it was written; this
+is the review of the design as written and of the Release engineer's work that has landed, on
+`feat/platform-foundation`. The threats are in [E19](#e19-supply-chain-and-ci-tb9) and
+[E22](#e22-install-scripts-and-the-releases-files-on-the-device-tb9-tb1-adr-0054).
+
+**The new threat.** Nobody holds baton's four names on an index, so anyone can register them, as an unrelated project
+already holds `pyfly`. Any installer that asks an index for one of the four by name then installs that project's code
+with the person's rights (T7, A10). The ADR's spikes showed the two paths with uv 0.13.7: a program that names only
+the SDK wheel's URL makes uv ask the index for `firefly-baton-protocol`, and `uv tool install` of the CLI wheel's URL
+asks it for `firefly-baton-sdk`, because the wheels carried `==` pins.
+
+**The design closes every path an installer takes, approved.**
+
+1. The wheels and sdists of a release name each other by the release's wheel URL with `#sha256=`, so uv, pip and a
+   program's lock never ask an index for one of baton's names and refuse a replaced wheel even without a hashed
+   requirements file.
+2. The CLI installs only through `install.sh` and `install.ps1`: `uv pip install --require-hashes --only-binary :all:`
+   from the requirements file, whose SHA-256 the script embeds, with a uv whose archive's SHA-256 it embeds; uv runs
+   with `--no-config` and without the caller's `UV_*` and `PIP_*` variables; the body is one function called on the
+   last line. `uv tool install` checks no hash in uv 0.13.7 and pipx cannot install the CLI's URL beside a hashed
+   file, so both are no install paths.
+3. Release integrity: a draft, every file uploaded, each file's build provenance attested, the signed `SHA256SUMS`,
+   then published; immutable releases (D770) fix every file and the tag, and GitHub's release attestation is checked
+   beside the build provenance (D773). Checked on 2026-12-24: `gh api repos/…/immutable-releases` answers
+   `{"enabled":true}`.
+4. Squatting stays an accepted risk (D769): a placeholder project would be a publication. No document names an index
+   install, and `baton doctor` fails a baton CLI installed by name. Its limit is stated in E19: a squatter's package
+   is the squatter's code, so doctor helps only when baton's own code was installed by name.
+
+**What has landed, approved:** `build(release): name baton's wheels by release URL and hash` (d9c94933, the
+references and their check), `ci(release): never publish to PyPI` (42984df2, the `pypi` and `verify-pypi` jobs, the
+`pypi` environment and the installs from PyPI gone; `permissions: {}` at the top, actions still pinned by SHA,
+`id-token: write` now only in `ghcr` and `github-release`), and `feat(cli): say in baton doctor how the CLI was
+installed` (a16865ad), `fix(release): read baton's names in every spelling installers accept` (143ba0c7),
+`feat(integrations): run the release's install.sh in both cloud setups` (dfebeac9: a release tag only, another tag
+with its own hash, the repository's copies stop without one, `install.sh` checked before it runs; 72 tests), and
+`build(homebrew): take baton's wheels from the GitHub release` (347b499c: each of baton's wheels by the tag's URL and
+its SHA-256; the base reaches the job's shell through `env`; 31 tests). The install scripts, their generator and the release's checks of them were read uncommitted;
+they match packaging.md step for step, and they landed in `feat(release): install the CLI with the release's hashed scripts` (2af21e92), approved: 49 tests of
+the installers, the exporter and the tamper tool pass (rerun by the Security engineer), real installs from a local
+release included. Findings, sent to the Release engineer:
+
+| Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- |
+| High | C-CI-11 is still open on 2026-12-24. The repository is public now and immutable releases are on, but `main` is unprotected (`gh api …/branches/main/protection`: 404), and there are 0 rulesets and 0 environments, so a `v*` tag by any writer would run `release.yml` and create `release` and `homebrew` unprotected | Before the first tag: protect `main`, add the `v*` tag ruleset, create `release` and `homebrew` with required reviewers, self-review prevented and deployments from `v*` tags only (TM-34) | Tech lead (the developer's account), Release engineer |
+| Medium (fixed) | `tools/release_dists.py` matched baton's names in their canonical spelling only. `firefly_baton_protocol==<V>`, `Firefly-Baton-Protocol==<V>` or `firefly.baton.protocol==<V>` in a pyproject is neither rewritten by `build` nor refused by `check` (a probe of `_reference_problems` returned no problem for any of the three), and every installer normalizes such a name and asks the index: the exact confusion path. Today's pyprojects use the canonical spelling, so no release was affected | Fixed (143ba0c7): a name is baton's when its PEP 503 form starts with `firefly-baton-`, in the rewrite and the check, and the check refuses a reference spelled otherwise; `test_check_refuses_a_pin_in_any_spelling_an_installer_reads_as_batons`, `test_the_build_rewrites_a_pin_in_any_spelling` (six cases, failing before the fix). Rechecked by the Security engineer: 21 tests pass, and `firefly.baton.protocol >= <V>` and `FIREFLY_BATON_PROTOCOL @ <another URL>` are refused too | Release engineer |
+| Medium | `github-release` uploads with `--clobber` into a release that already exists and publishes only one it created. With immutable releases, a release that `dev release` or a person published first is locked before its files land; a draft someone made first keeps any file the workflow did not build, which the release then serves | The workflow always creates the draft itself, stops when the tag's release is already published, and refuses a draft holding a file not among its own; `dev release` tags only (C-CI-14) | Release engineer |
+| Medium | ADR 0054 decision 7 is not in `release.yml` yet: no `actions/attest-build-provenance` step, and no check job after publication on Linux, macOS and Windows | The attest step in the one job that holds `attestations: write` and `id-token: write`; the check job (C-CI-14, AB-86) | Release engineer |
+| Low (fixed) | `install.sh.in` wrote `BATON_BIN_DIR` raw into the line it appends to the shell profile, so a value with `"`, `$`, a backtick, a backslash or a newline runs at every new shell (an agent that sets it can already write the profile itself, hence Low) | Refuse those characters in `BATON_INSTALL_DIR` and `BATON_BIN_DIR`, and `;` in the Windows `Path` entry, with exit 2 (C-CI-13). Fixed in 2af21e92, with a test per character | Release engineer |
+| Low | `baton doctor` reads the `direct_url.json` of `firefly-baton-cli` only; a protocol, SDK or importer installed by name beside a release CLI is not reported | Report each of the four installed in the CLI's environment (C-DX-24) | DevEx engineer |
+| Info | The comments in `packages/cli/pyproject.toml` (lines 38 and 41) still say `uv tool install 'firefly-baton-cli[devkit]'`, an index install, and ship in the sdist | Name the paste command, which installs both extras | DevEx engineer |
 
 ### Cross-tenant access
 
@@ -1042,8 +1138,10 @@ chained (R13.9).
 | Component | Risk | Control |
 | --- | --- | --- |
 | pyfly from git tag `v26.11.08` | Tags move; PyPI's `pyfly` is a different project | `uv.lock` commit pin, `uv sync --locked`, tag-to-commit check, CI fails on a PyPI resolution (C-CI-01) |
-| PyPI dependencies (server and clients) | Compromised releases | Lockfile with hashes for the server; hashed requirements for client installs; Dependabot grouped weekly with security updates at once; `dev sec scan` (osv-scanner) before each release (C-CI-02) |
-| baton's own PyPI names | Squatting, confusion | Reserve all five names; trusted publishing; attestations; the install guide uses exact versions |
+| Third-party PyPI dependencies (server and clients) | Compromised releases | Lockfile with hashes for the server; for the clients, the release's requirements file with every file's hash from `uv.lock`, installed only with `--require-hashes --only-binary :all:`; Dependabot grouped weekly with security updates at once; `dev sec scan` (osv-scanner) before each release (C-CI-02) |
+| baton's own four names on package indexes | Nobody holds them, so an installer that asks an index for one gets whoever registered it (dependency confusion, squatting) | Never published to an index (ADR 0054); the release's wheels name each other by URL and SHA-256; the install scripts and programs name them by URL with a hash; no document names an index install; squatting by a person who types an index install is accepted (D769, [residual risks](#accepted-residual-risks)) |
+| The release's own files (wheels, `install.sh`, `install.ps1`, the requirements file, the zips) | Replaced between build and publication, or after it | Draft, upload, build provenance attestations, signed `SHA256SUMS`, then publish; immutable releases and GitHub's release attestation; a check of the published release on three systems (C-CI-14) |
+| uv 0.13.7 and its managed CPython | A replaced archive runs as the installer | The SHA-256 of each platform's uv archive embedded in the script; CPython checked by uv against its built-in checksums (accepted, not verified at the pinned version) |
 | npm (console, MCP App) | A build-time package injects code into the bundle that runs in the console and inside claude.ai and ChatGPT frames | `npm ci` from the lockfile, `ignore-scripts` except an allowlist, `npm audit signatures`, bundle size and CSP checks (C-CI-05, C-FE-05) |
 | GitHub Actions | Mutable references, broad tokens, injection | SHA pins, `permissions: contents: read` by default, no `pull_request_target`, `persist-credentials: false`, zizmor in `dev sec scan` (C-CI-05) |
 | Plugins and marketplaces | Hooks run on every member's machine | Commit-SHA pins, protected branch, required review (C-CI-03) |
@@ -1137,6 +1235,8 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 | A cryptographically relevant quantum computer forges the broker's ES256 ID token at use time and makes Keycloak mint a connector token for any member | No such computer exists; the token lives 5 minutes and is checked online, so nothing harvested now can be forged later; ES384 falls to the same attack, so it adds nothing; keys rotate with a JWKS overlap, `kid`, `aud` and the nonce are checked ([ADR 0053](../adr/0053-the-broker-signs-es256-until-a-post-quantum-signature-is-usable.md)) | ML-DSA (FIPS 204) once JOSE registers it in an RFC and both the signer library and Keycloak's IdP validation accept it, re-checked at each Keycloak major update and at least yearly, before NIST's 2035 end for quantum-vulnerable signatures |
 | A browser with a live console session gets a connector code without a second sign-in (ADR 0049 decision 13). For the clients with consent required (the vendors' registrations, `baton-claude`, and `baton-vscode`, whose web redirect is a third party's page, D486) Keycloak's consent screen confirms it; only for `baton-claude-code` and `baton-codex` (consent off, loopback redirects only) nothing does, so a link someone sends the person signs one of those local tools in silently | Keycloak's authentication session cookie binds the flow to the browser that started it; the code goes only to the client's registered redirect, a loopback address on the person's own computer, and is redeemed only with the PKCE verifier of the tool that started the flow, so only same-user code on that computer could take it (as TM-02); every new connector is announced to its member with a revoke link (C-BE-06). D486 is applied: `deploy/keycloak/realm-baton.json` has consent on for `baton-vscode`, pinned by `tests/unit/identity/test_keycloak_realm.py` (`test_a_client_that_redirects_to_a_third_partys_page_asks_for_consent`) | A baton confirmation page before the code, if the release check shows a consent screen can be skipped |
 | A trace page behind a hub reads the earlier depths whole: a cursor at depth 2 or deeper reads every edge of the depths before it, because the frontier of a depth cannot ride in a cursor at hub sizes | Measured on a year of one busy person (72,003 edges): the first page of a 5-hop walk 107 ms median and 298 ms p95, a page at depth 5 626 ms median, under the 2 s budget; each depth past the cursor reads at most twice the rows the page needs | When one person passes about 200,000 edges (a deep page nears 2 s by the same slope) |
+| Someone registers `firefly-baton-cli` (or another of baton's names) on PyPI, and a person or an agent who types `pip install firefly-baton-cli`, `uv tool install` or pipx from habit or an old guide runs that project's code | The developer ruled out any publication on an index, and a placeholder project is one (D769). No document, message or hint names an index install; the paste command is the only install; the install script refuses to write over a `baton` it did not write; `baton doctor` fails a baton CLI installed by name (it cannot see a squatter's package, which is not baton's code) | If a squatter appears: a takedown request to PyPI under its name-squatting policy; revisit placeholders if the developer allows a publication |
+| The install scripts honor the caller's proxy and CA variables (`HTTPS_PROXY`, `SSL_CERT_FILE`) and fetch uv's managed CPython checked only by uv's built-in checksums | A proxy can watch or block a download, never change a file a hash covers; organizations need their proxy. uv 0.13.7's own archive is checked by the script, and its CPython checks are its own (ADR 0054, not verified at the pinned version) | A spike that reads uv 0.13.7's download metadata, or an embedded CPython hash per platform |
 
 ## Changes the contracts must carry
 
@@ -1175,6 +1275,13 @@ The Software architect owns the contracts; these need a change there (sent to th
 14. mcp-auth.md ("Token validation") already names both resources; [connector-release-check.md](connector-release-check.md)
     gains one check: the `clientInfo.name` a call carries when a coding host uses the connectors of the signed-in
     vendor account, and the session's host baton records for it (TM-29).
+15. packaging.md, its sections on the install scripts and on the verification of a release, and ADR 0054
+    decision 7: `BATON_INSTALL_DIR`
+    and `BATON_BIN_DIR` refuse `"`, `$`, a backtick, a backslash and a newline (and `;` on Windows) with exit 2;
+    the release workflow creates the GitHub release as a draft itself and stops when the tag's release is already
+    published or a draft holds a file it did not build; `dev release` creates no GitHub release; `baton doctor`
+    reports each of the four distributions installed beside the CLI, not only the CLI (E22, C-CI-13, C-CI-14,
+    C-DX-24).
 
 ## Scans
 
@@ -1348,3 +1455,17 @@ JSON output on the changed files alone (`keycloak.py`, `broker.py`, `test_connec
 | `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
 | `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
 | `tools/compose_secrets.py` (the SRE's compose broker settings) | 17 tool tests pass; secrets in 0600 files of a 0700 git-ignored folder; Keycloak on `127.0.0.1` only; `0.0.0.0` only on Linux with chat connectors on, with the firewall instruction (D484) | Approved. Low, for the SRE: `--public-url` takes an origin with a control character, a user name or a fragment (`urlsplit` drops a newline when it parses, the tool writes the raw value), so `http://127.0.0.1:8000\nX=1` adds a line to `keycloak.env` and `server.env`; only the developer's own argument reaches it. Refuse any value whose `urlsplit` parts do not rebuild it exactly |
+
+Run again on 2026-12-24 for the [distribution review](#distribution-from-the-github-release-reviewed-2026-12-24), on
+the working tree with every crew member's changes, after the Release engineer's commits d9c94933 to 2af21e92:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan`, secrets (gitleaks) | none found (24 in git-ignored files skipped) | clean |
+| `dev sec scan`, dependencies (osv-scanner) | no known vulnerabilities | clean; no dependency added |
+| `dev sec scan`, code (Semgrep `p/default`) | no findings | clean: every earlier finding carries its reviewed disposition |
+| `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean, `release.yml` after the PyPI jobs went (42984df2) |
+| GitHub repository settings (`gh api`) | public; `immutable-releases`: `{"enabled":true}`; `main` not protected (404); 0 rulesets; 0 environments; 0 releases | High, TM-34 and C-CI-11: the first tag waits for the branch protection, the tag ruleset and the `release` and `homebrew` environments |
+| Tests of the reviewed work | `tools/tests/test_release_dists.py` 21; the installers, exporter and tamper tool 49 (real installs from a local release on macOS); integrations, build, bundle and Homebrew 103; all pass | Approved: d9c94933, 42984df2, a16865ad, 143ba0c7, 2af21e92, dfebeac9, 347b499c |
+| Probe of the reference check | before 143ba0c7, `firefly_baton_protocol==<V>`, `Firefly-Baton-Protocol==<V>` and `firefly.baton.protocol==<V>` passed `release_dists.py check`; after it, those and `firefly.baton.protocol >= <V>` and `FIREFLY_BATON_PROTOCOL @ <another URL>` are refused | Fixed |
