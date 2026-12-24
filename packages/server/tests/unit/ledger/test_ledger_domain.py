@@ -178,6 +178,24 @@ def test_a_dataset_version_is_keyed_by_its_dataset_and_the_tools_own_version() -
     assert str(result.node) == f"result:{encode('res', uuid.UUID(int=7))}"
 
 
+def test_two_analyses_that_differ_only_in_their_method_have_different_keys() -> None:
+    analysis = KindDefinition("baton:result-kind/analysis@1", "ana:{method_sha256}:{output_digest}")
+    keys = [
+        Result.record(
+            id=uuid.UUID(int=7 + n),
+            org_id=ORG,
+            kind="analysis",
+            definition=analysis,
+            details=ResultDetails(method_uri="notebooks/churn.ipynb", method_sha256=method, output_digest="d" * 64),
+            producer=producer(),
+            links=ResultLinks(),
+            now=NOW,
+        )[0].natural_key
+        for n, method in enumerate(("a" * 64, "b" * 64))
+    ]
+    assert keys == [f"ana:{'a' * 64}:{'d' * 64}", f"ana:{'b' * 64}:{'d' * 64}"]
+
+
 def test_a_field_the_kinds_key_needs_and_lacks_is_refused_at_its_pointer() -> None:
     with pytest.raises(ValidationFailed) as refused:
         Result.record(

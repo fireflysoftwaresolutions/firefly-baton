@@ -43,7 +43,7 @@ from baton_server.shared.kernel.errors import Forbidden, StaleVersion, Transitio
 from baton_server.shared.kernel.events import EntryDraft, PathMention
 
 NATURAL_KEY_LIMIT: Final = 600
-_PLACEHOLDER: Final = re.compile(r"\{([a-z_]+)(?:\.([a-z_]+))?\}")
+_PLACEHOLDER: Final = re.compile(r"\{([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?\}")
 _PULL_NUMBER: Final = re.compile(r"/(?:pull|pulls|merge_requests|pull-requests|pullrequest)/([1-9][0-9]{0,9})/?$")
 
 
