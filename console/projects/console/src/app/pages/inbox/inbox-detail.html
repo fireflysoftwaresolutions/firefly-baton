@@ -421,7 +421,14 @@
     @case ('team') {
       <section class="detail">
         <p dir="auto">{{ loaded.item.summary }}</p>
-        <p class="sub"><code>{{ loaded.item.ref }}</code> {{ loaded.title ?? '' }}</p>
+        <!-- The item as a board card shows it: its title as the link, its type and project, its due date (console.md,
+             Inbox, Team assignment); never its id alone. -->
+        @if (loaded.work; as work) {
+          <div class="work">
+            <a class="work-title" [routerLink]="['/items', work.id]">{{ work.title }}</a>
+            <p class="sub">{{ typeWord(work.type) }} · {{ projectName() }}@if (work.due_date; as due) { · due {{ shortDate(due) }}}</p>
+          </div>
+        }
         @if (loaded.item.taken_by; as taker) {
           <bt-banner tone="info">{{ taker.id === readerId() ? 'You took it.' : taker.display_name + ' took it.' }}</bt-banner>
         } @else if (!loaded.item.done_at) {
@@ -429,7 +436,9 @@
             <p class="error-line" role="alert">{{ error }}</p>
           }
           <div class="actions">
-            <a class="btn quiet" [routerLink]="['/items', loaded.item.ref]">Open the item</a>
+            @if (!loaded.work) {
+              <a class="btn quiet" [routerLink]="['/items', loaded.item.ref]">Open the item</a>
+            }
             @if (loaded.item.actions.includes('take')) {
               <button type="button" class="btn primary" [disabled]="busy()" (click)="take()">Take it</button>
             }

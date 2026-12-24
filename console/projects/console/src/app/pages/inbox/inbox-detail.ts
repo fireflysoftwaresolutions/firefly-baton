@@ -35,6 +35,7 @@ import {
   type Run,
   type Session,
   type Step,
+  type WorkItem,
   SessionPick,
   StepApproval,
   stepOfRun,
@@ -48,6 +49,8 @@ import {
   type AcceptFacts,
   type ClaimTarget,
 } from 'baton-ui';
+import {typeWord} from '../item/item-model';
+import {shortDate} from '../work/work-model';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -65,7 +68,7 @@ type Loaded =
   | {readonly kind: 'decision'; readonly item: InboxItem; readonly decision: Decision}
   | {readonly kind: 'approval'; readonly item: InboxItem; readonly result: Result}
   | {readonly kind: 'step-approval'; readonly item: InboxItem | null; readonly request: Request | null; readonly run: Run; readonly step: Step; readonly results: readonly Result[]; readonly playbook: string | null}
-  | {readonly kind: 'team'; readonly item: InboxItem; readonly title: string | null}
+  | {readonly kind: 'team'; readonly item: InboxItem; readonly work: WorkItem | null}
   | {readonly kind: 'notice'; readonly item: InboxItem};
 
 const CONTEXT: {readonly key: keyof Handoff['context']; readonly label: string}[] = [
@@ -147,7 +150,16 @@ export class InboxDetail {
 
   protected readonly project = computed<Project | null>(() => {
     const loaded = this.loaded();
-    const id = loaded?.kind === 'handoff' ? loaded.handoff.project : loaded?.kind === 'request' || loaded?.kind === 'take' ? loaded.request.project : loaded?.kind === 'step-approval' ? (loaded.run.project ?? null) : null;
+    const id =
+      loaded?.kind === 'handoff'
+        ? loaded.handoff.project
+        : loaded?.kind === 'request' || loaded?.kind === 'take'
+          ? loaded.request.project
+          : loaded?.kind === 'step-approval'
+            ? (loaded.run.project ?? null)
+            : loaded?.kind === 'team'
+              ? (loaded.work?.project?.id ?? loaded.item.project?.id ?? null)
+              : null;
     return id ? this.projects.byId(id) ?? null : null;
   });
   protected readonly projectName = computed(() => this.project()?.name ?? 'the project');
@@ -360,10 +372,8 @@ export class InboxDetail {
         return {kind: 'approval', item, result: await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}))};
       case 'team_assignment':
       case 'delegated_item': {
-        const title = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: item.ref}}))
-          .then((found) => found.title)
-          .catch(() => null);
-        return {kind: 'team', item, title};
+        const work = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: item.ref}})).catch(() => null);
+        return {kind: 'team', item, work};
       }
       default:
         return {kind: 'notice', item};
@@ -838,7 +848,7 @@ export class InboxDetail {
     if (loaded?.kind !== 'team') return;
     await this.act(
       () => firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:take', {path: {inboxItemId: loaded.item.id}, body: {}, idempotencyKey: this.actionKey})),
-      `You took ${loaded.item.ref}; the others see it as taken.`,
+      `You took ${loaded.work?.title ?? 'the item'}; the others see it as taken.`,
       'baton did not answer, so it is not taken yet. Try again in a moment.',
     );
   }
@@ -884,6 +894,8 @@ export class InboxDetail {
   }
 
   protected readonly firstName = firstName;
+  protected readonly typeWord = typeWord;
+  protected readonly shortDate = shortDate;
   protected readonly teamName = teamName;
   protected readonly possessiveName = possessive;
 

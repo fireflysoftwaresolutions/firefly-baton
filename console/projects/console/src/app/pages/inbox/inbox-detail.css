@@ -86,3 +86,11 @@ legend {
   background: var(--raised);
   border-block-start: 1px solid var(--line);
 }
+.work {
+  display: grid;
+  gap: var(--space-1);
+}
+.work-title {
+  font: var(--type-strong);
+  color: var(--text);
+}

@@ -117,7 +117,43 @@ async function serveTake(fixture: ComponentFixture<Host>, posts: {url: string; b
   }
 }
 
+const teamItem: InboxItem = {id: 'inb_team', kind: 'team_assignment', ref: 'T-ihu5d1prtl34', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Partial refunds is assigned to the Payments team.', created_at: '2026-12-21T09:17:00Z', actions: ['open', 'take']};
+
+async function serveTeam(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[]): Promise<void> {
+  for (let round = 0; round < 8; round++) {
+    for (const request of http().match(() => true) as TestRequest[]) {
+      const url = request.request.url;
+      if (request.request.method === 'POST') posts.push({url, body: request.request.body});
+      if (url === '/v1/items/T-ihu5d1prtl34') request.flush({id: 'T-ihu5d1prtl34', title: 'Partial refunds', type: 'feature', project: {id: 'prj_payments', key: 'acme/payments'}, due_date: '2027-01-12'});
+      else if (url === '/v1/inbox/inb_team:take') request.flush({...teamItem, taken_by: {id: 'mbr_lea', display_name: 'Lea Park'}});
+      else request.flush({items: [], next_cursor: null});
+    }
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
 describe('InboxDetail', () => {
+  it('shows a team assignment as the board card shows its item, never its id alone, and takes it by its title', async () => {
+    const posts: {url: string; body: unknown}[] = [];
+    const {fixture} = await render(handoff([]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: teamItem});
+    await fixture.whenStable();
+    await serveTeam(fixture, posts);
+    const element = fixture.nativeElement as HTMLElement;
+    const work = element.querySelector('.work')!;
+    const link = work.querySelector('a') as HTMLAnchorElement;
+    expect(visibleText(link)).toBe('Partial refunds');
+    expect(link.getAttribute('href')).toBe('/items/T-ihu5d1prtl34');
+    expect(visibleText(work.querySelector('.sub'))).toBe('Feature · Payments · due Jan 12');
+    expect(element.querySelector('code')).toBeNull();
+    expect(element.textContent).not.toContain('T-ihu5d1prtl34');
+    [...element.querySelectorAll('button')].find((button) => visibleText(button) === 'Take it')!.click();
+    await serveTeam(fixture, posts);
+    expect(posts.map((post) => post.url)).toEqual(['/v1/inbox/inb_team:take']);
+    expect(fixture.componentInstance.answered()).toBe('You took Partial refunds; the others see it as taken.');
+  });
+
   it('shows a request to take work with the asker’s load and why the reader decides, and accepts it, moving on', async () => {
     const {fixture} = await render(handoff([users]), []);
     fixture.componentInstance.selection.set({kind: 'item', item: takeItem});

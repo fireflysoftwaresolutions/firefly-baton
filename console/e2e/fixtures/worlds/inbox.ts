@@ -2,6 +2,7 @@
 // the requests they sent and the handoffs they sent. Test data only.
 import type {Claim, Handoff, InboxItem, Request, Result} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {DEVICES, agentRef, at, ref, type Person, type World} from '../world.ts';
+import {PARTIAL} from './items.ts';
 
 const payments = {id: 'prj_payments', key: 'acme/payments'};
 const launch = {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'};
@@ -28,7 +29,7 @@ export function inboxItems(reader: Person): InboxItem[] {
     return [
       // The server's own words for a handoff notice name no claim (handoffs/application/services.py).
       {id: 'inb_study', kind: 'handoff', ref: 'hof_study', project: {id: 'prj_fee_study', key: 'acme/fee-pricing'}, summary: 'A handoff waits for you: open it to accept or decline.', created_at: at(-75), actions: ['open', 'accept', 'decline']},
-      {id: 'inb_team', kind: 'team_assignment', ref: 'T-ihu5d1partial', project: payments, summary: 'Partial refunds is assigned to the Payments team.', created_at: at(-25), actions: ['open', 'take']},
+      {id: 'inb_team', kind: 'team_assignment', ref: PARTIAL, project: payments, summary: 'Partial refunds is assigned to the Payments team.', created_at: at(-25), actions: ['open', 'take']},
     ];
   }
   return [];
