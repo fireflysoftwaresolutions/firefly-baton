@@ -1238,6 +1238,7 @@ class ClaimService:
             caller=caller,
             mode=mode or policy.auto_mode,
             exempt=exempt,
+            shared=policy.shared() if mode is None else (),
             now=now,
             own=own,
         )
@@ -1245,7 +1246,9 @@ class ClaimService:
         viewer_refused = auto_claim and role is ProjectRole.VIEWER
         if auto_claim and not viewer_refused:
             for answer in answers:
-                if answer.answer is PathAnswer.OK:
+                # Others' compatible claims do not stop the automatic claim: two sessions share a shared-by-default
+                # file (R8.7), as two intent claims share one (R5.8).
+                if answer.answer in (PathAnswer.OK, PathAnswer.LISTED):
                     spec = ClaimSpec(
                         kind=ResourceKind.PATH,
                         mode=auto_mode_for(keys[answer.path], policy),

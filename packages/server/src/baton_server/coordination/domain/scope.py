@@ -368,19 +368,23 @@ def check_paths(
     exempt: Sequence[Pattern],
     now: dt.datetime,
     own: Callable[[Claim], bool] | None = None,
+    shared: Sequence[Pattern] = (),
 ) -> list[PathCheck]:
     """P2 for each ``(path, key)`` of a check: :func:`check_path` on the candidates and exempt patterns
     :class:`CheckIndex` finds for the path, which answers what testing every candidate and every exempt pattern
     answers. The index decides each candidate's liveness and branch once for the check, and each path tests only the
-    patterns filed under its ancestor keys, each distinct one once, walking only the claims whose patterns cover it."""
+    patterns filed under its ancestor keys, each distinct one once, walking only the claims whose patterns cover it.
+    A path one of the ``shared`` patterns covers is checked in shared mode: it is shared by default, so the automatic
+    claim the check stands for is shared (R8.7)."""
     index = CheckIndex(candidates, branch_key, now, exempt)
     found: list[PathCheck] = []
     for path, key in paths:
         ancestors = ancestor_keys(key)
+        wanted = Mode.SHARED if any(pattern.covers_path(key) for pattern in shared) else mode
         if index.exempt(key, ancestors):
-            found.append(_exempt(path, key, index.candidates(ancestors), caller=caller, mode=mode, own=own))
+            found.append(_exempt(path, key, index.candidates(ancestors), caller=caller, mode=wanted, own=own))
         else:
-            found.append(_decide(path, index.covering(key, ancestors), caller=caller, mode=mode, own=own))
+            found.append(_decide(path, index.covering(key, ancestors), caller=caller, mode=wanted, own=own))
     return found
 
 
