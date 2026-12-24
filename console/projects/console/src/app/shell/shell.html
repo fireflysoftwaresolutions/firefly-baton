@@ -1,5 +1,8 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="app" [class.sheet-beside]="sheets.besideContent()">
+  <!-- The side column's and a beside sheet's ground, the page's whole height (system.css, shell). -->
+  <div class="ground side-ground" aria-hidden="true"></div>
+  <div class="ground sheet-ground" aria-hidden="true"></div>
   <header class="top">
     <button type="button" class="iconbtn menu-btn" aria-label="Open the menu" aria-controls="bt-drawer" [attr.aria-expanded]="drawerOpen()" (click)="openDrawer()">
       <bt-icon name="menu" [size]="20" />

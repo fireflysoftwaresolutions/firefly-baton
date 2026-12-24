@@ -38,9 +38,13 @@ bt-icon{flex:none;vertical-align:-3px}
 
 /* ------------------------------------------------------------ shell: header, sidebar, rail */
 .app{display:grid;grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:var(--layout-header) auto 1fr;min-height:100vh}
-/* The side column's ground and edge, drawn on the shell the page's whole height: the sticky column covers it while
-   scrolling, and a full-page capture, which paints sticky parts at the top only, still shows one column. */
-.app{background:linear-gradient(to right,var(--sunken) calc(var(--side) - 1px),var(--line) calc(var(--side) - 1px) var(--side),transparent var(--side)) no-repeat}
+/* The side column's ground and edge, drawn under it the page's whole height: the sticky column covers it while
+   scrolling, and a full-page capture, which paints sticky parts at the top only, still shows one column. Elements,
+   not a gradient on .app, so contrast checks still read the canvas behind the text. */
+.app{position:relative}
+.app > .ground{position:absolute;inset-block:0;z-index:-1;pointer-events:none}
+.side-ground{inset-inline-start:0;width:var(--side);background:var(--sunken);border-inline-end:1px solid var(--line)}
+.sheet-ground{display:none;inset-inline-end:0;width:var(--layout-sheet);background:var(--raised);border-inline-start:1px solid var(--border)}
 :root[data-as-of] .app{grid-template-rows:var(--layout-header) auto 1fr}
 .top{grid-column:1/-1;grid-row:1;position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:var(--space-3);height:var(--layout-header);padding:0 var(--space-4);background:var(--surface);border-bottom:1px solid var(--line)}
 .asof{grid-row:2}
@@ -327,7 +331,7 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 @media (min-width:1100px){
   .app.sheet-beside main{margin-right:var(--layout-sheet)}
   /* A sheet beside the content is fixed: its ground and edge run the page's whole height too, for full-page captures. */
-  .app.sheet-beside{background:linear-gradient(to right,var(--sunken) calc(var(--side) - 1px),var(--line) calc(var(--side) - 1px) var(--side),transparent var(--side)) no-repeat,linear-gradient(to left,var(--raised) calc(var(--layout-sheet) - 1px),var(--border) calc(var(--layout-sheet) - 1px) var(--layout-sheet),transparent var(--layout-sheet)) no-repeat}
+  .app.sheet-beside > .sheet-ground{display:block}
 }
 .palette{margin:var(--space-16) auto auto;width:min(40rem,calc(100vw - 32px));max-height:min(32rem,76dvh);overflow:hidden;display:none}
 .palette[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
@@ -387,7 +391,7 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 .iconbtn{gap:var(--space-1);min-width:var(--layout-control);min-height:var(--layout-control);padding:0 var(--space-1);border-radius:var(--radius-sm)}
 .top .spacer{flex:1;min-width:0}
 @media (max-width:759px){
-  .app > .side{display:none}
+  .app > :is(.side,.side-ground){display:none}
   .top{gap:var(--space-1);padding:0 var(--space-2)}
   .top .find{display:none}
   .top .find-icon{display:inline-flex}

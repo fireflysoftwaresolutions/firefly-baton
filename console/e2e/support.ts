@@ -68,9 +68,15 @@ export async function expectAccessible(page: Page, include?: string): Promise<vo
   await settled(page);
   await page.addScriptTag({path: require.resolve('axe-core/axe.min.js')});
   const violations = await page.evaluate(async (selector) => {
-    const axe = (window as unknown as {axe: {run: (context: unknown, options: unknown) => Promise<{violations: {id: string; nodes: {target: string[]}[]}[]}>}}).axe;
+    type Results = {id: string; nodes: {target: string[]; any: {data?: {messageKey?: string} | null}[]}[]}[];
+    const axe = (window as unknown as {axe: {run: (context: unknown, options: unknown) => Promise<{violations: Results; incomplete: Results}>}}).axe;
     const result = await axe.run(selector ? {include: [selector]} : document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']}});
-    return result.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id} at ${node.target.join(' ')}`));
+    // Text over a gradient is contrast axe cannot check, which would hide a real failure: the console paints none.
+    const unchecked = result.incomplete
+      .filter((rule) => rule.id === 'color-contrast')
+      .flatMap((rule) => rule.nodes.filter((node) => node.any.some((check) => check.data?.messageKey === 'bgGradient')))
+      .map((node) => `color-contrast not checked over a gradient at ${node.target.join(' ')}`);
+    return [...result.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id} at ${node.target.join(' ')}`)), ...unchecked];
   }, include ?? null);
   expect(violations).toEqual([]);
 }
