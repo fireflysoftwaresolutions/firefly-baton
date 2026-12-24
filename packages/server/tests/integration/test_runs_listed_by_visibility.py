@@ -85,3 +85,24 @@ async def test_a_run_in_no_project_is_read_by_its_owner_and_its_open_steps_respo
 
     open_for_ana, listed = await in_unit(settings(organization), work)
     assert [run.id for run in listed.items] == [open_for_ana.id]
+
+
+async def test_a_token_limited_to_some_projects_lists_its_members_own_runs_in_no_project_only(
+    execution: Any, organization: Any, baton: Any
+) -> None:
+    ben = await add_member(baton, organization, "Ben")
+    ana = organization.member_id
+
+    async def work() -> tuple[ProgressRun, Any]:
+        own = dataclasses.replace(await run_with_steps(organization, await in_session(organization)), project_id=None)
+        goal = await stored(organization, "goal", "Interview five distributors")
+        step = Step(uuid.uuid4(), 1, "Call the distributors", assignee_member_id=ana)
+        session = await in_session(organization)
+        bens = ProgressRun(organization.id, uuid.uuid4(), session.id, ben.member_id, goal, T0, steps=[step])
+        for run in (own, bens):
+            await runs.add(run)
+        limited = RunsSeen(member_id=ana, responsible=False)
+        return own, await runs.list(organization.id, PageRequest(limit=10), seen=limited)
+
+    own, listed = await in_unit(settings(organization), work)
+    assert [run.id for run in listed.items] == [own.id]

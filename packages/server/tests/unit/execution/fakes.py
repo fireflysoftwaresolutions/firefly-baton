@@ -476,7 +476,10 @@ def _seen(run: ProgressRun, seen: RunsSeen) -> bool:
         and member is not None
         and (
             run.owner_member_id == member
-            or any(step.state.value in open_states and step.assignee_member_id == member for step in run.steps)
+            or (
+                seen.responsible
+                and any(step.state.value in open_states and step.assignee_member_id == member for step in run.steps)
+            )
         )
     )
 

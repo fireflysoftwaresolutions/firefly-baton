@@ -845,12 +845,14 @@ class PlanTakeFacts:
 @dataclass(frozen=True, slots=True)
 class RunsSeen:
     """The runs a reader may see, for a list that reads them in its query (``sees_run``, D525, D592): every run
-    (``every``, admins and auditors), else the runs of ``projects``, and in no project the runs ``member_id`` owns or
-    is the responsible person of an open step of, themselves or beside one of their agents or lanes (R54.1)."""
+    (``every``, admins and auditors), else the runs of ``projects``, and in no project the runs ``member_id`` owns
+    and, with ``responsible``, those they are the responsible person of an open step of, themselves or beside one of
+    their agents or lanes (R54.1); a token limited to some projects sees only its member's own."""
 
     every: bool = False
     projects: frozenset[uuid.UUID] = frozenset()
     member_id: uuid.UUID | None = None
+    responsible: bool = True
 
 
 class Addressed(Protocol):

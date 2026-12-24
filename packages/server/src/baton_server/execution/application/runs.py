@@ -1268,13 +1268,12 @@ def in_runs_session(principal: Principal, run: ProgressRun) -> bool:
 
 def runs_seen_by(principal: Principal, visible: frozenset[uuid.UUID]) -> RunsSeen:
     """``sees_run``'s rule for a list to read in its query: admins and auditors every run; the projects the caller
-    reads (``visible``, as far as its token reaches); in no project, the member's runs and their open steps' runs,
-    except through a token limited to some projects."""
+    reads (``visible``, as far as its token reaches); in no project, the member's own runs, and their open steps'
+    runs except through a token limited to some projects."""
     if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
         return RunsSeen(every=True)
     projects = frozenset(project for project in visible if principal.can_see_project(project))
-    member = principal.member_id if principal.project_ids is None else None
-    return RunsSeen(projects=projects, member_id=member)
+    return RunsSeen(projects=projects, member_id=principal.member_id, responsible=principal.project_ids is None)
 
 
 def _assignee(holder: Holder | None) -> AssigneeSpec | None:

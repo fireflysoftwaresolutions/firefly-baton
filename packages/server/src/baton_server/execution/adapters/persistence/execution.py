@@ -1329,19 +1329,21 @@ def _playbook_digest(run: ProgressRun) -> Any:
 
 def runs_seen(run: Any, seen: RunsSeen) -> Any:
     """The runs ``seen``'s reader may see, as ``sees_run`` decides it for one run (D525, D592): of a visible project;
-    in no project, the reader's own and those with an open step whose responsible person is the reader, themselves
-    or beside one of their agents or lanes (R54.1, ``run_steps_assignee_ix``)."""
+    in no project, the reader's own and, unless a token limits the reader to some projects, those with an open step
+    whose responsible person is the reader, themselves or beside one of their agents or lanes (R54.1,
+    ``run_steps_assignee_ix``)."""
     sides: list[Any] = []
     if seen.projects:
         sides.append(run.project_id.in_(sorted(seen.projects)))
     if seen.member_id is not None:
+        owned = run.owner_member_id == seen.member_id
         responsible = exists().where(
             RunStepModel.org_id == run.org_id,
             RunStepModel.run_id == run.id,
             RunStepModel.state.in_([literal_column(f"'{state}'") for state in _OPEN_STEP_STATES]),
             RunStepModel.assignee_member_id == seen.member_id,
         )
-        sides.append(and_(run.project_id.is_(None), or_(run.owner_member_id == seen.member_id, responsible)))
+        sides.append(and_(run.project_id.is_(None), or_(owned, responsible) if seen.responsible else owned))
     return or_(*sides) if sides else literal_column("false")
 
 

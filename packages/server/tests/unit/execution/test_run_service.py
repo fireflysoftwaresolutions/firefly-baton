@@ -120,6 +120,33 @@ async def test_a_page_of_runs_holds_only_runs_its_reader_sees_so_hidden_ones_nev
     assert [run.id for run in page.items] == [own.id]
 
 
+async def test_a_token_limited_to_some_projects_lists_its_owners_run_in_no_project_as_it_reads_it() -> None:
+    """listRuns lists what getRun answers: the owner's own run in no project through a token limited to some
+    projects, never another member's run in no project whose open step she is responsible for, which would take her
+    run's place on the page."""
+    world = World()
+    goal = TextField("goal", "Interview five distributors")
+    own, _ = ProgressRun.start(
+        org_id=ORG, run_id=uuid.uuid4(), session_id=uuid.uuid4(), owner_member_id=BEN, goal=goal, now=START
+    )
+    anas, _ = ProgressRun.start(
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        owner_member_id=ANA,
+        goal=TextField("goal", "Price the payout fee"),
+        now=START,
+        steps=[Step(uuid.uuid4(), 0, "Call the distributors", assignee_member_id=BEN)],
+    )
+    world.state.runs.update({anas.id: anas, own.id: own})
+    reader = dataclasses.replace(device_principal(BEN, uuid.uuid4()), project_ids=frozenset({PROJECT.project_id}))
+    page = await world.runs.list_runs(
+        reader, PageRequest(limit=1), project_id=None, session_id=None, state=None, owner_member_id=None
+    )
+    assert (await world.runs.run(reader, own.id)).id == own.id
+    assert [run.id for run in page.items] == [own.id]
+
+
 async def test_updating_a_step_needs_the_version_read() -> None:
     world = World()
     principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "design"))
