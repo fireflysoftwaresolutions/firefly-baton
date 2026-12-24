@@ -2,11 +2,15 @@
 live in that checkout, is recorded with no session, resolution "ambiguous" and the live sessions as candidates; every
 commit the post-commit hook records says how its session was resolved (contracts/hooks.md "Git hooks")."""
 
+import dataclasses
 import uuid
 from typing import Any
 
+import pytest
+
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import ClaimSpec
+from baton_server.coordination.application.ports import PathProject
 from baton_server.coordination.domain.claims import Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
@@ -312,3 +316,96 @@ async def test_an_ignored_hint_never_answers_its_sessions_claims_as_lost() -> No
 
     assert wire["lost"] == []
     assert "your claim" not in wire["text"]
+
+
+def enforcing(world: World, *, web: Enforcement, pay: Enforcement) -> None:
+    """The monorepo with each project under its own enforcement, as the check reads a path's project and policy and
+    as the hooks read a project's policy."""
+    monorepo(world)
+    prefixes = {"services/pay": (PROJECT, pay), "web": (WEB, web)}
+    store = world.claims_store
+
+    async def project_of_path(org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
+        covering = [prefix for prefix in prefixes if path == prefix or path.startswith(f"{prefix}/")]
+        if not covering:
+            return None
+        project, enforcement = prefixes[max(covering, key=len)]
+        return PathProject(project, dataclasses.replace(store.policy, enforcement=enforcement))
+
+    store.project_of_path = project_of_path
+    read_policy = world.coordination.policy_for
+
+    async def policy_for(org_id: uuid.UUID, project_id: uuid.UUID | None) -> CoordinationPolicy:
+        policy = await read_policy(org_id, project_id)
+        level = {WEB: web, PROJECT: pay}.get(project_id) if project_id is not None else None
+        return policy if level is None else dataclasses.replace(policy, enforcement=level)
+
+    world.coordination.policy_for = policy_for
+
+
+async def ben_holds_payments(world: World) -> None:
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("services/pay/**",), mode=Mode.EXCLUSIVE)
+    )
+
+
+def intent(hint: str | None, *paths: str) -> dict[str, object]:
+    commit = monorepo_commit(hint, *paths)
+    commit["event"] = "commit.intent"
+    return commit
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [("web/b.ts", "services/pay/a.py"), ("services/pay/a.py", "web/b.ts"), ("README.md", "services/pay/a.py")],
+    ids=["advising-project-first", "enforcing-project-first", "uncovered-path-first"],
+)
+async def test_an_unattributed_commit_is_denied_on_a_conflict_in_an_enforcing_project_whatever_comes_first(
+    paths: tuple[str, ...],
+) -> None:
+    """Web advises, payments enforces and Ben holds services/pay/** there: the answer's policy is the first covered
+    path's project, but a conflict in an enforcing project denies the commit in any order (hooks.md "Git hooks")."""
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    await ben_holds_payments(world)
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    await world.sessions.end(device_principal("ana"), ana.session_id, reason=EndReason.CLI)
+    enforcing(world, web=Enforcement.ADVISE, pay=Enforcement.ENFORCE)
+
+    wire = (await world.hooks.git_event(device_principal("ana"), intent(None, *paths))).wire()
+
+    assert wire["decision"] == "deny"
+    assert "is held by Ben" in wire["text"]
+
+
+async def test_a_session_in_an_advising_project_is_denied_a_conflict_in_an_enforcing_one() -> None:
+    """Ana's session works in web, which advises; the path she commits lies in payments, which enforces."""
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    await ben_holds_payments(world)
+    ana = (await world.session_of("ana")).session_id
+    assert ana is not None
+    world.state.sessions[ana].project_id = WEB
+    enforcing(world, web=Enforcement.ADVISE, pay=Enforcement.ENFORCE)
+
+    commit = intent(encode("ses", ana), "services/pay/a.py")
+
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+
+    assert wire["decision"] == "deny"
+
+
+async def test_a_conflict_in_an_advising_project_only_warns_even_where_the_answers_policy_enforces() -> None:
+    """Ana's session works in payments, which enforces; Ben's claim is on web, which advises."""
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("web/**",), mode=Mode.EXCLUSIVE)
+    )
+    ana = (await world.session_of("ana")).session_id
+    assert ana is not None
+    enforcing(world, web=Enforcement.ADVISE, pay=Enforcement.ENFORCE)
+
+    wire = (await world.hooks.git_event(device_principal("ana"), intent(encode("ses", ana), "web/b.ts"))).wire()
+
+    assert wire["decision"] == "warn"

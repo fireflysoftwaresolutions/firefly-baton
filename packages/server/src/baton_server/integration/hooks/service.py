@@ -470,7 +470,9 @@ class HookService:
         *,
         decide: bool,
     ) -> None:
-        enforce = policy.enforcement is Enforcement.ENFORCE and (session is None or session.enforcement_cap != "advise")
+        # Each path is checked under its own project's policy (claims.md P2): the check says whether a project that
+        # enforces has a conflict or a refused claim among its paths, whichever project the answer's policy names.
+        enforce = result.enforcement is Enforcement.ENFORCE and (session is None or session.enforcement_cap != "advise")
         conflicts: list[tuple[str, Claim]] = []
         for checked in result.paths:
             if checked.answer is PathAnswer.CONFLICT:
