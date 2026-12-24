@@ -749,9 +749,11 @@ class LedgerGateway(Protocol):
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         """Applies the ledger's approval rules (``self-approval``), records the approval; its ``Approval`` body.
-        ``evidence`` is checks, or with ``evidence_kind`` result the step's results (D124)."""
+        ``evidence`` is checks, or with ``evidence_kind`` result the step's results (D124), and names a check of a
+        kind ``required_checks`` lists, when it lists any (R37.10)."""
         ...
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:

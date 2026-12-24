@@ -102,6 +102,7 @@ class LedgerStepApprovals(StepLedger):
         evidence_kind: EvidenceKind,
         requires_checks: bool | None,
         as_person: bool,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         return await self._ledger.get().approve_step(
             principal,
@@ -119,6 +120,7 @@ class LedgerStepApprovals(StepLedger):
             evidence_kind=evidence_kind,
             requires_checks=requires_checks,
             as_person=as_person,
+            required_checks=required_checks,
         )
 
     async def step_producers(

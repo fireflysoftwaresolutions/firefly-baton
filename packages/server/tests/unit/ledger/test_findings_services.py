@@ -520,6 +520,26 @@ async def test_a_step_that_requires_no_check_is_approved_against_its_own_results
     assert refused.value.extensions["errors"][0]["pointer"] == "/evidence"
 
 
+async def test_an_approval_of_a_step_that_requires_a_fact_check_naming_only_a_peer_review_is_refused(
+    harness: Harness,
+) -> None:
+    """A step that requires a fact check is not approved on its peer review alone: the refusal names the fact check,
+    and an approval naming the fact check is recorded."""
+    report = await step_result(harness)
+    review = await harness.service.record_check(
+        RecordCheck(principal(CARA), report, None, "passed", kind="peer_review", evidence={})
+    )
+
+    with pytest.raises(ValidationFailed) as refused:
+        await approve(harness, BEN, BENS_SESSION, evidence=[review.check.id], required_checks=("fact_check",))
+    approved = await approve(harness, BEN, BENS_SESSION, evidence=[review.check.id], required_checks=("peer_review",))
+
+    assert refused.value.extensions["errors"] == [
+        {"pointer": "/evidence", "message": "this step requires a fact_check check: name the checks it relies on"}
+    ]
+    assert approved["evidence"] == [encode("chk", review.check.id)]
+
+
 async def test_a_check_its_producer_ran_does_not_count_toward_a_step_approval(harness: Harness) -> None:
     report = await step_result(harness)
     own = await harness.service.record_check(

@@ -314,6 +314,7 @@ class Approvals(LedgerGateway):
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         body: dict[str, Any] = {
             "id": encode("apr", uuid.uuid5(step_id, "approval")),

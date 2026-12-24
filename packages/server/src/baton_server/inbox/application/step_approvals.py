@@ -322,6 +322,7 @@ class StepApprovalService:
             evidence_kind=evidence_kind,
             requires_checks=state.requires_checks,
             as_person=as_person,
+            required_checks=state.required_checks,
         )
         await self._d.requests.save(request, based_on=stored)
         await self._inbox.record_request(request, events, attribution)

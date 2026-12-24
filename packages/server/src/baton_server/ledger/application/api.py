@@ -226,13 +226,15 @@ class LedgerApi:
         evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         requires_checks: bool | None = None,
         as_person: bool = False,
+        required_checks: Sequence[str] = (),
     ) -> dict[str, Any]:
         """``approveStep`` and an answered step approval request, in the caller's unit: the ledger's approval rules
         with the step's kind of work, ``approval.recorded``, and the contract's ``Approval`` body. The member a
         caller names as producer answers 403 ``self-approval``; a producer of the step's own results or checks, or
         their session, 409 ``self-approval`` (D127). ``evidence`` is checks, or with ``evidence_kind`` result the
-        step's results where ``requires_checks`` is False (D124); ``as_person`` counts a host-confirmed chat answer
-        as the person's. ``run_id`` names the run the step belongs to."""
+        step's results where ``requires_checks`` is False (D124), and names a check of a kind ``required_checks``
+        lists, when it lists any (R37.10); ``as_person`` counts a host-confirmed chat answer as the person's.
+        ``run_id`` names the run the step belongs to."""
         view = await self._results.approve_step(
             principal,
             step_id=step_id,
@@ -247,6 +249,7 @@ class LedgerApi:
             evidence_kind=evidence_kind,
             requires_checks=requires_checks,
             as_person=as_person,
+            required_checks=required_checks,
         )
         return await self._bodies.approval(view)
 

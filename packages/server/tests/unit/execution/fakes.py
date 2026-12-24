@@ -1050,6 +1050,7 @@ class Ledger:
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         if acting_session_id is not None and acting_session_id == run.session_id:
             raise Forbidden("The session that produced the work cannot approve it.")

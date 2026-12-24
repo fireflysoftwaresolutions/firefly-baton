@@ -280,7 +280,7 @@ AC-280	open	A chat agent adds a corpus entry and sets its own capabilities, neve
 AC-281	named	[e2e] A run on a withdrawn playbook version keeps running; new starts go to the fixed one
 AC-282	named	An item on a withdrawn template version keeps working under it
 AC-283	named	The producer of what a step approves is not asked to approve it
-AC-284	open	An approval of a step without a check names the results it covers
+AC-284	named	An approval of a step without a check names the results it covers
 AC-285	named	One approval withdraws the step's other requests
 AC-286	named	An overdue step approval request stays answerable
 AC-287	open	The work item and the board lead the approver to the request

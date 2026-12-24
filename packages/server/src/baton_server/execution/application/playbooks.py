@@ -746,6 +746,7 @@ class PlaybookRuns:
             requester_member_id=run.owner_member_id,
             kind_of_work=step.kind_of_work or run.kind_of_work,
             requires_checks=bool(definition.checks),
+            required_checks=tuple(check.kind for check in definition.checks),
             running=step.awaiting_approvals and run.live,
             given_by=facts.approvers,
         )

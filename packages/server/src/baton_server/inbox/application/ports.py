@@ -301,6 +301,8 @@ class StepApprovalState:
     running: bool
     given_by: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     """The members whose approvals count now: each meets one role (D859), so none of them may give another (D861)."""
+    required_checks: tuple[str, ...] = ()
+    """The kinds of check the step's definition requires; an approval names a check of one of them (R37.10)."""
 
     @property
     def approvals_needed(self) -> int:
@@ -349,8 +351,10 @@ class StepLedger(Protocol):
         evidence_kind: EvidenceKind,
         requires_checks: bool | None,
         as_person: bool,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
-        """The approval or rejection as the contract's ``Approval``; 409 ``self-approval`` for a producer."""
+        """The approval or rejection as the contract's ``Approval``; 409 ``self-approval`` for a producer; 422 for
+        an approval that names none of the ``required_checks``."""
         ...
 
     async def step_producers(

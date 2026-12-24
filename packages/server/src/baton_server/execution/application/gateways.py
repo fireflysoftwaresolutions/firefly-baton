@@ -352,6 +352,7 @@ class LedgerApprovals(LedgerGateway):
         reason: str | None,
         covers_version: int | None,
         acting_session_id: uuid.UUID | None,
+        required_checks: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         step = run.step(step_id)
         # The ledger computes who produced the step's results and checks; the step's own assignee may approve an
@@ -369,6 +370,7 @@ class LedgerApprovals(LedgerGateway):
             reason=reason,
             covers_version=covers_version,
             session_id=acting_session_id,
+            required_checks=required_checks,
         )
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:

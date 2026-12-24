@@ -296,6 +296,55 @@ async def test_an_approval_of_a_step_without_a_check_names_the_results_it_covers
     assert (closed["state"], closed["outcome"]) == ("done", "approved")
 
 
+async def checked_and_waiting(
+    running: Running, org: Organization, tokens: Callable[..., Any], baton: Any, key: str
+) -> Run:
+    """A run whose "approve" requires a peer review of the report: Ben reviews Ana's report v2, and the step waits for
+    its approval."""
+    peer_review = [{"kind": "peer_review", "on": "report", "min": 1}]
+    run = await started(running, org, tokens, key, (1, "maintainer"), checks=peer_review)
+    _, ben = await maintainer(baton, org, tokens, "Ben")
+    await run.move(run.write, {"event": "start"})
+    await run.move(run.write, {"event": "close", "glyph": "✓", "text": "The report is written."})
+    await run.move(run.approve, {"event": "start"})
+    report = await run.report(run.approve, "v2")
+    async with http(ben) as rest:
+        await posted(
+            rest,
+            f"{running.url}/v1/results/{report}/checks",
+            {"kind": "peer_review", "outcome": "passed", "evidence": {"criteria_checked": ["each figure cited"]}},
+        )
+    await run.move(run.approve, {"event": "close", "glyph": "✓", "text": "Ready for approval.", "results": [report]})
+    return run
+
+
+async def test_an_approval_naming_none_of_the_checks_a_step_requires_is_refused_naming_the_check(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """AC-284: An approval of a step without a check names the results it covers: "approve" requires a peer review of
+    the report, and Lea's approval naming none of its checks, in her inbox or through approveStep, is refused naming
+    the peer review; nothing is recorded and the step still waits."""
+    await in_team(baton, organization, organization.member_id, "member")
+    lea_member, lea = await maintainer(baton, organization, issue, "Lea")
+    run = await checked_and_waiting(application, organization, issue, baton, "needs-check")
+    (request,) = await asked(application, lea, run.approve)
+
+    with pytest.raises(ValidationFailed) as in_inbox:
+        await answer(application, organization, lea_member.member_id, request)
+    with pytest.raises(ValidationFailed) as through_the_api:
+        await approve_through_the_api(application, organization, lea_member.member_id, run)
+
+    for refused in (in_inbox, through_the_api):
+        assert refused.value.extensions["errors"] == [
+            {"pointer": "/evidence", "message": "this step requires a peer_review check: name the checks it relies on"}
+        ]
+    assert await approvals_of(baton, organization, run.approve) == []
+    assert (await run.step(run.approve))["state"] == "running"
+
+
 async def open_inbox(running: Running, token: str) -> list[dict[str, Any]]:
     """The token's member's open inbox (the items not done), every kind."""
     async with http(token) as rest:

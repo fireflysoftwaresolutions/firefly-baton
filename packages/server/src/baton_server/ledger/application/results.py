@@ -106,6 +106,12 @@ def _bad(pointer: str, message: str) -> ValidationFailed:
     return ValidationFailed(message, errors=[(pointer, message)])
 
 
+def _required_checks(kinds: Sequence[str]) -> ValidationFailed:
+    """An approval of a step that requires checks names one of them, and the refusal names the kinds (R37.10)."""
+    named = " or ".join(sorted(set(kinds)))
+    return _bad("/evidence", f"this step requires a {named} check: name the checks it relies on")
+
+
 def wire_id(value: Any, prefix: str, pointer: str) -> uuid.UUID:
     """A TypeID the registry already checked the pattern of, as its UUID."""
     if not isinstance(value, str) or not is_typeid(value, prefix):
@@ -859,9 +865,11 @@ class ResultService:
         requires_checks: bool | None,
         results: Sequence[Result],
         checks: Sequence[Check],
+        required_checks: Sequence[str] = (),
     ) -> None:
-        """D124: checks of the step's results, of which those of a kind that asks for it independent (D10); or, for a
-        step that requires no check, the step's own results."""
+        """D124: checks of the step's results, of which those of a kind that asks for it independent (D10), and one
+        of a kind the step requires, when it requires any (R37.10); or, for a step that requires no check, the step's
+        own results."""
         if kind is EvidenceKind.RESULT:
             if requires_checks is not False:
                 raise _bad("/evidence", "this step requires checks: name the checks it relies on")
@@ -883,6 +891,8 @@ class ResultService:
                 kinds[check.kind] = version.independent
             if kinds[check.kind] and not check.independent:
                 raise _bad(f"/evidence/{index}", "a check its producer ran does not count toward an approval (D10)")
+        if required_checks and not {by_id[check_id].kind for check_id in evidence} & set(required_checks):
+            raise _required_checks(required_checks)
 
     async def approve_step(
         self,
@@ -900,12 +910,14 @@ class ResultService:
         evidence_kind: EvidenceKind = EvidenceKind.CHECK,
         requires_checks: bool | None = None,
         as_person: bool = False,
+        required_checks: Sequence[str] = (),
     ) -> ApprovalView:
         """A run step's approval or rejection (``approveStep``, an answered step approval request): R33.6 and R33.8
         with the project's policy and the step's kind of work, never by a producer of the step's results or checks
         nor their sessions (409 ``self-approval``, D127), against the evidence D124 allows, then the approval and its
         ``approval.recorded`` entry with the approver's whole attribution. ``as_person``: a person's answer from their
-        own chat or Cowork session through the host-confirmed tool counts as theirs (ADR 0043 decision 5)."""
+        own chat or Cowork session through the host-confirmed tool counts as theirs (ADR 0043 decision 5).
+        ``required_checks``: the kinds of check the step's definition requires; an approval names one of them."""
         require_scope(principal, Scope.LEDGER)
         approver = await self.acting(principal, session_id)
         flagged = self_approved(
@@ -917,7 +929,11 @@ class ResultService:
         results, checks = await self.step_producers(principal.org_id, step_id, project_id)
         self._require_not_producer(approver, results, checks)
         if evidence:
-            await self._step_evidence(principal, evidence, evidence_kind, requires_checks, results, checks)
+            await self._step_evidence(
+                principal, evidence, evidence_kind, requires_checks, results, checks, required_checks
+            )
+        elif verdict is Verdict.APPROVED and required_checks:
+            raise _required_checks(required_checks)
         wrote = (
             await self._approver_wrote(principal.org_id, results, project_id, approver)
             if verdict is Verdict.APPROVED

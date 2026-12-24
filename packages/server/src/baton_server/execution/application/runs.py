@@ -936,6 +936,7 @@ class RunService:
             reason=reason,
             covers_version=covers_version,
             acting_session_id=acting,
+            required_checks=tuple(check.kind for check in definition.checks) if definition is not None else (),
         )
         if definition is not None and waits_for_approvals:
             waiting = await self.answered(run, step, definition, approved=True, attribution=principal.attribution())
