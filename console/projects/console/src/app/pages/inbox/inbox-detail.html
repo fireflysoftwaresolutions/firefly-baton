@@ -492,12 +492,17 @@
           <p class="error-line" role="alert">{{ error }}</p>
         }
         <div class="actions">
-          @if (noticeLink(loaded.item); as link) {
+          @let link = noticeLink(loaded.item);
+          <!-- Where the notice points, quiet; a handoff's link is the sheet's one action, primary and last. -->
+          @if (link && !link.primary) {
             <a class="btn quiet" [routerLink]="link.link" [fragment]="link.fragment" [queryParams]="link.query ?? null">{{ link.label }}</a>
           }
           <!-- Only what baton marks done: an ask that stays while its work waits (lessons, a placeholder) has no Done. -->
           @if (!loaded.item.done_at && loaded.item.actions.includes('done')) {
             <button type="button" class="btn" [disabled]="busy()" (click)="markDone()">Mark done</button>
+          }
+          @if (link?.primary) {
+            <a class="btn primary" [routerLink]="link.link" [fragment]="link.fragment" [queryParams]="link.query ?? null">{{ link.label }}</a>
           }
         </div>
       </section>

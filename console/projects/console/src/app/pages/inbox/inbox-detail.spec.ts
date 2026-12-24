@@ -171,6 +171,9 @@ async function openLock(posts: {url: string; body: unknown}[]) {
 
 const button = (element: HTMLElement, name: string) => [...element.querySelectorAll('button')].find((one) => visibleText(one) === name) as HTMLButtonElement | undefined;
 
+/** The notice that a lost device released claims a pending handoff carried, in the server's fixed words. */
+const RELEASED: InboxItem = {id: 'inb_released', kind: 'notice', ref: 'hof_01jfb0q4z6x8n2m4k6h8g0f2h1', project: {id: 'prj_payments', key: 'acme/payments'}, summary: "7 claims left Ben Okafor's handoff because Ben Okafor's device ben-xps was reported lost: src/api/**, docs/refunds.md, docs/fees.md, src/ledger/**, src/payouts/** and 2 more", created_at: '2026-12-21T09:20:00Z', actions: ['open', 'done']};
+
 describe('InboxDetail', () => {
   it('names the work a handoff carries as its card does, by its title, never its id first', async () => {
     const {element} = await render({...handoff([]), items: ['T-ihu5cyodam75', 'T-ihu5gone0001']}, []);
@@ -339,27 +342,6 @@ describe('InboxDetail', () => {
 
 
 describe('InboxDetail, an import placeholder to merge', () => {
-  it('offers Open the handoff on the notice that a handoff’s claims were released, linking to that handoff (AC-391, AC-405)', async () => {
-    TestBed.configureTestingModule({providers: consoleProviders()});
-    const reader = TestBed.inject(ConsoleSession);
-    const signedIn = reader.load();
-    answer('/v1/me', me('member'));
-    await signedIn;
-    const fixture = TestBed.createComponent(Host);
-    const released: InboxItem = {id: 'inb_released', kind: 'notice', ref: 'hof_01jfb0q4z6x8n2m4k6h8g0f2h1', project: {id: 'prj_payments', key: 'acme/payments'}, summary: "7 claims left Ben Okafor's handoff because Ben Okafor's device ben-xps was reported lost: src/api/**, docs/refunds.md, docs/fees.md, src/ledger/**, src/payouts/** and 2 more", created_at: '2026-12-21T09:20:00Z', actions: ['open', 'done']};
-    fixture.componentInstance.selection.set({kind: 'item', item: released});
-    for (let round = 0; round < 4; round++) {
-      for (const request of http().match(() => true) as TestRequest[]) request.flush({items: [], next_cursor: null});
-      await fixture.whenStable();
-      await new Promise((resolve) => setTimeout(resolve));
-    }
-    const element = fixture.nativeElement as HTMLElement;
-    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
-    expect(visibleText(link)).toBe('Open the handoff');
-    expect(link.getAttribute('href')).toBe('/inbox/hof_01jfb0q4z6x8n2m4k6h8g0f2h1');
-    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
-  });
-
   it('opens the placeholder’s row in People, where Merge… is, and offers no Mark done, which baton refuses for it', async () => {
     TestBed.configureTestingModule({providers: consoleProviders()});
     const reader = TestBed.inject(ConsoleSession);
@@ -380,6 +362,52 @@ describe('InboxDetail, an import placeholder to merge', () => {
     expect(link.getAttribute('href')).toBe('/org/people?placeholder=mbr_placeholder_ana');
     expect([...element.querySelectorAll('.detail .actions button')].map((button) => visibleText(button))).toEqual([]);
     await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+  });
+});
+
+describe('InboxDetail, a notice about a handoff', () => {
+  async function openNotice(item: InboxItem): Promise<HTMLElement> {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item});
+    for (let round = 0; round < 4; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) request.flush({items: [], next_cursor: null});
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  it('offers Open the handoff on the notice that a handoff’s claims were released, linking to that handoff (AC-391, AC-405)', async () => {
+    const element = await openNotice(RELEASED);
+    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
+    expect(visibleText(link)).toBe('Open the handoff');
+    expect(link.getAttribute('href')).toBe('/inbox/hof_01jfb0q4z6x8n2m4k6h8g0f2h1');
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+  });
+
+  it('offers Open the handoff on every notice about a handoff, the declined one too (console.md, Inbox)', async () => {
+    const declined: InboxItem = {...RELEASED, id: 'inb_declined', ref: 'hof_01jfb0q4z6x8n2m4k6h8g0f2h2', summary: 'Your handoff was declined; the reason is on the handoff.'};
+    const element = await openNotice(declined);
+    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
+    expect(visibleText(link)).toBe('Open the handoff');
+    expect(link.getAttribute('href')).toBe('/inbox/hof_01jfb0q4z6x8n2m4k6h8g0f2h2');
+  });
+
+  it('makes Open the handoff the sheet’s one primary action, with Mark done beside it as the default button', async () => {
+    const element = await openNotice(RELEASED);
+    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
+    const done = [...element.querySelectorAll<HTMLButtonElement>('.detail .actions button')].find((button) => visibleText(button) === 'Mark done')!;
+    expect(link.classList).toContain('primary');
+    expect(link.classList).not.toContain('quiet');
+    expect(done.classList).not.toContain('primary');
+    expect(element.querySelectorAll('.detail .btn.primary')).toHaveLength(1);
+    // The primary action comes last, as Accept handoff does after Decline….
+    expect([...element.querySelectorAll('.detail .actions .btn')].map((one) => visibleText(one))).toEqual(['Mark done', 'Open the handoff']);
   });
 });
 

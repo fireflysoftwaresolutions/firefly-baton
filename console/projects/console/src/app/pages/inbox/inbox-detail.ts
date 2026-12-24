@@ -945,8 +945,11 @@ export class InboxDetail {
     return CONTEXT.map((section) => ({label: section.label, text: handoff.context[section.key] ?? null})).filter((one): one is {label: string; text: AuthoredText} => !!one.text);
   }
 
-  /** What the reader can do about a notice: open where it points. */
-  protected noticeLink(item: InboxItem): {link: readonly string[]; fragment?: string; query?: Record<string, string>; label: string} | null {
+  /**
+   * What the reader can do about a notice: open where it points. A handoff's link is the sheet's one action (AC-391,
+   * AC-405), so it is its primary button; the inbox page has none of its own (DESIGN.md, Side sheet).
+   */
+  protected noticeLink(item: InboxItem): {link: readonly string[]; fragment?: string; query?: Record<string, string>; label: string; primary?: boolean} | null {
     const key = item.project?.key;
     switch (item.kind) {
       case 'mention': {
@@ -960,7 +963,7 @@ export class InboxDetail {
         // An import placeholder to merge: its row in People, where Merge… is (admins only).
         if (item.ref.startsWith('placeholder:')) return {link: ['/org/people'], query: {placeholder: item.ref.slice('placeholder:'.length)}, label: 'Open it in People'};
         // Claims a pending handoff carried were released (a device revoked as lost, a token revoked): its sheet, here in the inbox.
-        if (item.ref.startsWith('hof_')) return {link: ['/inbox', item.ref], label: 'Open the handoff'};
+        if (item.ref.startsWith('hof_')) return {link: ['/inbox', item.ref], label: 'Open the handoff', primary: true};
         return key && item.ref.startsWith('lessons') ? {link: settingsLink(key, 'lessons'), label: 'Open Agent lessons'} : null;
       default:
         return null;
