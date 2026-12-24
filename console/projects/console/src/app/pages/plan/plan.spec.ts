@@ -41,7 +41,7 @@ function work(): PlanWork {
     plan: {id: plan.id, title: plan.title, owner: lea, owner_active: true, open_to_take: false},
     units: [
       unit('RS-bench', 'EU fee benchmarks', {state: 'in_progress', responsible: claude, run: 'run_bench'}),
-      {...unit('stp_7', 'Draft the summary', {state: 'pending', run: 'run_bench', capability: 'writing'}), unit: 'step:stp_7', kind: 'step'} as WorkUnit,
+      {...unit('stp_7', 'Draft the summary', {state: 'pending', run: 'run_bench', capability: 'writing', due_date: '2027-01-15'}), unit: 'step:stp_7', kind: 'step'} as WorkUnit,
       unit('RS-fr', 'Source review for FR fees', {take_requests_open: 1}),
       unit('DOC-rec', '4 Recommendation', {responsible: payments, capability: 'writing'}),
       unit('DAT-elast', 'Fee elasticity by segment', {state: 'backlog', responsible: person(ben), capability: 'data'}),
@@ -485,6 +485,8 @@ describe('PlanPage, Who does what', () => {
     const now = element.querySelector('bt-sheet [aria-labelledby="wdw-now"] .facts') as HTMLElement;
     const terms = [...now.querySelectorAll('dt')].map((term) => visibleText(term as HTMLElement));
     expect(terms).toEqual(['State', 'Due', 'Can do', 'To start']);
+    // A due date has no time zone: it reads as the day it names.
+    expect(visibleText(now.querySelectorAll('dd')[1] as HTMLElement)).toBe('Jan 15');
     expect(visibleText(now.querySelectorAll('dd')[3] as HTMLElement)).toBe('A passed fact check of every finding, 1 of 3 passed');
   });
 

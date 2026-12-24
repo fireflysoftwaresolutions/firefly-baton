@@ -46,6 +46,7 @@ import {Directory} from '../../core/directory';
 import {ConsoleSession} from '../../core/session';
 import {givePeople, giveTeams, type GiveSources} from '../work/give-choices';
 import {kindOf, shortDate} from '../work/work-model';
+import {dateWords} from '../project/tabs-model';
 import {DistributeDialog} from './distribute-dialog';
 import {changeSentence, holderWords, peopleOnPlan, pickOptions, readerAction, unitRows, unitsMeta, type Reader} from './plan-model';
 
@@ -89,6 +90,8 @@ export class WhoDoesWhat {
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly injector = inject(Injector);
 
+  /** A due date as the day it names ("Jan 15"), as the project's tabs write it. */
+  protected readonly dateWords = dateWords;
   protected readonly stepNumbers = signal<ReadonlyMap<string, number>>(new Map());
   /** Each step's first need, in words, with what it is for: "To close" while the step runs, "To start" before. */
   private readonly stepNeeds = signal<ReadonlyMap<string, {readonly label: string; readonly text: string}>>(new Map());
@@ -458,11 +461,6 @@ export class WhoDoesWhat {
       }
     }
   });
-
-  private dateWords(date: string): string {
-    const [year, month, day] = date.split('-').map(Number);
-    return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
-  }
 
   protected async confirm(result: ReasonDialogResult): Promise<void> {
     const pending = this.pending();
