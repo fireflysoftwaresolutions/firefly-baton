@@ -40,7 +40,8 @@ async def after_the_moment(baton: Any, org: Organization) -> tuple[uuid.UUID, uu
             "UPDATE devices SET name = 'ana-laptop' WHERE org_id = $1 AND id = $2", org.id, org.device_id
         )
         await connection.execute(
-            "INSERT INTO devices (org_id, id, member_id, kind, name, platform) VALUES ($1, $2, $3, 'local', 'ana-desktop', 'linux')",
+            "INSERT INTO devices (org_id, id, member_id, kind, name, platform) "
+            "VALUES ($1, $2, $3, 'local', 'ana-desktop', 'linux')",
             org.id,
             desktop,
             org.member_id,
