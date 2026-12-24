@@ -121,6 +121,26 @@ def test_a_lock_past_its_lease_end_is_never_renewed() -> None:
     assert live.lease_end == START + dt.timedelta(hours=2)
 
 
+def test_an_item_lock_taken_by_a_service_account_is_held_by_its_own_sessions() -> None:
+    robot = uuid.uuid4()
+    lock = dataclasses.replace(member_lock(START + MINUTE), holder=Holder(None, None, robot))
+    assert lock.same_holder(Holder(uuid.uuid4(), None, robot))
+
+
+@pytest.mark.parametrize(
+    ("taken_by", "caller"),
+    [
+        ("robot", Holder(uuid.uuid4(), ANA.member_id, uuid.uuid5(uuid.NAMESPACE_URL, "service-account:robot"))),
+        (None, Holder(uuid.uuid4(), None, None)),
+    ],
+    ids=["the account's session for a person", "a lock no account took"],
+)
+def test_a_service_accounts_lock_is_not_held_by(taken_by: str | None, caller: Holder) -> None:
+    account = uuid.uuid5(uuid.NAMESPACE_URL, f"service-account:{taken_by}") if taken_by else None
+    lock = dataclasses.replace(member_lock(START + MINUTE), holder=Holder(None, None, account))
+    assert not lock.same_holder(caller)
+
+
 def test_an_item_lock_taken_by_one_service_account_is_not_held_by_another() -> None:
     robot, other_robot = uuid.uuid4(), uuid.uuid4()
     lock = dataclasses.replace(member_lock(START + MINUTE), holder=Holder(uuid.uuid4(), None, robot))

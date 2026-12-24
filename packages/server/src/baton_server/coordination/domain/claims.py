@@ -276,11 +276,15 @@ class Claim(AggregateRoot[uuid.UUID]):
     def same_holder(self, holder: Holder) -> bool:
         """Claims of the same session never conflict (lanes included); a member-bound lock covers every session of
         its member; claims of another session of the same member do conflict (R5.2); a parked claim is held by no
-        session, so it conflicts with every session, its receiver's included (ADR 0029)."""
+        session, so it conflicts with every session, its receiver's included (ADR 0029). A lock a service account took
+        with its own token, which names no member, covers every session of that service account."""
         if self.lease_class is LeaseClass.PARKED:
             return False
         if self.lease_class is LeaseClass.MEMBER:
-            return holder.member_id is not None and holder.member_id == self.holder.member_id
+            if self.holder.member_id is None:
+                account = self.holder.service_account_id
+                return account is not None and holder.member_id is None and holder.service_account_id == account
+            return holder.member_id == self.holder.member_id
         return holder.session_id is not None and holder.session_id == self.holder.session_id
 
     def overlap_with(self, other: Claim) -> Overlap:
