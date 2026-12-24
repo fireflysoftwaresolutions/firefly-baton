@@ -3891,8 +3891,8 @@ ADR 0016.
 
 ### 2026-12-24: a decision's deadline
 
-- **Added:** `decisions.due_at` (nullable, so only the catalog changes; in `decisions_history` too), from
-  `DecisionCreate.due_at`: shown on the decision, never enforced. An open decision's inbox item takes its
+- **Added:** `decisions.due_at` (nullable, so only the catalog changes; in `decisions_history` too; revision 0073),
+  from `DecisionCreate.due_at`: shown on the decision, never enforced. An open decision's inbox item takes its
   `inbox_items.ends_at` from it, as a request's takes the request's `due_at`, so `listInbox` sorts decisions by their
   deadline (D196, D748). No index: nothing reads decisions by their deadline.
 
