@@ -365,6 +365,27 @@ environment where the host passes it on) or the host's own session variable; oth
 live session of this member on this device whose repository and branch match; otherwise the result is "ambiguous"
 with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
 
+The server records how it resolved the session on the commit result of `commit.done`, in its `details` (the
+`ResultDetails` of [openapi.yaml](openapi.yaml), registry document `baton:result-kind/commit@1`), and so in the
+`details` of its `result.recorded` entry:
+
+| `session_resolution` | When | `attribution.session` | `session_candidates` | Result |
+| --- | --- | --- | --- | --- |
+| `named` | `session_hint.session` names a live session the caller acts in (same member, same device) | that session | absent | attributed |
+| `only_live` | no usable hint, and exactly one live session of this member on this device has the commit's source and branch | that session | absent | attributed |
+| `ambiguous` | no usable hint, and two or more such sessions | `null` | their `ses_` ids, oldest start first; past 20, the 20 started last | `unattributed: true` |
+| `none` | no usable hint, and no such session | `null` | absent | `unattributed: true` |
+
+- A candidate is a live session of the committing member, on the calling device, whose source is the commit's
+  source and whose branch is the commit's branch: a session of the same member on another repository or another
+  branch is never a candidate.
+- An ambiguous commit belongs to none of its candidates: it is not one of their commits, and it counts in the
+  coverage metric of commits without a session (R13.7). The candidates are bare ids, with no names or device.
+- Only baton sets `session_resolution` and `session_candidates`: `GitEvent` has no field for them, and
+  `recordResult` and `baton_result_record` refuse either one in `details` (422 `validation-failed`).
+- `commit.intent` and `push.intent` keep their answer line when no session resolves and two or more match ("set
+  BATON_SESSION to say which one is committing"); `commit.done` answers no line.
+
 ## Timeouts and budgets
 
 | Call | Host timeout (configured) | baton network budget | Local work | On timeout |
@@ -577,6 +598,14 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: an unnamed commit with two live sessions is ambiguous
+
+- **Added:** a commit result's `details.session_resolution` (`named`, `only_live`, `ambiguous`, `none`) and
+  `details.session_candidates`, the live sessions of the committing member on this device on the commit's source and
+  branch when the commit is ambiguous (R13.4, AC-46). Both are set by baton only; `recordResult` and
+  `baton_result_record` refuse them. An ambiguous commit stays unattributed (R13.7).
+- **Clarified:** a candidate has the commit's source as well as its branch, as "Session resolution" already said.
 
 ### 2026-12-24: an imported lesson's prevention kind
 

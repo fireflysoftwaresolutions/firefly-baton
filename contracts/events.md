@@ -415,7 +415,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `result.recorded` | result | `kind: str`, `kind_ref: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents; a commit's `author` is a member id or `null`, never an email or its hash, G-3) | `recordResult`, hook `commit.done`, `push.intent` |
+| `result.recorded` | result | `kind: str`, `kind_ref: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents; a commit's `author` is a member id or `null`, never an email or its hash, G-3; a commit the post-commit hook records has `session_resolution`, and `session_candidates` when it is `ambiguous`, R13.4) | `recordResult`, hook `commit.done`, `push.intent` |
 | `result.superseded` | result | `by: uuid`, `reason: rewritten\|newer` | `recordResult` |
 | `check.recorded` | check | `result: uuid`, `kind: str`, `kind_ref: str`, `command: str` (safe words, or the kind key), `outcome: passed\|partial\|failed`, `output_sha256?: str`, `independent: bool`, `citations?: [{citation: uuid, outcome: unchanged\|changed\|gone\|unreachable, observed_sha256?: str}]` (fact checks; the observed passage is never stored) | `recordCheck`, `baton_citation_check` |
 | `finding.recorded` | result | `confidence?: str`, `topic?: str`, `citations: [{citation: uuid, ordinal: int, target_key: str, quote_sha256: str, retrieved_at: time (client), archive_url?: str}]` (statement and quotes in `texts`, D89; the hash only here) | `recordFinding`, `baton_finding_record` |
@@ -533,6 +533,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: an unnamed commit with two live sessions is ambiguous
+
+- **Added:** a commit's `result.recorded.details` carries `session_resolution` (`named`, `only_live`, `ambiguous`,
+  `none`) and, when `ambiguous`, `session_candidates`, the ids of the live sessions that could have made it (UUIDs
+  here, `ses_` ids in the live event and on the wire; R13.4, AC-46, [hooks.md](hooks.md#git-hooks)). The entry's
+  attribution then names no session.
 
 ### 2026-12-24: an enabled service account, and the restore's cited entries
 

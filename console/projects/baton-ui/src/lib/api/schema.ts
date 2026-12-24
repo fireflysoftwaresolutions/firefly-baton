@@ -9567,7 +9567,7 @@ export interface components {
             /** @description The result kind's registry version the details follow; defaults to baton:result-kind/<kind>@1 */
             kind_ref?: components["schemas"]["SchemaRef"];
         };
-        /** @description Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest; dataset_version dataset, tool, tool_ref, row_count, schema_digest, checksum, checksum_algorithm, expires_hint; analysis inputs, method_uri, method_sha256 (never the method's text, D77), language, output_digest; decision question, options, choice, decision; report and deck uri, document_version_id, content_hash, provider_id, document_format; finding through recordFinding. Each kind's exact schema is its registry document baton:result-kind/<kind>@1 (contracts/schemas/result-kinds/). No contents. */
+        /** @description Fields by kind (R33.1): commit repository, sha, branch, parents, author, session_resolution, session_candidates; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest; dataset_version dataset, tool, tool_ref, row_count, schema_digest, checksum, checksum_algorithm, expires_hint; analysis inputs, method_uri, method_sha256 (never the method's text, D77), language, output_digest; decision question, options, choice, decision; report and deck uri, document_version_id, content_hash, provider_id, document_format; finding through recordFinding. Each kind's exact schema is its registry document baton:result-kind/<kind>@1 (contracts/schemas/result-kinds/). No contents. */
         ResultDetails: {
             /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             repository?: string;
@@ -9581,6 +9581,13 @@ export interface components {
              * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             author?: string | null;
+            /**
+             * @description Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation-failed)
+             * @enum {string}
+             */
+            session_resolution?: "named" | "only_live" | "ambiguous" | "none";
+            /** @description Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation-failed) */
+            session_candidates?: string[];
             /** Format: uri */
             url?: string;
             number?: number;

@@ -44,6 +44,26 @@
           "null"
         ],
         "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "session_resolution": {
+        "type": "string",
+        "enum": [
+          "named",
+          "only_live",
+          "ambiguous",
+          "none"
+        ],
+        "description": "How baton resolved the committing session when the post-commit hook recorded the commit (R13.4); set by baton only"
+      },
+      "session_candidates": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$"
+        },
+        "description": "The live sessions that could have made the commit, present exactly when session_resolution is ambiguous; set by baton only"
       }
     },
     "required": [

@@ -4050,7 +4050,7 @@ class ResultCreate(TypedDict):
 
 
 class ResultDetails(TypedDict):
-    """Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state;..."""
+    """Fields by kind (R33.1): commit repository, sha, branch, parents, author, session_resolution, session_candidat..."""
 
     repository: NotRequired[str]
     sha: NotRequired[str]
@@ -4058,6 +4058,8 @@ class ResultDetails(TypedDict):
     parents: NotRequired[list[str]]
     paths_changed: NotRequired[int]
     author: NotRequired[str | None]
+    session_resolution: NotRequired[Literal["named", "only_live", "ambiguous", "none"]]
+    session_candidates: NotRequired[list[str]]
     url: NotRequired[str]
     number: NotRequired[int]
     pr_state: NotRequired[Literal["open", "merged", "closed"]]
