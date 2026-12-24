@@ -93,6 +93,26 @@ test.describe('Who does what', () => {
     await expect(page).toHaveURL(/\/inbox$/);
   });
 
+  test('keeps Give to… on a long Responsible name’s line on a phone, the name whole', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'At 1440 px the name and Give to… share one line in a wide cell.');
+    await world('full', 'lea');
+    await signIn(page, LAUNCH);
+    await expect(page.locator('.units .row-item').first()).toBeVisible();
+    const holders = await page.locator('.units [data-label="Responsible"] .holder').evaluateAll((all) =>
+      all
+        .filter((holder) => holder.querySelector('.btn.icon') && holder.querySelector('.trunc'))
+        .map((holder) => {
+          const name = holder.querySelector('.trunc') as HTMLElement;
+          const give = (holder.querySelector('.btn.icon') as HTMLElement).getBoundingClientRect();
+          const box = name.getBoundingClientRect();
+          return {name: name.textContent?.trim(), onItsLine: give.top < box.top + parseFloat(getComputedStyle(name).lineHeight), cut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1};
+        }),
+    );
+    // Ben Okafor · Claude Cowork is wider than the phone's cell: it wraps, and Give to… stays beside its first line.
+    expect(holders.map((one) => one.name)).toContain('Ben Okafor · Claude Cowork');
+    expect(holders.filter((one) => !one.onItsLine || one.cut)).toEqual([]);
+  });
+
   test('shows each Responsible person and agent whole, with Give to… beside them', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, LAUNCH);

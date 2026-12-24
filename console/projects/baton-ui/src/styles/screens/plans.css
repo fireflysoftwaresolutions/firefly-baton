@@ -47,8 +47,12 @@
 .units .holder{display:flex;flex:1 0 100%;flex-wrap:nowrap;align-items:center;gap:var(--space-2);min-width:0}
 .units .holder > :not(.trunc){flex:none}
 .units .holder > .trunc{flex:0 1 auto;min-width:0}
-/* A phone's cell is narrower than a person and an agent with Give to… beside them: Give to… goes under the name. */
-@media (max-width:759px){.units .holder{flex-wrap:wrap}}
+/* A phone's cell is narrower than a person and an agent with Give to… beside them: the name wraps under itself on
+   the phone's 24 px value lines, whole, and Give to… stays beside its first line. */
+@media (max-width:759px){
+  .units .holder{align-items:flex-start}
+  .units .holder > .trunc{white-space:normal;line-height:var(--layout-target-min);text-wrap:pretty}
+}
 /* Between Needs you and the work, the space between regions (DESIGN.md, Spacing). */
 .region + .plan-grid{margin-top:var(--space-8)}
 /* While a unit's sheet is open the work takes the people card's room; the card comes back when the sheet closes. */
