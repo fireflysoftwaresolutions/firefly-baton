@@ -1,14 +1,17 @@
 # pyright: strict
 """Write the Homebrew formula ``firefly-baton-cli`` from a release's wheels and uv.lock.
 
-ADR 0022 decision 10 ships the CLI through a Homebrew tap beside PyPI. A Python formula installs every package into
-a virtualenv from a pinned file (a ``resource``), so each release must name every file again. This writes them all:
+ADR 0054 decision 8 ships the CLI through a Homebrew tap beside the release's install scripts. A Python formula
+installs every package into a virtualenv from a pinned file (a ``resource``), each by URL and SHA-256 with pip's
+``--no-deps``, so the formula never asks an index for a name and each release must name every file again. This
+writes them all:
 
-1. **baton's own distributions** (the CLI, the SDK, the protocol) install from their pure-Python wheels. Homebrew
-   runs pip with ``--no-binary=:all:``, so from an sdist it would build their build backend, uv_build, from source
-   with a Rust toolchain it downloads first (about 3.5 minutes on an M-series Mac). Each wheel's URL is the one PyPI
-   stores it under, ``/packages/<BLAKE2b-256 of the file, split 2/2/60>/<file name>``, so the formula can be written
-   from the files before or after they are uploaded, without the network.
+1. **baton's own distributions** (the CLI, the SDK, the protocol) install from their pure-Python wheels on the
+   release's GitHub URL, ``https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v<version>/``:
+   baton is never published on an index. Homebrew runs pip with ``--no-binary=:all:``, so from an sdist it would
+   build their build backend, uv_build, from source with a Rust toolchain it downloads first (about 3.5 minutes on an
+   M-series Mac). The URLs follow from the version, so the formula can be written from the files before they are
+   published, without the network.
 2. **Every other package** at the version uv.lock pins, from its py3-none-any wheel when it has one and from its
    sdist otherwise. An sdist's build backend is built from source too, and some need a compiler: platformdirs 4.16.0
    builds with python-sbom-backend, which builds with uv_build. They are chosen as
@@ -16,16 +19,18 @@ a virtualenv from a pinned file (a ``resource``), so each release must name ever
    Windows-only and Linux-only packages, and what only they need, stay out. A marker that cannot be decided for every
    Mac (the machine, the macOS release) stops the run instead of guessing.
 
-The formula is for macOS only. Elsewhere people install with pipx or uv and the release's
-``firefly-baton-cli-requirements.txt`` (tools/export_requirements.py), which pins the same versions from uv.lock and
-lists the hashes of every file, these among them.
+The formula is for macOS only, and its jobs stay off until the ``HOMEBREW_TAP`` variable names a tap. Everywhere
+people install with the release's install.sh or install.ps1, which install the release's
+``firefly-baton-cli-requirements.txt`` (tools/export_requirements.py): the same versions from uv.lock, with the
+hashes of every file, these among them.
 
 Usage:
   uv run python packaging/homebrew/formula.py --dist DIST --out FILE [--lock uv.lock] [--url-base URL]
   ``DIST`` is what ``tools/release_dists.py build`` wrote. ``FILE`` is where the formula goes: the release workflow
   writes it for the tap, a test install outside the repository; the repository keeps no copy, which would go stale.
-  ``--url-base file:///…/dist`` points baton's wheels at local files, for a test install before anything is
-  published. Running it again with the same files changes nothing.
+  ``--url-base`` is the release's GitHub URL by default; ``--url-base file:///…/dist`` points baton's wheels at
+  local files, for a test install before anything is published. Running it again with the same files changes
+  nothing.
 Exit codes: 0 written or current; 1 refused (the reason is printed: a missing wheel, a marker or a package the
 formula cannot take); 2 a wrong argument.
 """
@@ -55,7 +60,7 @@ MAC_WHEELS = {
 """A package without a pure-Python wheel and with an abi3 wheel for each Mac architecture installs from those, as
 watchfiles does: its sdist builds with Rust, which Homebrew would download and run for minutes on every install."""
 PYTHON = "3.14"  # Homebrew's python@3.14; the clients run on 3.11 and later
-PYPI_FILES = "https://files.pythonhosted.org/packages"
+RELEASES = "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download"
 
 # What a marker sees on the Macs the formula serves. The machine (arm64 or x86_64) and the macOS release differ
 # between them, so a marker on those is refused (see `evaluate`).
@@ -189,7 +194,7 @@ def evaluate(marker: str) -> bool:
 
 @dataclass(frozen=True)
 class Resource:
-    """A file the formula installs: its PyPI name, URL and SHA-256; a wheel is kept unzipped for pip."""
+    """A file the formula installs: its distribution name, URL and SHA-256; a wheel is kept unzipped for pip."""
 
     name: str
     url: str
@@ -304,13 +309,8 @@ def _wheel(dist: Path, name: str, version: str, url_base: str | None) -> Resourc
     path = dist / file
     if not path.is_file():
         raise FormulaError(f"{dist} has no {file}: build the release's files with tools/release_dists.py build")
-    data = path.read_bytes()
-    if url_base is not None:
-        url = f"{url_base.rstrip('/')}/{file}"
-    else:
-        blake = hashlib.blake2b(data, digest_size=32).hexdigest()
-        url = f"{PYPI_FILES}/{blake[:2]}/{blake[2:4]}/{blake[4:]}/{file}"
-    return Resource(name, url, hashlib.sha256(data).hexdigest())
+    base = url_base if url_base is not None else f"{RELEASES}/v{version}"
+    return Resource(name, f"{base.rstrip('/')}/{file}", hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 # --- the formula ---------------------------------------------------------------------------------------------------
@@ -329,7 +329,7 @@ def _text(cli: Resource, baton: Sequence[Resource], others: Sequence[Resource]) 
     wheel = cli.url.rsplit("/", 1)[1]
     return (
         "# Written by packaging/homebrew/formula.py from the release's wheels and uv.lock: do not edit it by hand.\n"
-        "# The release workflow writes the tap's copy from the files it published to PyPI.\n"
+        "# The release workflow writes the tap's copy from the files it published on its GitHub release.\n"
         "class FireflyBatonCli < Formula\n"
         "  include Language::Python::Virtualenv\n\n"
         '  desc "Plan, claim and hand over shared work with your team and its AI agents"\n'
@@ -380,7 +380,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dist", type=Path, required=True, help="the folder tools/release_dists.py build wrote")
     parser.add_argument("--lock", type=Path, default=ROOT / "uv.lock", help="the lockfile (default: this checkout's)")
     parser.add_argument("--out", type=Path, required=True, help="where to write it, outside the repository")
-    parser.add_argument("--url-base", help="a URL for baton's wheels instead of PyPI's, such as file:///…/dist")
+    parser.add_argument(
+        "--url-base", help="the URL of baton's wheels (default: the release's GitHub URL), such as file:///…/dist"
+    )
     arguments = parser.parse_args(argv)
     out: Path = arguments.out
     try:

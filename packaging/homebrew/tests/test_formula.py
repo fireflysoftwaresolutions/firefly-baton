@@ -1,8 +1,8 @@
 """The Homebrew formula written from a release's wheels and uv.lock.
 
 The tests write a dist folder with baton's three wheels and a small uv.lock, then compare the formula with the text
-Homebrew must get: baton from its wheels at the URLs PyPI stores them under, and every other package at the version
-the lock pins, for macOS and the formula's Python only.
+Homebrew must get: baton from its wheels on the release's GitHub URL (baton is on no index, ADR 0054), and every other
+package from files.pythonhosted.org at the version the lock pins, for macOS and the formula's Python only.
 """
 
 from __future__ import annotations
@@ -32,22 +32,14 @@ def _load() -> ModuleType:
 formula = _load()
 
 VERSION = "26.12.0"
-# The wheels' bytes, with their SHA-256 and BLAKE2b-256 worked out once with hashlib.
+# The wheels' bytes, with their SHA-256 worked out once with hashlib.
 CLI = (b"wheel of the cli\n", "6191160c9a7cfefe77a8471033be88732fc5191b0c40978c2c3210b10f62505b")
 SDK = (b"wheel of the sdk\n", "ed8506a3ac213bd54f80a071a7e44782ea1d5f507b8a740e67c09bebc2c2a9f4")
 PROTOCOL = (b"wheel of the protocol\n", "67243fb9a50a63b20307f35a39296e604aea1e00ebf25af55cb19841d1d95b1b")
-CLI_URL = (
-    "https://files.pythonhosted.org/packages/f6/8c/619f2c462256d3de22cd1f50d7b3bb447b5e59117c8949a46984780f6e87/"
-    f"firefly_baton_cli-{VERSION}-py3-none-any.whl"
-)
-SDK_URL = (
-    "https://files.pythonhosted.org/packages/ac/d9/a1e2eee7f788bca5d6a5c445f177818479b8ffc866a101ee69050e8e7406/"
-    f"firefly_baton_sdk-{VERSION}-py3-none-any.whl"
-)
-PROTOCOL_URL = (
-    "https://files.pythonhosted.org/packages/61/ad/d4a96d4293f33264e017c1cc960f740c3217ffd43b07ba126267fcb26aed/"
-    f"firefly_baton_protocol-{VERSION}-py3-none-any.whl"
-)
+RELEASE = f"https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v{VERSION}"
+CLI_URL = f"{RELEASE}/firefly_baton_cli-{VERSION}-py3-none-any.whl"
+SDK_URL = f"{RELEASE}/firefly_baton_sdk-{VERSION}-py3-none-any.whl"
+PROTOCOL_URL = f"{RELEASE}/firefly_baton_protocol-{VERSION}-py3-none-any.whl"
 PYPI = "https://files.pythonhosted.org/packages/0a/1b/2c3d"
 
 LOCK = f"""\
@@ -145,7 +137,7 @@ sdist = {{ url = "{PYPI}/secretstorage-3.5.0.tar.gz", hash = "sha256:{"8" * 64}"
 
 FORMULA = f"""\
 # Written by packaging/homebrew/formula.py from the release's wheels and uv.lock: do not edit it by hand.
-# The release workflow writes the tap's copy from the files it published to PyPI.
+# The release workflow writes the tap's copy from the files it published on its GitHub release.
 class FireflyBatonCli < Formula
   include Language::Python::Virtualenv
 
@@ -212,7 +204,9 @@ def _dist(tmp_path: Path, version: str = VERSION, sdk_version: str = VERSION) ->
     (dist / f"firefly_baton_cli-{version}-py3-none-any.whl").write_bytes(CLI[0])
     (dist / f"firefly_baton_sdk-{sdk_version}-py3-none-any.whl").write_bytes(SDK[0])
     (dist / f"firefly_baton_protocol-{version}-py3-none-any.whl").write_bytes(PROTOCOL[0])
-    (dist / f"firefly_baton_cli-{version}.tar.gz").write_bytes(b"the sdist goes to PyPI, not to Homebrew\n")
+    (dist / f"firefly_baton_cli-{version}.tar.gz").write_bytes(
+        b"the sdist is a release file, not one Homebrew installs\n"
+    )
     return dist
 
 
@@ -358,6 +352,16 @@ def test_a_dist_without_baton_wheels_names_the_command_that_builds_them(tmp_path
 def test_wheels_of_two_releases_are_refused(tmp_path: Path) -> None:
     with pytest.raises(formula.FormulaError, match=r"has no firefly_baton_sdk-26\.12\.0-py3-none-any\.whl"):
         formula.render(_dist(tmp_path, sdk_version="26.11.4"), _lock(tmp_path))
+
+
+def test_formula_takes_batons_wheels_from_the_release_url(tmp_path: Path) -> None:
+    text = formula.render(_dist(tmp_path), _lock(tmp_path))
+
+    # by default the tag's release; every other package stays on files.pythonhosted.org at the locked version
+    urls = re.findall(r'url "([^"]+)"', text)
+    assert [url for url in urls if "firefly_baton_" in url] == [CLI_URL, PROTOCOL_URL, SDK_URL]
+    assert [url for url in urls if "firefly_baton_" not in url]
+    assert all(url.startswith("https://files.pythonhosted.org/") for url in urls if "firefly_baton_" not in url)
 
 
 def test_a_url_base_points_the_baton_wheels_at_local_files_for_a_test_install(tmp_path: Path) -> None:
