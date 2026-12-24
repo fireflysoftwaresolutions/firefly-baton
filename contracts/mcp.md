@@ -40,13 +40,19 @@ A `session` argument resolves only to a live session the caller acts in (D613):
 | Caller | The sessions it acts in |
 | --- | --- |
 | A session token | Its own session |
-| A device token, a connector's included | A session of its device: a connector's sessions run on its connector device |
+| A device token, a connector's included | A session of its device, at `/mcp` never the person's direct session: a connector's sessions run on its connector device |
 | A delegated token (no session, no device) | A deviceless session its own service account started with `baton_session`, which issues no session token |
 
 Any other id answers exactly like an unknown id (problem `not-found`, "No such session."): a colleague's real
 session id, and also a session of the caller's own member on another device, such as her laptop's coding session
-(C-AI-02, TM-12, D613). A service token acting for nobody opens no session: `baton_session` answers 403 `forbidden`
-"A baton session belongs to a person: a service token acting for nobody opens none." (D614).
+(C-AI-02, TM-12, D613). The direct session (host_kind `direct`) is the person's own, so at `/mcp` a device token
+never acts in it (D731): a tool call that names it answers with `isError: true`, problem `forbidden` (403) and the
+detail of the direct session's token at `/mcp` (**A direct session is the person's own, not an agent's: update the
+baton CLI and restart the agent, so it starts its own session.**, [mcp-auth.md](mcp-auth.md#challenges)), not
+`not-found`, since the device already knows that session; nothing changes and nothing is journaled. Over REST a
+device token still acts in its direct session, which is the person's CLI in a terminal. A service token acting for
+nobody opens no session: `baton_session` answers 403 `forbidden` "A baton session belongs to a person: a service
+token acting for nobody opens none." (D614).
 
 A call that names its session acts in it: the journal names the session and its agent for every entry the call
 writes (D562). A call whose session is resolved as below is bound the same way.
@@ -263,6 +269,8 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 - **Added:** the header helper's session is the host's own (host_kind `claude-code` or `codex`); a direct session's
   token answers 403 `forbidden` at `/mcp` (D728, ADR 0017).
+- **Changed:** at `/mcp` a device token no longer acts in its device's direct session: naming it answers 403
+  `forbidden` with the direct session token's detail, and an omitted `session` never resolves to it (D731).
 
 ### 2026-12-23: sessions a call acts in, the briefing read, the step on the who report
 
