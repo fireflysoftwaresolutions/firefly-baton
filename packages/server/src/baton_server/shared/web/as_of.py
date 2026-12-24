@@ -35,9 +35,9 @@ Example::
 from __future__ import annotations
 
 import datetime as dt
-import importlib
 import inspect
 import re
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
@@ -114,12 +114,14 @@ def _min_position() -> int | None:
 @cache
 def answers_as_of(route_name: str) -> bool:
     """Whether the handler a route is named after (``module.Class.method``, as pyfly names a controller's routes)
-    takes the ``as_of`` parameter; a route named otherwise is not a controller's and is left alone."""
+    takes the ``as_of`` parameter. The name comes from the application's own route table, and the handler is read
+    from its loaded module only, never imported by name: a controller's module is loaded once its route exists. A
+    route that names no loaded module's class and method is not a controller's (pyfly's own pages, a mounted
+    application) and is left alone."""
     owner, _, method = route_name.rpartition(".")
     module, _, cls = owner.rpartition(".")
-    try:
-        handler = getattr(getattr(importlib.import_module(module), cls), method)
-    except (ImportError, AttributeError, ValueError):
+    handler = getattr(getattr(sys.modules.get(module), cls, None), method, None)
+    if handler is None:
         return True
     return AS_OF_PARAMETER in inspect.signature(handler).parameters
 

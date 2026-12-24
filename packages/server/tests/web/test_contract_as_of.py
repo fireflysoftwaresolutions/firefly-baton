@@ -8,6 +8,7 @@ the contract's ``AsOf`` and does not answer it fails here, and so does a read th
 
 import inspect
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -110,6 +111,15 @@ def test_every_read_the_contract_gives_as_of_answers_it_or_waits_for_its_context
     refusing = {operation for shape, operation in taking_as_of().items() if served.get(shape) is False}
     assert sorted(refusing - WAITING) == [], "a read takes the contract's AsOf and does not answer it"
     assert sorted(WAITING - refusing) == [], "a read answers as_of now: take it out of WAITING"
+
+
+def test_a_route_naming_a_module_that_is_not_loaded_is_left_alone_and_loads_nothing() -> None:
+    """A route's name comes from the application's own route table; the guard reads the handler of a loaded module
+    only, never importing one by name: a controller's module is always loaded once its route exists."""
+    unloaded = "xml.dom.pulldom"
+    assert unloaded not in sys.modules
+    assert answers_as_of(f"{unloaded}.PullDOM.getEvent")
+    assert unloaded not in sys.modules
 
 
 def test_the_guard_reads_a_handlers_parameters_and_leaves_other_routes_alone() -> None:
