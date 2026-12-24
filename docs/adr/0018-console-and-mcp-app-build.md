@@ -47,3 +47,16 @@ and handoff states with the same labels and icons.
 > 25 KB). Decision 3's tool list grows by `baton_handoff` and `baton_answer`, and the board takes the project's name,
 > the console's address, the reader and the hold limits from `BoardSnapshot` instead of the text of `baton_status`
 > ([mcp-app.md](../../contracts/mcp-app.md#the-snapshot)).
+
+> **Amended** (2026-12-24): the console's styles move toward `style-src 'self'` with a nonce in a report-only trial
+> first (D237). Each `index.html` answer gets a fresh nonce in its root element's `ngCspNonce`, so Angular's `<style>`
+> elements carry it, and the three static `style` attributes become classes. The enforced policy keeps
+> `'unsafe-inline'` for styles; a `Content-Security-Policy-Report-Only` header with the nonce and no inline style
+> names `report-uri /v1/csp-reports` (`reportCspViolation`). That endpoint is public, takes at most 8 KiB, is limited
+> per client address and per replica, stores and journals nothing, and logs only reduced fields (the directive, the
+> blocked origin or `inline`, the console path without query or ids), so a flood or a crafted report cannot fill a
+> table or put a token, a query string or a script sample in the logs. Once a release's reports show no violation
+> from the console itself, the next release enforces the stricter policy and drops `'unsafe-inline'`. Rejected:
+> enforcing at once (one missed style breaks a screen for every user, with no signal first), and `report-to` with
+> the Reporting API alone (its reports are batched and delayed, and not every browser the console supports sends
+> them), so `report-uri` carries the trial.
