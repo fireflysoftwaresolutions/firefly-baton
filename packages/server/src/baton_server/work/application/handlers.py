@@ -13,7 +13,7 @@ from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_hand
 from pyfly.data import Isolation, transactional
 
 from baton_protocol.ids import encode
-from baton_server.shared.kernel.errors import StaleVersion, ValidationFailed
+from baton_server.shared.kernel.errors import PersonRequired, StaleVersion, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.board import BoardService, MyWorkService
@@ -701,9 +701,9 @@ class ApplyDistributionHandler(CommandHandler[ApplyDistribution, Body]):
                 session_is_own_chat=m.session_is_own_chat,
                 basis_position=m.basis_position,
             )
-        except StaleVersion as stale:
-            fresh = stale.extensions.pop("fresh", None)
+        except (StaleVersion, PersonRequired) as refused:
+            fresh = refused.extensions.pop("fresh", None)
             if fresh is not None:
-                stale.extensions["preview"] = await self._bodies.distribution_preview(m.principal.org_id, fresh)
+                refused.extensions["preview"] = await self._bodies.distribution_preview(m.principal.org_id, fresh)
             raise
         return await self._bodies.distribution_result(m.principal.org_id, applied)

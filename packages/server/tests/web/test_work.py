@@ -39,7 +39,8 @@ from packages.server.tests.unit.work.fakes import (
     RecordingPlanApprovals,
     RecordingTakes,
 )
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, TEAM, Harness, principal
+from packages.server.tests.unit.work.test_distribution import AGENT_SESSION_KIND
+from packages.server.tests.unit.work.test_work_services import ANA, ANAS_AGENT, BEN, CARL, TEAM, Harness, principal
 from packages.server.tests.unit.work.test_work_services import CARL_IN_PROJECT as DANA
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
@@ -48,7 +49,12 @@ HANDLERS = tuple(
     for name, value in vars(handlers).items()
     if name.endswith("Handler") and isinstance(value, type) and not name.startswith("_")
 )
-CALLERS = {"ana": principal(ANA), "ben": principal(BEN), "carl": principal(CARL)}
+CALLERS = {
+    "ana": principal(ANA),
+    "ben": principal(BEN),
+    "carl": principal(CARL),
+    "ana-agent": dataclasses.replace(principal(ANA), agent_id=ANAS_AGENT, token_kind=AGENT_SESSION_KIND),
+}
 BODY = "# Plan\n\n## R1 Export\n\nThe export streams rows.\n"
 WHY_PLAN = "the export belongs with the Q1 close"
 
@@ -907,6 +913,7 @@ def test_a_distribution_previews_then_applies_exactly_the_previewed_units(web: W
     )
     work = answer(added, "addPlanWork", 200)
     assert [unit["id"] for unit in work["units"]] == [item["id"]]
+    web.harness.directory.agent(ANAS_AGENT, ANA)
     preview = answer(
         web.client.get(f"/v1/plans/{plan['id']}/distribution?by=load", headers=bearer("ana")),
         "previewDistribution",
@@ -919,6 +926,13 @@ def test_a_distribution_previews_then_applies_exactly_the_previewed_units(web: W
         "changes": [{"unit": unit["unit"]["unit"], "responsible": {"member": unit["proposed"]["member"]["id"]}}],
         "reason": WHY_PLAN,
     }
+    asked = web.client.post(f"/v1/plans/{plan['id']}/distribution", headers=bearer("ana-agent"), json=apply)
+    refused_agent = answer(asked, "applyDistribution", 403)
+    assert refused_agent["slug"] == "person-required"
+    assert (refused_agent["preview"]["basis"], refused_agent["how"]["console_path"]) == (
+        preview["basis"],
+        f"/plans/{plan['id']}",
+    )  # AC-301: the agent shows its person the preview it may not apply
     applied = answer(
         web.client.post(f"/v1/plans/{plan['id']}/distribution", headers=bearer("ana"), json=apply),
         "applyDistribution",

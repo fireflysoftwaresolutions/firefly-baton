@@ -296,7 +296,7 @@ AC-297	named	An agent assigns the steps of its own run, and no one else's
 AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
 AC-299	open	A stale preview is refused and nothing applies
 AC-300	named	A distribution never touches work in progress
-AC-301	open	An agent previews a distribution, and its person applies it
+AC-301	named	An agent previews a distribution, and its person applies it
 AC-302	named	[e2e] A member asks to take work, and the accountable accepts
 AC-303	named	A decline needs a reason
 AC-304	named	An open plan's work is taken at once

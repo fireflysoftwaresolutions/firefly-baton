@@ -79,10 +79,9 @@ async def test_a_distribution_by_hand_offers_nothing_for_work_in_progress_and_ap
 async def test_an_agents_apply_needs_its_person_and_her_chat_applies_it_through_the_confirmed_tool(
     dist: Distribution,
 ) -> None:
-    """AC-301 (in part: the 403 names the console page and the command but carries no preview): Ana's coding agent
-    asks to apply a distribution of her plan: refused with 403 person-required, naming the console page and the
-    command, and nothing changes. Her own chat applies one through the tool the host asks her to confirm: the unit is
-    assigned, and its journal entry names Ana with her chat's agent."""
+    """AC-301: Ana's coding agent asks to apply a distribution of her plan: refused with 403 person-required, with
+    the preview, the console page and the command, and nothing changes. Her own chat applies one through the tool
+    the host asks her to confirm: the unit is assigned, and its journal entry names Ana with her chat's agent."""
     plan, (first,) = await dist.plan_with("Interview five distributors")
     coding = dataclasses.replace(principal(ANA), agent_id=BENS_AGENT, token_kind=AGENT_SESSION_KIND)
     preview = await dist.service.preview(coding, plan, by=("load",), reassign_not_started=False)
@@ -95,6 +94,8 @@ async def test_an_agents_apply_needs_its_person_and_her_chat_applies_it_through_
     assert refused.value.slug is ProblemType.PERSON_REQUIRED
     assert refused.value.extensions["how"]["console_path"] == f"/plans/{plan}"
     assert refused.value.extensions["how"]["command"].startswith(f"baton plan distribute {plan} --apply")
+    shown = refused.value.extensions.get("fresh")
+    assert getattr(shown, "inputs_sha256", None) == preview.inputs_sha256  # the preview it may not apply
     assert (await dist.harness.service.item(principal(ANA), first)).item.assignee_member_id is None
 
     chat = dataclasses.replace(

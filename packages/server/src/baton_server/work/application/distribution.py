@@ -427,11 +427,15 @@ class DistributionService:
         plan = await self._d.plans.resolve_plan(principal.org_id, ref)
         await self._d.plans.require_visible(principal, plan)  # a hidden plan is unknown, to an agent too (R1.5)
         if channel is Channel.AGENT:
-            raise PersonRequired(
+            refused = PersonRequired(
                 "Applying a distribution needs the person; preview it here and apply it from the console.",
                 console_path=f"/plans/{plan.human_id}",
                 command=f'baton plan distribute {plan.human_id} --apply --reason "…"',
             )
+            refused.extensions["fresh"] = await self.preview(
+                principal, ref, by=by, reassign_not_started=reassign_not_started
+            )  # the agent shows its person what they would apply (R55.6)
+            raise refused
         await self._d.plans.role_on(principal, plan, needed=ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
         if channel is Channel.PERSON and not await self._may_apply(principal, plan):
             raise Forbidden("The plan's owner, a maintainer or an admin applies a distribution.")
