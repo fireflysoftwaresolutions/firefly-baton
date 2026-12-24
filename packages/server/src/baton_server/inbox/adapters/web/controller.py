@@ -28,8 +28,8 @@ from baton_server.inbox.application.commands import (
     TakeInboxItem,
     WithdrawRequest,
 )
-from baton_server.inbox.application.step_approvals import evidence_of
 from baton_server.journal.application.api import AsOf
+from baton_server.ledger.application.api import approval_evidence
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
@@ -108,7 +108,7 @@ class InboxController:
     async def answer_request(
         self, request: Request, request_id: PathVar[str], body: Valid[Body[RequestAnswer]]
     ) -> Response:
-        kind, evidence = evidence_of(body.evidence or [])
+        kind, evidence = approval_evidence(body.evidence or [])
         command = AnswerRequest(
             current_principal(),
             path_id(request_id, "req", "request"),

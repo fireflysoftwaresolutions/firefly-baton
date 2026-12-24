@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 from pyfly.container import Provider, service
 
-from baton_protocol.ids import decode, encode, is_typeid
+from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
 from baton_server.inbox.application.ports import (
     Direction,
@@ -79,18 +79,6 @@ def subject_of(step_id: uuid.UUID) -> str:
 
 def step_of(request: Request) -> uuid.UUID:
     return decode((request.subject_ref or "").removeprefix(STEP_SUBJECT), "stp")
-
-
-def evidence_of(evidence: Sequence[str]) -> tuple[EvidenceKind, tuple[uuid.UUID, ...]]:
-    """An answer's evidence: checks (``chk_``) or results (``res_``), one kind per approval (422 otherwise)."""
-    if all(is_typeid(record, "chk") for record in evidence):
-        return EvidenceKind.CHECK, tuple(decode(record, "chk") for record in evidence)
-    if all(is_typeid(record, "res") for record in evidence):
-        return EvidenceKind.RESULT, tuple(decode(record, "res") for record in evidence)
-    raise ValidationFailed(
-        "An approval names checks, or results where the step requires no check, never both.",
-        errors=[("/evidence", "one kind of evidence")],
-    )
 
 
 @service

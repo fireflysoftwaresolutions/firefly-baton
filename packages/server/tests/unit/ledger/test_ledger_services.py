@@ -13,7 +13,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
 from baton_server.ledger.application.access import LedgerAccess
 from baton_server.ledger.application.accounting import AccountingService
-from baton_server.ledger.application.api import LedgerApi
+from baton_server.ledger.application.api import EvidenceKind, LedgerApi, approval_evidence
 from baton_server.ledger.application.bodies import LedgerBodies
 from baton_server.ledger.application.commands import (
     AccountingEstimates,
@@ -876,3 +876,21 @@ async def test_a_sessions_commits_are_its_live_commit_results_oldest_first(harne
         "1111111111111111111111111111111111111111", by=principal(BEN, session=BENS_SESSION, trust=TrustLevel.GIT_HOOK)
     )
     assert await harness.api.commits_of_session(ORG, ANAS_SESSION) == [OTHER_SHA, SHA]
+
+
+def test_an_approvals_evidence_is_its_checks_or_its_results_decoded() -> None:
+    """approveStep and an answered step approval request read evidence with one helper: all checks, or all results
+    where the step requires no check (D124), decoded in the order given."""
+    first, second = uuid.uuid4(), uuid.uuid4()
+    checks = approval_evidence([encode("chk", first), encode("chk", second)])
+    results = approval_evidence([encode("res", second)])
+    assert (checks, results) == ((EvidenceKind.CHECK, (first, second)), (EvidenceKind.RESULT, (second,)))
+
+
+@pytest.mark.parametrize("evidence", [["chk", "res"], ["chk", "stp"]])
+def test_an_approvals_evidence_of_two_kinds_or_another_record_answers_422_at_evidence(evidence: list[str]) -> None:
+    """Both answers refuse alike, as one helper writes them: the problem's detail and its pointer at /evidence."""
+    with pytest.raises(ValidationFailed) as refused:
+        approval_evidence([encode(prefix, uuid.uuid4()) for prefix in evidence])
+    assert refused.value.detail == "An approval names checks, or results where the step requires no check, never both."
+    assert refused.value.extensions["errors"] == [{"pointer": "/evidence", "message": "one kind of evidence"}]

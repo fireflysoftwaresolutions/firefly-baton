@@ -15,7 +15,7 @@ from typing import Any
 
 from pyfly.container import service
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode, is_typeid
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.bodies import LedgerBodies, approval_body, approver_inputs_body, mark_body
@@ -48,6 +48,7 @@ from baton_server.ledger.domain.approvals import (
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal
@@ -74,7 +75,21 @@ __all__ = [
     "TargetKind",
     "Verdict",
     "WorkContext",
+    "approval_evidence",
 ]
+
+
+def approval_evidence(values: Sequence[str]) -> tuple[EvidenceKind, tuple[uuid.UUID, ...]]:
+    """An approval's evidence as approveStep and an answered step approval request take it: checks (``chk_``), or
+    results (``res_``) where the step requires no check (D124), one kind per approval, decoded in the order given;
+    anything else answers 422 at ``/evidence``. Both read it here, so their answers cannot drift apart."""
+    for prefix, kind in (("chk", EvidenceKind.CHECK), ("res", EvidenceKind.RESULT)):
+        if all(is_typeid(value, prefix) for value in values):
+            return kind, tuple(decode(value, prefix) for value in values)
+    raise ValidationFailed(
+        "An approval names checks, or results where the step requires no check, never both.",
+        errors=[("/evidence", "one kind of evidence")],
+    )
 
 
 @service

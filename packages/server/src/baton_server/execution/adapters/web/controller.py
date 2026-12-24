@@ -32,7 +32,6 @@ from pyfly.web import (
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from baton_protocol.ids import decode, is_typeid
 from baton_server.execution.adapters.web.models import (
     ActivityStartBody,
     ActivityTransitionBody,
@@ -104,7 +103,7 @@ from baton_server.execution.application.sessions import SessionQuery
 from baton_server.execution.domain.sessions import EndReason, LaneOutcome, PartKind, SessionState, WorkPlace
 from baton_server.execution.domain.work import KEEP, RunMode, Step
 from baton_server.journal.application.api import AsOf
-from baton_server.ledger.application.api import EvidenceKind
+from baton_server.ledger.application.api import approval_evidence
 from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
@@ -132,18 +131,6 @@ CLAIMS = "hasPermission('scope:claims')"
 WORK = "hasPermission('scope:work')"
 LEDGER = "hasPermission('scope:ledger')"
 INBOX = "hasPermission('scope:inbox')"
-
-
-def step_evidence(values: list[str]) -> tuple[tuple[uuid.UUID, ...], EvidenceKind]:
-    """``ApprovalCreate.evidence``: checks (``chk_``), or results (``res_``) where the step requires no check (D124),
-    one kind per approval; anything else answers 422 at ``/evidence``, as an answered step approval request does."""
-    for prefix, kind in (("chk", EvidenceKind.CHECK), ("res", EvidenceKind.RESULT)):
-        if all(is_typeid(value, prefix) for value in values):
-            return tuple(decode(value, prefix) for value in values), kind
-    raise ValidationFailed(
-        "An approval names checks, or results where the step requires no check, never both.",
-        errors=[("/evidence", "one kind of evidence")],
-    )
 
 
 def work_place(body: WorkPlaceBody | None, pointer: str = "/place") -> WorkPlace | None:
@@ -665,7 +652,7 @@ class ExecutionController:
     async def approve_step(
         self, request: Request, run_id: PathVar[str], step_id: PathVar[str], body: Valid[Body[ApprovalCreateBody]]
     ) -> Response:
-        evidence, kind = step_evidence(body.evidence)
+        kind, evidence = approval_evidence(body.evidence)
         command = ApproveStep(
             current_principal(),
             path_id(run_id, "run", "run"),

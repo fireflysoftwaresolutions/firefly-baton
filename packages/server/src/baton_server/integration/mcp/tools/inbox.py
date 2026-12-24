@@ -31,14 +31,13 @@ from baton_server.inbox.application.commands import (
     GetRequest,
     ListInbox,
 )
-from baton_server.inbox.application.step_approvals import evidence_of
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import Lines, member_name, name, quoted, source_label
 from baton_server.integration.mcp.tools.chat import own_chat_session
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
-from baton_server.ledger.application.api import EvidenceKind
+from baton_server.ledger.application.api import EvidenceKind, approval_evidence
 from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
 from baton_server.shared.web.representation import typeid
 
@@ -195,7 +194,7 @@ class InboxTools(ToolSet):
             command: Any = DeclineRequest(call.principal, request_id, text)
         else:
             approve = call.get("approve")
-            kind, evidence = evidence_of(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
+            kind, evidence = approval_evidence(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
             command = AnswerRequest(
                 call.principal,
                 request_id,
@@ -219,7 +218,7 @@ class InboxTools(ToolSet):
             raise ValidationFailed(
                 "A rejection gives its reason as text, 10 to 2,000 characters.", errors=[("/text", "reason")]
             )
-        kind, evidence = evidence_of(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
+        kind, evidence = approval_evidence(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
         command = AnswerRequest(
             call.principal,
             call.required_id("request", "req"),
