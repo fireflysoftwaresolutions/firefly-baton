@@ -429,8 +429,9 @@ export const benAccepted: World = {
     sessions: benSessions,
     claims: [
       marketSize,
-      {...feesByCountry, id: 'clm_ben_fees', holder: holderOf(benCowork), fencing_token: 41, queue_length: 0},
-      {...leaQuestion, id: 'clm_ben_question', holder: holderOf(benCowork), fencing_token: 42},
+      // Accepting starts a new connector lease of 60 minutes, as the handoff's outcome line said: until 11:42.
+      {...feesByCountry, id: 'clm_ben_fees', holder: holderOf(benCowork), fencing_token: 41, queue_length: 0, lease_end: {at: '2026-12-21T10:42:05Z', seconds_remaining: 3600}},
+      {...leaQuestion, id: 'clm_ben_question', holder: holderOf(benCowork), fencing_token: 42, lease_end: {at: '2026-12-21T10:42:05Z', seconds_remaining: 3600}},
       caps,
     ],
     cursor: '4222',

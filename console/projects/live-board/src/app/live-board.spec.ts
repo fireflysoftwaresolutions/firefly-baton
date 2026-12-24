@@ -174,6 +174,8 @@ describe('the live board in a chat', () => {
     expect(host.callsOf('baton_handoff_respond')[0].arguments).toEqual({session: 'ses_ben_cowork', handoff: 'hof_lea_to_ben', action: 'accept', claims_session: 'ses_ben_cowork'});
     expect(root.querySelector('.cards')).toBeNull();
     expect(document.activeElement?.id).toBe('who-title');
+    // The accepted claims start a new lease, as the outcome line said: nothing warns that they lapse.
+    expect(text()).not.toContain('lapses in');
   });
 
   it('says when parked claims lapse from the project’s maximum hold', async () => {
