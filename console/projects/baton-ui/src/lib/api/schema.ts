@@ -2594,7 +2594,7 @@ export interface paths {
         put?: never;
         /**
          * Create a plan (draft, version 1)
-         * @description The owner of a plan of kind plan, spec, spike or bugfix is the caller, or the member for whom an agent creates it (R26.8); its settings start with open_to_take from the project's open_to_take_default and its owner as default accountable.
+         * @description The owner of a plan of kind plan, spec, spike or bugfix is the caller, or the member for whom an agent creates it (R26.8); its settings start with open_to_take from the project's open_to_take_default and its owner as default accountable. A plan created without a body starts with its kind's template sections (R26.1): each section a level-2 Markdown heading followed by one empty line, "## <section>\n\n", in this order, and nothing else. plan: Summary, Context, Goals, Non-goals, Approach, Steps, Verification, Risks, Open questions. spec: Summary, Problem, Who it is for, Requirements, Out of scope, Acceptance criteria, Risks, Open questions. spike: Question, Timebox, Options, Method, Findings, Recommendation. bugfix: Symptom, How to reproduce, Expected and actual, Root cause, Fix, Verification, Prevention. adr: Context, Decision, Options considered, Consequences (its status is the plan's state). doc: none, so its body is empty. Version 1's sha256 is that body's; a body that is given, "" included, is kept exactly as given, so an import is unchanged.
          */
         post: operations["createPlan"];
         delete?: never;
@@ -8557,7 +8557,8 @@ export interface components {
             /** @example ini_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             initiative?: string;
             title: string;
-            body: string;
+            /** @description The plan's text (Markdown). Left out, the plan starts with its kind's template sections (createPlan, R26.1); given, "" included, it is kept exactly as given */
+            body?: string;
             path_hint?: string;
             reason?: string;
         };

@@ -3220,7 +3220,7 @@ class PlanCreate(TypedDict):
     project: NotRequired[str]
     initiative: NotRequired[str]
     title: str
-    body: str
+    body: NotRequired[str]
     path_hint: NotRequired[str]
     reason: NotRequired[str]
 

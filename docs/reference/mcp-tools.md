@@ -574,7 +574,7 @@ Saves a new plan as a draft, version 1: a plan, spec, decision record (adr), doc
 | `project` | string | no | — |
 | `initiative` | string | no | — |
 | `title` | string | yes | — |
-| `body` | string | yes | The plan's text (Markdown); requirement anchors are parsed from it, except for kind doc |
+| `body` | string | no | The plan's text (Markdown); requirement anchors are parsed from it, except for kind doc. Left out, the plan starts with its kind's template sections as level-2 headings (plan: Summary, Context, Goals, Non-goals, Approach, Steps, Verification, Risks, Open questions; spec: Summary, Problem, Who it is for, Requirements, Out of scope, Acceptance criteria, Risks, Open questions; spike: Question, Timebox, Options, Method, Findings, Recommendation; bugfix: Symptom, How to reproduce, Expected and actual, Root cause, Fix, Verification, Prevention; adr: Context, Decision, Options considered, Consequences; doc: empty); given, "" included, it is kept exactly as given |
 | `path_hint` | string | no | Where a copy of the plan lives in its source, if anywhere (a source-relative path) |
 | `reason` | string | no | — |
 | `idempotency_key` | string | no | Retry key for this exact call |
