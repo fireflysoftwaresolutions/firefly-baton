@@ -463,5 +463,6 @@ def test_a_teams_only_lead_is_named_with_what_to_do_and_does_not_block_writes() 
         f"{encode('org', ORG)} (journal entry 5, recorded {T})"
     )
     assert out[0].endswith(
-        "every admin was told to make another person a lead, then change this one again; tell the organization before writes open"
+        "every admin was told to make another person a lead, then change this one again; "
+        "tell the organization before writes open"
     )
