@@ -956,7 +956,6 @@ Proposes who takes each unassigned unit of a plan, by capability, by availabilit
 | `plan` | string | yes | — |
 | `by` | string | yes | — |
 | `reassign_not_started` | boolean | no | — |
-| `as_of` | string | no | Read as of a past moment: a journal position or an RFC 3339 time. The answer's \_meta carries io.firefly.baton/journal\_position; others' sessions ended over 24 hours before need an admin or auditor. |
 
 Returns `DistributionPreview`. REST: `previewDistribution`. Scopes: `read`.
 

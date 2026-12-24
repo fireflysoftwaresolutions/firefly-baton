@@ -7189,7 +7189,6 @@ paths:
         schema:
           type: boolean
           default: false
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -7199,13 +7198,13 @@ paths:
               schema: {$ref: '#/components/schemas/DistributionPreview'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'A preview of a write, computed from the current state; a past preview answers 422'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
