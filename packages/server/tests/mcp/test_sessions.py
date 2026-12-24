@@ -191,6 +191,41 @@ async def test_a_session_works_in_the_place_it_names(
     assert session["project"]["id"] == encode("prj", organization.project_id)
 
 
+async def test_a_sessions_place_names_the_projects_registered_source_as_it_was_bound(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """A session's place points at the source its project registered (D902): a folder bound with a name shows that
+    name, and a document library, which bindSource names by its address alone (only folder and corpus sources have a
+    name, ADR 0031), shows its address, the very source the binding answered."""
+    token = await issue(organization)
+    sources = f"{application.url}/v1/projects/{encode('prj', organization.project_id)}/sources"
+    library = {"url": "https://acme.sharepoint.com/sites/pricing", "kind": "documents", "provider": "sharepoint"}
+    drafts = {"url": "urn:baton:folder:eu-fee-drafts", "kind": "folder", "name": "EU fee drafts"}
+    async with http(token) as rest:
+        bound = []
+        for body in (library, drafts):
+            answer = await rest.post(sources, json=body, headers={"Idempotency-Key": uuid.uuid4().hex})
+            assert answer.status_code == 201, answer.text[:300]
+            bound.append(answer.json()["source"])
+    places = []
+    async with connected(application.url, token, "2026-07-28") as client:
+        for source, part in zip(bound, ("EU fee report.docx", "Germany"), strict=True):
+            place = {
+                "source": source["id"],
+                "part": {"kind": "document" if part.endswith(".docx") else "folder", "label": part},
+            }
+            opened = await client.call_tool(
+                "baton_session", {"project": encode("prj", organization.project_id), "place": place}
+            )
+            assert not opened.is_error, text_of(opened)
+            places.append((opened.structured_content or {})["session"]["place"]["source"])
+
+    assert [(found["id"], found["name"]) for found in places] == [
+        (bound[0]["id"], "https://acme.sharepoint.com/sites/pricing"),
+        (bound[1]["id"], "EU fee drafts"),
+    ]
+
+
 def started_body(org: Organization, host: str) -> dict[str, Any]:
     """A hook's ``startSession`` body in the organization's repository."""
     return {"host_kind": "claude-code", "host_session_id": host, "repo": {"remote": f"github.com/{org.slug}/repo"}}
