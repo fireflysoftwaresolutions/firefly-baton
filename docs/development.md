@@ -95,7 +95,7 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
 | `PATH links out of the copy, to …` | `PATH` is a link in a copied folder, absolute or relative, that leads out of the copy, so a test that writes through it would write there. Replace the link with the file or folder it leads to, then run again. |
 | `PATH leads out of the copy, to …, through a link a test made` | A selected test replaced `PATH` with a link out of the copy, and the next change would write through it. Change the test so it writes only files of its own, then run again. |
 | `nothing proven, the tool failed: …` | The error names what broke, such as a `--pytest` command that cannot start. Fix it and run again; exit 2 means nothing was proven. |
-| `line N of FILE does not hold 'OLD' once` | Check the line number, and give enough of the line for `OLD` to be found there once. |
+| `line N of FILE does not hold 'OLD' once: …` | Nothing ran. After the colon it names every line that holds `OLD` now, for example `'OLD' is on line 212, not 210`, because an edit before the line moved it. Give the number of the line you mean; the tool never picks one. When the line holds `OLD` more than once, give a longer `OLD`. |
 | `cannot find PATH in packages …: name one with --package` | The path is in more than one package: add `--package`. |
 | `PATH is not in HEAD` | Git has no version of that file: save its before-copy and pass `--baseline FILE=<that file>`. With `--from-head`, commit the file first, or prove it without `--from-head`. |
 | `warning: PATH differs from HEAD, …` | The mutated file has uncommitted changes, yours or another lane's, and the copy runs them. To prove what is committed, run again with `--from-head`. |

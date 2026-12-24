@@ -537,15 +537,36 @@ def test_the_copy_goes_at_the_end_unless_it_is_kept(tree: Path, keep: bool) -> N
         assert copies == []
 
 
-def test_a_mutant_whose_old_text_is_not_on_its_line_is_refused_before_anything_runs(
-    tree: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("mutant", "refusal"),
+    [
+        (
+            "4:sum(items)=>0",
+            "line 4 of {file} does not hold 'sum(items)' once: 'sum(items)' is on line 5, not 4; give the number of "
+            "the line you mean",
+        ),
+        (
+            "3:items=>things",
+            "line 3 of {file} does not hold 'items' once: 'items' is on lines 4, 5, 16 and 19, not 3; give the number "
+            "of the line you mean",
+        ),
+        (
+            "4:int=>float",
+            "line 4 of {file} does not hold 'int' once: 'int' is on lines 4 (2 times) and 16 (2 times); give a longer "
+            "OLD that line 4 holds once",
+        ),
+        ("5:product(items)=>0", "line 5 of {file} does not hold 'product(items)' once: no line of the file holds it"),
+    ],
+    ids=["on another line", "on several other lines", "twice on its line", "on no line"],
+)
+def test_a_mutant_whose_old_text_is_not_once_on_its_line_names_the_lines_that_hold_it_and_runs_nothing(
+    tree: Path, capsys: pytest.CaptureFixture[str], mutant: str, refusal: str
 ) -> None:
-    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:4:sum(items)=>0")
+    """Another lane's edit above the line moves OLD (lesson L-iic5mkscywg5): the refusal says where OLD is now, and
+    the tool never changes another line by itself."""
+    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:{mutant}")
 
-    out = capsys.readouterr().out
-    assert code == 2
-    assert f"prove_in_copy: line 4 of {PRICES_FILE} does not hold 'sum(items)' once" in out
-    assert "baseline" not in out
+    assert (code, capsys.readouterr().out.splitlines()) == (2, [f"prove_in_copy: {refusal.format(file=PRICES_FILE)}"])
 
 
 TEARDOWN_TEST = """\

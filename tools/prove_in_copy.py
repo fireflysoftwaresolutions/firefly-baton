@@ -21,7 +21,9 @@ the copy's ``packages/*/src`` first on ``PYTHONPATH``; then again once per chang
 
 - ``--without FILE``: the copy lacks FILE, a new file of the change.
 - ``--baseline FILE=SAVED``: the copy holds the before-copy of FILE that the lane saved; ``FILE=HEAD`` takes git's.
-- ``--mutant FILE:LINE:OLD=>NEW``: OLD, which line LINE of FILE holds once, becomes NEW.
+- ``--mutant FILE:LINE:OLD=>NEW``: OLD, which line LINE of FILE holds once, becomes NEW. When the line does not hold
+  it once, as after an edit above it, nothing runs: the refusal names every line that holds OLD and changes none
+  of them (lesson L-iic5mkscywg5).
 
 The selected tests must all pass unchanged, or it stops with "baseline fails": a test that fails anyway makes every
 change look caught, and a skipped one never runs, so it stops for a skip too. A change is caught when at least one
@@ -433,9 +435,22 @@ def _mutant(root: Path, find: _Finder, given: str, *, from_head: bool = False) -
     lines = text.decode("utf-8").splitlines(keepends=True)
     index = int(number) - 1
     if index >= len(lines) or lines[index].count(old) != 1:
-        raise ProveError(f"line {number} of {path} does not hold {old!r} once")
+        raise ProveError(f"line {number} of {path} does not hold {old!r} once: {_where(old, lines, int(number))}")
     lines[index] = lines[index].replace(old, new)
     return _compiled(Change(f"mutant {path}:{number} {old} => {new}", path, "".join(lines).encode("utf-8")))
+
+
+def _where(old: str, lines: list[str], number: int) -> str:
+    """Every line of ``lines`` that holds ``old``, for a mutant that line ``number`` does not hold once: an edit above
+    the line moves it (lesson L-iic5mkscywg5). It names them and changes none: which one is meant is the caller's."""
+    holding = {at: line.count(old) for at, line in enumerate(lines, start=1) if old in line}
+    if not holding:
+        return "no line of the file holds it"
+    named = [f"{at} ({count} times)" if count > 1 else str(at) for at, count in holding.items()]
+    where = f"line {named[0]}" if len(named) == 1 else f"lines {', '.join(named[:-1])} and {named[-1]}"
+    if number in holding:  # it holds it more than once
+        return f"{old!r} is on {where}; give a longer OLD that line {number} holds once"
+    return f"{old!r} is on {where}, not {number}; give the number of the line you mean"
 
 
 def _has_head(root: Path) -> bool:
