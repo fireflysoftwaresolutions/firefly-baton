@@ -24,7 +24,7 @@ from baton_server.identity.application.messages import GetMe
 from baton_server.inbox.application.commands import ListInbox
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.catalog import Catalog
-from baton_server.integration.mcp.dispatch import ContractBreachError
+from baton_server.integration.mcp.dispatch import ContractBreachError, require_answer_fits
 from baton_server.integration.mcp.fallback import BoardView, fallback_text
 from baton_server.integration.mcp.tools.status import HOOKS_NOTE, StatusTools, session_line
 from baton_server.shared.kernel.pagination import Page
@@ -121,6 +121,16 @@ async def test_a_status_that_breaks_its_output_schema_leaves_the_notices_untaken
     with pytest.raises(ContractBreachError):
         await status_tools(kit).status(status_call())
     assert kit.taken == []
+
+
+def test_a_status_answer_with_a_field_its_schema_does_not_allow_names_the_tool_the_schema_and_the_field() -> None:
+    """AC-249 (R48.1, R48.5): a build whose status answer carries a field its published schema does not allow fails
+    naming the tool, the schema's document and version, and the field, and never the field's value."""
+    answer = {"session": None, "claims": [], "notices": [], "conflicts_for_me": [], "pending_handoffs": []}
+    with pytest.raises(ContractBreachError) as breach:
+        require_answer_fits(status_call().spec, {**answer, "inbox_open": 0, "mood": "sunny"})
+    assert str(breach.value) == "baton_status answers outside its output schema of mcp-tools.json 1.0.0 at /mood"
+    assert "sunny" not in str(breach.value)
 
 
 RESEARCH = {

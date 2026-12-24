@@ -102,6 +102,12 @@ class ToolSpec:
     scopes: tuple[Scope, ...]
     text_budget: int
     rest_operations: tuple[str, ...]
+    contract_version: str
+
+    @property
+    def schema(self) -> str:
+        """The published document and version its schemas come from, as a failure names it: ``mcp-tools.json 1.0.0``."""
+        return f"{DOCUMENT} {self.contract_version}"
 
     @property
     def read_only(self) -> bool:
@@ -153,7 +159,10 @@ class Catalog:
     @classmethod
     def of(cls, document: Mapping[str, Any]) -> Catalog:
         definitions = cast("Mapping[str, Any]", document.get("$defs") or {})
-        tools = tuple(_tool(cast("Mapping[str, Any]", tool), definitions) for tool in document.get("tools") or [])
+        version = str(document.get("version") or "1.0.0")
+        tools = tuple(
+            _tool(cast("Mapping[str, Any]", tool), definitions, version) for tool in document.get("tools") or []
+        )
         if not tools:
             raise CatalogError(f"{DOCUMENT} lists no tools")
         names = [tool.name for tool in tools]
@@ -162,7 +171,7 @@ class Catalog:
             raise CatalogError(f"{DOCUMENT} repeats the tools {', '.join(repeated)}")
         return cls(
             server_name=str(document.get("server_name") or "baton"),
-            version=str(document.get("version") or "1.0.0"),
+            version=version,
             protocol_versions=tuple(str(version) for version in document.get("protocol_versions") or ()),
             tools=tools,
             resources=tuple(types.Resource.model_validate(item) for item in document.get("resources") or ()),
@@ -182,7 +191,7 @@ class Catalog:
         return [tool.name for tool in self.tools]
 
 
-def _tool(tool: Mapping[str, Any], definitions: Mapping[str, Any]) -> ToolSpec:
+def _tool(tool: Mapping[str, Any], definitions: Mapping[str, Any], version: str) -> ToolSpec:
     name = str(tool.get("name") or "")
     if not name:
         raise CatalogError(f"{DOCUMENT} has a tool without a name")
@@ -220,4 +229,5 @@ def _tool(tool: Mapping[str, Any], definitions: Mapping[str, Any]) -> ToolSpec:
         scopes=scopes,
         text_budget=budget,
         rest_operations=tuple(str(operation) for operation in baton.get("rest_operations") or ()),
+        contract_version=version,
     )

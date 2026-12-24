@@ -31,12 +31,13 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import hashlib
+import re
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol, cast
+from typing import Any, Final, Protocol, cast
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from mcp import types
 from pyfly.logging import get_logger
 from pyfly.security import SecurityContextHolder
@@ -104,6 +105,50 @@ def violations(validator: Draft202012Validator, value: Any) -> list[tuple[str, s
     return [("/" + "/".join(str(part) for part in error.absolute_path), error.message) for error in errors]
 
 
+def _pointer(path: Sequence[Any]) -> str:
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in path) or "/"
+
+
+def breached_fields(validator: Draft202012Validator, value: Any) -> list[str]:
+    """The JSON pointers at which ``value`` breaks the validator's schema, each once and in pointer order, naming no
+    value: a field the schema does not allow and a required field it lacks by their own pointer, a value that fits
+    none of several shapes by what breaks the shape of its type, any other violation by the value's pointer."""
+    found: set[str] = set()
+    for error in validator.iter_errors(value):
+        found.update(_fields_of(error))
+    return sorted(found)
+
+
+def _fields_of(error: ValidationError) -> list[str]:
+    path = list(error.absolute_path)
+    instance: Any = error.instance
+    schema = cast("Mapping[str, Any]", error.schema) if isinstance(error.schema, Mapping) else {}
+    if error.validator in ("anyOf", "oneOf") and error.context:
+        branches: dict[Any, list[ValidationError]] = {}
+        for inner in error.context:
+            branches.setdefault(inner.relative_schema_path[0], []).append(inner)
+        # A shape whose type the value does not have says nothing about its fields; of the rest, the closest fit.
+        fitting = [
+            branch
+            for branch in branches.values()
+            if not any(inner.validator == "type" and list(inner.absolute_path) == path for inner in branch)
+        ]
+        if fitting:
+            return [field for inner in min(fitting, key=len) for field in _fields_of(inner)]
+    names: list[str] = []
+    if error.validator == "additionalProperties" and isinstance(instance, Mapping):
+        allowed = cast("Mapping[str, Any]", schema.get("properties") or {})
+        patterns = [re.compile(pattern) for pattern in cast("Mapping[str, Any]", schema.get("patternProperties") or {})]
+        names = [
+            str(name)
+            for name in cast("Mapping[str, Any]", instance)
+            if name not in allowed and not any(pattern.search(str(name)) for pattern in patterns)
+        ]
+    elif error.validator == "required" and isinstance(instance, Mapping):
+        names = [str(name) for name in cast("Sequence[Any]", error.validator_value) if name not in instance]
+    return [_pointer([*path, name]) for name in names] or [_pointer(path)]
+
+
 _ANSWER_VALIDATORS: dict[str, Draft202012Validator] = {}
 
 
@@ -113,10 +158,10 @@ def require_answer_fits(spec: ToolSpec, body: Mapping[str, Any]) -> None:
     validator = _ANSWER_VALIDATORS.get(spec.name)
     if validator is None:
         validator = _ANSWER_VALIDATORS[spec.name] = validator_of(spec.output_schema)
-    found = violations(validator, dict(body))
-    if found:
-        log.error("mcp_answer_breaks_contract", tool=spec.name, pointers=[pointer for pointer, _ in found[:10]])
-        raise ContractBreachError(spec.name)
+    breach = ContractBreachError.of(spec, breached_fields(validator, dict(body)))
+    if breach is not None:
+        breach.log()
+        raise breach
 
 
 def _client(context: Any) -> str | None:
@@ -267,10 +312,10 @@ class ToolDispatcher:
             )
 
     def _checked(self, spec: ToolSpec, answer: ToolAnswer) -> types.CallToolResult:
-        found = violations(self._outputs[spec.name], dict(answer.body))
-        if found:
-            log.error("mcp_answer_breaks_contract", tool=spec.name, pointers=[pointer for pointer, _ in found[:10]])
-            return refusal(problem_of(ContractBreachError(spec.name)))
+        breach = ContractBreachError.of(spec, breached_fields(self._outputs[spec.name], dict(answer.body)))
+        if breach is not None:
+            breach.log()
+            return refusal(problem_of(breach))
         budget = min(spec.text_budget, ANSWER_LIMIT)
         if len(answer.text) > budget:
             log.error("mcp_text_over_budget", tool=spec.name, length=len(answer.text), budget=budget)
@@ -279,4 +324,26 @@ class ToolDispatcher:
 
 
 class ContractBreachError(RuntimeError):
-    """A tool built an answer its output schema refuses: the server's bug, answered 500 with the request id."""
+    """A tool built an answer its output schema refuses: the server's bug, answered 500 with the request id. It names
+    the tool, the published schema's document and version, and the fields (R48.5), never a value, so a test that
+    builds such an answer fails with all three and the log keeps no content."""
+
+    FIELDS_NAMED: Final = 10
+
+    def __init__(self, tool: str, schema: str, fields: Sequence[str]) -> None:
+        self.tool, self.schema, self.fields = tool, schema, list(fields)
+        named = ", ".join(self.fields[: self.FIELDS_NAMED])
+        more = len(self.fields) - self.FIELDS_NAMED
+        super().__init__(
+            f"{tool} answers outside its output schema of {schema} at {named}"
+            + (f" and {more} more" if more > 0 else "")
+        )
+
+    @classmethod
+    def of(cls, spec: ToolSpec, fields: Sequence[str]) -> ContractBreachError | None:
+        return cls(spec.name, spec.schema, fields) if fields else None
+
+    def log(self) -> None:
+        log.error(
+            "mcp_answer_breaks_contract", tool=self.tool, schema=self.schema, fields=self.fields[: self.FIELDS_NAMED]
+        )

@@ -245,7 +245,7 @@ AC-245	named	A research question queues like a file
 AC-246	open	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
 AC-248	open	An organization adds a check kind
-AC-249	open	The contract test fails on a difference
+AC-249	named	The contract test fails on a difference
 AC-250	named	A retried command answers the first answer; another body is refused
 AC-251	open	The choice of lessons is fixed, and no model decides
 AC-252	named	Moments baton cannot answer are refused
