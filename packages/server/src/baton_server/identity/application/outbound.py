@@ -119,6 +119,11 @@ class ConsoleSessionStarter(Protocol):
         """The execution session behind a console sign-in (agent ``direct``, device web console), in the open unit."""
         ...
 
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        """Sign-out ends the execution session behind the console sign-in, end reason ``console_logout``, in the open
+        unit; a session that ended already, or is gone, is left as it is."""
+        ...
+
 
 class RateLimiter(Protocol):
     async def allow(self, key: str, *, limit: int, per: dt.timedelta) -> int | None:
