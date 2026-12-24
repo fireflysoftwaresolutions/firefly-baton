@@ -280,7 +280,7 @@ def held_on(
         kept = caras.call("getItem", path={"itemId": item_id}).expect(200).json()["lock"]
         assert (kept["claim"], kept["holder"]["id"]) == (lock["claim"], acme.members["cara"].id)
         assert released_with(acme.admin.api, project, [parked["id"], lock["claim"]]) == {}
-        assert get_claim(ana.api, waiting["id"])["state"] == "waiting", "Raj still waits"
+        assert get_claim(ana.api, waiting["id"])["state"] == "waiting", "Ana still waits"
 
 
 @pytest.mark.criteria("AC-394")
@@ -315,7 +315,7 @@ def test_a_claim_a_lost_devices_session_adopted_is_released_and_the_waiter_grant
         eventually(
             lambda: True if get_claim(ana.api, waiting["id"])["state"] == "granted" else None,
             timeout=max(0.0, deadline - time.monotonic()),
-            what="Raj's grant",
+            what="Ana's grant",
         )
         eventually(
             lambda: True if cara.api.call("getMe").status == 401 else None,

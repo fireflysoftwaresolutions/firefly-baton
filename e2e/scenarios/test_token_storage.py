@@ -45,7 +45,8 @@ def test_no_column_of_the_database_holds_a_device_or_session_tokens_secret(
     acme: Acme, baton_database: BatonDatabase, tmp_path: Path
 ) -> None:
     """AC-77: 10 device tokens and 30 session tokens issued, then every column of the database searched for each
-    token's secret, as text and as hex: none is found, while the same search finds a value baton does keep."""
+    token's secret and its first and last 16 characters, as text and as hex: none is found, while the same search
+    finds a value baton does keep."""
     devices: list[Device] = []
     try:
         for number in range(DEVICES):
@@ -59,7 +60,11 @@ def test_no_column_of_the_database_holds_a_device_or_session_tokens_secret(
                 tokens.append(str(api.call("startSession", body=body).expect(201).json()["session_token"]["token"]))
         assert len(set(tokens)) == DEVICES * (1 + SESSIONS_PER_DEVICE)
 
-        found = {token[:12]: baton_database.fetch(COLUMNS_HOLDING, secret_of(token)) for token in tokens}
+        # The whole secret, and its first and last 16 characters: a stored slice of it would give it away too.
+        pieces = {
+            piece for token in tokens for piece in (secret_of(token), secret_of(token)[:16], secret_of(token)[-16:])
+        }
+        found = {piece[:8]: baton_database.fetch(COLUMNS_HOLDING, piece) for piece in pieces}
 
         assert {prefix: rows for prefix, rows in found.items() if rows} == {}
         # The search itself finds what is stored: the last device's name is kept in its row.
