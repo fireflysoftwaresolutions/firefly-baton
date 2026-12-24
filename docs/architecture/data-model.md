@@ -2793,8 +2793,11 @@ changes, so the cache needs no invalidation ([ADR 0038](../adr/0038-performance-
 ## Playbook runs and checkpoints
 
 `progress_runs` and `run_steps` ([Execution](#execution)) carry the pinned playbook and each step's definition.
+A step of `instances: many` started with `parts` gets one run step per part, numbered by `instance` under
+`run_steps_definition_uq`, each naming its part (ADR 0034, D761).
 
 ```sql
+ALTER TABLE run_steps ADD COLUMN part_text_id uuid;   -- FK → texts: the part this instance works on; null for one instance
 CREATE TABLE run_step_checkpoints (            -- R52.7, ADR 0037
   org_id        uuid NOT NULL,
   id            uuid NOT NULL,                 -- scp_ at the edge
@@ -3819,6 +3822,10 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: one run step per part
+
+- **Added:** `run_steps.part_text_id`, the part a step's instance works on, as a text (D761, ADR 0034).
 
 ### 2026-12-24: every index the migrations leave is named
 

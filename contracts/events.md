@@ -372,7 +372,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `run.ended` | run | `outcome: done\|ended` (`ended`: ended with a reason while a step was open, a decision waited or an approval was missing, D423; a forced end), `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun`, a close or an approval that takes the run to `end` |
 | `run.carried` | run | `to_session: uuid\|null`, `via: session\|handoff` (`null` only with `handoff`: the accept gave no session, as when every claim parked; the receiver's next session carries the run with `carryRun`, `via: session`) | `carryRun`, `acceptHandoff`, `deactivateMember`, `removeTeamMember` (the removal handover) |
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
-| `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
+| `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]`, `definition_key?: str`, `instance?: int`, `part_text?: uuid` (the part's name in `texts`, never in the payload, D761) | `addSteps`; `transitionStep` starting a step of instances many with `parts`, one entry for each instance after the first |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
 | `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew\|handoff` (`handoff`: an accepted handoff, or a handover's reassignment of a step held in another person's run, D190), `distribution?: uuid`, `request?: uuid`, `handoff?: uuid` (with `via: handoff`), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest`, `acceptHandoff` and the handovers of `removeTeamMember`, `deactivateMember`, `updateProject`, `revokeProjectGrant` |
 | `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution`, `addPlanWork` and `supersedePlan` (a run that joins a plan hands each open step that answers to the run's owner to the plan's default accountable, one entry each, the move's reason in texts; ADR 0044 decision 3) |
@@ -530,6 +530,11 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: one instance per part
+
+- **Added:** `step.added` from `transitionStep` when a step of instances many starts with `parts`: one entry for
+  each instance after the first, with `definition_key`, `instance` and `part_text` (D761).
 
 ### 2026-12-24: a run that joins a plan
 

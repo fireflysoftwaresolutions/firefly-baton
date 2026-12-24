@@ -181,3 +181,26 @@ the Security engineer (The Keymaker) on 2026-12-22.
 - `progress_runs` gains `ended_by_member_id` and writes its existing `end_reason_text_id`; its state check accepts
   `ended`. `Run.state`, the `listRuns` filter and `baton run ls --state` gain `ended`; `run.ended` carries
   `outcome: done | ended` (decision 9).
+
+> **Amended** (2026-12-24, D760 and D761; asked by the Senior engineer): what decision 4's union covers, and what a
+> part of decision 1 is.
+>
+> - **The union, step by step (D760).** The item template's required checks, approvals and done-when criteria join
+>   the steps where they can hold. A required check on a result kind joins every step whose required results include
+>   that kind. Every other template requirement joins every step that has a transition to `end`: a check without
+>   `on`, a check on a kind no step requires, the template's approvals and its done-when criteria. A step with
+>   `from_template` takes them all, as before. Applying a research item's `fact_check` on `finding` to every step of a
+>   market study would block steps that produce no finding; a check that joined no step would let the playbook drop
+>   it, which decision 4 forbids.
+> - **A part is named when the step starts (D761).** A step of `instances: many` starts with `parts`
+>   (`StepTransition.parts`, `baton_step.parts`): 1 to 100 names, such as a document's sections, the collected
+>   sources or the registered documents, which the steps before it produced. The started step is the first
+>   instance; one pending run step for each other part is added beside it with the same `definition_key`, numbered
+>   in order, each with its part (`Step.part`, stored as a text) and the started step's assignee, journaled
+>   `step.added`. Each instance claims, closes and is reassigned on its own. The step's transitions fire once every
+>   instance is closed or skipped, on the outcome they all closed with, else on the first of the step's declared
+>   outcomes that any of them chose. Without `parts` the step is one instance; `parts` on another event or on a
+>   step of `instances: one` answers 422 at `/parts`.
+> - **Options rejected.** Parts as the item template's description sections (Context, Scope: they are not a
+>   document's sections, sources or documents); parts named when the run starts (the outline that names them runs
+>   inside the run); and every template requirement on every step.
