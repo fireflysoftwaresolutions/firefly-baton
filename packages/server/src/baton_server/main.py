@@ -10,7 +10,9 @@ lists the scheduled jobs and ``baton-server job run <name>`` runs one once, in t
 scheduler off (:mod:`baton_server.shared.jobs_command`); ``baton-server erasures reapply <file>`` applies again, after a
 restore, the member erasures the restore lost (:mod:`baton_server.privacy.adapters.restore_command`), and ``baton-server
 admins add <organization> <member> --reason <why>`` makes another active person an admin first when the only active
-admin is one of those members (:mod:`baton_server.identity.adapters.admin_command`).
+admin is one of those members (:mod:`baton_server.identity.adapters.admin_command`); ``baton-server revocations reapply
+<file>`` applies again the revocations a restore lost, or ``--all-tokens`` revokes every token when nothing lists them
+(:mod:`baton_server.identity.adapters.revocations_command`).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from uvicorn.config import STARTUP_FAILURE
 from uvicorn.lifespan.on import LifespanOn
 
 from baton_server.app import BatonApplication, configuration_path, create_application
-from baton_server.identity.adapters import admin_command
+from baton_server.identity.adapters import admin_command, revocations_command
 from baton_server.privacy.adapters import restore_command
 from baton_server.shared import jobs_command
 
@@ -187,6 +189,9 @@ def parser() -> argparse.ArgumentParser:
             "admins", help="after a restore, make another person an admin of an organization whose only admin is erased"
         )
     )
+    revocations_command.add_arguments(
+        commands.add_parser("revocations", help="after a restore, apply again the revocations the restore lost")
+    )
     return root
 
 
@@ -243,6 +248,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return restore_command.command(arguments)
     if arguments.command == "admins":
         return admin_command.command(arguments)
+    if arguments.command == "revocations":
+        return revocations_command.command(arguments)
     return serve()
 
 

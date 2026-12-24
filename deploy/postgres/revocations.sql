@@ -1,0 +1,94 @@
+-- firefly baton: the revocations a database's journal holds after a moment, one JSON line per revocation, for
+-- `baton-server revocations reapply` after a restore (docs/operations/runbooks/restore.md). Run it as the superuser or
+-- the administrator on a database that still holds the journal after the restored moment: the replaced database if
+-- it still runs, or a copy of it restored to the end of the WAL archive. Never on the restored database alone, which
+-- has lost the revocations that matter. The variable `since` is the restored moment: the time of the newest journal
+-- entry of the restored database.
+--
+--   since=$(psql "host=new-db… dbname=baton user=postgres sslmode=verify-full" -At \
+--     -c "SELECT max(recorded_at) FROM baton.journal_entries")
+--   psql "host=old-db… dbname=baton user=postgres sslmode=verify-full" -At -v ON_ERROR_STOP=1 -v since="$since" \
+--     -f deploy/postgres/revocations.sql > revocations.jsonl
+--
+-- It lists what was recorded from an hour before that moment on: an entry's time is its transaction's start, so one
+-- that committed after the restored moment can carry an earlier time, and a revocation the restored database holds
+-- already only answers `already revoked`. Each line holds ids, the entry's place in its organization's chain and when
+-- it was recorded, never a name or an email:
+--
+--   token       token.revoked, with its reason, and token.rotated, the token a rotation replaced (reason "rotated")
+--   device      device.revoked, "lost" true for a device reported lost
+--   delegation  delegation.revoked
+--   member      each member's last member.deactivated that no member.reactivated follows, with its successor
+--   role        each member's last member.role_changed, with the role it set (the command never raises a role)
+--   watermark   each OAuth connector client's revocation watermark (connector_revocations, C-SE-04) from that hour on
+--
+-- {"kind": "token", "org": "…", "id": "…", "seq": 1042, "recorded_at": "2026-12-22T09:00:00.000000Z", "reason": "…"}
+--
+-- It reads each organization's entries of these types on journal_entries_type_ix, from that hour on only.
+
+WITH bound AS (
+  SELECT (:'since')::timestamptz - interval '1 hour' AS since
+), later AS (
+  SELECT x.org_id, x.seq, x.recorded_at, x.type, x.subject_id, x.payload
+    FROM baton.organizations o
+   CROSS JOIN bound b
+   CROSS JOIN LATERAL (SELECT e.org_id, e.seq, e.recorded_at, e.type, e.subject_id, e.payload
+                         FROM baton.journal_entries e
+                        WHERE e.org_id = o.id
+                          AND e.type IN ('token.revoked', 'token.rotated', 'device.revoked', 'delegation.revoked',
+                                         'member.deactivated', 'member.reactivated', 'member.role_changed')
+                          AND e.recorded_at >= b.since) x
+), last_status AS (
+  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, type, subject_id, payload
+    FROM later
+   WHERE type IN ('member.deactivated', 'member.reactivated')
+   ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
+), last_role AS (
+  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, subject_id, payload
+    FROM later
+   WHERE type = 'member.role_changed'
+   ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
+), lines AS (
+  SELECT org_id, seq,
+         json_build_object('kind', 'token', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'reason', CASE WHEN type = 'token.rotated' THEN 'rotated' ELSE payload ->> 'reason' END) AS line
+    FROM later
+   WHERE type IN ('token.revoked', 'token.rotated')
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'device', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'lost', payload ->> 'reason' = 'lost')
+    FROM later
+   WHERE type = 'device.revoked'
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'delegation', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM later
+   WHERE type = 'delegation.revoked'
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'member', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'successor', payload ->> 'successor')
+    FROM last_status
+   WHERE type = 'member.deactivated'
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'role', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'org_role', payload ->> 'org_role')
+    FROM last_role
+  UNION ALL
+  SELECT w.org_id, NULL,
+         json_build_object('kind', 'watermark', 'org', w.org_id, 'member', w.member_id, 'client', w.mcp_client_id,
+                           'not_before', to_char(w.not_before AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM baton.connector_revocations w
+   CROSS JOIN bound b
+   WHERE w.not_before >= b.since
+)
+SELECT line::text
+  FROM lines
+ ORDER BY org_id, seq NULLS LAST, line::text;

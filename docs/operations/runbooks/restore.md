@@ -45,7 +45,7 @@ Use this runbook when the database host or its data is lost, or the data must go
       successor their deactivation named, or `deactivated again with no successor and re-applied` when the restored
       database does not hold that successor as an active person. Then nothing was handed over, and every admin has
       an inbox notice to hand the member's open work to someone.
-   4. Exit code `1` lists the ones that wait. Writes stay closed (step 8) while any line is `last admin` or
+   4. Exit code `1` lists the ones that wait. Writes stay closed (step 9) while any line is `last admin` or
       `failed`; only `held` lines may wait:
       - `last admin`: the member is the only active admin of their organization in the restored database, and an
         organization never loses its last admin, so nothing of theirs changed. Agree with the organization who takes
@@ -67,14 +67,42 @@ Use this runbook when the database host or its data is lost, or the data must go
         delegations and console sessions ended); only the erasure waits. Run the command again once the hold ends.
    5. Once the command exits with code `0`, delete the list from the server host: `rm erasures.jsonl`. While
       `held` lines wait, keep it there until the run after the hold exits with code `0`.
-6. Start one replica and verify each project's journal with `baton journal verify --project <key>`.
-7. Verify the state against the journal as an admin or auditor: `baton verify state` exits with code 0 when every
+6. Apply again every revocation recorded after the moment you restored, so revoked or rotated tokens (compromised
+   ones too), revoked devices and delegations, deactivations and lowered roles do not come back. Do it right after
+   step 5 and before any replica starts:
+   1. On the server host, read the restored moment from the restored database, then list the revocations from the
+      database that holds the later journal, as for the erasures:
+
+      ```bash
+      since=$(psql "host=db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
+        -c "SELECT max(recorded_at) FROM baton.journal_entries")
+      psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At -v ON_ERROR_STOP=1 \
+        -v since="$since" -f deploy/postgres/revocations.sql > revocations.jsonl
+      ```
+
+      The list starts an hour before that moment, holds ids only, and stays on the server host.
+   2. Apply them: `baton-server revocations reapply revocations.jsonl`. It prints one line per revocation:
+      `revoked again`, `already revoked`, or `absent` (created after the restored moment), and `revoked again with no
+      successor` for a member whose successor the restored database does not hold as an active person, of whom every
+      admin gets an inbox notice. It never raises a role. Then it ends every console session, since sign-outs are not
+      journaled: everyone signs in to the console again.
+   3. Exit code `1` lists the ones that wait, and writes stay closed while any does: `last admin` is the only active
+      admin of their organization, so make another active person an admin as in step 5.4, then run the command again;
+      `failed` names its cause in the server's log. Running the command again is safe.
+   4. When no database holds the journal after the restored moment (the replaced database is gone and the archive
+      ends at the moment you restored), nothing says what was revoked after it. Then run
+      `baton-server revocations reapply --all-tokens` instead: this step is required, not optional. It revokes every
+      token, moves the watermark of every OAuth connector client to now and ends every console session, so every
+      device, agent, runner, and service account enrolls again. Tell each organization's admins before you open writes.
+   5. Once the command exits with code `0`, delete the list from the server host: `rm revocations.jsonl`.
+7. Start one replica and verify each project's journal with `baton journal verify --project <key>`.
+8. Verify the state against the journal as an admin or auditor: `baton verify state` exits with code 0 when every
    state table agrees with its journal's fold, and 3 with the first difference and its position. One call walks for
    at most 20 seconds and answers `503` past it; on a large organization verify one family at a time
    (`baton verify state --families claims`, then `work_items`, `handoffs` and `runs`), or one project with
    `--project <key>`. On a difference, follow [State verification disagrees](state-verification-disagrees.md) before
    you open writes.
-8. Start the other replicas, then open writes: point the load balancer at them.
+9. Start the other replicas, then open writes: point the load balancer at them.
 
 ## Verification
 
@@ -83,8 +111,10 @@ Use this runbook when the database host or its data is lost, or the data must go
 2. `baton-server erasures reapply erasures.jsonl` exits with code `0`: every erasure recorded after the restored
    moment is applied again, and the list is deleted from the server host. Or it exits with code `1` and every line
    it lists is `held`: those members are deactivated, and their erasures wait for the legal hold to end.
-3. You recorded the recovery point (the last commit restored) and the time the restore took.
-4. Practice it before each release with the restore drill, `uv run python tools/restore_drill.py`, which measures
+3. `baton-server revocations reapply revocations.jsonl` exits with code `0`, or `--all-tokens` did when no database
+   held the later journal, and the list is deleted from the server host.
+4. You recorded the recovery point (the last commit restored) and the time the restore took.
+5. Practice it before each release with the restore drill, `uv run python tools/restore_drill.py`, which measures
    both against the targets and runs the state verification on the restored database.
 
 ## See also

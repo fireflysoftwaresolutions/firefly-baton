@@ -1,0 +1,246 @@
+"""Applying again, after a restore, the revocations the restore lost: the list ``deploy/postgres/revocations.sql``
+writes, and what ``baton-server revocations reapply`` prints and answers. What each line does to the restored database
+is tested on PostgreSQL 17 (``tests/integration/test_revocations_reapply_after_restore.py``)."""
+
+import argparse
+import contextlib
+import datetime as dt
+import io
+import json
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_server.identity.adapters import revocations_command
+from baton_server.identity.application.revocation_reapply import (
+    EverythingRevoked,
+    ListedRevocation,
+    RevocationKind,
+    RevocationListError,
+    RevocationReapplication,
+    RevocationReport,
+    Revoked,
+    RevokedLine,
+    parse_revocations,
+)
+from baton_server.identity.domain.tokens import RevocationReason
+from baton_server.shared.kernel.principal import OrgRole
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+OTHER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000000001")
+ANA, BEN, CAT = (uuid.uuid5(uuid.NAMESPACE_URL, f"member:{name}") for name in ("ana", "ben", "cat"))
+TOKEN, DEVICE, DELEGATION = (uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for name in ("token", "device", "dlg"))
+T = "2026-12-22T09:00:00.000000Z"
+RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
+
+
+def entry(kind: str, org: uuid.UUID, subject: uuid.UUID, seq: int, **fields: Any) -> str:
+    return json.dumps({"kind": kind, "org": str(org), "id": str(subject), "seq": seq, "recorded_at": T, **fields})
+
+
+def watermark(org: uuid.UUID, member: uuid.UUID, client: str) -> str:
+    return json.dumps({"kind": "watermark", "org": str(org), "member": str(member), "client": client, "not_before": T})
+
+
+def test_each_kind_of_line_is_read_in_each_organizations_journal_order_with_the_watermarks_last() -> None:
+    lines = [
+        entry("role", ORG, BEN, 9, org_role="member"),
+        watermark(ORG, ANA, "dyn-claude-1"),
+        entry("token", ORG, TOKEN, 3, reason="compromised"),
+        entry("device", ORG, DEVICE, 4, lost=True),
+        "",
+        entry("delegation", OTHER, DELEGATION, 5),
+        entry("member", ORG, BEN, 6, successor=str(ANA)),
+        entry("member", ORG, CAT, 7, successor=None),
+    ]
+
+    listed = parse_revocations([*lines, lines[2]])
+
+    assert OTHER < ORG
+    assert [(item.org_id, item.kind, item.seq) for item in listed] == [
+        (OTHER, RevocationKind.DELEGATION, 5),
+        (ORG, RevocationKind.TOKEN, 3),
+        (ORG, RevocationKind.DEVICE, 4),
+        (ORG, RevocationKind.MEMBER, 6),
+        (ORG, RevocationKind.MEMBER, 7),
+        (ORG, RevocationKind.ROLE, 9),
+        (ORG, RevocationKind.WATERMARK, None),
+    ]
+    by_seq = {item.seq: item for item in listed}
+    assert (by_seq[3].subject_id, by_seq[3].reason, by_seq[3].at) == (TOKEN, RevocationReason.COMPROMISED, RECORDED)
+    assert by_seq[4].lost is True
+    assert (by_seq[6].successor_id, by_seq[7].successor_id) == (ANA, None)
+    assert by_seq[9].org_role is OrgRole.MEMBER
+    assert (by_seq[None].subject_id, by_seq[None].client_id, by_seq[None].at) == (ANA, "dyn-claude-1", RECORDED)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not json",
+        "[1, 2]",
+        entry("session", ORG, TOKEN, 3),
+        entry("token", ORG, TOKEN, 3),
+        entry("token", ORG, TOKEN, 3, reason="forgotten"),
+        entry("token", ORG, TOKEN, 0, reason="admin"),
+        entry("device", ORG, DEVICE, 4, lost="yes"),
+        entry("member", ORG, BEN, 6, successor="Ana"),
+        entry("role", ORG, BEN, 9, org_role="owner"),
+        json.dumps({"kind": "delegation", "org": str(ORG), "id": str(DELEGATION), "seq": 5, "recorded_at": T[:-1]}),
+        watermark(ORG, ANA, ""),
+    ],
+)
+def test_a_line_that_is_not_a_revocation_is_refused_by_its_number(bad: str) -> None:
+    with pytest.raises(RevocationListError, match=r"^line 2 "):
+        parse_revocations([entry("token", ORG, TOKEN, 3, reason="admin"), bad])
+
+
+def listed(kind: RevocationKind, subject: uuid.UUID, seq: int | None, **fields: Any) -> ListedRevocation:
+    return ListedRevocation(kind, ORG, subject, seq, RECORDED, **fields)
+
+
+class CannedReapplication:
+    def __init__(self, outcomes: Sequence[Revoked] = (), sessions: int = 0) -> None:
+        self.outcomes = outcomes
+        self.sessions = sessions
+        self.given: list[ListedRevocation] | None = None
+        self.everything = False
+
+    async def reapply(self, revocations: Sequence[ListedRevocation]) -> RevocationReport:
+        self.given = list(revocations)
+        return RevocationReport(
+            [RevokedLine(item, outcome) for item, outcome in zip(revocations, self.outcomes, strict=True)],
+            self.sessions,
+        )
+
+    async def revoke_everything(self) -> EverythingRevoked:
+        self.everything = True
+        return EverythingRevoked(organizations=2, tokens=12, clients=3, console_sessions=self.sessions)
+
+
+def run(
+    arguments: argparse.Namespace, reapplication: CannedReapplication, stdin: str = ""
+) -> tuple[int, list[str], str]:
+    class Beans:
+        def get_bean(self, bean_type: type[Any]) -> Any:
+            assert bean_type is RevocationReapplication
+            return reapplication
+
+    @contextlib.asynccontextmanager
+    async def start() -> AsyncIterator[Beans]:
+        yield Beans()
+
+    out, err = io.StringIO(), io.StringIO()
+    code = revocations_command.command(arguments, start=start, out=out, err=err, stdin=io.StringIO(stdin))
+    return code, out.getvalue().splitlines(), err.getvalue()
+
+
+def from_file(tmp_path: Path, lines: list[str]) -> argparse.Namespace:
+    listing = tmp_path / "revocations.jsonl"
+    listing.write_text("".join(f"{item}\n" for item in lines), encoding="utf-8")
+    return argparse.Namespace(file=str(listing), all_tokens=False)
+
+
+def test_the_command_prints_each_line_by_its_ids_then_the_console_sessions_and_exits_0(tmp_path: Path) -> None:
+    lines = [entry("token", ORG, TOKEN, 3, reason="compromised"), watermark(ORG, ANA, "dyn-claude-1")]
+    reapplication = CannedReapplication([Revoked.REVOKED, Revoked.ALREADY], sessions=4)
+
+    code, out, err = run(from_file(tmp_path, lines), reapplication)
+
+    assert (code, err) == (0, "")
+    assert [item.kind for item in reapplication.given or []] == [RevocationKind.TOKEN, RevocationKind.WATERMARK]
+    organization = encode("org", ORG)
+    assert out == [
+        f"revoked again: token {encode('tok', TOKEN)} of organization {organization} "
+        "(journal entry 3, recorded 2026-12-22T09:00:00.000000Z)",
+        f'already revoked: watermark of connector client "dyn-claude-1" of member {encode("mbr", ANA)} '
+        f"of organization {organization} (not before 2026-12-22T09:00:00.000000Z)",
+        "2 revocations: 1 revoked again, 1 already revoked; 4 console sessions ended",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "subject", "noun"),
+    [
+        (RevocationKind.DEVICE, DEVICE, f"device {encode('dev', DEVICE)}"),
+        (RevocationKind.DELEGATION, DELEGATION, f"delegation {encode('dlg', DELEGATION)}"),
+        (RevocationKind.ROLE, BEN, f"role of member {encode('mbr', BEN)}"),
+    ],
+)
+def test_each_line_names_what_it_revoked(kind: RevocationKind, subject: uuid.UUID, noun: str) -> None:
+    code, out, _ = run(
+        argparse.Namespace(file="-", all_tokens=False),
+        CannedReapplication([Revoked.ABSENT]),
+        stdin=f"{entry(kind.value, ORG, subject, 5, lost=False, org_role='member')}\n",
+    )
+
+    assert code == 0
+    assert out[0].startswith(f"absent: {noun} of organization {encode('org', ORG)} (journal entry 5")
+
+
+def test_the_command_says_the_admins_were_told_of_a_member_with_no_successor(tmp_path: Path) -> None:
+    code, out, _ = run(
+        from_file(tmp_path, [entry("member", ORG, BEN, 6, successor=None)]), CannedReapplication([Revoked.NO_SUCCESSOR])
+    )
+
+    assert code == 0
+    assert out[0].startswith(f"revoked again with no successor: member {encode('mbr', BEN)} ")
+    assert out[0].endswith("; every admin was told to hand their open work to another member")
+    assert out[1] == "1 revocation: 1 revoked again with no successor; 0 console sessions ended"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "advice"),
+    [
+        (Revoked.LAST_ADMIN, f"baton-server admins add {encode('org', ORG)} <member> --reason"),
+        (Revoked.FAILED, "the server's log says why"),
+    ],
+)
+def test_the_command_exits_1_and_says_what_to_do_for_a_line_still_waiting(
+    tmp_path: Path, outcome: Revoked, advice: str
+) -> None:
+    lines = [entry("token", ORG, TOKEN, 3, reason="admin"), entry("member", ORG, BEN, 6, successor=None)]
+
+    code, out, _ = run(from_file(tmp_path, lines), CannedReapplication([Revoked.ABSENT, outcome]))
+
+    assert code == 1
+    assert out[1].startswith(f"{outcome.value}: member {encode('mbr', BEN)}")
+    assert advice in out[1]
+    assert out[1].endswith("run this command again" if outcome is Revoked.LAST_ADMIN else "once it is fixed")
+
+
+def test_all_tokens_revokes_everything_without_a_list_and_exits_0() -> None:
+    reapplication = CannedReapplication(sessions=5)
+
+    code, out, err = run(argparse.Namespace(file=None, all_tokens=True), reapplication)
+
+    assert (code, err, reapplication.everything, reapplication.given) == (0, "", True, None)
+    assert out == [
+        "every token revoked: 12 tokens and the watermarks of 3 connector clients in 2 organizations; "
+        "5 console sessions ended"
+    ]
+
+
+@pytest.mark.parametrize(("file", "all_tokens"), [(None, False), ("revocations.jsonl", True)], ids=["none", "both"])
+def test_the_command_takes_a_list_or_all_tokens_and_starts_nothing_otherwise(
+    file: str | None, all_tokens: bool
+) -> None:
+    reapplication = CannedReapplication()
+
+    code, out, err = run(argparse.Namespace(file=file, all_tokens=all_tokens), reapplication)
+
+    assert (code, out, reapplication.given, reapplication.everything) == (2, [], None, False)
+    assert "a list of revocations or --all-tokens" in err
+
+
+def test_the_command_refuses_a_list_it_cannot_read_and_starts_nothing(tmp_path: Path) -> None:
+    reapplication = CannedReapplication()
+
+    code, out, err = run(from_file(tmp_path, [entry("token", ORG, TOKEN, 3, reason="admin"), "{"]), reapplication)
+
+    assert (code, out, reapplication.given) == (2, [], None)
+    assert "line 2 is not a revocation" in err
