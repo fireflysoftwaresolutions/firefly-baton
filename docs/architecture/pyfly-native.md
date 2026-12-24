@@ -428,7 +428,7 @@ Every package under `src/pyfly` at 26.11.8, with its guide under `docs/modules/`
 | `shared/kernel/errors.py` (`DomainError` and subclasses) | `pyfly.kernel` exceptions with `code` = problem slug | Backend engineer, then every context owner |
 | `shared/kernel/pagination.py` (`Cursor`, `PageRequest`, `Page`) | `Pageable`, `Page`, `Window`, `KeysetPosition`; the cursor codec stays (signed base64url of the position) | Database engineer |
 | `shared/kernel/events.py` `DomainEvent` | `pyfly.domain.DomainEvent`; `ChainRef`, `TextField` and `PathMention` stay: they describe journal entries | Backend engineer |
-| `shared/kernel/transactions.py` and `shared/persistence/unit_of_work.py` | `@transactional`, `@retry`, `TransactionTemplate` where code needs a block; the before-commit ordering of the live writer stays as one `TransactionSynchronization` | Database engineer |
+| `shared/kernel/transactions.py` and `shared/persistence/unit_of_work.py` | Replaced: `PostgresUnitOfWork` and the kernel's `UnitOfWork` protocol are gone, and every command runs on `@transactional`, `@retry` and `TransactionTemplate` where code needs a block; the kernel module keeps `TransactionSettings`, `bind_transaction_settings` and `current_transaction_settings`, which the tenant customizer reads; the before-commit ordering of the live writer stays as one `TransactionSynchronization` | Database engineer |
 | `shared/persistence/settings.py` (`SET LOCAL baton.*`) | An `AfterBeginCustomizer` bean | Database engineer |
 | `shared/persistence/session.py` (ambient session) | The repository's `self._require_session()` | Database engineer |
 | `shared/persistence/retry.py` | pyfly `@retry` with baton's retryable SQL states | Database engineer |
@@ -455,6 +455,12 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
 - **NOTIFY channels**: `shared/persistence/notify.py`, four fixed channels (data-model.md, "LISTEN and NOTIFY").
 - **Problem slugs**: `baton_protocol.problems`, shared with the clients.
 - **The console's CSRF check**: `ConsoleCsrfFilter(OncePerRequestFilter)` on the contract's header and cookie names.
+- **One organization per open unit**: `bind_transaction_settings` refuses settings for another organization or caller
+  while a unit is open (D826), through the check `shared.persistence.settings` registers in the kernel with
+  `check_bindings_with` (the kernel may not import `pyfly.data`); the tenant customizer keeps each unit's settings on
+  it as `UnitSettings`, a `TransactionSynchronization` it returns from `after_begin`. pyfly's `@transactional` joins
+  a nested boundary without `BEGIN` and has no such check; the same organization and caller with another request id
+  still joins.
 - **Scheduled job runs**: `shared/observability/jobs.py`, `ScheduledJobRuns`, a pyfly `BeanPostProcessor` that
   wraps each `@scheduled` method after `@post_construct`, keeping its pyfly attributes, so the scheduler and
   `baton-server job run` record every run's last success and last failure (ADR 0037, NFR-14); the
@@ -550,6 +556,14 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-24: the unit of work is pyfly's, and one organization per open unit
+
+- **Changed:** `shared/persistence/unit_of_work.py` (`PostgresUnitOfWork`) and the kernel's `UnitOfWork` protocol are
+  replaced by `@transactional`, `@retry` and `TransactionTemplate`; `shared/kernel/transactions.py` keeps only the
+  transaction settings and their binding.
+- **Added:** among [baton's extensions](#what-stays-as-batons-extension), the check that refuses binding another
+  organization or caller inside an open unit (`check_bindings_with`, `UnitSettings`, D826).
 
 ### 2026-12-24: two LISTEN connections, no policy cache
 
