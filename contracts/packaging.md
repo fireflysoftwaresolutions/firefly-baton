@@ -235,7 +235,11 @@ tag can change. The release workflow fills only a draft: the one `dev release --
 notes, or, for a tag pushed without one, a draft it creates itself. It stops before it uploads anything when the
 tag's release is already published, refuses a draft holding a file it did not build, and checks that the draft holds
 exactly the files it uploaded before it publishes, since a release published before its files would stay locked half
-filled. A wrong release is followed by a new patch release.
+filled. A read-only job (`contents: read`) checks the tag's release before the image is pushed: a release already
+published stops the run, so a re-run of a published release pushes, signs and attests nothing. The github-release job
+creates the draft only when `gh release view` answers `release not found`, and stops on any other error of it (a 502
+of the API) instead of creating a second draft (`tools/ci/release_draft.sh`). A wrong release is followed by a new
+patch release.
 
 ### Wheel metadata
 
@@ -284,7 +288,9 @@ The paste commands, the same for every release:
 
 A given release: `releases/download/v<V>/` instead of `releases/latest/download/`. Organizations that check the
 script first download it with `gh release download v<V> --repo fireflysoftwaresolutions/firefly-baton --pattern
-install.sh`, run `gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton`, then run it.
+install.sh`, run `gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton
+--deny-self-hosted-runners --signer-workflow fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml
+--source-ref refs/tags/v<V>`, the flags verify-release uses, then run it.
 
 Each script is written for one release and embeds three things: `<V>`, the SHA-256 of that release's
 `firefly-baton-cli-requirements.txt`, and the SHA-256 of uv 0.13.7's archive for each platform it serves:
@@ -316,7 +322,9 @@ line, so a truncated download runs nothing:
    archive with the embedded hash, and checks the hash (exit 4 on a difference).
 6. It downloads `<base>/firefly-baton-cli-requirements.txt` and checks its SHA-256 against the embedded value (exit
    4). Up to here nothing under `<root>` or `<bin>` changed.
-7. It creates `<root>/uv/0.13.7/` and `<root>/cli/`, moves the archive there and unpacks it (exit 5 when it cannot).
+7. It creates `<root>/uv/0.13.7/` and `<root>/cli/`, and writes the marker file `<root>/.baton-install`, one line
+   saying that the folder holds baton's installation, unless it is there; then it moves the archive there and unpacks
+   it (exit 5 when it cannot).
 8. With that release current and running already, it says "baton `<V>` is installed", skips steps 9 to 11, and goes
    on with the launcher and the `PATH`.
 9. It creates `<root>/cli/<V>/`, a virtual environment of uv-managed CPython 3.13 (`--managed-python`, kept in
@@ -342,8 +350,8 @@ Folders (`<root>`, `<bin>`):
 | `<root>` | `${XDG_DATA_HOME:-$HOME/.local/share}/firefly-baton` | `%LOCALAPPDATA%\firefly-baton` |
 | `<bin>` | `$HOME/.local/bin` | `%USERPROFILE%\.local\bin` |
 
-`<root>` holds the installation only (`cli/`, `uv/`, `python/`). The CLI's state, its outage buffer and session
-cache, stays in the data directories of [ADR 0022](../docs/adr/0022-client-platforms.md) decision 8, and the
+`<root>` holds the installation only (`cli/`, `uv/`, `python/` and the marker `.baton-install`). The CLI's state,
+its outage buffer and session cache, stays in the data directories of [ADR 0022](../docs/adr/0022-client-platforms.md) decision 8, and the
 credentials in the credential store; neither an upgrade nor an uninstall touches them.
 
 Settings, all optional:
@@ -354,7 +362,7 @@ Settings, all optional:
 | `BATON_BIN_DIR` | `<bin>` instead of the default (cloud setups use `/usr/local/bin`) |
 | `BATON_NO_MODIFY_PATH=1` | Never changes a profile or the user's `Path` |
 | `BATON_PYPI_MIRROR` | An `https://` index URL for third-party packages, for organizations that mirror PyPI; every file is still checked by hash, and baton's own files still come from the release. Another scheme is refused (exit 2) |
-| `BATON_ACTION=uninstall` | Runs `baton hooks uninstall` with the current CLI (a failure is reported and the uninstall goes on), then removes `<root>/cli`, `<root>/uv`, `<root>/python` and the launcher, if the script wrote it |
+| `BATON_ACTION=uninstall` | First, when `<root>` exists and holds neither the link `<root>/cli/current` (a directory junction on Windows) nor `.baton-install`, it stops with exit 2 and removes nothing, so a `BATON_INSTALL_DIR` such as the home folder keeps its own `cli`, `uv` and `python`. Then it runs `baton hooks uninstall` with the current CLI (a failure is reported and the uninstall goes on), and removes `<root>/cli`, `<root>/uv`, `<root>/python`, `.baton-install` and the launcher, if the script wrote it. An install from a release before the marker uninstalls through its current link; a failed first install, which has no current link, through its marker |
 
 Both folders go into the line the script writes to a shell profile or the user's `Path`, so a value a shell would
 read as code there is refused with exit 2 before anything is written: `install.sh` refuses a double quote, a dollar
@@ -364,8 +372,8 @@ break. Each must also be an absolute path.
 | Exit | When |
 | --- | --- |
 | 0 | Installed, already installed, or uninstalled |
-| 1 | A download failed; the message names the host to allow |
-| 2 | A setting has a wrong value |
+| 1 | A download failed, or `install.sh` finds no curl; the message names the host to allow, or curl |
+| 2 | A setting has a wrong value, or the uninstall's `<root>` is not a folder the script wrote |
 | 3 | The platform is not in the table |
 | 4 | The hash of uv's archive or of the requirements file differs; nothing changed |
 | 5 | The install or its check failed; the current install is kept |
@@ -444,9 +452,22 @@ generator's `--url-base`, never a setting of the shipped script), installs the C
 Windows runners; a changed hash of the CLI's wheel, of httpx, or of the requirements file stops it. After it is
 published, a job on each of the three runners runs the system's paste command with the tag's URL in a new home folder
 and checks that `baton` runs at `<V>`; on Linux it also downloads every file and checks it with `gh attestation
-verify`, `SHA256SUMS` and the cosign signature.
+verify`, `SHA256SUMS` and the cosign signature. A read-only job checks the tag's release before the image is pushed,
+so a re-run of a published release pushes, signs and attests nothing; the draft step stops on any `gh release view`
+error other than `release not found`.
 
 ## Changelog
+
+### 2026-12-24: the uninstall's marker, curl only, and the release state before the image
+
+- **Added:** the install scripts write `<root>/.baton-install` with `<root>`'s first folders, and an uninstall removes
+  nothing from a `<root>` that holds neither `cli/current` nor the marker (exit 2), so a `BATON_INSTALL_DIR` such as
+  the home folder keeps its own folders. `install.sh` downloads with curl only (exit 1 without it).
+- **Added:** a read-only job checks the tag's release before the image is pushed, so a re-run of a published release
+  pushes, signs and attests nothing; the draft step creates a draft only on `release not found` and stops on any other
+  error of `gh release view`.
+- **Changed:** the check of a downloaded script names the signer workflow, the tag and `--deny-self-hosted-runners`,
+  as verify-release does.
 
 ### 2026-12-24: folder settings, the draft release and doctor's four distributions
 

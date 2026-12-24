@@ -110,7 +110,10 @@ install checks on Windows runners verify the last one before anything is publish
    > CHANGELOG notes or one it creates for a tag pushed without it; it stops before it uploads a file when the tag's
    > release is already published, refuses a draft holding a file it did not build, and checks the uploaded set
    > before it publishes, since with immutable releases a release published before its files stays locked half
-   > filled. The install scripts refuse `BATON_INSTALL_DIR` and
+   > filled. A read-only job (`contents: read`) checks the tag's release before the image is pushed, so a re-run of a
+   > published release pushes, signs and attests nothing, and the draft step creates a draft only when
+   > `gh release view` answers `release not found`: any other error of it (a 502 of the API) stops the run instead
+   > of creating a second draft (`tools/ci/release_draft.sh`). The install scripts refuse `BATON_INSTALL_DIR` and
    > `BATON_BIN_DIR` values a shell would read as code in the profile line they write (exit 2). `baton doctor`'s
    > install check reads each of the four distributions in the CLI's environment, so a protocol or an SDK installed
    > by name beside a release CLI is reported ([packaging.md](../../contracts/packaging.md#the-install-scripts)).
