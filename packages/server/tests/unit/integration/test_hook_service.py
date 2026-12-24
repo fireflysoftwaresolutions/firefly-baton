@@ -698,6 +698,34 @@ async def test_the_holder_hears_of_one_replays_edits_inside_one_claim_in_one_inb
     assert world.inbox.told == [(member("ben"), held.claim.id, PROJECT, summary)]  # not one per edit (OQ-121)
 
 
+async def test_a_replay_of_five_files_inside_one_claim_journals_each_and_tells_its_holder_once() -> None:
+    """AC-399: five files edited in this order inside the holder's claim, replayed in one call: one
+    ``conflict.after_outage`` entry per file, one inbox notice that names the first three and counts the rest, and the
+    holder keeps the claim."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=5)
+    lea = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+    )
+    files = ["interviews/de-01.md", "interviews/de-02.md", "interviews/fr-01.md", "interviews/it-01.md"]
+    files.append("interviews/es-01.md")
+    buffered = [edit for seq, path in enumerate(files) for edit in offline_edit(path, 9 + 2 * seq)]
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    entries = world.entries("conflict.after_outage")
+    assert sorted(str(entry.payload["path"]) for entry in entries) == sorted(files)  # type: ignore[attr-defined]
+    summary = (
+        "baton: a session edited interviews/de-01.md, interviews/de-02.md, interviews/fr-01.md and 2 more inside your "
+        "claim while it was offline"
+    )
+    assert world.inbox.told == [(member("ben"), held.claim.id, PROJECT, summary)]
+    assert world.claims_store.rows[held.claim.id].state.value == "granted"  # Lea still holds it
+
+
 async def test_the_outage_starts_at_the_last_event_before_the_buffered_ones_whatever_reached_baton_since() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
