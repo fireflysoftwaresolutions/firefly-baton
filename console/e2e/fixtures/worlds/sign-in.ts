@@ -12,7 +12,7 @@ import type {
   VerifiedDomain,
 } from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {Scenario} from '../server.ts';
-import {NOW, at, members, ref, type Person} from '../world.ts';
+import {at, members, ref, type Person} from '../world.ts';
 
 export const PROVIDER = 'idp_01jfc4m8k2p6r0t4v8x2z6b0aa';
 export const TEST = 'ipt_01jfc4m8k2p6r0t4v8x2z6b0ab';
