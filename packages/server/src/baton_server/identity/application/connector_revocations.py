@@ -6,9 +6,10 @@ of it, once a revocation has committed, baton asks the authorization server to r
 sessions for that client, so the vendor's refresh tokens stop working there as well:
 
 - revoking an OAuth connector device (``DeviceRevoked``, its watermark set by ``DeviceService.revoke``);
-- deactivating a member (``MemberDeactivated``): in the deactivation's own unit every OAuth connector client of the
-  member gets its watermark, so a later reactivation does not bring back a sign-in from before it; after the commit
-  each of those clients is revoked at the authorization server.
+- deactivating a member (``MemberDeactivated``, or ``MemberDeactivatedWithoutHandoff`` for a member deactivated again
+  after a restore with no successor): in the deactivation's own unit every OAuth connector client of the member gets
+  its watermark, so a later reactivation does not bring back a sign-in from before it; after the commit each of those
+  clients is revoked at the authorization server.
 
 The authorization server's user is the realm user the broker's first sign-in made for the member: its username and
 its ``baton_member`` attribute are the member's ``mbr_`` id. The member's subject at the console's provider names no
@@ -42,7 +43,7 @@ from baton_server.identity.application.outbound import (
 )
 from baton_server.identity.application.ports import ConnectorRevocationStore, DeviceRepository
 from baton_server.identity.domain.devices import ConnectorAuth, Device, DeviceKind
-from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated
+from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -94,19 +95,34 @@ class ConnectorSessionRevocations:
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
         """In the deactivation's unit: the watermark of each of the member's OAuth connector clients."""
-        now = await self._clock.now()
-        for client_id in await self._oauth_clients(fact.org_id, fact.member_id):
-            await self._watermarks.put(fact.org_id, fact.member_id, client_id, now)
+        await self._watermark_clients(fact.org_id, fact.member_id)
 
     @app_event_listener(phase=TransactionPhase.AFTER_COMMIT)
     async def after_member_deactivated(self, fact: MemberDeactivated) -> None:
+        await self._revoke_clients(fact.org_id, fact.member_id)
+
+    @app_event_listener
+    async def on_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        """A member deactivated again after a restore with no successor: as ``on_member_deactivated``."""
+        await self._watermark_clients(fact.org_id, fact.member_id)
+
+    @app_event_listener(phase=TransactionPhase.AFTER_COMMIT)
+    async def after_member_deactivated_without_handoff(self, fact: MemberDeactivatedWithoutHandoff) -> None:
+        await self._revoke_clients(fact.org_id, fact.member_id)
+
+    async def _watermark_clients(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
+        now = await self._clock.now()
+        for client_id in await self._oauth_clients(org_id, member_id):
+            await self._watermarks.put(org_id, member_id, client_id, now)
+
+    async def _revoke_clients(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
         clients = await _in_unit(
-            TransactionSettings.system(fact.org_id, REQUEST_ID),
-            lambda: self._oauth_clients(fact.org_id, fact.member_id),
+            TransactionSettings.system(org_id, REQUEST_ID),
+            lambda: self._oauth_clients(org_id, member_id),
             read_only=True,
         )
         for client_id in clients:
-            await self.revoke(fact.org_id, fact.member_id, client_id)
+            await self.revoke(org_id, member_id, client_id)
 
     @app_event_listener(phase=TransactionPhase.AFTER_COMMIT)
     async def after_device_revoked(self, fact: DeviceRevoked) -> None:

@@ -33,7 +33,7 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
-from baton_server.identity.domain.events import MemberDeactivated, MemberReactivating
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff, MemberReactivating
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, require_reason
 from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, TokenKind
@@ -276,9 +276,10 @@ class MemberService:
         ``baton-server erasures reapply``): as ``deactivate`` does, the member's delegations, tokens and console
         sessions end, and their work goes as one handoff to ``successor_id``, the successor the original
         deactivation named, when the restored database holds that member as another active person. Otherwise nothing
-        is handed over and ``member.deactivated`` names no successor; the caller tells the admins. Attributed to
-        ``system``, with no reason text: the reason the admin gave went with the replaced database. Answers the
-        successor the work went to, or None."""
+        is handed over and ``member.deactivated`` names no successor; the caller tells the admins, and
+        ``MemberDeactivatedWithoutHandoff`` cuts off the member's chat connectors, as ``MemberDeactivated`` does for
+        any other deactivation. Attributed to ``system``, with no reason text: the reason the admin gave went with
+        the replaced database. Answers the successor the work went to, or None."""
         now = await self._clock.now()
         member = await self._members.lock(org_id, member_id)
         if member is None:
@@ -309,6 +310,7 @@ class MemberService:
         await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
         self._authenticator.evict_member(org_id, member.id)
         if successor is None or handoff_id is None:
+            await self._facts.publish(MemberDeactivatedWithoutHandoff(org_id=org_id, member_id=member.id))
             return None
         await self._facts.publish(
             MemberDeactivated(org_id=org_id, member_id=member.id, successor_id=successor.id, handoff_id=handoff_id)

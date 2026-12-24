@@ -14,14 +14,15 @@ restored backup:
 
 - each kind the backup holds is revoked again, as ``system``; each it never held is ``absent``;
 - Bob, deactivated again first, is still lowered to member, though Ana is the only active admin left by then;
-- Gus's successor is not in the backup: nothing is handed over, and Ana is told;
+- Gus's successor is not in the backup: nothing is handed over, Ana is told, and his chat connector loses its sign-ins
+  as at any deactivation, though the live database's list holds no watermark of his;
 - Dee is a member in the backup, below the auditor role the list names: a role is never raised (``already revoked``);
 - Zed is his organization's only active admin there: both his lines are ``last admin``, nothing of his changes, and the
   command exits 1;
 - Ana's console session ends;
 - a second run finds every revocation applied already;
 - ``--all-tokens`` then revokes the two tokens nobody revoked, the bot's among them, and moves the watermark of every
-  connector client, and exits 0.
+  connector client, Ana's and Gus's, and exits 0.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from packages.server.tests.integration.test_jobs_command import JOB_SECONDS, ser
 ROOT = Path(__file__).resolve().parents[4]
 REVOCATIONS_SQL = ROOT / "deploy/postgres/revocations.sql"
 CLIENT = "dyn-claude-1"
+GUS_CLIENT = "dyn-claude-2"
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,7 @@ class Ids:
     cy: uuid.UUID
     dee: uuid.UUID
     gus: uuid.UUID
+    gus_connector: uuid.UUID
     zed_org: Any
     later: dict[str, uuid.UUID]
 
@@ -80,6 +83,8 @@ class Restored:
     second: subprocess.CompletedProcess[str]
     everything: subprocess.CompletedProcess[str]
     before_everything: dt.datetime
+    before_first: dt.datetime
+    gus_watermark: dt.datetime | None
 
 
 async def journal(connection: Any, org: Any, kind: str, subject_type: str, subject_id: Any, payload: Any) -> None:
@@ -120,14 +125,16 @@ async def add_token(connection: Any, org: Any, device_id: uuid.UUID) -> uuid.UUI
     return token_id
 
 
-async def add_device(connection: Any, org: Any, name: str, *, client: str | None = None) -> uuid.UUID:
+async def add_device(
+    connection: Any, org: Any, name: str, *, client: str | None = None, member: uuid.UUID | None = None
+) -> uuid.UUID:
     device_id = uuid.uuid4()
     await connection.execute(
         "INSERT INTO baton.devices (org_id, id, member_id, kind, name, platform, connector_auth, mcp_client_id) "
         "VALUES ($1, $2, $3, $4, $5, 'macos', $6, $7)",
         org.id,
         device_id,
-        org.member_id,
+        member or org.member_id,
         "connector" if client else "local",
         name,
         "oauth" if client else None,
@@ -200,6 +207,7 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
         cy = await add_person(connection, org, "Cy", "active")
         dee = await add_person(connection, org, "Dee", "active")
         gus = await add_person(connection, org, "Gus", "active")
+        gus_connector = await add_device(connection, org, "gus-claude", client=GUS_CLIENT, member=gus)
         await connection.execute(
             "UPDATE baton.members SET org_role = 'admin' WHERE org_id = $1 AND id = ANY($2::uuid[])", org.id, [bob, cy]
         )
@@ -225,6 +233,7 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
         cy,
         dee,
         gus,
+        gus_connector,
         zed_org,
         later,
     )
@@ -316,6 +325,12 @@ def restored(
         ids.later["fay"] = fay
         listing = tmp_path_factory.mktemp("restore") / "revocations.jsonl"
         listing.write_text(source.run(revocation_list(source, backup)), encoding="utf-8")
+
+        async def now() -> dt.datetime:
+            async with backup.connect() as connection:
+                return await connection.fetchval("SELECT now()")
+
+        before_first = backup.run(now())
         first = revocations(backup, str(listing))
 
         async def watermark_of_ana() -> dt.datetime:
@@ -328,16 +343,34 @@ def restored(
                     CLIENT,
                 )
 
-        watermark_after_first = backup.run(watermark_of_ana())
-        second = revocations(backup, str(listing))
-
-        async def now() -> dt.datetime:
+        async def watermark_of_gus() -> dt.datetime | None:
             async with backup.connect() as connection:
-                return await connection.fetchval("SELECT now()")
+                return await connection.fetchval(
+                    "SELECT not_before FROM baton.connector_revocations WHERE org_id = $1 AND member_id = $2 "
+                    "AND mcp_client_id = $3",
+                    org.id,
+                    ids.gus,
+                    GUS_CLIENT,
+                )
 
+        watermark_after_first = backup.run(watermark_of_ana())
+        gus_watermark = backup.run(watermark_of_gus())
+        second = revocations(backup, str(listing))
         before_everything = backup.run(now())
         everything = revocations(backup, "--all-tokens")
-        yield Restored(backup, org, ids, watermark, first, watermark_after_first, second, everything, before_everything)
+        yield Restored(
+            backup,
+            org,
+            ids,
+            watermark,
+            first,
+            watermark_after_first,
+            second,
+            everything,
+            before_everything,
+            before_first,
+            gus_watermark,
+        )
     finally:
         asyncio.run(drop(source.cluster, backup_name))
 
@@ -476,6 +509,8 @@ def test_the_restored_database_holds_each_revocation_journaled_as_system(restore
     ((told, about, summary),) = found["told"]
     assert (told, about) == (org.member_id, encode("mbr", ids.gus))
     assert summary.startswith("a member was deactivated again after a restore, with no successor")
+    assert restored.gus_watermark is not None, "Gus's chat connector keeps its sign-ins"
+    assert restored.gus_watermark >= restored.before_first
     assert found["zed"] == "admin active"
     assert restored.watermark_after_first == restored.watermark
     assert found["console"] is True
@@ -534,7 +569,7 @@ def test_all_tokens_revokes_the_token_nobody_revoked_and_every_connector_sign_in
 
     assert restored.everything.returncode == 0, restored.everything.stderr[-3000:]
     assert re.search(
-        r"^every token revoked: 2 tokens and the watermarks of 1 connector client in 2 organizations; "
+        r"^every token revoked: 2 tokens and the watermarks of 2 connector clients in 2 organizations; "
         r"0 console sessions ended$",
         restored.everything.stdout,
         re.M,

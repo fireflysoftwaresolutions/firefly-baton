@@ -15,6 +15,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.identity.adapters import admin_command
 from baton_server.identity.application.restore import RestoreAdmins
+from baton_server.identity.domain.events import MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.identity.domain.organization import MemberKind, MemberStatus
 from baton_server.journal.domain.entries import Entry
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -186,3 +187,38 @@ def test_the_command_refuses_what_it_cannot_read_and_starts_nothing(
     assert (code, out, given) == (2, "", [])
     assert err.startswith("baton-server admins add: ")
 
+
+async def test_a_member_deactivated_again_with_no_successor_is_cut_off_as_at_any_deactivation() -> None:
+    """Nothing is handed over, so there is no ``MemberDeactivated``; the fact without a handoff still cuts off their
+    connectors (``ConnectorSessionRevocations``)."""
+    world = only_ana_is_admin()
+    seen: list[object] = []
+
+    async def capture(fact: object) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(MemberDeactivated, capture)
+    world.facts.subscribe(MemberDeactivatedWithoutHandoff, capture)
+
+    assert await world.member_service.deactivate_after_restore(ORG, BEA, CAT) is None
+
+    assert world.state.members[BEA].status is MemberStatus.DEACTIVATED
+    assert seen == [MemberDeactivatedWithoutHandoff(org_id=ORG, member_id=BEA)]
+
+
+async def test_a_member_deactivated_again_to_their_successor_hands_over_as_a_deactivation_does() -> None:
+    world = only_ana_is_admin()
+    seen: list[object] = []
+
+    async def capture(fact: object) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(MemberDeactivated, capture)
+    world.facts.subscribe(MemberDeactivatedWithoutHandoff, capture)
+
+    assert await world.member_service.deactivate_after_restore(ORG, BEA, ANA) == ANA
+
+    assert [(type(fact), fact.successor_id) for fact in seen if isinstance(fact, MemberDeactivated)] == [
+        (MemberDeactivated, ANA)
+    ]
+    assert len(seen) == 1

@@ -67,6 +67,16 @@ class MemberDeactivated:
 
 
 @dataclass(frozen=True, slots=True)
+class MemberDeactivatedWithoutHandoff:
+    """A member deactivated again after a restore whose successor the restored database does not hold as an active
+    person (``MemberService.deactivate_after_restore``, ADR 0037): nothing is handed over, so there is no
+    ``MemberDeactivated``, and their chat connectors lose their sign-ins all the same, as at any deactivation."""
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
 class MemberReactivating:
     """An admin reactivates a deactivated member, published in the reactivating unit before the member's row changes:
     a context that must keep the member deactivated refuses by raising, which rolls the unit back (privacy, while the

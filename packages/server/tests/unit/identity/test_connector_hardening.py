@@ -35,7 +35,7 @@ from baton_server.identity.application.outbound import (
 )
 from baton_server.identity.application.registered_clients import DELETED_KIND, RegisteredClientCleanup, near_cap
 from baton_server.identity.domain.devices import Device
-from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated
+from baton_server.identity.domain.events import DeviceRevoked, MemberDeactivated, MemberDeactivatedWithoutHandoff
 from baton_server.identity.domain.organization import Organization
 from baton_server.inbox.application.api import InboxApi
 from baton_server.journal.application.api import Journal
@@ -219,6 +219,25 @@ async def test_deactivating_a_member_sets_a_watermark_and_revokes_each_of_their_
         (ANA, CLAUDE_CLIENT): START + dt.timedelta(hours=2),
     }
     assert sorted(world.revoker.calls) == sorted([(ANA, CHATGPT_CLIENT), (ANA, CLAUDE_CLIENT)])
+
+
+async def test_a_member_deactivated_with_no_successor_loses_every_connector_sign_in_as_at_any_deactivation() -> None:
+    """After a restore, a member deactivated again whose successor the restored database lacks hands nothing over,
+    and so has no ``MemberDeactivated``: their chat connectors are cut off all the same."""
+    world = Revocations()
+    world.connector(CHATGPT_CLIENT)
+    world.connector(None)
+    world.state.members[BEA] = active_member(ORG, BEA, START)
+    world.connector(CLAUDE_CLIENT, member_id=BEA)
+    world.clock.current = START + dt.timedelta(hours=2)
+    fact = MemberDeactivatedWithoutHandoff(org_id=ORG, member_id=ANA)
+
+    await world.service.on_member_deactivated_without_handoff(fact)
+    await world.service.after_member_deactivated_without_handoff(fact)
+
+    assert world.state.watermarks == {(ANA, CHATGPT_CLIENT): START + dt.timedelta(hours=2)}
+    assert world.revoker.calls == [(ANA, CHATGPT_CLIENT)]
+    assert _operations(world.store) == [(REVOKED_KIND, CHATGPT_CLIENT)]
 
 
 # -- the cleanup of registered clients and the notice near the cap ----------------------------------------------------
