@@ -468,6 +468,9 @@ jobs:
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # for tools/ci/verify_paste_command.ps1
       # The paste command's download and its sh reading the script on standard input, with the script checked
       # against the release's SHA256SUMS first.
       - name: The paste command of macOS and Linux installs the release, and baton runs at its version
@@ -489,16 +492,7 @@ jobs:
       - name: The paste command of Windows installs the release, and baton runs at its version
         if: runner.os == 'Windows'
         shell: powershell
-        run: |
-          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'home'
-          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
-          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
-          irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" | iex
-          & (Join-Path $env:USERPROFILE '.local\bin\baton.exe') --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $python = Join-Path $env:LOCALAPPDATA 'firefly-baton\cli\current\Scripts\python.exe'
-          $installed = & $python -I -c "import importlib.metadata as m; print(m.version('firefly-baton-cli'))"
-          if ("$installed".Trim() -ne $env:VERSION) { exit 1 }
+        run: ./tools/ci/verify_paste_command.ps1 -Repository "$env:GITHUB_REPOSITORY" -Tag "$env:TAG" -Version "$env:VERSION"
       - name: Install cosign v3.1.6 (checksum-verified release binary)
         if: runner.os == 'Linux'
         run: |

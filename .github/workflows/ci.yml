@@ -200,11 +200,7 @@ jobs:
       - name: install.ps1 parses in Windows PowerShell 5.1, which runs irm | iex on Windows 11
         if: runner.os == 'Windows'
         shell: powershell
-        run: |
-          $tokens = $null; $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\packaging\installers\install.ps1.in", [ref] $tokens, [ref] $errors) | Out-Null
-          $errors | ForEach-Object { Write-Output "::error file=packaging/installers/install.ps1.in,line=$($_.Extent.StartLineNumber)::$($_.Message)" }
-          if ($errors.Count -ne 0) { exit 1 }
+        run: ./tools/ci/parse_install_ps1.ps1
       - name: >-
           The install scripts install, run, upgrade, refuse and uninstall the CLI from a local copy of a release built
           from this commit (tools/tests/test_release_installers.py)
