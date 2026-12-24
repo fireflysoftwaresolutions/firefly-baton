@@ -2,6 +2,7 @@ import {ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, Vi
 import {Icon} from '../icon/icon';
 import {AgentMark, Avatar, TeamMark} from '../identity/identity';
 import {StateChip} from '../state-chip/state-chip';
+import {Tips} from '../tooltip/tooltip';
 import {
   type WorkCard,
   type WorkColumn,
@@ -234,6 +235,7 @@ export class WorkBoard {
   private readonly refused = signal<ReadonlyMap<string, string>>(new Map());
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
+  private readonly tips = inject(Tips);
   /** Every column fits the board's width: it need not scroll sideways, so its heads can stay in view (board.css). */
   protected readonly fits = signal(false);
 
@@ -429,6 +431,8 @@ export class WorkBoard {
     if (why) {
       this.refused.update((now) => new Map(now).set(card.id, why));
       this.say(why);
+      // The tip of the card's cut meta line, opened when the card took focus, would cover the refusal under it.
+      this.tips.hide();
       return;
     }
     if (this.refused().has(card.id)) {

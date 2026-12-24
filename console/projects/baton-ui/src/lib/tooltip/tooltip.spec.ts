@@ -89,6 +89,27 @@ describe('Tips', () => {
     expect(document.activeElement).toBe(link);
   });
 
+  it('opens no tip of a cut part over an alert of the element that takes focus', async () => {
+    const tips = TestBed.inject(Tips);
+    tips.watch();
+    const card = document.createElement('div');
+    card.tabIndex = 0;
+    card.innerHTML = '<p class="meta"><span class="trunc" style="display: block; width: 60px; overflow: hidden; white-space: nowrap">Research, EU fee benchmarks of the second quarter</span></p><p role="alert">It cannot go from Ready to Done.</p>';
+    document.body.append(card);
+    try {
+      card.focus();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(tips.current()).toBeNull();
+      card.querySelector('[role=alert]')!.remove();
+      card.blur();
+      card.focus();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(tips.current()).toBe('Research, EU fee benchmarks of the second quarter');
+    } finally {
+      card.remove();
+    }
+  });
+
   it('stays open while the pointer moves onto the tip (hoverable)', async () => {
     const {tips, link} = await render();
     over(link);

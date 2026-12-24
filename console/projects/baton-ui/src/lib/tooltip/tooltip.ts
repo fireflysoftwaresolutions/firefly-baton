@@ -110,7 +110,9 @@ export class Tips {
       else this.show(explicit, explicit.getAttribute('data-tip') ?? '');
       return;
     }
-    const cut = how === 'focus' ? [target, ...target.querySelectorAll(CUT)].find((one) => one.matches(CUT) && isCut(one)) : target.closest(CUT);
+    // On focus, a part's tip never opens over an alert the focused element shows, such as a card's refused move.
+    const parts = target.querySelector('[role="alert"]') ? [] : [...target.querySelectorAll(CUT)];
+    const cut = how === 'focus' ? [target, ...parts].find((one) => one.matches(CUT) && isCut(one)) : target.closest(CUT);
     if (cut && isCut(cut)) this.show(cut, cut.textContent ?? '');
     else if (how === 'pointer' && this.owner && !this.owner.contains(target)) this.hide();
   }

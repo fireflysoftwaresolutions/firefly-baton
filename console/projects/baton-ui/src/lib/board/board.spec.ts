@@ -2,6 +2,7 @@ import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {page} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {Tips} from '../tooltip/tooltip';
 import {WorkBoard} from './board';
 import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, moveMenu, moveMessage, stepFrom} from './board-model';
 
@@ -169,6 +170,19 @@ describe('WorkBoard', () => {
     expect(host.moves).toEqual([]);
     expect(columnOf('T-2')).toBe('In progress, Ana Ruiz');
     expect(cardEl('T-2').querySelector('.refused')?.textContent?.trim()).toBe('Ana’s Claude is working on it: ask for a handoff instead.');
+  });
+
+  it('closes a tip that would cover the refusal of a keyboard drop', async () => {
+    const {cardEl, press} = await render();
+    cardEl('T-2').focus();
+    // The card's cut meta line shows its tip while the card has focus; the refusal appears just under it.
+    TestBed.inject(Tips).show(cardEl('T-2').querySelector('.meta')!, 'Research, EU fee benchmarks');
+    expect(TestBed.inject(Tips).current()).toBe('Research, EU fee benchmarks');
+    await press(' ');
+    await press('ArrowDown');
+    await press(' ');
+    expect(cardEl('T-2').querySelector('.refused')).not.toBeNull();
+    expect(TestBed.inject(Tips).current()).toBeNull();
   });
 
   it('opens the card on Enter and with its title button', async () => {
