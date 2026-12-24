@@ -23,6 +23,7 @@ from tools.release_dists import (
     NOT_PUBLISHED,
     PUBLISHED,
     ROOT,
+    BuildError,
     build,
     expected_files,
     folder,
@@ -183,6 +184,14 @@ def test_the_build_rewrites_a_pin_in_any_spelling(spelling: str) -> None:
     assert rewritten == text.replace(
         f"{spelling}==26.12.0", reference("firefly-baton-protocol", "26.12.0", BASE, digest)
     )
+
+
+def test_the_build_refuses_a_pin_on_another_version_instead_of_rewriting_it() -> None:
+    # a pin tools/release_version.py did not move: rewritten, the wheel would name this release's protocol silently
+    text = 'dependencies = [\n    "firefly-baton-protocol==26.11.3",\n]\n'
+
+    with pytest.raises(BuildError, match=r"the pin firefly-baton-protocol==26\.11\.3 is not this release's 26\.12\.0"):
+        write_references(text, "26.12.0", BASE, {"firefly-baton-protocol": "a" * 64})
 
 
 def test_an_sdist_that_names_the_protocol_by_an_equals_pin_is_refused(dist: Path) -> None:
