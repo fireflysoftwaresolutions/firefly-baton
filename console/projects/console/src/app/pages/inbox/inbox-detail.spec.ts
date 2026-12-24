@@ -339,13 +339,25 @@ describe('InboxDetail, a run step’s approval', () => {
     checks: [{id: 'chk_peer', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'peer_review', outcome: 'passed', ran_by: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}, agent: {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'}, ran_at: '2026-12-21T09:30:00Z'}],
   };
 
-  async function serveStep(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[]): Promise<void> {
+  async function renderStep(): Promise<ComponentFixture<Host>> {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const signedIn = TestBed.inject(ConsoleSession).load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item: stepItem});
+    await fixture.whenStable();
+    return fixture;
+  }
+
+  async function serveStep(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[], open: Request[] = [stepRequest], served = benchmarks): Promise<void> {
     for (let round = 0; round < 8; round++) {
       for (const request of http().match(() => true) as TestRequest[]) {
         const url = request.request.url;
         if (request.request.method === 'POST') posts.push({url, body: request.request.body});
-        if (url === '/v1/requests' && request.request.method === 'GET') request.flush({items: [stepRequest], next_cursor: null});
-        else if (url === '/v1/runs/run_01jfb0q4z6x8n2m4k6h8g0f2b1') request.flush(benchmarks);
+        if (url === '/v1/requests' && request.request.method === 'GET') request.flush({items: open, next_cursor: null});
+        else if (url === '/v1/runs/run_01jfb0q4z6x8n2m4k6h8g0f2b1') request.flush(served);
+        else if (url === '/v1/runs') request.flush({items: [served], next_cursor: null});
         else if (url === '/v1/results/res_01jfb0q4z6x8n2m4k6h8g0f2r6') request.flush(reportV6);
         else if (url === '/v1/playbooks') request.flush({items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research', description: '', item_type: 'research', steps: 8, capabilities: []}], next_cursor: null});
         else if (url === '/v1/requests/req_step8:answer') request.flush({...stepRequest, state: 'answered'});
@@ -355,6 +367,19 @@ describe('InboxDetail, a run step’s approval', () => {
       await new Promise((resolve) => setTimeout(resolve));
     }
   }
+
+  it('says why a step no longer waits for the approval: another approval closed it, or the reader approved it from a chat (AC-278)', async () => {
+    const approval = (member: {id: string; display_name: string}, trust: string, at: string) => ({id: `apr_${member.id}`, target_kind: 'step', target: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', verdict: 'approved', evidence: [], approver: {member, agent: trust === 'mcp_connector' ? {id: 'agt_lea_claude', host_kind: 'claude', label: 'Claude'} : null, device: null, session: null, trust, at}, self_approved_single_member: false, created_at: at});
+    const closedBy = (one: ReturnType<typeof approval>) => run({steps: benchmarks.steps.map((step) => (step.number === 8 ? {...step, state: 'done' as const, ended_at: one.created_at, approvals: [one] as unknown as typeof step.approvals} : step))}) as typeof benchmarks;
+    const banner = async (served: typeof benchmarks) => {
+      TestBed.resetTestingModule();
+      const fixture = await renderStep();
+      await serveStep(fixture, [], [], served);
+      return visibleText((fixture.nativeElement as HTMLElement).querySelector('bt-banner'));
+    };
+    expect(await banner(closedBy(approval({id: 'mbr_omar', display_name: 'Omar Haddad'}, 'console', '2026-12-21T14:58:00Z')))).toBe('Step 8 no longer waits for this approval: it closed with another approval at 15:58.');
+    expect(await banner(closedBy(approval({id: 'mbr_lea', display_name: 'Lea Park'}, 'mcp_connector', '2026-12-21T14:52:00Z')))).toBe('You approved step 8 from your Claude chat at 15:52.');
+  });
 
   it('opens as the step’s approval, never a result’s: the marks, then the evidence; approves through the request', async () => {
     TestBed.configureTestingModule({providers: consoleProviders()});

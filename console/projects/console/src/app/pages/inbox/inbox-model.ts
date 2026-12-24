@@ -5,8 +5,8 @@ import {asksReader} from '../../core/inbox-count';
 export interface RowFacts {
   readonly who: string | null;
   readonly due: string | null;
-  /** "expires" for handoffs, "due" for the rest. */
-  readonly dueWord: 'due' | 'expires';
+  /** "expires" for handoffs, "due" for the rest; "overdue since" once a due time has passed and the item stays open (D123). */
+  readonly dueWord: 'due' | 'expires' | 'overdue since';
   /** The kind as the row names it: "Handoff request", "Plan approval", "Decision for you". */
   readonly label: string;
   /** The noun the answer uses: "request", "decision", "approval", "handoff". */

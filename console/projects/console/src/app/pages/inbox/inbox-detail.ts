@@ -2,6 +2,7 @@ import {Component, ElementRef, Injector, afterNextRender, computed, effect, inje
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  agentName,
   AttributionLine,
   AuthoredTextBlock,
   Banner,
@@ -312,6 +313,25 @@ export class InboxDetail {
       default:
         return [];
     }
+  });
+
+  /**
+   * Why a step no longer waits for this approval (run-view.md, the inbox's step approval): the reader approved it
+   * from a chat, or another approval closed it, with when.
+   */
+  protected readonly noLongerWaits = computed(() => {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'step-approval') return null;
+    const step = loaded.step;
+    const head = `Step ${step.number} no longer waits for this approval`;
+    const closing = [...(step.approvals ?? [])].reverse().find((one) => one.verdict === 'approved');
+    if (!closing) return `${head}.`;
+    const at = this.time(closing.created_at);
+    if (closing.approver.member?.id === this.readerId()) {
+      const chat = closing.approver.trust === 'mcp_connector' ? ` from your ${agentName(closing.approver.agent).replace(/ (Cowork|in claude\.ai)$/, '')} chat` : '';
+      return `You approved step ${step.number}${chat} at ${at}.`;
+    }
+    return `${head}: it closed with another approval at ${at}.`;
   });
 
   /** The heading should take focus once the record the detail shows next has loaded. */

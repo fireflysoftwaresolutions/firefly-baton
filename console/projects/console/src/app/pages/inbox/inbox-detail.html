@@ -387,7 +387,7 @@
     @case ('step-approval') {
       <section class="detail">
         @if (!loaded.request || loaded.request.state !== 'open') {
-          <bt-banner tone="info">Step {{ loaded.step.number }} no longer waits for this approval.</bt-banner>
+          <bt-banner tone="info">{{ noLongerWaits() }}</bt-banner>
         }
         <bt-step-approval
           [run]="loaded.run"

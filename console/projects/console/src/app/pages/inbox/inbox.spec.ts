@@ -85,6 +85,14 @@ describe('InboxPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  it('keeps a step approval past its due time open and says it is overdue, in warning ink (D123)', async () => {
+    const late = {...item('inb_step8', 'approval', 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', 'Approve step 8 of EU fee benchmarks: Review and approve', '2026-12-19T09:31:00Z'), ends_at: '2026-12-20T16:00:00Z'};
+    const {element} = await render([late]);
+    const meta = element.querySelector('.card.list .row-list .cell.quiet')!;
+    expect(visibleText(meta)).toBe('Ana Ruiz, Approval of a step · Payments · overdue since Dec 20, 17:00');
+    expect(meta.querySelector('.deadline.warn-text')).not.toBeNull();
+  });
+
   it('names a step approval by who asks, its run’s owner, and when it is due, without reading it as a result', async () => {
     const step = {...item('inb_step8', 'approval', 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', 'Approve step 8 of EU fee benchmarks: Review and approve', '2026-12-21T09:31:00Z'), ends_at: '2026-12-22T16:00:00Z'};
     const urls: string[] = [];

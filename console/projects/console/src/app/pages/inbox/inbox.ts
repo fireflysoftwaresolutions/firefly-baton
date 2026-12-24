@@ -201,7 +201,10 @@ export class InboxPage {
     await Promise.all(
       items.map(async (item) => {
         try {
-          found.set(item.id, await this.factsOf(item));
+          const facts = await this.factsOf(item);
+          // An ask past its due time stays open (D123): it says so, rather than due at a time that has passed.
+          const late = facts.dueWord === 'due' && !!facts.due && new Date(facts.due).getTime() < this.clock.now().getTime();
+          found.set(item.id, late ? {...facts, dueWord: 'overdue since'} : facts);
         } catch {
           found.set(item.id, fallbackFacts(item));
         }
