@@ -41,9 +41,10 @@ test.describe('Inbox', () => {
       expect(Math.abs(side.y - (header.y + header.height))).toBeLessThanOrEqual(1);
       expect(side.y + side.height).toBeGreaterThanOrEqual(viewport.height - 1);
     }
-    // The sheet's actions stay on screen.
+    // The sheet's actions stay on screen, and the sheet never scrolls sideways.
     await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeInViewport({ratio: 1});
     await expect(sheet.getByRole('button', {name: 'Decline…'})).toBeInViewport({ratio: 1});
+    expect(await sheet.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBe(0);
   });
 
   test('opens and closes items where the reader scrolled to, and gives focus to the row of the last one shown', async ({page, world}) => {

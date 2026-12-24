@@ -86,6 +86,14 @@ legend {
   background: var(--raised);
   border-block-start: 1px solid var(--line);
 }
+/* A phone's detail has no padding of its own: the row bleeds through the sheet's alone. */
+@media (max-width: 759.98px) {
+  .detail > .actions,
+  .detail > form > .actions {
+    margin-inline: calc(-1 * var(--space-6));
+    padding-inline: var(--space-6);
+  }
+}
 .work {
   display: grid;
   gap: var(--space-1);
