@@ -507,8 +507,22 @@ async def test_an_item_the_unit_journaled_with_the_lock_it_holds_gets_no_lock_ch
 # Dependencies and hierarchy ----------------------------------------------------------------------------------------
 
 
+async def test_a_dependency_back_onto_its_blocker_is_refused_naming_both_items(harness: Harness) -> None:
+    """AC-97: T-1 blocks T-2; Ana's T-2 blocks T-1 is refused as a cycle that names both items, and T-1 stays
+    unblocked."""
+    first, second = await harness.new("first"), await harness.new("second")
+    await harness.service.add_dependency(principal(BEN), second, first)  # first blocks second
+
+    with pytest.raises(Conflict) as raised:
+        await harness.service.add_dependency(principal(ANA), first, second)  # second blocks first
+
+    assert raised.value.slug is ProblemType.DEPENDENCY_CYCLE
+    assert raised.value.extensions == {"blocker": second, "blocked": first}
+    assert (await harness.service.item(principal(ANA), first)).blocked_by_open == []
+
+
 async def test_a_dependency_that_closes_a_cycle_is_refused(harness: Harness) -> None:
-    """AC-97 (in part: the cycle named): A dependency cycle is refused."""
+    """A cycle through a third item is refused as well."""
     a, b, c = await harness.new("a"), await harness.new("b"), await harness.new("c")
     await harness.service.add_dependency(principal(BEN), b, a)  # a blocks b
     await harness.service.add_dependency(principal(BEN), c, b)  # b blocks c
