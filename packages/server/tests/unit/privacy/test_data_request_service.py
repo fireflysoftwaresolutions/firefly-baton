@@ -114,6 +114,17 @@ async def test_an_agent_holding_an_auditors_or_admins_token_lists_only_its_membe
     assert (await service(world).list(ADMIN_AGENT, page)).items == []
 
 
+async def test_an_admins_token_and_an_auditors_device_cli_list_and_read_every_members_requests(world: World) -> None:
+    """The admin token and the device CLI act as the person: like the console, they read every member's requests."""
+    admin_token = person("ada", role=OrgRole.ADMIN, token_kind="admin")  # noqa: S106 - a token kind, not a secret
+    auditor_cli = person("ben", role=OrgRole.AUDITOR, token_kind="device")  # noqa: S106 - a token kind, not a secret
+    request = await service(world).ask(ANA, RequestKind.EXPORT, None, None)
+    page = PageRequest.of(50, None)
+    for principal in (admin_token, auditor_cli):
+        assert [r.member_id for r in (await service(world).list(principal, page)).items] == [member("ana")]
+        assert (await service(world).readable(principal, request.id)).id == request.id
+
+
 async def test_an_agent_holding_an_auditors_token_reads_another_members_request_as_unknown(world: World) -> None:
     request = await service(world).ask(ANA, RequestKind.EXPORT, None, None)
     with pytest.raises(NotFound):
