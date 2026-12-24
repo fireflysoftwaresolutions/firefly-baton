@@ -100,9 +100,11 @@ Then finish moving your organization:
 
 ## Change the secret before it expires
 
-Thirty days before the date you entered, and on that day, every admin gets an inbox notice such as "The client
-secret of Acme Entra ID ends on 2027-03-01; enter a new one before then." The page shows the secret's last 4
-characters and its end date.
+Thirty days before the date you entered, every admin gets an inbox notice such as
+"Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." **Sign-in** shows the same notice
+through that date. On the date, the inbox notice says that the secret ends today; [Rotate keys and
+tokens](../operations/rotate-keys-and-tokens.md#the-identity-providers-client-secrets) quotes each notice. The page
+shows the secret's last 4 characters and its end date.
 
 1. Add a new client secret in Entra ID.
 2. On **Sign-in**, select **Change settings**, enter it under **New client secret** with its end date, and select
