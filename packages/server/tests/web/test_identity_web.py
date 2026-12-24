@@ -371,7 +371,8 @@ def test_a_replayed_callback_sets_no_cookie_and_names_the_problem(sign_in: SignI
 
 
 def test_a_sign_in_without_an_invitation_is_asked_for_one(sign_in: SignIn) -> None:
-    """The console says "Ask an Acme admin for an invitation." for this slug (R61.6, AC-428), never access denied."""
+    """The console says "Ask an Acme admin for an invitation." for this slug (R61.6, AC-428 (in part: the words)),
+    never access denied."""
     state = _start(sign_in)
     attempt = sign_in.world.attempts.rows[state]
     sign_in.world.provider.claims = sign_in.world.claims(attempt.nonce, email="stranger@example.org")

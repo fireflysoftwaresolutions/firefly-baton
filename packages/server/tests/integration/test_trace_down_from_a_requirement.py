@@ -48,8 +48,9 @@ async def test_a_trace_down_from_a_requirement_reaches_its_items_activities_sess
     start_session: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
-    """AC-123: P-1 is approved, T-1 and T-2 link to P-1#R4, each has an activity that recorded a result, and T-1's
-    result has a passing check. Lea's walk from P-1#R4 answers T-1 and T-2, their activities, the session, the
+    """AC-123 (in part: the walk goes both ways; down alone must reach the sessions and people): P-1 is
+    approved, T-1 and T-2 link to P-1#R4, each has an activity that recorded a result, and T-1's result has a
+    passing check. Lea's walk from P-1#R4 answers T-1 and T-2, their activities, the session, the
     agent and Ana, and both results with their verification states (passed and recorded)."""
     url = application.url
     ana = await issue(organization)

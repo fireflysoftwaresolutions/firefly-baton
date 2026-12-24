@@ -122,7 +122,7 @@ AC-119	named	A dry run writes nothing
 AC-120	named	A commit result is linked to the whole chain
 AC-121	named	A newer check changes the verification state
 AC-122	open	Trace up from a commit
-AC-123	named	Trace down from a requirement
+AC-123	open	Trace down from a requirement
 AC-124	open	A commit with no session is unattributed
 AC-125	named	Carried claims survive the sender's session end
 AC-126	named	A decline returns the claims to a live sender
@@ -135,7 +135,7 @@ AC-133	named	An unanswered request expires
 AC-134	named	A guided decision is answered only by its person
 AC-135	open	One inbox across projects
 AC-136	named	Agents read the delivery policy
-AC-137	named	A team-visibility project is invisible outside the team
+AC-137	open	A team-visibility project is invisible outside the team
 AC-138	named	A grant gives a member outside the team a project role
 AC-139	open	A new organization works with no setup, and a project has one owning team
 AC-140	named	[e2e] Agents learn of others' claims in their next hook or tool answer
@@ -354,7 +354,7 @@ AC-355	open	The inbox lists first what waits on you
 AC-356	named	A teammate's reason reaches the agent as their own text
 AC-357	named	A viewer reads and never writes
 AC-358	named	Revoking a grant hands the work over
-AC-359	open	A chat saves a new plan, and chat hosts list the core set
+AC-359	named	A chat saves a new plan, and chat hosts list the core set
 AC-360	named	A member is found by email, and an import that maps others needs the admin token
 AC-361	named	An import with a broken audit chain says so and exits 3
 AC-362	named	A server failure says whether to run the command again

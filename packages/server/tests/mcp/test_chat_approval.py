@@ -341,7 +341,7 @@ async def test_a_chat_lists_the_core_set_and_saves_a_plan_without_a_reason_in_it
     deployment: BatonDatabase,  # noqa: F811
     pyfly_application: PyFlyApplication,  # noqa: F811
 ) -> None:
-    """AC-359 (in part: the criterion counts 58 tools, the contract 59): Ana works only in claude.ai, connected through
+    """AC-359: Ana works only in claude.ai, connected through
     the Claude connector, and Ben's Claude Code is connected to MCP, each with the token its sign-in gave it. Ana's chat
     lists the 21 tools of the core set, baton_plan_new among them; Ben's Claude Code session and a connector at /mcp/all
     list every tool of the contract. Ana's chat saves the plan "DE fee sources" with a body and no reason: it is at

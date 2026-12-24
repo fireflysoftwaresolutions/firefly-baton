@@ -51,7 +51,7 @@ async def ledger_of_its_team(baton: Any, organization: Organization) -> tuple[uu
 async def test_ben_outside_the_ledger_team_does_not_list_ledger_and_lia_of_the_team_does(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
-    """AC-137 (in part: asking who holds a path in Ledger answers 200, the path not coordinated, not 404): Ledger
+    """AC-137 (in part: the list; the who-holds 404 is the web test's): Ledger
     is owned by the Ledger team with visibility team, and Ben is in no Ledger team and has no grant; Ben lists
     projects and Ledger is not in his list, while Lia of the Ledger team lists it."""
     team, _ = await ledger_of_its_team(baton, organization)

@@ -1,5 +1,6 @@
 """A check that names its project answers a project the caller may not see as it answers one that does not exist
-(R1.5, AC-137): 404 not-found, so the answer never tells an existing hidden project from a missing one."""
+(R1.5, AC-137 (in part: on the web store)): 404 not-found, so the answer never tells an existing hidden project
+from a missing one."""
 
 import uuid
 
@@ -16,7 +17,8 @@ def check_in(project: uuid.UUID) -> dict[str, object]:
 
 
 def test_a_check_naming_a_hidden_project_answers_as_one_naming_a_missing_project(web: Web) -> None:  # noqa: F811
-    """AC-137 (R2.9): Ben, outside the team that owns the project, asks who holds src/a.py in it: 404."""
+    """AC-137 (in part: the hidden project is the test store's) (R2.9): Ben, outside the team that owns the
+    project, asks who holds src/a.py in it: 404."""
     web.world.store.single_sources[PROJECT] = SOURCE
     web.world.store.hidden_projects.add(PROJECT)
     web.world.store.hidden_projects.add(MISSING)  # the directory gives no role on a project that does not exist
