@@ -19,7 +19,6 @@ from typing import Literal
 
 SHARE_OF_FREE = 0.8
 SUPPORTED_DIRECTORIES = 50_000
-SUPPORTED_FILES = 500_000
 SYSCTL = "sysctl fs.inotify.max_user_watches=524288"
 PERSIST = "and keep it in /etc/sysctl.d/"
 NETWORK_TYPES = frozenset(

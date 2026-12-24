@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -68,10 +68,6 @@ class Redactor:
 
     found: Counter[str] = field(default_factory=Counter[str])
 
-    @property
-    def total(self) -> int:
-        return sum(self.found.values())
-
     def text(self, value: str) -> str:
         for rule, pattern in _COMPILED:
             marker = f"[redacted:{rule}]"
@@ -98,11 +94,3 @@ class Redactor:
         if isinstance(value, list):
             return [self.value(item) for item in value]
         return value
-
-
-def findings(value: str) -> Iterator[str]:
-    """The rule of each secret in ``value``, without changing it."""
-    for rule, pattern in _COMPILED:
-        for match in pattern.finditer(value):
-            if _random(match):
-                yield rule

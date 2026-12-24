@@ -76,10 +76,6 @@ class Index:
         row = self._db.execute("SELECT * FROM files WHERE path = ?", (path,)).fetchone()
         return _entry(row) if row else None
 
-    def by_inode(self, inode: int) -> list[Entry]:
-        rows = self._db.execute("SELECT * FROM files WHERE inode = ? ORDER BY path", (inode,)).fetchall()
-        return [_entry(row) for row in rows]
-
     def under(self, folder: str) -> list[Entry]:
         """Every entry inside the wire folder ``folder`` (a folder that may have gone as a whole)."""
         prefix = folder.rstrip("/") + "/"

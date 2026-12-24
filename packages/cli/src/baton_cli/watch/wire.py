@@ -132,10 +132,6 @@ class Sender:
         """What waits to be sent, oldest first."""
         return list(self._pending.values())
 
-    @property
-    def idle(self) -> bool:
-        return not self._pending
-
     def flush(self) -> None:
         """Send at most one batch, if 2 seconds passed since the last one; buffer the queue while baton is away."""
         now = self._clock()

@@ -37,16 +37,6 @@ from baton_protocol.hooks.render import Decision, render
 
 MAX_STDIN = 4 * 1024 * 1024
 HOST_ARGUMENTS = ("claude-code", "codex")
-EVENT_ARGUMENTS: Mapping[str, str] = {
-    "session-start": "SessionStart",
-    "prompt": "UserPromptSubmit",
-    "pre-tool": "PreToolUse",
-    "post-tool": "PostToolUse",
-    "stop": "Stop",
-    "session-end": "SessionEnd",
-    "subagent-start": "SubagentStart",
-    "subagent-stop": "SubagentStop",
-}
 START_BUDGET = 3.0
 EVENT_BUDGET = 1.5
 END_BUDGET: Mapping[str, float] = {"claude-code": 0.9, "codex": 0.7}

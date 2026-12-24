@@ -123,7 +123,6 @@ class ChainRecord:
     line: int
     record: dict[str, Any]
     link: Link
-    hash_checked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +151,6 @@ class Unit:
     chain: str
     records: list[ChainRecord] = field(default_factory=list[ChainRecord])
     first_break: ChainBreak | None = None
-    v1_lines: int = 0
 
 
 def _verify_file(unit: Unit, path: Path, rel: str, state: ChainState) -> None:
@@ -194,10 +192,8 @@ def _verify_file(unit: Unit, path: Path, rel: str, state: ChainState) -> None:
             if want is not None and record.get("prev") != want:
                 unit.first_break = ChainBreak(rel, number, "unlinked", "the record does not link to the one before it")
                 continue
-            unit.records.append(ChainRecord(unit.chain, len(unit.records) + 1, rel, number, record, link, not cleaned))
+            unit.records.append(ChainRecord(unit.chain, len(unit.records) + 1, rel, number, record, link))
             continue
-        if isinstance(value, dict):
-            unit.v1_lines += 1
         state.blind = state.blind or _stand_in(value)
         state.tail += raw
     state.carry = carry

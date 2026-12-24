@@ -167,9 +167,5 @@ def test_the_native_reader_finds_what_keyring_wrote_in_the_os_store() -> None:
     store.set(item, "btn_ses_native", expires_in=60)
     try:
         assert read_secret(item, environment) == "btn_ses_native"
-        if sys.platform == "win32":
-            from baton_cli.hook.secrets import windows_persistence
-
-            assert windows_persistence(item) == 2
     finally:
         store.delete(item)

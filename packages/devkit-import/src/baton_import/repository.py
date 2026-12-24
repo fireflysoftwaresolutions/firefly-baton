@@ -23,7 +23,6 @@ HISTORY_FOLDERS = ("projects", "initiatives", "plans", "policies", "registry.jso
 @dataclass(frozen=True, slots=True)
 class Revision:
     commit: str
-    time: int
     text: str
 
 
@@ -93,7 +92,7 @@ class HandoffRepository:
         """Every committed version of the file, oldest first."""
         commits = list(reversed(self._commits().get(rel, [])))
         texts = self._blobs([f"{commit}:{rel}" for commit, _ in commits])
-        return [Revision(commit, when, text) for (commit, when), text in zip(commits, texts, strict=True) if text]
+        return [Revision(commit, text) for (commit, _), text in zip(commits, texts, strict=True) if text]
 
     def _blobs(self, specs: list[str]) -> list[str]:
         """The text of each ``<commit>:<path>`` through one ``git cat-file --batch``; "" for one that is missing."""

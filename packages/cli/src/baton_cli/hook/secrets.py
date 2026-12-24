@@ -54,7 +54,7 @@ def read_secret(item: Item, environment: Mapping[str, str]) -> str | None:
         if sys.platform == "darwin":
             return _macos_read(item)
         if sys.platform == "win32":
-            return _windows_read(item)[0]
+            return _windows_read(item)
         if sys.platform.startswith("linux"):
             found = _linux_kernel_read(item)
             return found if found is not None else _keyring_get(item)
@@ -139,10 +139,10 @@ def _macos_read(item: Item) -> str | None:
                 core.CFRelease(reference)
 
 
-def _windows_read(item: Item) -> tuple[str | None, int | None]:
-    """The secret and its persistence (``CRED_PERSIST_*``) of the generic credential ``item.service``."""
+def _windows_read(item: Item) -> str | None:
+    """The secret of the generic credential ``item.service``."""
     if sys.platform != "win32":
-        return None, None
+        return None
     import ctypes
     from ctypes import POINTER, Structure, byref, wintypes
 
@@ -171,17 +171,12 @@ def _windows_read(item: Item) -> tuple[str | None, int | None]:
     read.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, POINTER(POINTER(Credential))]
     pointer = POINTER(Credential)()
     if not read(item.service, 1, 0, byref(pointer)):  # 1: CRED_TYPE_GENERIC; error 1168 is "not found"
-        return None, None
+        return None
     try:
         credential = pointer.contents
         if credential.UserName != item.username:
-            return None, None
+            return None
         blob = ctypes.string_at(credential.CredentialBlob, credential.CredentialBlobSize)
-        return blob.decode("utf-16-le"), int(credential.Persist)
+        return blob.decode("utf-16-le")
     finally:
         advapi32.CredFree(pointer)
-
-
-def windows_persistence(item: Item) -> int | None:
-    """The ``Persist`` value of a Credential Manager entry (2 is ``CRED_PERSIST_LOCAL_MACHINE``), for doctor."""
-    return _windows_read(item)[1]
