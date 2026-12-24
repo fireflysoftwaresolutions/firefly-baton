@@ -87,7 +87,7 @@ async def revision_waits(database: BatonDatabase, deadline: float) -> None:
     raise AssertionError("revision 0073 never waited for the running version's transaction")
 
 
-async def read_decisions_while_the_revision_waits(database: BatonDatabase) -> tuple[int | None, str, Any, int]:
+async def read_decisions_while_the_revision_waits(database: BatonDatabase) -> tuple[int | None, str, Any, Any]:
     org = await create_organization(database)
     loop = asyncio.get_running_loop()
     async with database.transaction("baton_app", org.id) as writer:  # a write of the running version: a decision
@@ -118,7 +118,7 @@ async def read_decisions_while_the_revision_waits(database: BatonDatabase) -> tu
     output, _ = await asyncio.wait_for(revision.communicate(), timeout=180)
     async with database.connect() as connection:
         version = await connection.fetchval("SELECT version_num FROM baton.alembic_version")
-    return revision.returncode, output.decode(errors="replace")[-2000:], version, int(decisions)
+    return revision.returncode, output.decode(errors="replace")[-2000:], version, decisions
 
 
 def test_decisions_are_read_while_the_revision_waits_for_a_transaction_that_writes_one(
