@@ -30,11 +30,28 @@ WAITERS = (
     "chapters0/**",
     "data/**",
     "data/2026/*.csv",
+    "capítulos/**",
+    "capítulos/índice.md",
+    "capítulo/**",
+    "capítulos-viejos/**",
 )
 """Waiting patterns around the edges of a prefix's range: ``chapters-old`` and ``chapters0`` sort right before and
-right after everything under ``chapters/``, and ``chapter`` is a shorter sibling, not an ancestor."""
+right after everything under ``chapters/``, and ``chapter`` is a shorter sibling, not an ancestor; the same edges with
+a key past ASCII, whose UTF-8 bytes sort after every ASCII one."""
 
-PREFIXES = ("", "chapters", "chapters/01.md", "chapters/appendix", "chapter", "data", "data/2026", "notes", "chapters0")
+PREFIXES = (
+    "",
+    "chapters",
+    "chapters/01.md",
+    "chapters/appendix",
+    "chapter",
+    "data",
+    "data/2026",
+    "notes",
+    "chapters0",
+    "capítulos",
+    "capítulos/índice.md",
+)
 
 
 @pytest.fixture
@@ -95,3 +112,35 @@ async def test_the_waiting_claims_near_any_prefixes_are_exactly_those_the_narrow
             named = sorted(waiting[claim.id] for claim in found)
             expected = sorted(pattern for pattern in WAITERS if near_by_rule(pattern, prefixes))
             assert named == expected, prefixes
+
+
+async def test_each_source_is_narrowed_by_its_own_prefixes(baton: Any, coordination: Any, organization: Any) -> None:
+    """Two sources in one read: a source's waiters are narrowed by that source's prefixes, never by the other's."""
+    other = await second_source(baton, organization)
+    ben = await session_in(baton, organization)
+    here = await path_claim(baton, organization, ben, "chapters/**", state="waiting")
+    for pattern in ("data/**", "data/2026/**"):  # on the other source's line, and under its prefix
+        await path_claim(baton, organization, ben, pattern, state="waiting")
+    there = await path_claim(baton, organization, ben, "data/**", state="waiting", source_id=other)
+    for pattern in ("chapters/**", "chapters/01.md"):
+        await path_claim(baton, organization, ben, pattern, state="waiting", source_id=other)
+    scopes = [f"path:{organization.source_id}", f"path:{other}"]
+    near = {organization.source_id: ["chapters"], other: ["data"]}
+
+    found = await in_unit(settings(organization), lambda: claims.waiting_in_scopes(organization.id, scopes, near=near))
+
+    assert {claim.id for claim in found} == {here, there}
+
+
+async def second_source(baton: Any, org: Any) -> uuid.UUID:
+    """Another git source of the organization, as a second repository of the project."""
+    source = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        url = f"https://git.example.test/{org.slug}/{source.hex[:8]}"
+        await connection.execute(
+            "INSERT INTO baton.sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'git', $3, $3)",
+            org.id,
+            source,
+            url,
+        )
+    return source

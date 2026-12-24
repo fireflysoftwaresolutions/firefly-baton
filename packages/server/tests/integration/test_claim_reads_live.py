@@ -65,9 +65,12 @@ async def path_claim(
     hold: dt.timedelta = dt.timedelta(hours=8),
     age: dt.timedelta = dt.timedelta(0),
     connector_lease: dt.timedelta | None = None,
+    source_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
-    """A path claim of the organization's source, requested ``age`` ago; a connector claim with ``connector_lease``."""
+    """A path claim of the organization's source (or ``source_id``), requested ``age`` ago; a connector claim with
+    ``connector_lease``."""
     claim_id = uuid.uuid4()
+    source = source_id or org.source_id
     parsed = parse_pattern(pattern)
     branch_key = parse_pattern(branch, branch=True).pattern_key
     granted = state == "granted"
@@ -86,14 +89,14 @@ async def path_claim(
             "CASE WHEN $9 IN ('waiting', 'granted') THEN NULL ELSE now() END)",
             org.id,
             claim_id,
-            f"path:{org.source_id}",
+            f"path:{source}",
             org.project_id,
             lease_class,
             "advisory" if connector_lease is not None else "enforced",
             session_id,
             org.member_id,
             state,
-            org.source_id,
+            source,
             branch,
             branch_key,
             granted,
@@ -106,7 +109,7 @@ async def path_claim(
             "is_literal) VALUES ($1, $2, 0, $3, $4, $5, $6, $7)",
             org.id,
             claim_id,
-            org.source_id,
+            source,
             parsed.pattern,
             parsed.pattern_key,
             parsed.prefix_key,
