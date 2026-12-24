@@ -120,7 +120,7 @@ AC-117	open	An unknown identity becomes a placeholder
 AC-118	named	The devkit audit chain is checked on import
 AC-119	named	A dry run writes nothing
 AC-120	open	A commit result is linked to the whole chain
-AC-121	open	A newer check changes the verification state
+AC-121	named	A newer check changes the verification state
 AC-122	open	Trace up from a commit
 AC-123	open	Trace down from a requirement
 AC-124	open	A commit with no session is unattributed
@@ -141,7 +141,7 @@ AC-139	open	A new organization works with no setup, and a project has one owning
 AC-140	named	[e2e] Agents learn of others' claims in their next hook or tool answer
 AC-141	named	[e2e] Both MCP versions are served
 AC-142	named	Every tool is titled and annotated
-AC-143	open	One skill reaches every host that loads skills
+AC-143	named	One skill reaches every host that loads skills
 AC-144	named	[e2e] Enforcement holds when a host hook fails
 AC-145	open	The host is read from the payload
 AC-146	named	The doctor finds an untrusted hook

@@ -11,9 +11,8 @@ PLUGINS = ("integrations/claude-code-plugin", "integrations/codex-plugin")
 
 
 def test_both_plugins_carry_the_same_baton_skill_which_says_to_check_before_editing() -> None:
-    """AC-143 (in part: each plugin carries it at skills/baton/, not under .claude/skills/ and .agents/skills/): the
-    Claude Code and Codex plugin packages are read; both carry the portable baton SKILL.md byte for byte, and it
-    tells the agent to call baton_check before it edits files."""
+    """AC-143: the Claude Code and Codex plugin packages are read; both carry the portable baton SKILL.md byte for
+    byte at skills/baton/SKILL.md, and it tells the agent to call baton_check before it edits files."""
     source = (ROOT / "integrations/skill/baton/SKILL.md").read_bytes()
     carried = {plugin: (ROOT / plugin / "skills/baton/SKILL.md").read_bytes() for plugin in PLUGINS}
 
