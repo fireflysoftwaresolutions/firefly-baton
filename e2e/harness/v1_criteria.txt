@@ -15,7 +15,7 @@ AC-10	named	The default branch scope covers every branch
 AC-11	named	Heartbeats renew a lease without changing its token
 AC-12	named	[e2e] An unrenewed lease expires and the next waiter is granted
 AC-13	named	An old fencing token is rejected
-AC-14	open	A returning session learns it lost its claim
+AC-14	named	A returning session learns it lost its claim
 AC-15	named	Waking from sleep lists what was lost and reclaims what is free
 AC-16	named	[e2e] A directory claim covers its files, new files included
 AC-17	named	A shared file claim makes a directory exclusive claim wait

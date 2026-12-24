@@ -338,6 +338,7 @@ process step, named in the gap, not by a test.
 | AC-9 | R3.2, R3.3 | `packages/protocol/tests/paths/test_overlap.py::test_a_check_of_another_spelling_meets_the_claim_on_the_same_file` | unit | proved | |
 | AC-10 | R3.6 | `packages/server/tests/web/test_coordination_claims.py::test_a_claim_made_without_a_branch_scope_covers_every_branch_for_others_and_for_its_own_session` | web | proved | |
 | AC-11 | R4.1, R4.2 | `packages/server/tests/web/test_hook_claims_over_time.py::test_heartbeats_every_thirty_seconds_for_two_hours_keep_the_claim_and_its_token` | web | proved | |
+| AC-14 | R4.9 | `packages/server/tests/web/test_hook_claims_over_time.py::test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_and_who_holds_it_since_when` | web | proved | |
 | AC-15 | R4.4 | `packages/server/tests/web/test_hook_claims_over_time.py::test_a_session_waking_from_sleep_hears_which_lost_claim_ben_holds_and_claims_the_free_file_again` | web | proved | |
 | AC-17 | R5.1, R7.1 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_directory_claim_waits_first_behind_a_shared_file_claim_and_is_granted_at_its_release` | unit | proved | |
 | AC-20 | R5.8 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_second_intent_claim_on_one_file_is_granted_and_its_answer_lists_the_first`; `e2e/scenarios/test_contention.py::test_a_renewed_intent_claim_lists_the_other_intent_holder_too` (Ana's renewed answer lists Ben's claim) | unit, e2e | proved | |

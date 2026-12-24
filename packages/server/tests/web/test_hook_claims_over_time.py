@@ -154,9 +154,9 @@ async def test_heartbeats_every_thirty_seconds_for_two_hours_keep_the_claim_and_
 async def test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_and_who_holds_it_since_when(
     client: PyFlyTestClient, world: Slice
 ) -> None:
-    """AC-14 (in part: the text never says the claim expired): Ana's claim on src/api/** expires while her session is
-    stale and Ben claims it at 10:42; her next edit of src/api/users.py through the hook is denied, the answer lists
-    her claim as lost because it expired, and its text says that Ben holds the path since 10:42."""
+    """AC-14: Ana's claim on src/api/** expires while her session is stale and Ben claims it at 10:42; her next edit of
+    src/api/users.py through the hook is denied, the answer lists her claim as lost because it expired, and its text
+    says that her claim expired, when, and that Ben holds the path since 10:42."""
     wire, ana = started(client, "ana")
     held = await claim(world, "ana", ana, "src/api/**")
     world.clock.advance(minutes=2)
@@ -182,6 +182,12 @@ async def test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_an
     assert [(lost["claim"], lost["reason"]) for lost in denied["lost"]] == [(encode("clm", held.claim.id), "expired")]
     assert [conflict["claim"] for conflict in denied["conflicts"]] == [encode("clm", bens.claim.id)]
     assert "src/api/users.py is held by Ben (Claude Code on ben-mbp) since 10:42" in denied["text"]
+    expired_at = world.claims_store.rows[held.claim.id].ended_at
+    assert expired_at is not None
+    assert (
+        f"your claim {encode('clm', held.claim.id)} expired at {expired_at:%H:%M} "
+        "and is held by Ben (Claude Code on ben-mbp) now"
+    ) in denied["text"]
 
 
 async def test_a_session_waking_from_sleep_hears_which_lost_claim_ben_holds_and_claims_the_free_file_again(

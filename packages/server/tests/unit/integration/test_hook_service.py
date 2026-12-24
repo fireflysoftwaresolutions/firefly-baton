@@ -480,7 +480,7 @@ async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_whe
     assert [(item["claim"], item["reason"], item["at"]) for item in wire["lost"]] == [
         (encode("clm", held.claim.id), "broken", format_time(START))
     ]
-    assert f"you no longer hold {encode('clm', held.claim.id)}" in wire["text"]
+    assert f"your claim {encode('clm', held.claim.id)} broken at {START:%H:%M}" in wire["text"]
 
 
 async def test_a_commit_hook_records_the_commit_with_its_author_and_never_the_email_hash() -> None:

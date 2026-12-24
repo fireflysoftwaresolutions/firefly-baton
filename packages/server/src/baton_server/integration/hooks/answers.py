@@ -287,11 +287,16 @@ def conflict_wire(conflict: ConflictView) -> dict[str, Any]:
 
 
 def lost_line(lost: Sequence[Lost]) -> str:
+    """Each lost claim, at most 3 and the count of the rest: why and when it ended, and who holds it now (R4.9)."""
     if not lost:
         return ""
-    names = ", ".join(encode("clm", item.claim_id) for item in lost[:3])
-    more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
-    return f"baton: you no longer hold {names}{more}; check before editing those paths again."
+    parts = [
+        f"your claim {encode('clm', item.claim_id)} {item.reason} at {clock_time(item.at)}"
+        + (f" and is held by {holder_phrase(item.new_holder)} now" if item.new_holder is not None else "")
+        for item in lost[:3]
+    ]
+    more = f"; and {len(lost) - 3} more" if len(lost) > 3 else ""
+    return f"baton: {'; '.join(parts)}{more}; check before editing those paths again."
 
 
 def notices_line(notices: Sequence[NoticeView]) -> str:
