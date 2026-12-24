@@ -1,4 +1,4 @@
-"""What each wheel and sdist of a release holds, and what PyPI shows of it, before anything is published.
+"""What each wheel and sdist of a release holds, and the metadata it carries, before anything is published.
 
 Each test writes a wheel and an sdist the way ``uv build`` lays them out (the package, its dist-info with METADATA
 and the license files; the sdist's top folder with PKG-INFO and the same files), gets one thing wrong, and asserts
@@ -234,7 +234,7 @@ def test_a_wheel_whose_version_is_not_the_tags_is_refused(dist: Path) -> None:
     ]
 
 
-def test_the_metadata_pypi_shows_is_complete(dist: Path) -> None:
+def test_the_metadata_people_read_is_complete(dist: Path) -> None:
     _wheel(
         dist,
         fields={
@@ -259,15 +259,16 @@ def test_the_metadata_pypi_shows_is_complete(dist: Path) -> None:
     ]
 
 
-def test_a_readme_link_pypi_cannot_follow_is_refused(dist: Path) -> None:
-    """PyPI shows the README without the repository around it: a relative file link leads nowhere there."""
+def test_a_readme_link_that_leads_nowhere_outside_the_repository_is_refused(dist: Path) -> None:
+    """The README travels inside the file without the repository around it: a relative file link leads nowhere."""
     readme = (
         README + "\nSee [the reference](../../docs/cli.md), [Install](#install) and [uv](https://docs.astral.sh/uv/).\n"
     )
     _wheel(dist, readme=readme)
 
     assert problems(dist, VERSION) == [
-        f"{WHEEL}: its description links to ../../docs/cli.md, which PyPI cannot follow; link to the file on GitHub"
+        f"{WHEEL}: its description links to ../../docs/cli.md, which leads nowhere outside the repository; link to "
+        "the file on GitHub"
     ]
 
 

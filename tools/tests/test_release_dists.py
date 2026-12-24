@@ -1,11 +1,15 @@
-"""What a release publishes to PyPI: exactly the four client distributions, at the tag's version, with the license.
+"""What a release ships: exactly the four client distributions, at the tag's version, with the license, each naming
+the others by the release's wheel URL and its SHA-256.
 
-Each test writes the files the check reads (wheels with their METADATA, sdists with their top folder) the way
-``uv build`` names them, then gets one of them wrong and asserts what the check reports.
+Most tests write the files the check reads (wheels with their METADATA, sdists with their top folder and PKG-INFO)
+the way ``uv build`` names them, then get one of them wrong and assert what the check reports. One test runs the
+real build of the four packages.
 """
 
 from __future__ import annotations
 
+import email.parser
+import hashlib
 import io
 import subprocess
 import sys
@@ -15,9 +19,27 @@ from pathlib import Path
 
 import pytest
 
-from tools.release_dists import NOT_PUBLISHED, PUBLISHED, ROOT, expected_files, main, problems
+from tools.release_dists import (
+    NOT_PUBLISHED,
+    PUBLISHED,
+    ROOT,
+    build,
+    expected_files,
+    folder,
+    main,
+    package_version,
+    problems,
+    reference,
+    release_base,
+    wheel_name,
+)
 
 VERSION = "26.12.0"
+BASE = release_base(VERSION)
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _wheel(dist: Path, name: str, version: str, requires: tuple[str, ...] = (), license_file: bool = True) -> None:
@@ -26,43 +48,69 @@ def _wheel(dist: Path, name: str, version: str, requires: tuple[str, ...] = (), 
     lines = ["Metadata-Version: 2.4", f"Name: {name}", f"Version: {version}"]
     lines += ["License-File: LICENSE"] if license_file else []
     lines += [f"Requires-Dist: {requirement}" for requirement in requires]
-    with zipfile.ZipFile(dist / f"{stem}-{version}-py3-none-any.whl", "w") as wheel:
+    with zipfile.ZipFile(dist / wheel_name(name, version), "w") as wheel:
         wheel.writestr(f"{info}/METADATA", "\n".join(lines) + "\n")
         if license_file:
             wheel.writestr(f"{info}/licenses/LICENSE", "Apache License\n")
 
 
 def _sdist(
-    dist: Path, name: str, version: str, files: tuple[str, ...] = ("PKG-INFO", "pyproject.toml", "LICENSE")
+    dist: Path,
+    name: str,
+    version: str,
+    files: tuple[str, ...] = ("PKG-INFO", "pyproject.toml", "LICENSE"),
+    requires: tuple[str, ...] = (),
 ) -> None:
     top = f"{name.replace('-', '_')}-{version}"
     with tarfile.open(dist / f"{top}.tar.gz", "w:gz") as sdist:
         for file in files:
-            data = b"x\n"
+            lines = [f"Name: {name}", f"Version: {version}", *(f"Requires-Dist: {r}" for r in requires)]
+            data = ("\n".join(lines) + "\n").encode() if file == "PKG-INFO" else b"x\n"
             member = tarfile.TarInfo(f"{top}/{file}")
             member.size = len(data)
             sdist.addfile(member, io.BytesIO(data))
 
 
-def _requires(name: str, version: str) -> tuple[str, ...]:
+def _requires(dist: Path, name: str, version: str) -> tuple[str, ...]:
+    """What uv build writes for ``name``: the references to the wheels already in ``dist``, and a third party."""
+
+    def ref(other: str) -> str:
+        return reference(other, version, release_base(version), _digest(dist / wheel_name(other, version)))
+
     if name == "firefly-baton-cli":
         return (
-            f"firefly-baton-sdk=={version}",
+            ref("firefly-baton-sdk"),
+            ref("firefly-baton-protocol"),
             "keyring>=25.7.0",
-            f"firefly-baton-devkit-import=={version} ; extra == 'devkit'",
+            f"{ref('firefly-baton-devkit-import')} ; extra == 'devkit'",
         )
-    return () if name == "firefly-baton-protocol" else (f"firefly-baton-protocol=={version}",)
+    if name == "firefly-baton-devkit-import":
+        return (ref("firefly-baton-sdk"), ref("firefly-baton-protocol"))
+    return () if name == "firefly-baton-protocol" else (ref("firefly-baton-protocol"), "httpx>=0.28.1")
+
+
+def _release(folder_: Path, version: str) -> None:
+    for name in PUBLISHED:  # in build order, so each reference names a wheel already there
+        requires = _requires(folder_, name, version)
+        _wheel(folder_, name, version, requires)
+        _sdist(folder_, name, version, requires=requires)
+
+
+def _dependents(dist: Path, changed: str) -> None:
+    """Write again the distributions after ``changed``, so their references name its new wheel."""
+    for name in PUBLISHED[PUBLISHED.index(changed) + 1 :]:
+        requires = _requires(dist, name, VERSION)
+        _wheel(dist, name, VERSION, requires)
+        _sdist(dist, name, VERSION, requires=requires)
 
 
 @pytest.fixture
 def dist(tmp_path: Path) -> Path:
-    folder = tmp_path / "dist"
-    folder.mkdir()
-    for name in PUBLISHED:
-        _wheel(folder, name, VERSION, _requires(name, VERSION))
-        _sdist(folder, name, VERSION)
-    (folder / ".gitignore").write_text("*\n")  # uv build writes it; nothing uploads it
-    return folder
+    folder_ = tmp_path / "dist"
+    folder_.mkdir()
+    _release(folder_, VERSION)
+    (folder_ / ".gitignore").write_text("*\n")  # uv build writes it; nothing uploads it
+    return folder_
 
 
 def test_the_four_client_distributions_pass(dist: Path) -> None:
@@ -75,37 +123,60 @@ def test_the_server_is_never_published(dist: Path) -> None:
     assert "firefly-baton-server" not in PUBLISHED
     _wheel(dist, "firefly-baton-server", VERSION)
     assert problems(dist, VERSION) == [
-        f"firefly_baton_server-26.12.0-py3-none-any.whl: in {dist}, but the release publishes no such file"
+        f"firefly_baton_server-26.12.0-py3-none-any.whl: in {dist}, but the release ships no such file"
     ]
 
 
 def test_a_wheel_without_the_license_file_is_refused(dist: Path) -> None:
-    _wheel(dist, "firefly-baton-sdk", VERSION, _requires("firefly-baton-sdk", VERSION), license_file=False)
+    requires = _requires(dist, "firefly-baton-sdk", VERSION)
+    _wheel(dist, "firefly-baton-sdk", VERSION, requires, license_file=False)
+    _dependents(dist, "firefly-baton-sdk")
     found = problems(dist, VERSION)
     assert len(found) == 1, found
     assert found[0].startswith("firefly_baton_sdk-26.12.0-py3-none-any.whl: no LICENSE file")
 
 
-@pytest.mark.parametrize(
-    "requirement",
-    ["firefly-baton-sdk>=26.12.0", "firefly-baton-sdk==26.12.0.dev0", "firefly-baton-sdk==26.12.0.dev0;extra=='x'"],
-)
-def test_a_pin_to_anything_but_the_release_is_refused(dist: Path, requirement: str) -> None:
-    _wheel(dist, "firefly-baton-cli", VERSION, (requirement,))
+def _wrong(dist: Path, case: str) -> str:
+    protocol = _digest(dist / wheel_name("firefly-baton-protocol", VERSION))
+    if case == "an == pin":
+        return f"firefly-baton-protocol=={VERSION}"
+    if case == "another URL":
+        return reference("firefly-baton-protocol", VERSION, "https://example.org/baton", protocol)
+    return reference("firefly-baton-protocol", VERSION, BASE, "0" * 64)
+
+
+@pytest.mark.parametrize("case", ["an == pin", "another URL", "another hash"])
+def test_check_refuses_an_equals_pin_another_url_or_another_hash(dist: Path, case: str) -> None:
+    requirement = _wrong(dist, case)
+    _wheel(dist, "firefly-baton-sdk", VERSION, (requirement, "httpx>=0.28.1"))
+    _dependents(dist, "firefly-baton-sdk")  # so the SDK's own reference is the one problem
+    expected = reference(
+        "firefly-baton-protocol", VERSION, BASE, _digest(dist / wheel_name("firefly-baton-protocol", VERSION))
+    )
+    assert problems(dist, VERSION) == [
+        f"firefly_baton_sdk-26.12.0-py3-none-any.whl: requires {requirement!r}; it must be {expected!r} "
+        "(tools/release_dists.py build)"
+    ]
+
+
+def test_an_sdist_that_names_the_protocol_by_an_equals_pin_is_refused(dist: Path) -> None:
+    _sdist(dist, "firefly-baton-sdk", VERSION, requires=(f"firefly-baton-protocol=={VERSION}",))
     found = problems(dist, VERSION)
-    assert found == [f"firefly_baton_cli-26.12.0-py3-none-any.whl: requires {requirement!r}; pin it to ==26.12.0"]
+    assert len(found) == 1, found
+    assert found[0].startswith("firefly_baton_sdk-26.12.0.tar.gz: requires 'firefly-baton-protocol==26.12.0'")
 
 
-def test_a_pin_followed_by_its_marker_passes(dist: Path) -> None:
-    _wheel(dist, "firefly-baton-cli", VERSION, ("firefly-baton-devkit-import==26.12.0;extra=='devkit'",))
+def test_a_reference_followed_by_its_marker_passes(dist: Path) -> None:
+    requires = _requires(dist, "firefly-baton-cli", VERSION)
+    assert requires[-1].endswith("; extra == 'devkit'")
     assert problems(dist, VERSION) == []
 
 
 def test_a_requirement_on_the_server_is_refused(dist: Path) -> None:
     _wheel(dist, "firefly-baton-sdk", VERSION, (f"firefly-baton-server=={VERSION}",))
-    found = problems(dist, VERSION)
-    assert found == [
-        "firefly_baton_sdk-26.12.0-py3-none-any.whl: requires firefly-baton-server, which is not published to PyPI"
+    _dependents(dist, "firefly-baton-sdk")
+    assert problems(dist, VERSION) == [
+        "firefly_baton_sdk-26.12.0-py3-none-any.whl: requires firefly-baton-server, which no release ships"
     ]
 
 
@@ -117,6 +188,7 @@ def test_metadata_of_another_version_is_refused(dist: Path) -> None:
             f"{info}/METADATA", "Name: firefly-baton-protocol\nVersion: 26.12.0.dev0\nLicense-File: LICENSE\n"
         )
         archive.writestr(f"{info}/licenses/LICENSE", "Apache License\n")
+    _dependents(dist, "firefly-baton-protocol")
     assert problems(dist, VERSION) == [f"{wheel.name}: its metadata says firefly-baton-protocol 26.12.0.dev0"]
 
 
@@ -131,11 +203,43 @@ def test_a_missing_sdist_and_an_sdist_without_its_license_are_both_named(dist: P
 def test_check_exits_1_on_a_development_build(dist: Path, tmp_path: Path) -> None:
     other = tmp_path / "dev"
     other.mkdir()
-    for name in PUBLISHED:
-        _wheel(other, name, "26.12.0.dev0", _requires(name, "26.12.0.dev0"))
-        _sdist(other, name, "26.12.0.dev0")
+    _release(other, "26.12.0.dev0")
     assert main(["check", str(other), "v26.12.0"]) == 1
     assert main(["check", str(dist), "v26.12.0"]) == 0
+
+
+def test_check_with_a_url_base_wants_references_to_that_base(dist: Path) -> None:
+    local = "http://127.0.0.1:8123"
+    assert main(["check", str(dist), "v26.12.0"]) == 0
+    assert main(["check", str(dist), "v26.12.0", "--url-base", local]) == 1
+
+
+def _requires_dist(wheel: Path) -> list[str]:
+    with zipfile.ZipFile(wheel) as archive:
+        name = next(entry for entry in archive.namelist() if entry.endswith(".dist-info/METADATA"))
+        return email.parser.Parser().parsestr(archive.read(name).decode()).get_all("Requires-Dist", [])
+
+
+def test_built_wheels_name_each_other_by_release_url_and_hash(tmp_path: Path) -> None:
+    committed = {name: (ROOT / folder(name) / "pyproject.toml").read_bytes() for name in PUBLISHED}
+    version = package_version(ROOT, "firefly-baton-cli")
+    base = "http://127.0.0.1:8123/release"
+    dist = tmp_path / "dist"
+
+    assert build(ROOT, dist, base) == 0
+
+    def ref(name: str) -> str:
+        return reference(name, version, base, _digest(dist / wheel_name(name, version)))
+
+    sdk = _requires_dist(dist / wheel_name("firefly-baton-sdk", version))
+    cli = _requires_dist(dist / wheel_name("firefly-baton-cli", version))
+    assert ref("firefly-baton-protocol") in sdk
+    assert ref("firefly-baton-sdk") in cli
+    assert f"{ref('firefly-baton-devkit-import')} ; extra == 'devkit'" in cli
+    assert not [line for line in sdk + cli if line.startswith("firefly-baton-") and "==" in line.split(";")[0]]
+    assert problems(dist, version, base) == []
+    # the build wrote the references into copies: the committed files keep their == pins
+    assert {name: (ROOT / folder(name) / "pyproject.toml").read_bytes() for name in PUBLISHED} == committed
 
 
 def test_help_describes_the_tool() -> None:
@@ -143,4 +247,4 @@ def test_help_describes_the_tool() -> None:
         [sys.executable, "tools/release_dists.py", "--help"], cwd=ROOT, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0
-    assert "Build the Python distributions a release publishes to PyPI" in result.stdout
+    assert "Build the Python distributions a release ships on its GitHub release" in result.stdout

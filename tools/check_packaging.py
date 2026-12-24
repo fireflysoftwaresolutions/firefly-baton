@@ -1,7 +1,8 @@
-"""Check what each wheel and sdist of a release holds, and what PyPI shows of it, before anything is published.
+"""Check what each wheel and sdist of a release holds, and the metadata it carries, before anything is published.
 
 tools/release_dists.py checks that a release's folder holds exactly its eight files, with their pins. This checks
-what is inside each of them, because a file on PyPI can never be replaced, only yanked:
+what is inside each of them, because a file of a published release can never be replaced (immutable releases,
+ADR 0054): a wrong file is followed by a new patch release.
 
 1. **The license and the notice:** a wheel carries ``<name>-<version>.dist-info/licenses/LICENSE`` and
    ``…/licenses/NOTICE``, an sdist ``LICENSE`` and ``NOTICE`` at its top: the copies of the root files that
@@ -13,9 +14,10 @@ what is inside each of them, because a file on PyPI can never be replaced, only 
    baton's, GitHub's, PyPI's, AWS's, Anthropic's or OpenAI's. A pattern that only describes a token, such as the
    regular expressions the CLI redacts with, is not one.
 4. **The version is the tag's:** the metadata's ``Version`` is the release the tag names (``v26.12.0`` → ``26.12.0``).
-5. **What PyPI shows:** a summary, the license expression, ``Requires-Python`` ``>=3.11`` (ADR 0022), project URLs,
-   the classifiers for macOS, Windows, Linux and Python 3.11, and a Markdown description (the README) with no
-   relative link, which PyPI cannot follow because it shows the README without the repository around it.
+5. **The metadata installers and people read:** a summary, the license expression, ``Requires-Python``
+   ``>=3.11`` (ADR 0022), project URLs, the classifiers for macOS, Windows, Linux and Python 3.11, and a Markdown
+   description (the README) with no relative link: the description travels inside the file, without the repository
+   around it, so such a link leads nowhere.
 
 Each problem is one line that names the file and the fix. The release workflow runs it after
 ``tools/release_dists.py check``, with the runner's python3: it needs the standard library only.
@@ -186,7 +188,8 @@ def _metadata_problems(file: str, metadata: email.message.Message, version: str)
         target = match[1] or match[2]
         if not target.startswith(_FOLLOWED):
             found.append(
-                f"{file}: its description links to {target}, which PyPI cannot follow; link to the file on GitHub"
+                f"{file}: its description links to {target}, which leads nowhere outside the repository; link to "
+                "the file on GitHub"
             )
     return found
 
