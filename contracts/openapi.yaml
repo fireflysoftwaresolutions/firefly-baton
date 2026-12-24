@@ -12093,7 +12093,9 @@ paths:
     get:
       operationId: listDataRequests
       tags: [data-requests]
-      summary: 'List data requests (own; admins: all)'
+      summary: 'List data requests (own; admins and auditors, as the person: all)'
+      description: 'A token an agent holds reads only its member''s own requests, whatever the member''s role; anyone
+        else''s request answers 404 (D135).'
       parameters:
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
@@ -12160,6 +12162,8 @@ paths:
       operationId: getDataRequest
       tags: [data-requests]
       summary: Read a data request
+      description: 'A token an agent holds reads only its member''s own requests, whatever the member''s role; anyone
+        else''s request answers 404 (D135).'
       parameters:
       - {$ref: '#/components/parameters/P_dataRequestId'}
       - {$ref: '#/components/parameters/AsOf'}
