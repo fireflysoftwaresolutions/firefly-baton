@@ -99,6 +99,8 @@ interface State {
 
 const state: State = {world: buildWorld('lea'), scenario: 'full', steppedUp: false, mergedPlaceholder: false, liveId: 1000, streams: new Set()};
 const PROBLEMS = 'https://baton.firefly.dev/problems/';
+/** The part of a resource id after its prefix and underscore, as the server's id codec writes it. */
+const ID_BODY = /^[0-9a-z_]+$/;
 
 function json(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   response.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers});
@@ -473,7 +475,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     problem: (status, slug, extra) => problem(response, status, slug, extra),
     refusesQueryId: (name, prefix) => {
       const value = url.searchParams.get(name);
-      if (value === null || new RegExp(`^${prefix}_[0-9a-z_]+$`).test(value)) return false;
+      if (value === null || (value.startsWith(`${prefix}_`) && ID_BODY.test(value.slice(prefix.length + 1)))) return false;
       problem(response, 422, 'validation', {title: 'Validation failed', detail: `${name} is not a ${prefix}_ id.`, errors: [{pointer: `/query/${name}`, message: `not a ${prefix}_ id`}]});
       return true;
     },
