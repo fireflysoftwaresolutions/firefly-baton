@@ -47,6 +47,27 @@ test.describe('Inbox', () => {
     expect(await sheet.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBe(0);
   });
 
+  test('quotes the run a handoff carries as one phrase, with no space inside the quotes', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_handoff');
+    const run = page.locator('dialog.sheet .carries li').filter({hasText: 'Refunds split'});
+    await expect(run).toHaveText('Run “Refunds split”');
+    // The quotes sit against the name: the gap between each quote and the name is the font's, under 2 px.
+    const gaps = await run.evaluate((line) => {
+      const name = line.querySelector('bdi')!.getBoundingClientRect();
+      const edge = (node: Node, from: number, to: number) => {
+        const range = document.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        return range.getBoundingClientRect();
+      };
+      const before = line.firstChild!;
+      const after = line.lastChild!;
+      return [name.left - edge(before, before.textContent!.length - 1, before.textContent!.length).right, edge(after, 0, 1).left - name.right];
+    });
+    for (const gap of gaps) expect(gap).toBeLessThan(2);
+  });
+
   test('opens and closes items where the reader scrolled to, and gives focus to the row of the last one shown', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
