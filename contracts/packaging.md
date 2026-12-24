@@ -306,28 +306,34 @@ line, so a truncated download runs nothing:
 
 1. For its own calls it drops every `UV_*` and `PIP_*` variable, and it runs uv with `--no-config`, so no setting of
    the person's or an agent's can turn off hashes, allow an sdist, or name another index.
-2. It refuses a platform outside the table (exit 3).
-3. It downloads uv's archive for the platform into `<root>/uv/0.13.7/`, unless the archive there has the embedded
-   hash, checks the hash (exit 4 on a difference) and unpacks it.
-4. It downloads `<base>/firefly-baton-cli-requirements.txt` and checks its SHA-256 against the embedded value (exit
-   4).
-5. With that release installed and running already, it stops here (exit 0, "baton `<V>` is installed").
-6. It creates `<root>/cli/<V>/`, a virtual environment of uv-managed CPython 3.13 (`--managed-python`, kept in
+2. It checks its own settings (`BATON_ACTION`, `BATON_NO_MODIFY_PATH`, `BATON_PYPI_MIRROR`, and `BATON_INSTALL_DIR`
+   and `BATON_BIN_DIR` as absolute paths without quoting characters) and refuses a wrong one (exit 2).
+3. A `baton` in `<bin>` that the script did not write (one from `uv tool` or pipx) stops it before any download or
+   change, with the command that removes that one (exit 6).
+4. It refuses a platform outside the table (exit 3), a system with no tool to check SHA-256 hashes (exit 3), and one
+   with nothing to download with (exit 1).
+5. It downloads uv's archive for the platform into a temporary folder, unless `<root>/uv/0.13.7/` already keeps the
+   archive with the embedded hash, and checks the hash (exit 4 on a difference).
+6. It downloads `<base>/firefly-baton-cli-requirements.txt` and checks its SHA-256 against the embedded value (exit
+   4). Up to here nothing under `<root>` or `<bin>` changed.
+7. It creates `<root>/uv/0.13.7/` and `<root>/cli/`, moves the archive there and unpacks it (exit 5 when it cannot).
+8. With that release current and running already, it says "baton `<V>` is installed", skips steps 9 to 11, and goes
+   on with the launcher and the `PATH`.
+9. It creates `<root>/cli/<V>/`, a virtual environment of uv-managed CPython 3.13 (`--managed-python`, kept in
    `<root>/python/`), and runs `uv pip install --require-hashes --only-binary :all: -r <the checked file>` into it.
    With `BATON_PYPI_MIRROR` set, that URL is the index for third-party packages (`--default-index`).
-7. It runs the new environment's Python, which must print `<V>` for `importlib.metadata.version("firefly-baton-cli")`,
-   and its `baton --help`. When step 6 or 7 fails, it removes `<root>/cli/<V>/` and leaves the current install as it
-   was (exit 5).
-8. It points `<root>/cli/current` at `<V>`: a symbolic link replaced by a rename on macOS and Linux, a directory
-   junction on Windows.
-9. It writes the launcher: on macOS and Linux a symbolic link `<bin>/baton` to `<root>/cli/current/bin/baton`; on
-   Windows a copy of `<root>\cli\<V>\Scripts\baton.exe` as `<bin>\baton.exe`, the old copy renamed aside first when a
-   running process holds it. A `baton` in `<bin>` that the script did not write (one from `uv tool` or pipx) stops
-   it before any change to `<bin>`, with the command that removes that one (exit 6).
-10. When `<bin>` is not on the `PATH`, it adds it: once, to the profile of the login shell (`~/.zshrc`, `~/.bashrc`
+10. It runs the new environment's Python, which must print `<V>` for
+    `importlib.metadata.version("firefly-baton-cli")`, and its `baton --help`. When step 9 or 10 fails, it removes
+    `<root>/cli/<V>/` and leaves the current install as it was (exit 5).
+11. It points `<root>/cli/current` at `<V>` (a symbolic link replaced by a rename on macOS and Linux, a directory
+    junction on Windows), then keeps the current and the previous version under `<root>/cli/` and removes older
+    ones.
+12. It writes the launcher, unless the one in `<bin>` is already the script's: on macOS and Linux a symbolic link
+    `<bin>/baton` to `<root>/cli/current/bin/baton`; on Windows a copy of `<root>\cli\<V>\Scripts\baton.exe` as
+    `<bin>\baton.exe`, the old copy renamed aside first when a running process holds it.
+13. When `<bin>` is not on the `PATH`, it adds it: once, to the profile of the login shell (`~/.zshrc`, `~/.bashrc`
     or `~/.profile`) on macOS and Linux, to the user's `Path` on Windows; never with `BATON_NO_MODIFY_PATH=1`.
-11. It keeps the current and the previous version under `<root>/cli/` and removes older ones.
-12. It prints the version, the launcher's path, and `baton doctor` as the next command.
+14. It prints the version, the launcher's path, and `baton doctor` as the next command.
 
 Folders (`<root>`, `<bin>`):
 
