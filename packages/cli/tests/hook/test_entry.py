@@ -16,13 +16,14 @@ from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
 from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
+from baton_cli.hook import entry as entry_module
 from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.entry import SIGNED_OUT_TEXT, UNKNOWN_HOST_TEXT, run
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.policy import FAIL_OPEN_TEXT
-from baton_cli.hook.secrets import device_item, read_secret, session_item
+from baton_cli.hook.secrets import Item, device_item, read_secret, session_item
 from baton_cli.replay import main as replay_main
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "hosts"
@@ -535,12 +536,26 @@ def test_session_end_releases_fire_and_forget_and_stops_the_heartbeat(
     [(0.0, ["Bearer btn_ses_secret", "Bearer btn_dev_secret"]), (0.85, ["Bearer btn_ses_secret"])],
 )
 def test_a_session_ending_past_its_tokens_12_hours_is_ended_with_the_device_token(
-    server: FakeServer, repository: Path, signed_in: dict[str, str], spent: float, tokens: list[str]
+    server: FakeServer,
+    repository: Path,
+    signed_in: dict[str, str],
+    spent: float,
+    tokens: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An idle session's stored token expired after 12 hours: the end it refuses is sent again with the device
     token, which may end its device's own sessions (C-BE-12), so the claims are released at once instead of staying
-    held until the lease runs out; never past the end's 900 ms budget, which the host times."""
+    held until the lease runs out; never past the end's 900 ms budget, which the host times. Past the budget the
+    device secret is not even read from the keychain."""
     _start(server, repository, signed_in)
+    device_reads: list[Item] = []
+
+    def counting_read(item: Item, environment: Any) -> str | None:
+        if item == device_item(server.origin):
+            device_reads.append(item)
+        return read_secret(item, environment)
+
+    monkeypatch.setattr(entry_module, "read_secret", counting_read)
     times = iter([0.0])
     ends: list[Recorded] = []
 
@@ -561,6 +576,7 @@ def test_a_session_ending_past_its_tokens_12_hours_is_ended_with_the_device_toke
 
     assert [request.headers["authorization"] for request in ends] == tokens
     assert all(request.body == {"reason": "host_end"} for request in ends)
+    assert len(device_reads) == (1 if len(tokens) == 2 else 0)
 
 
 def test_a_session_the_server_ended_is_started_again_and_the_event_resent(
