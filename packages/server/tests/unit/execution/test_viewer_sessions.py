@@ -11,7 +11,7 @@ import pytest
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.work import RunMode
 from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
-from packages.server.tests.unit.execution.world import ANA, PROJECT, World, device_principal, session_principal
+from packages.server.tests.unit.execution.world import ANA, BEN, PROJECT, World, device_principal, session_principal
 
 
 async def test_a_viewer_starts_a_session_in_the_project() -> None:
@@ -92,3 +92,14 @@ async def test_a_live_host_session_resumes_only_in_its_own_project() -> None:
         {"pointer": "/project", "message": "the live host session works in another project"}
     ]
     assert (again.resumed, again.session.id) == (True, first.session.id)
+
+
+async def test_another_members_live_host_session_on_the_device_is_not_theirs_to_replay_in() -> None:
+    world = World()
+    anas = (await world.start()).session
+    request = SessionStartRequest(host_kind="claude-code", host_session_id="host-1")
+
+    assert await world.sessions.live_host_session(device_principal(BEN), request) is None
+    found = await world.sessions.live_host_session(device_principal(ANA), request)
+    assert found is not None
+    assert found.id == anas.id
