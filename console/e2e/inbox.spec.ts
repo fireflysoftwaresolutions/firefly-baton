@@ -137,9 +137,8 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('names who sent each row whole with its time, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
-    // A console bug the real server shows: a long kind word with a deadline on another day (due Dec 25, 22:14) cuts
-    // the sender's name at 1440 px; the fixture's deadlines fall today. Remove this skip with its fix.
-    test.skip(realServer && !isMobile, 'The real server’s dated deadlines cut the sender’s name at 1440 px: a known console bug.');
+    // On the real server a request's deadline falls on another day (due Dec 25, 22:14), wider than the fixture's
+    // times of today, beside a long kind word (Handoff request): the row still names who sent it whole.
     await world('full', 'lea');
     await signIn(page, '/inbox');
     // Both cards: For your information holds the dated times (Dec 20, 16:40), the widest the time column shows.

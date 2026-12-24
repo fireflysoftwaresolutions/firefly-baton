@@ -724,8 +724,11 @@ details > :not(summary){margin-top:var(--space-2)}
    fits beside its kind and project at 1440; when it came, 6rem, fits "Dec 22, 10:12". */
 .inbox-list{--cols:minmax(0,1fr) minmax(0,24.75rem) 5.75rem;--cols-phone:minmax(0,1fr)}
 /* What ends, or since when someone waits, follows who sent it and is never cut; a deadline in warning ink. The time
-   column says when each item came, in tabular figures so the times line up. */
-.inbox-list .cell.quiet{gap:var(--space-1)}
+   column says when each item came, in tabular figures so the times line up. The meta line wraps rather than cut, at
+   every width: who sent it first, then the kind, the project and the deadline, each whole; a part moves to the next
+   line before it shrinks, so only a name longer than the whole line is cut. At 1440 a long kind beside a deadline on
+   another day (Handoff request · due Dec 25, 23:14) puts the deadline under who sent it. */
+.inbox-list .cell.quiet{flex-wrap:wrap;gap:0 var(--space-1)}
 .inbox-list .deadline,.inbox-list .since,.inbox-list .project,.inbox-list .kindword{flex:none;white-space:nowrap}
 /* Who sent it: a plain cut line (never the person chip's .who flex row), so its comma sits on the name. */
 .inbox-list .sender{flex:0 1 auto}
@@ -740,9 +743,6 @@ details > :not(summary){margin-top:var(--space-2)}
   .inbox-list .row-item > .cell.end{justify-content:flex-start}
   .inbox-list .row-item > .cell:first-child{align-items:flex-start}
   .inbox-list .row-item > .cell:first-child > .row-link,.inbox-list .row-item > .cell:first-child > .ask > .row-link{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;margin-top:calc((var(--layout-avatar-sm) - 1lh) / 2)}
-  /* The meta line wraps rather than cut: who sent it first, then the kind, the project and the deadline, each whole;
-     a part moves to the next line before it shrinks, so only a name longer than the whole line is cut. */
-  .inbox-list .row-item > .cell.quiet{flex-wrap:wrap;row-gap:0}
 }
 /* Warning ink for a warning in a line of text, on every screen: an overdue date, a claim that lapses. */
 .warn-text{color:var(--warning-ink)}

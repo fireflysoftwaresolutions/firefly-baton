@@ -116,6 +116,28 @@ describe('InboxItem', () => {
     expect(visibleText(fixture.nativeElement.querySelector('.cell.quiet'))).toBe('Ana Ruiz, Handoff · expires Dec 22, 02:00');
   });
 
+  it('names who sent it whole at 1440 px beside a long kind, the project and a deadline on another day', async () => {
+    const fixture = TestBed.createComponent(Host);
+    (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:1136px';
+    fixture.componentInstance.who.set('Ben Okafor');
+    fixture.componentInstance.label.set('Handoff request');
+    fixture.componentInstance.project.set('EU fee launch');
+    fixture.componentInstance.due.set('2026-12-25T22:14:00Z');
+    await fixture.whenStable();
+    const meta = fixture.nativeElement.querySelector('.cell.quiet') as HTMLElement;
+    expect(visibleText(meta)).toBe('Ben Okafor, Handoff request · EU fee launch · expires Dec 25, 23:14');
+    // Each part's own text against its box, in fractions of a pixel, and against the column's end: none is cut.
+    const cut = [...meta.querySelectorAll<HTMLElement>('.sender, .kindword, .project, .deadline')]
+      .filter((part) => {
+        const text = document.createRange();
+        text.selectNodeContents(part);
+        const box = part.getBoundingClientRect();
+        return text.getBoundingClientRect().width > box.width + 0.01 || box.right > meta.getBoundingClientRect().right + 0.01;
+      })
+      .map((part) => visibleText(part));
+    expect(cut).toEqual([]);
+  });
+
   it('puts the comma right after who sent it, and cuts a long name with an ellipsis', async () => {
     const fixture = TestBed.createComponent(Host);
     fixture.componentInstance.who.set('Ben Okafor');
