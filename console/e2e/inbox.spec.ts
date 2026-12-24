@@ -24,6 +24,17 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');
   });
 
+  test('names who sent each row whole, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    const rows = page.getByRole('region', {name: 'Waiting for you'}).locator('bt-inbox-item');
+    await expect(rows.first()).toBeVisible();
+    const cut = await rows.evaluateAll((items) =>
+      items.flatMap((item) => [...item.querySelectorAll<HTMLElement>('.sender, .deadline, .since, .kindword, .project')].filter((part) => part.scrollWidth > part.clientWidth + 1 || part.getBoundingClientRect().right > item.getBoundingClientRect().right + 1).map((part) => part.textContent?.trim())),
+    );
+    expect(cut, isMobile ? 'parts cut at 390 px' : 'parts cut at 1440 px').toEqual([]);
+  });
+
   test('lists what waits, the lessons to confirm among it (D69), then what is for information', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');

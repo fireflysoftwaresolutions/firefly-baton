@@ -685,8 +685,9 @@ details > :not(summary){margin-top:var(--space-2)}
 .card.list:not(:has(> header)){padding-top:var(--space-2)}
 .card > footer > .btn.quiet:first-child{margin-left:calc(-1 * var(--space-3))}
 .tree .node .cell{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
-/* The ask takes the free width; who sent it, the project and its deadline, at most 24rem; when it came fits "Dec 22, 10:12". */
-.inbox-list{--cols:minmax(0,1fr) minmax(0,24rem) 6.5rem;--cols-phone:minmax(0,1fr)}
+/* The ask takes the free width; who sent it, the project and its deadline, at most 26rem, so a sender's whole name
+   fits beside its kind and project at 1440; when it came fits "Dec 22, 10:12". */
+.inbox-list{--cols:minmax(0,1fr) minmax(0,26rem) 6.5rem;--cols-phone:minmax(0,1fr)}
 /* What ends, or since when someone waits, follows who sent it and is never cut; a deadline in warning ink. The time
    column says when each item came, in tabular figures so the times line up. */
 .inbox-list .cell.quiet{gap:var(--space-1)}
@@ -704,6 +705,9 @@ details > :not(summary){margin-top:var(--space-2)}
   .inbox-list .row-item > .cell.end{justify-content:flex-start}
   .inbox-list .row-item > .cell:first-child{align-items:flex-start}
   .inbox-list .row-item > .cell:first-child > .row-link,.inbox-list .row-item > .cell:first-child > .ask > .row-link{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;margin-top:calc((var(--layout-avatar-sm) - 1lh) / 2)}
+  /* The meta line wraps rather than cut: who sent it first, then the kind, the project and the deadline, each whole;
+     a part moves to the next line before it shrinks, so only a name longer than the whole line is cut. */
+  .inbox-list .row-item > .cell.quiet{flex-wrap:wrap;row-gap:0}
 }
 .inbox-list .deadline{color:var(--warning-ink)}
 .inbox-list .cell.end{font-variant-numeric:tabular-nums}
