@@ -1626,6 +1626,48 @@ def test_a_change_the_server_fails_may_have_been_made_and_says_to_check_before_r
     )
 
 
+def test_a_server_that_fails_every_call_says_a_read_changed_nothing_and_a_write_may_have_been_made(
+    baton: Run, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-362: A server failure says whether to run the command again. Every call fails but the project's
+    resolution, so each command's own call fails: `baton task add` resolves its project before it writes, and a read
+    that fails writes nothing."""
+    failure = Reply(
+        500,
+        {
+            "type": "https://baton.firefly.dev/problems/unavailable",
+            "title": "Internal error",
+            "status": 500,
+            "detail": "Something failed on the server; the request id names it.",
+            "instance": "req-e1b386def67fcd17",
+        },
+    )
+    resolved = server.routes[("GET", "/v1/projects:resolve")]
+    monkeypatch.setattr(
+        server, "route", lambda call: resolved if call.path.startswith("/v1/projects:resolve") else failure
+    )
+
+    listed = baton("task", "ls")
+    listed_call = server.requests[-1].method
+    added = baton("task", "add", "DE figures")
+    added_call = server.requests[-1].method
+
+    assert listed == (
+        5,
+        "",
+        "baton: the server failed on this request (500, request req-e1b386def67fcd17); the request changed nothing. "
+        "Run the command again; if it fails again, give your baton administrator the request id.\n",
+    )
+    assert added == (
+        5,
+        "",
+        "baton: the server failed on this request (500, request req-e1b386def67fcd17), and it may have made the change "
+        "before it failed. Check before you run the command again; if it fails again, give your baton administrator "
+        "the request id.\n",
+    )
+    assert (listed_call, added_call) == ("GET", "POST")
+
+
 @pytest.mark.parametrize(
     ("command", "method", "path"),
     [
