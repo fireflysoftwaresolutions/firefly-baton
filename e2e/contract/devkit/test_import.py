@@ -39,6 +39,8 @@ class Imported:
     root: Path
     dry_run: ImportOutcome
     before_import: int
+    import_started: dt.datetime
+    import_ended: dt.datetime
     first: ImportOutcome
     second: ImportOutcome
     project: dict[str, Any]
@@ -53,10 +55,12 @@ def with_a_confirmed_open_lesson(root: Path) -> Path:
     (root / f"lessons/globex/billing/{CONFIRMED_LESSON}.md").write_text(
         f"---\nid: {CONFIRMED_LESSON}\ntitle: Refund by the order id\nscope: globex/billing\nkind: process\n"
         "severity: medium\nstatus: open\noccurrences: 1\nprevention: rule\nprevention_ref:\nretire_when:\n"
-        "task_ref:\nbug_ref:\nquarantine:\nsuperseded_by:\ntags: []\nfiles: []\ncommands: []\nactivities: []\n"
+        "task_ref:\nbug_ref:\nquarantine:\nsuperseded_by:\ntags: []\nfiles: [refunds/**]\ncommands: []\n"
+        "activities: []\n"
         "errors: []\nstack: []\nfirst_seen: 2026-11-10\nlast_seen: 2026-11-10\nversion: 1\nauthor:\n"
         f"created_by: {ANA}\nupdated: 2026-11-10T10:00:00Z\nupdated_by: {ANA}\n---\n"
-        "# Refund by the order id\n\n## What happened\n\nA retried refund paid twice.\n\n## Changelog\n\n"
+        "# Refund by the order id\n\n## What happened\n\nA retried refund paid twice.\n\n"
+        "## Prevention\n\nRefund by the order id, never by the payment.\n\n## Changelog\n\n"
         f"- v1 · 2026-11-10T10:00:00Z · {ANA} (human) · recorded\n"
     )
     return root
@@ -77,6 +81,11 @@ def abandon_open_imports(api: Api) -> None:
             api.call("abandonImport", path={"importId": item["id"]}).expect(200)
 
 
+def server_time(api: Api) -> dt.datetime:
+    """The server's clock, which stamps what the import writes."""
+    return moment(api.call("getMeta").expect(200).json()["time"])
+
+
 @pytest.fixture(scope="module")
 def imported(acme: Acme, tmp_path_factory: pytest.TempPathFactory) -> Imported:
     ana = acme.members["ana"]
@@ -84,10 +93,12 @@ def imported(acme: Acme, tmp_path_factory: pytest.TempPathFactory) -> Imported:
     own = {ANA: {"member": ana.id}}
     dry = import_fixture(ana.api, root, dry_run=True, identity_map=own)
     before = ana.api.call("getItem", path={"itemId": "T-iabc00aaaaaa"}).status
+    started = server_time(ana.api)
     first = import_fixture(ana.api, root, identity_map=own)
+    ended = server_time(ana.api)
     second = import_fixture(ana.api, root, identity_map=own)
     project = ana.api.call("resolveProject", query={"key": "globex/billing"}).expect(200).json()["project"]
-    return Imported(ana.api, ana.id, root, dry, before, first, second, project)
+    return Imported(ana.api, ana.id, root, dry, before, started, ended, first, second, project)
 
 
 def created(outcome: ImportOutcome) -> dict[str, int]:
@@ -220,6 +231,29 @@ def test_the_reports_say_whom_the_lessons_reach_and_split_the_waiting_ones(impor
     }
     assert imported.first.report["lessons"] == expected
     assert imported.dry_run.report["lessons"] == expected
+
+
+@pytest.mark.criteria("AC-197")
+def test_anas_lessons_arrive_confirmed_by_her_and_reach_ben_while_the_waiting_ones_reach_no_other_member(
+    acme: Acme, imported: Imported
+) -> None:
+    lesson = read(imported.api, "getLesson", lessonId=CONFIRMED_LESSON)
+    assert lesson["confirmed_by"] == imported.ana_id, lesson["confirmed_by"]
+    confirmed = moment(lesson["confirmed_at"])
+    assert confirmed > moment("2026-11-10T10:00:00Z"), "confirmed at the import, not when devkit recorded it"
+    assert imported.import_started <= confirmed <= imported.import_ended, (imported.import_started, confirmed)
+
+    ben = acme.members["ben"].api
+    project = imported.project["id"]
+
+    def recalled(**anchors: list[str]) -> list[str]:
+        body = {"project": project, "limit": 10, **anchors}
+        return [one["lesson"] for one in ben.call("recallLessons", body=body).expect(200).json()["lessons"]]
+
+    assert CONFIRMED_LESSON in recalled(paths=["refunds/orders.py"]), "Ana's confirmed lesson reaches Ben"
+    assert recalled(paths=["docs/readme.md"]) == [], "only when an anchor matches"
+    assert "L-iabc00ffffff" not in recalled(paths=["migrations/0042_refunds.sql"], commands=["uv run pytest"])
+    assert "L-iabc00gggggg" not in recalled(commands=["grep"]), "a placeholder's lesson reaches no one"
 
 
 def test_session_lines_policies_and_the_initiative_are_served(imported: Imported) -> None:
