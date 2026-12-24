@@ -3,6 +3,7 @@ and the other contexts (``tests/web/support.web_client`` starts the slice)."""
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -69,7 +70,7 @@ from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, Hoo
 from baton_server.integration.hooks.refusals import SignInRefusals
 from baton_server.integration.hooks.service import HolderLookup, HookService
 from baton_server.journal.application.api import Journal
-from baton_server.ledger.application.api import StepEvidence
+from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import PathMention
@@ -282,6 +283,8 @@ class Approvals(LedgerGateway):
         self.evidence: dict[uuid.UUID, StepEvidence] = {}
         self.answered: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
         """Each step's approvals as ``approve_step`` answered them, oldest first."""
+        self.now: Callable[[], dt.datetime] | None = None
+        """When an approval is recorded: the step's evidence then holds it, newest first, as the ledger's does."""
 
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return self.evidence.get(step_id, StepEvidence())
@@ -333,6 +336,10 @@ class Approvals(LedgerGateway):
             "created_at": "2026-12-21T10:00:00.000000Z",
         }
         self.answered.setdefault(step_id, []).append(body)
+        if principal.member_id is not None and self.now is not None:
+            found = self.evidence.get(step_id, StepEvidence())
+            given = EvidenceApproval(uuid.uuid4(), "approved", principal.member_id, self.now())
+            self.evidence[step_id] = dataclasses.replace(found, approvals=(given, *found.approvals))
         return body
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
@@ -436,6 +443,7 @@ class Slice:
     takes: Takes = field(default_factory=Takes)
 
     def __post_init__(self) -> None:
+        self.approvals.now = lambda: self.clock.current
         self.claims_store = MemoryClaims(self.clock, self.policy)
         self.journal = Journal(
             self.journal_store,

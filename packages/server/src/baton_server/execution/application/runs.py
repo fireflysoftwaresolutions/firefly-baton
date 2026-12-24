@@ -32,8 +32,10 @@ from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.sessions import SessionService, sees, sees_run
 from baton_server.execution.domain.calibration import Calibration, calibrate
 from baton_server.execution.domain.procedures import (
+    REQUESTER,
     StepDefinition,
     approval_needs,
+    approvals_missing,
     entry_needs,
     exit_needs,
     first_criterion,
@@ -896,6 +898,8 @@ class RunService:
                 "A step is approved once it is closed.",
                 extensions={"allowed_transitions": ["close"]},
             )
+        if definition is not None and waits_for_approvals:
+            await self._require_approver(principal, run, step, definition)
         acting = (
             (await self._sessions.acting(principal, session_id)).id if session_id is not None else principal.session_id
         )
@@ -911,6 +915,45 @@ class RunService:
         if definition is not None and waits_for_approvals:
             await self.answered(run, step, definition, approved=True, attribution=principal.attribution())
         return approval
+
+    async def _require_approver(
+        self, principal: Principal, run: ProgressRun, step: Step, definition: StepDefinition
+    ) -> None:
+        """403 ``forbidden``, before the ledger records anything, naming the approvals the step still needs when the
+        caller's approval would count toward none of them (D858): they hold none of their roles (the run's starter
+        holds ``requester``, a project role its holders on the run's project), or their approval counts already, and
+        an approval meets one role only (D859, D861)."""
+        assert self._procedures is not None  # noqa: S101 - a step has a definition only with procedures
+        facts = await self._procedures.facts(run, step, definition)
+        roles = [role for role, missing in approvals_missing(definition, facts) if missing > 0]
+        if not roles:
+            return
+        missing = [need.detail for need in approval_needs(definition, facts)]
+        listed = " and ".join(missing)
+        member = principal.member_id
+        if member is not None and member in facts.approvers:
+            raise Forbidden(
+                f"Your approval of step {step.number} counts already; it still needs {listed} from another member.",
+                extensions={"missing": missing},
+            )
+        if member is None or not await self._holds_any(run, member, roles):
+            raise Forbidden(
+                f"Step {step.number} still needs {listed}, which you cannot give.",
+                extensions={"missing": missing},
+            )
+
+    async def _holds_any(self, run: ProgressRun, member: uuid.UUID, roles: Sequence[str]) -> bool:
+        """Whether ``member`` holds one of ``roles`` now, as the step's approvals count them (D848)."""
+        if REQUESTER in roles and member == run.owner_member_id:
+            return True
+        if run.project_id is None:
+            return False
+        for role in roles:
+            if role != REQUESTER and await self._projects.members_with_role(
+                run.org_id, run.project_id, ProjectRole(role), among=[member]
+            ):
+                return True
+        return False
 
     async def answered(
         self,

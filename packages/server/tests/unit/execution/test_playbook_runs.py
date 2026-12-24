@@ -576,7 +576,8 @@ async def approved_by(world: World, run: ProgressRun, step: Any, member: uuid.UU
 
 
 async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_an_approval_by_each() -> None:
-    """Each role is a need of its own (D848)."""
+    """Each role is a need of its own (D848). Carl, a contributor, holds neither role, so his approval is refused
+    before the ledger records it, naming what the step still needs (D858)."""
     world = World()
     world.projects.maintainers.add(BEN)
     principal, run, approve = await deliverable_review(world)
@@ -586,7 +587,10 @@ async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_
         {"type": "approval", "detail": "1 approval by maintainer"},
     ]
 
-    assert await approved_by(world, run, approve, CARL) == (1, 1)  # a contributor holds neither role
+    error = await refused(ProblemType.FORBIDDEN, approved_by(world, run, approve, CARL))
+    assert isinstance(error, Forbidden)
+    assert error.extensions["missing"] == ["1 approval by requester", "1 approval by maintainer"]
+    assert world.ledger.approvals == []
     assert await approved_by(world, run, approve, BEN) == (1, 0)
     assert (await world.runs.run(principal, run.id)).step(approve.id).awaiting_approvals
     assert await approved_by(world, run, approve, ANA) == (0, 0)
@@ -596,7 +600,8 @@ async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_
 
 async def test_an_owner_who_maintains_the_project_meets_one_role_so_a_second_person_approves() -> None:
     """An approval meets one role only (D859). Ana started the run and maintains the project: her approval counts
-    toward the requester, so the step still waits for a maintainer's, and Ben's closes it."""
+    toward the requester, so the step still waits for a maintainer's. A second approval of hers would count for
+    nothing and is refused (D861); Ben's closes the step."""
     world = World()
     world.projects.maintainers.update({ANA, BEN})
     principal, run, approve = await deliverable_review(world)
@@ -606,6 +611,9 @@ async def test_an_owner_who_maintains_the_project_meets_one_role_so_a_second_per
     waiting = await world.playbooks.approval_state(ORG, approve.id)
     assert waiting is not None
     assert waiting.given_by == {ANA}  # the inbox no longer counts her among who may give the maintainer's
+    again = await refused(ProblemType.FORBIDDEN, approved_by(world, run, approve, ANA))
+    assert again.extensions["missing"] == ["1 approval by maintainer"]
+    assert len(world.ledger.approvals) == 1
     assert await approved_by(world, run, approve, BEN) == (0, 0)
     closed = (await world.runs.run(principal, run.id)).step(approve.id)
     assert (closed.state, closed.outcome) == (StepState.DONE, "approved")

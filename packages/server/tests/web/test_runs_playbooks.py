@@ -15,7 +15,7 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import decode, encode
 from baton_server.execution.domain.work import StepState
 from baton_server.identity.application.api import Agent
-from baton_server.ledger.application.api import EvidenceApproval, EvidenceCheck, EvidenceResult, StepEvidence
+from baton_server.ledger.application.api import EvidenceCheck, EvidenceResult, StepEvidence
 from baton_server.shared.kernel.work_units import RunItem
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.execution.slices import EXECUTION_BEANS, HOOK_BEANS, Slice, device_caller, member
@@ -441,22 +441,13 @@ def test_a_step_the_run_never_reached_says_so_without_an_author(world: Slice, cl
     assert revise["skip_reason"]["framed"].startswith("[baton: text by baton,")
 
 
-def test_a_maintainer_whose_approval_ends_the_run_is_named_as_who_ended_it(
-    world: Slice, client: PyFlyTestClient
-) -> None:
-    """R28.4 (D432): Lea maintains the project but neither owns Ana's market study nor holds its review. The study
-    serves a deliverable, whose template asks a maintainer's approval beside the requester's (D848): Ana approves
-    first, then Lea's approval of the review, the step whose outcome follows end, ends the run done, and the run
-    names her as who ended it."""
-    lea = person(world, "lea")
-    world.projects.maintainers.add(member("lea"))
+def deliverable_review(world: Slice, client: PyFlyTestClient) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Ana's market study for a deliverable, whose template asks a maintainer's approval beside the requester's
+    (D848), with its review closed against a peer-reviewed report and waiting for them; answers the run, its review
+    and the review's approveStep path."""
     world.items.add(DELIVERABLE, PROJECT, template="baton:item-type/deliverable@1")
     run = answer(start(client, session_of(client), item=DELIVERABLE), "startPlaybookRun", 201)
     review = step(run, "review")
-    assert run["owner"]["id"] != lea
-    assert (
-        review["assignee"] is None or review["assignee"]["member"] is None or review["assignee"]["member"]["id"] != lea
-    )
     done = (StepState.DONE, "done")
     earlier = ("frame", "plan-sources", "collect", "screen", "extract", "fact-check", "synthesize")
     arrange(world, run, **dict.fromkeys(earlier, done))
@@ -466,20 +457,44 @@ def test_a_maintainer_whose_approval_ends_the_run_is_named_as_who_ended_it(
     answer(move(client, run, "review", "start"), "transitionStep", 200)
     held = answer(move(client, run, "review", "close", glyph="✓", text="Read against the brief"), "transitionStep", 200)
     assert held["state"] == "running"
+    return run, review, f"/v1/runs/{run['id']}/steps/{review['id']}:approve"
 
-    approve = f"/v1/runs/{run['id']}/steps/{review['id']}:approve"
-    by_ana = EvidenceApproval(uuid.uuid4(), "approved", member("ana"), START)
-    world.approvals.evidence[decode_step(review)] = StepEvidence(
-        results=(report,), checks=(checked,), approvals=(by_ana,)
+
+def test_a_contributor_who_holds_no_role_the_review_needs_is_refused_and_nothing_is_recorded(
+    world: Slice, client: PyFlyTestClient
+) -> None:
+    """D858: Ben contributes to the project, but the review of Ana's study waits for the requester's approval and a
+    maintainer's, and he is neither. approveStep answers 403 naming what the review still needs; the ledger records
+    nothing and the review still waits."""
+    person(world, "ben")
+    run, review, approve = deliverable_review(world, client)
+    refused = answer(client.post(approve, json={"reason": "reads well"}, headers=bearer("ben")), "approveStep", 403)
+    assert (refused["slug"], refused["missing"]) == (
+        "forbidden",
+        ["1 approval by requester", "1 approval by maintainer"],
+    )
+    assert world.approvals.answered.get(decode_step(review), []) == []
+    read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
+    assert step(read, "review")["state"] == "running"
+
+
+def test_a_maintainer_whose_approval_ends_the_run_is_named_as_who_ended_it(
+    world: Slice, client: PyFlyTestClient
+) -> None:
+    """R28.4 (D432): Lea maintains the project but neither owns Ana's market study nor holds its review. Ana
+    approves first, as the requester, then Lea's approval as the maintainer of the review, the step whose outcome
+    follows end, ends the run done, and the run names her as who ended it."""
+    lea = person(world, "lea")
+    world.projects.maintainers.add(member("lea"))
+    run, review, approve = deliverable_review(world, client)
+    assert run["owner"]["id"] != lea
+    assert (
+        review["assignee"] is None or review["assignee"]["member"] is None or review["assignee"]["member"]["id"] != lea
     )
     answer(client.post(approve, json={"reason": "answers my question"}, headers=bearer("ana")), "approveStep", 201)
     waiting = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
     assert (waiting["state"], step(waiting, "review")["state"]) == ("running", "running")
 
-    by_lea = EvidenceApproval(uuid.uuid4(), "approved", member("lea"), START)
-    world.approvals.evidence[decode_step(review)] = StepEvidence(
-        results=(report,), checks=(checked,), approvals=(by_lea, by_ana)
-    )
     answer(client.post(approve, json={"reason": "answers the question"}, headers=bearer("lea")), "approveStep", 201)
 
     read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
