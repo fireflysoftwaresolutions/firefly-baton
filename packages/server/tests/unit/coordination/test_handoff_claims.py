@@ -139,6 +139,7 @@ async def test_an_accept_naming_no_session_gives_folder_paths_to_the_cowork_sess
 
 
 async def test_the_next_coding_session_adopts_after_the_locks_and_keeps_the_hold_of_the_acceptance() -> None:
+    """AC-260 (in part: the accept on the chat board): the next coding session holds the parked path, newly fenced."""
     world = World()
     handoff, claims = await carried(world, path_spec("src/**"))
     (parked,) = (await accept(world, handoff, claims)).parked

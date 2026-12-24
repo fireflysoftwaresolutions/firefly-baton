@@ -1,0 +1,205 @@
+import {Component, signal} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {type TestRequest} from '@angular/common/http/testing';
+import {userEvent} from 'vitest/browser';
+import {ToastOutlet, type Board, type BoardCard, type Me} from 'baton-ui';
+import {visibleText} from 'baton-ui/testing';
+import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
+import {Projects} from '../../core/projects';
+import {ConsoleSession} from '../../core/session';
+import {WorkPage} from './work';
+
+// The work board's moves and its address (console.md, Work): a move is the item's own transition, a move to another
+// person's lane gives the card to them, and the filters travel in the address.
+
+const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
+const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
+const cara = {id: 'mbr_cara', display_name: 'Cara Lind'};
+const person = (member: typeof ben) => ({kind: 'person' as const, member, team: null, agent: null});
+
+/** DOC-3 is ready: its state machine allows In progress, and Blocked with a reason; never Done straight away. */
+const ready = [
+  {event: 'start', to: 'in_progress', needs_reason: false},
+  {event: 'block', to: 'blocked', needs_reason: true},
+] as BoardCard['moves'];
+const card = (id: string, title: string, holder: typeof ben, extra: Partial<BoardCard> = {}): BoardCard => ({
+  id,
+  title,
+  type: 'document',
+  source: {id: 'src_report', kind: 'documents', name: 'EU fee report.docx'},
+  state: 'ready',
+  responsible: person(holder),
+  priority: 'normal',
+  overdue: false,
+  labels: [],
+  more_labels: 0,
+  marks: [],
+  take_requested: false,
+  rank: '0',
+  version: 3,
+  moves: ready,
+  ...extra,
+});
+const doc3 = card('DOC-3', 'Fee table summary', ben);
+const dat5 = card('DAT-5', 'DE fee volumes', cara, {type: 'analysis', source: {id: 'src_o', kind: 'dataset', name: 'sales.orders'}, accountable: person(lea)} as Partial<BoardCard>);
+
+const STATES: BoardCard['state'][] = ['ready', 'in_progress', 'blocked', 'in_review', 'done'];
+const LABELS: Record<string, string> = {ready: 'Ready', in_progress: 'In progress', blocked: 'Blocked', in_review: 'In review', done: 'Done'};
+function boardOf(cards: BoardCard[]): Board {
+  const lane = (key: string, kind: 'unassigned' | 'person', label: string, member: typeof ben | null) => ({
+    key,
+    kind,
+    label,
+    holder: member ? {...person(member), away_until: null} : null,
+    load: null,
+    cells: STATES.map((state) => {
+      const here = cards.filter((one) => (one.responsible?.member?.id ?? 'unassigned') === key && one.state === state);
+      return {state, count: here.length, over_limit: false, next_cursor: null, cards: here};
+    }),
+  });
+  return {
+    scope: {kind: 'project', id: 'prj_eu', label: 'EU fee launch'},
+    by: 'person',
+    columns: STATES.map((state) => ({state, label: LABELS[state], count: 0, limit: null, lane_limit: null, over_limit: false})),
+    lanes: [lane('unassigned', 'unassigned', 'Nobody yet', null), lane('mbr_ben', 'person', 'Ben Okafor', ben), lane('mbr_cara', 'person', 'Cara Lind', cara)],
+    read_only: false,
+    lane_moves: true,
+    generated_at: '2026-12-21T09:42:05Z',
+  } as Board;
+}
+
+@Component({
+  imports: [WorkPage, ToastOutlet],
+  template: `<bt-work-page org="acme" project="eu-fee-launch" [responsible]="responsible()"/><bt-toasts />`,
+})
+class Host {
+  readonly responsible = signal<string | undefined>(undefined);
+}
+
+/** Answers what the page asks: the board, the project's grants, and each move with `onMove`. */
+async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, onMove?: (request: TestRequest) => void, onBoard?: (request: TestRequest) => void) {
+  for (let round = 0; round < 6; round++) {
+    for (const request of http().match(() => true)) {
+      const url = request.request.url;
+      if (url === '/v1/board') {
+        onBoard?.(request);
+        request.flush(board);
+      } else if (url.endsWith(':move')) onMove?.(request);
+      else if (url.endsWith('/grants')) request.flush([]);
+      else request.flush({items: [], next_cursor: null});
+    }
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+async function render(board: Board, reader: typeof ben = lea, address: {responsible?: string; type?: string} = {}, onBoard?: (request: TestRequest) => void) {
+  TestBed.configureTestingModule({providers: consoleProviders()});
+  const session = TestBed.inject(ConsoleSession);
+  const signing = session.load();
+  const base = me('member');
+  const signedIn: Me = {...base, member: {...base.member!, id: reader.id, display_name: reader.display_name}};
+  answer('/v1/me', signedIn);
+  await signing;
+  const projects = TestBed.inject(Projects);
+  const loading = projects.load();
+  http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', your_role: 'maintainer'})], next_cursor: null});
+  await loading;
+  const fixture = TestBed.createComponent(Host);
+  fixture.componentInstance.responsible.set(address.responsible);
+  await serve(fixture, board, undefined, onBoard);
+  const element = fixture.nativeElement as HTMLElement;
+  const cardEl = (id: string) => element.querySelector(`[id$="-c-${id}"]`) as HTMLElement;
+  const cell = (label: string) => [...element.querySelectorAll<HTMLElement>('.wb-col')].find((one) => one.getAttribute('aria-label') === label)!;
+  const placeOf = (id: string) => cardEl(id).closest('.wb-col')?.getAttribute('aria-label');
+  /** Drags a card onto a cell, as a pointer does: dragstart on the card, dragover and drop on the cell. */
+  const drag = async (id: string, to: string) => {
+    const transfer = new DataTransfer();
+    cardEl(id).dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    cell(to).dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    cell(to).dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    cardEl(id)?.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  /** Types a reason into the open reason dialog and confirms it with its primary action. */
+  const giveReason = async (reason: string) => {
+    const dialog = element.querySelector('bt-reason-dialog dialog[open]') as HTMLDialogElement;
+    const field = dialog.querySelector('textarea')!;
+    field.value = reason;
+    field.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+    await fixture.whenStable();
+  };
+  return {fixture, element, cardEl, cell, placeOf, drag, giveReason};
+}
+
+const moves = () => http().match((request) => request.url.endsWith(':move'));
+
+describe('WorkPage moves', () => {
+  it('refuses a drag the item’s state machine forbids and blocks it from Move to with a reason, as the API would (AC-312 (in part: the refusal does not name the allowed moves))', async () => {
+    const {fixture, element, cardEl, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), ben);
+    // Ready to Done is no transition of the item: the card springs back to Ready and nothing is sent.
+    await drag('DOC-3', 'Done, Ben Okafor (you)');
+    expect(moves()).toEqual([]);
+    expect(placeOf('DOC-3')).toBe('Ready, Ben Okafor (you)');
+    expect(cardEl('DOC-3').querySelector('.refused')?.textContent?.trim()).toBe('Fee table summary cannot go from Ready to Done.');
+
+    // The Move to menu, from the card's sheet, offers only the moves its state machine allows; the keyboard picks one.
+    cardEl('DOC-3').querySelector<HTMLButtonElement>('.wlink')!.click();
+    await fixture.whenStable();
+    [...element.querySelectorAll<HTMLButtonElement>('bt-sheet button')].find((button) => button.textContent?.trim() === 'Move to…')!.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    const menu = element.querySelector('.pop.menu')!;
+    const columns = [...menu.querySelectorAll('button')].map((button) => button.textContent?.trim()).filter((text) => Object.values(LABELS).includes(text ?? ''));
+    expect(columns).toEqual(['In progress', 'Blocked']);
+    [...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Blocked')!.focus();
+    await userEvent.keyboard('{Enter}');
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+
+    // Blocked asks for a reason, and the move sends the item's own transition with it and the version read.
+    expect(visibleText(element.querySelector('bt-reason-dialog dialog[open] h1'))).toBe('Move “Fee table summary” to Blocked?');
+    expect(moves()).toEqual([]);
+    await giveReason('Waiting for the fee table');
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, state: 'blocked', version: 4, moves: []}, take_request: null, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 3, event: 'block', reason: 'Waiting for the fee table'});
+    expect(placeOf('DOC-3')).toBe('Blocked, Ben Okafor (you)');
+    // A screen reader hears the move from the toasts' polite status region.
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Moved “Fee table summary” to Blocked.');
+  });
+
+  it('gives a card dragged to another person’s lane to that person, with the reason, and sends no transition (AC-313 (in part: a move into the mover’s own lane))', async () => {
+    const {fixture, element, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), lea);
+    await drag('DOC-3', 'Ready, Cara Lind');
+    // Ben has it: the board asks first, naming who is told.
+    const dialog = element.querySelector('bt-reason-dialog dialog[open]')!;
+    expect(visibleText(dialog.querySelector('h1'))).toBe('Give “Fee table summary” to Cara Lind?');
+    expect(visibleText(dialog)).toContain('Ben Okafor is told, with your reason.');
+    expect(moves()).toEqual([]);
+    await giveReason('Cara has the DE figures');
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, responsible: person(cara), version: 4}, take_request: null, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 3, responsible: {member: 'mbr_cara'}, assignment_reason: 'Cara has the DE figures'});
+    expect(placeOf('DOC-3')).toBe('Ready, Cara Lind');
+  });
+});
+
+describe('WorkPage address', () => {
+  it('opens a shared address with its filters on, asks baton for only what they match, and shows them as chips (AC-310 (in part: the type filter))', async () => {
+    let query: URLSearchParams | null = null;
+    const {element} = await render(boardOf([]), ben, {responsible: 'unassigned'}, (request) => (query = request.request.params as unknown as URLSearchParams));
+    expect((query as unknown as {get(name: string): string | null}).get('responsible')).toBe('unassigned');
+    expect([...element.querySelectorAll('.filters-on .chip > span')].map((chip) => chip.textContent)).toEqual(['Responsible: Nobody yet']);
+  });
+});

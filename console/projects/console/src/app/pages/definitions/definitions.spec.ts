@@ -64,6 +64,7 @@ async function signIn(role: 'admin' | 'member'): Promise<void> {
 const lists = {'/v1/item-types': [brief, research], '/v1/playbooks': {items: [summary('market-research', 'baton', 1, 'Market and desk research'), vendor.summary], next_cursor: null}};
 
 describe('Types and playbooks', () => {
+  // AC-271 (in part: the admins' and maintainers' actions): a member reads every type and has no action on it.
   it('lists the kinds of work with what done needs and where each comes from, read only for a member', async () => {
     await signIn('member');
     const fixture = TestBed.createComponent(DefinitionsPage);

@@ -192,7 +192,7 @@ AC-192	named	An accept naming a session it may not name changes nothing
 AC-193	named	[e2e] Parked claims wait for the receiver's next coding session
 AC-194	named	[e2e] A parked claim not adopted lapses at the maximum hold
 AC-195	open	Adoption keeps the end set at the acceptance
-AC-196	open	A chat accept of a git path with no coding session parks by default
+AC-196	named	A chat accept of a git path with no coding session parks by default
 AC-197	named	[e2e] The importing member's own lessons arrive confirmed, and the reports say whom they reach
 AC-198	open	A merge confirms no lesson
 AC-199	named	An item of an organization's type needs its required fields
@@ -231,7 +231,7 @@ AC-231	named	[e2e] The state agrees with the journal, and a difference is found
 AC-232	named	[e2e] A claim as of yesterday, and an item before it existed
 AC-233	open	A past moment never brings back erased data
 AC-234	open	Past sessions of others follow D51
-AC-235	open	The console's time control shows the past without actions
+AC-235	named	The console's time control shows the past without actions
 AC-236	named	[e2e] A replica killed mid-transaction leaves one effect after the retry
 AC-237	named	[e2e] A step interrupted by a crash is resumed from its checkpoint
 AC-238	open	A replica shuts down without breaking requests
@@ -256,11 +256,11 @@ AC-256	open	The budgets are published, and a changed query plan is caught
 AC-257	open	A cache never hides a write from its writer
 AC-258	named	[e2e] A researcher who works only in Claude gets a handed-off section in her chat
 AC-259	named	[e2e] A chat session adopts parked claims that are not git paths
-AC-260	open	A handoff of a git path and a section splits by default when only a chat is live
-AC-261	open	A console sign-in never gets claims by default
-AC-262	open	Connect Claude works for a member on any individual plan
+AC-260	named	A handoff of a git path and a section splits by default when only a chat is live
+AC-261	named	A console sign-in never gets claims by default
+AC-262	named	Connect Claude works for a member on any individual plan
 AC-263	open	The lesson reach counts only who may see the project
-AC-264	open	The Run view shows a run and changes nothing
+AC-264	named	The Run view shows a run and changes nothing
 AC-265	open	The Run view has the time control
 AC-266	open	The packages need no managed settings
 AC-267	open	Codex cloud works with the member's connector token
@@ -318,7 +318,7 @@ AC-319	named	Team leads create projects for their teams
 AC-320	open	A project with work in flight is not archived
 AC-321	named	Milestones track their items
 AC-322	named	A due date falls due in the project's time zone
-AC-323	open	Project settings belong to maintainers, and policy needs a fresh sign-in
+AC-323	named	Project settings belong to maintainers, and policy needs a fresh sign-in
 AC-324	open	[e2e] A lead manages the team in the console with a fresh sign-in, never through an agent
 AC-325	named	A team keeps a lead
 AC-326	named	Leaving a team hands the open work over

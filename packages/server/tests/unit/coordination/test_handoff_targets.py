@@ -35,6 +35,7 @@ STALE_CODE = target("stale", "claude_code", state="stale")
 
 
 def test_a_named_eligible_session_receives_every_carried_claim() -> None:
+    """AC-261 (in part: the console's choice): the chat an accept names holds every carried claim, the section too."""
     assert resolve_targets([CODE_OLD, CHAT], calling=None, named=CHAT.id) == Targets(CHAT.id, CHAT.id)
 
 
@@ -55,15 +56,20 @@ def test_from_a_chat_git_paths_go_to_the_latest_coding_session_and_the_rest_to_t
 
 
 def test_without_a_coding_session_git_paths_park_and_other_claims_go_to_the_latest_chat() -> None:
-    """AC-196 (in part: the chat board and status): with no coding session, a git path parks by default."""
+    """AC-196 (in part: the chat board and status): with no coding session, a git path parks by default.
+
+    AC-260 (in part: the accept on the chat board): the same default splits a mixed handoff, so the path parks and the
+    section goes to the live chat."""
     assert resolve_targets([CHAT, CLI, STALE_CODE], calling=None, named=None) == Targets(None, CHAT.id)
 
 
 def test_the_cli_outside_an_agent_and_a_stale_session_never_receive_by_default() -> None:
+    """AC-261 (in part: the console's choice): a direct session, the console sign-in as the CLI, receives no claims."""
     assert resolve_targets([CLI, STALE_CODE], calling=CLI.id, named=None) == Targets(None, None)
 
 
 def test_a_coding_session_adopts_git_paths_of_its_own_source_and_every_non_file_claim() -> None:
+    """AC-196 (in part: the chat board): a chat's later call adopts no parked git path, a direct one nothing."""
     own = path_claim(BEN, "src/**")
     other_source = path_claim(BEN, "lib/**")
     other_source.source_id = uuid.uuid4()

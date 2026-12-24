@@ -220,6 +220,7 @@ describe('ClaimDetail', () => {
     expect(visibleText(element.querySelector('.detail-actions .note'))).toBe('Only maintainers of Payments and admins can break claims.');
   });
 
+  // AC-235 (in part: Live's moment and sessions): a claim's sheet at a past moment offers no break and no other action.
   it('offers no action while a past moment is shown, and links on with the moment kept', async () => {
     const {element, button} = await render({...anaApi, state: 'released', ended_at: '2026-12-20T15:00:00Z'}, {asOf: '2026-12-20T16:00:00Z'});
     expect(button('Trace it')?.getAttribute('href')).toBe('/projects/acme/payments/history?from=claim:clm_api&as_of=2026-12-20T16:00:00.000Z');
