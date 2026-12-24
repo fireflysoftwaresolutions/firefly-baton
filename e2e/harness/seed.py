@@ -1784,9 +1784,12 @@ def _study(world: DemoWorld, step: Step) -> None:
 
 
 @contextmanager
-def demo_server(postgres: PostgresEndpoint, keycloak: Keycloak, log_dir: Path) -> Iterator[Target]:
+def demo_server(
+    postgres: PostgresEndpoint, keycloak: Keycloak, log_dir: Path, *, extra: Mapping[str, str] | None = None
+) -> Iterator[Target]:
     """A server of its own, on a database and a Keycloak realm of its own, so the demo world's Acme (with the
-    console's names and emails) never meets the Acme of the scenarios (``world.py``)."""
+    console's names and emails) never meets the Acme of the scenarios (``world.py``). ``extra`` adds server settings,
+    such as the built console the server serves."""
     database = BatonDatabase.prepare(postgres, environment=base_environment(), log=log_dir / "demo-migrations.log")
     realm: str | None = None
     try:
@@ -1799,6 +1802,7 @@ def demo_server(postgres: PostgresEndpoint, keycloak: Keycloak, log_dir: Path) -
             oidc_issuer=keycloak.issuer(realm),
             oidc_client_id=console.client_id,
             oidc_client_secret=console.client_secret,
+            extra=dict(extra or {}),
         )
         with BatonServer(settings, log=log_dir / "demo-server.log"):
             yield Target(settings, keycloak, realm, DemoPasswords(log_dir / "demo-passwords.json"))
