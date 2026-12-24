@@ -236,6 +236,23 @@ async def test_a_step_starts_once_its_entry_criteria_hold() -> None:
     assert error.extensions["criterion"] == {"type": "step_closed", "step": "frame"}
 
 
+async def test_a_step_started_while_the_step_it_waits_for_runs_is_refused_naming_it_and_stays_pending() -> None:
+    """AC-227 (R49.3, R49.1): the step "plan-sources" requires "frame" closed. Ana's agent starts it while "frame" is
+    running: it is refused naming the criterion "frame" closed, and the step stays pending."""
+    world = World()
+    principal, run = await started(world)
+    frame, sources = step_of(run, "frame"), step_of(run, "plan-sources")
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+
+    error = await refused(
+        ProblemType.ENTRY_CRITERIA_UNMET, world.runs.transition_step(principal, run.id, sources.id, "start")
+    )
+
+    after = await world.runs.run(principal, run.id)
+    assert error.extensions["criterion"] == {"type": "step_closed", "step": "frame"}
+    assert (after.step(frame.id).state, after.step(sources.id).state) == (StepState.RUNNING, StepState.PENDING)
+
+
 async def test_an_unverified_close_holds_a_later_step_until_it_is_confirmed() -> None:
     world = World()
     principal, run = await started(world)

@@ -16,6 +16,7 @@ from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
 from baton_server.journal.application.api import Journal
+from baton_server.registry.domain.refs import SchemaRef
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.pagination import Cursor
@@ -589,6 +590,46 @@ async def test_a_new_template_version_leaves_an_item_on_its_own_and_binds_only_n
         "done",
     )
     assert answer(lacking, "createItem", 422)["errors"] == [{"pointer": "/fields/audience", "message": "required"}]
+
+
+async def test_a_withdrawn_version_refuses_new_items_naming_its_fix_and_keeps_its_own(web: Web) -> None:
+    """AC-226 (R48.4): ``market-brief`` version 2 requires "regoin" by mistake and MB-5 and MB-6 were written under it;
+    Omar publishes version 3 with "region" and withdraws version 2. Ana's new item naming version 2 is refused naming
+    version 3, and the two items still read and validate under version 2."""
+    omar = await market_brief(web)
+    registry = web.harness.registry.service
+    typo = {**MARKET_BRIEF, "fields": [{"name": "regoin", "label": "Region", "value_kind": "text", "required": True}]}
+    await registry.update_item_type(omar, "market-brief", based_on=1, reason="briefs name their region", template=typo)
+    written = [
+        answer(create(web, type="market-brief", title=title, fields={"regoin": "EU"}), "createItem", 201)
+        for title in ("EU outlook", "EU pricing")
+    ]
+    await registry.update_item_type(
+        omar, "market-brief", based_on=2, reason="fix the region's name", template=MARKET_BRIEF
+    )
+    await registry.withdraw(
+        omar,
+        SchemaRef.parse("org:item-type/market-brief@2"),
+        fixed_by=SchemaRef.parse("org:item-type/market-brief@3"),
+        reason="version 2 misspells region",
+    )
+
+    refused = create(
+        web, who="ana", type="market-brief", title="DE outlook", template="org:item-type/market-brief@2",
+        fields={"regoin": "DE"},
+    )  # fmt: skip
+    kept = [
+        web.client.patch(
+            f"/v1/items/{item['id']}", headers=bearer("ben", **{"If-Match": '"1"'}), json={"fields": {"regoin": "EEA"}}
+        )
+        for item in written
+    ]
+
+    problem = answer(refused, "createItem", 422)
+    assert (problem["slug"], problem["fixed_by"]) == ("schema-withdrawn", "org:item-type/market-brief@3")
+    assert [(body["template"], body["fields"]) for body in (answer(r, "updateItem", 200) for r in kept)] == [
+        ("org:item-type/market-brief@2", {"regoin": "EEA"})
+    ] * 2
 
 
 def test_a_maintainer_delegates_an_item_with_a_reason(web: Web) -> None:

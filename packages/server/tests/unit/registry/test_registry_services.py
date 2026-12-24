@@ -351,6 +351,25 @@ async def test_a_document_against_its_meta_schema_is_refused_with_pointers(harne
     assert [pointer for pointer, _ in errors_of(raised.value)] == ["/document/document_like"]
 
 
+async def test_a_schema_its_meta_schema_refuses_is_not_published(harness: Harness) -> None:
+    """AC-225 (R48.3): Omar publishes a kind whose JSON Schema has ``"type": "strng"``; it is refused with 422 naming
+    the meta-schema error at its place, and nothing is published or journaled."""
+    broken = memo(details_schema={"type": "object", "properties": {"subject": {"type": "strng"}}})
+    writes, published = harness.documents.writes, len(harness.entries("schema.published"))
+
+    with pytest.raises(ValidationFailed) as raised:
+        await harness.service.publish(harness.admin(), SchemaKind.RESULT_KIND, "memo", broken, reason=REASON)
+
+    assert raised.value.status == 422
+    [(pointer, message)] = errors_of(raised.value)
+    assert (pointer, "strng" in message) == ("/document/details_schema/properties/subject/type", True)
+    assert (harness.documents.writes, await harness.documents.get(ORG, SchemaRef.parse("org:result-kind/memo@1"))) == (
+        writes,
+        None,
+    )
+    assert len(harness.entries("schema.published")) == published
+
+
 async def test_a_document_that_disagrees_with_the_path_is_refused(harness: Harness) -> None:
     with pytest.raises(ValidationFailed) as raised:
         await harness.service.publish(
