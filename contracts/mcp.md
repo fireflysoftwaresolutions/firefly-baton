@@ -89,8 +89,8 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 
 | Tool | Read-only | Destructive | REST operation | Notes |
 | --- | --- | --- | --- | --- |
-| `baton_session` | no | no | `startSession` | Opens or resumes; `place` says where it works (a source and a part), `repo` only for a coding session; a session in a project with no source opens with no place; returns the handle, the briefing, the lost claims |
-| `baton_briefing` | yes | no | `getBriefing` | The briefing as a tool (surfaces research correction); shows the lessons the session was not shown this hour without recording a recall: only `baton_session`'s start records one (D628) |
+| `baton_session` | no | no | `startSession` | Opens or resumes; `place` says where it works (a source and a part), `repo` only for a coding session; a session in a project with no source opens with no place; a delegated token limited to one project opens there when it names none, with that project's place as a named project gets it; returns the handle, the briefing, the lost claims |
+| `baton_briefing` | yes | no | `getBriefing` | The briefing as a tool (surfaces research correction); shows the lessons the session was not shown this hour without recording a recall: only `baton_session`, when it opens or resumes a session, records one (D628) |
 | `baton_status` | yes | no | composed | Linked to `ui://baton/board` (R38.9); hosts without MCP Apps get the text form (R38.12) |
 | `baton_board` | yes | no | composed | App-only (`_meta.ui.visibility: ["app"]`): the board's data, every 10 s while visible |
 | `baton_check` | yes | no | `checkPaths` (no auto claim) | Call before editing in hook-less hosts (R11.5) |
@@ -281,6 +281,9 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
   `forbidden` with the direct session token's detail, and an omitted `session` never resolves to it (D731).
 - **Changed:** "Answers" says that a tool error's `problem` is the REST `Problem` as it is and that contract
   patterns are read with the ECMA-262 `u` flag.
+- **Changed:** `baton_session` with a delegated token whose delegation names one project opens in that project when
+  the call names none (REST `startSession` still names its project); resuming a session through `baton_session`
+  records the recall of the lessons it shows, as opening one does (D628).
 - **Added:** `baton_handoff_respond.park` (`HandoffAccept.park`, ADR 0046): accepting with it parks every
   session-bound claim for the next session of the accepting member; `park` with `claims_session` or with an action
   other than `accept` answers 422.

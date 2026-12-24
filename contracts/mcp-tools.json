@@ -23,7 +23,7 @@
     "properties": {
      "project": {
       "type": "string",
-      "description": "prj_ id or project key such as acme/eu-fee-launch"
+      "description": "prj_ id or project key such as acme/eu-fee-launch; omitted, a delegated token whose delegation names one project opens the session there"
      },
      "place": {
       "$ref": "#/$defs/WorkPlaceWrite"

@@ -93,7 +93,7 @@ Opens (or resumes) the baton session for this conversation and returns its handl
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
-| `project` | string | no | prj\_ id or project key such as acme/eu-fee-launch |
+| `project` | string | no | prj\_ id or project key such as acme/eu-fee-launch; omitted, a delegated token whose delegation names one project opens the session there |
 | `place` | `WorkPlaceWrite` | no | Where a session works (ADR 0044): a source and a part of it, either left out; a git branch is one kind of part |
 | `repo` | object | no | Git only: the repository and branch of a coding session; place says where any session works |
 | `host_session_id` | string | no | — |
