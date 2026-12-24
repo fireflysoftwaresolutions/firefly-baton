@@ -247,6 +247,8 @@ describe('Types and playbooks', () => {
       expect([first, back, last].map((one) => one.request.params.get('latest'))).toEqual(['false', 'true', 'false']);
       unavailable(first);
       await settleAll(fixture);
+      // The old read's failure changes nothing: the later reads still load.
+      expect(element.querySelector('.defs-reg')?.getAttribute('aria-busy')).toBe('true');
       back.flush({items: latest, next_cursor: null});
       last.flush({items: [...latest, withdrawn], next_cursor: null});
       await settleAll(fixture);

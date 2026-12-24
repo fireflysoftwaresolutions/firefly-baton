@@ -193,6 +193,8 @@ describe('StepApproval', () => {
     const box = element.querySelector<HTMLInputElement>('fieldset.evidence input[type="checkbox"]')!;
     expect(visibleText(box.closest('label'))).toBe('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed · 10:30');
     expect(box.checked).toBe(true);
+    // Every check chosen: no hint to choose one.
+    expect(element.querySelector('#evidence-hint')).toBeNull();
     const approve = [...element.querySelectorAll<HTMLButtonElement>('.actions button')].find((one) => visibleText(one) === 'Approve')!;
     expect(approve.classList.contains('primary')).toBe(true);
     approve.click();
