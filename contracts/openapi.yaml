@@ -15447,6 +15447,16 @@ components:
           required: [limit, count]
           additionalProperties: false
           description: 'item.transitioned: the move went over the column''s WIP limit (D140)'
+        merge_commit:
+          type: string
+          pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'
+          description: 'item.transitioned with event merged: the merge commit reportMerge named (R24.7); absent on
+            every other change and on entries written before it was recorded'
+        pull_request:
+          type: string
+          format: uri
+          description: 'item.transitioned with event merged: the pull request reportMerge named, when it named one
+            (R24.7); absent otherwise'
       description: 'The journal entry''s payload as contracts/events.md lists it for the entry''s type, with these
         fields typed and, for an assignment, the responsible before and after resolved (assignee_from, assignee_to);
         the payload''s other fields follow events.md and are ignorable'

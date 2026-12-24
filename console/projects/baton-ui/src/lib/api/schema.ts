@@ -5749,6 +5749,13 @@ export interface components {
                 limit: number;
                 count: number;
             };
+            /** @description item.transitioned with event merged: the merge commit reportMerge named (R24.7); absent on every other change and on entries written before it was recorded */
+            merge_commit?: string;
+            /**
+             * Format: uri
+             * @description item.transitioned with event merged: the pull request reportMerge named, when it named one (R24.7); absent otherwise
+             */
+            pull_request?: string;
         };
         ChangelogEntryPage: {
             items: components["schemas"]["ChangelogEntry"][];

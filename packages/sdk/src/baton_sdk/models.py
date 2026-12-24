@@ -706,6 +706,8 @@ ChangelogChange = TypedDict(
         "assignee_to": NotRequired["AssigneeRef | None"],
         "over_capacity": NotRequired["ChangelogChangeOverCapacity"],
         "wip": NotRequired["ChangelogChangeWip"],
+        "merge_commit": NotRequired["str"],
+        "pull_request": NotRequired["str"],
     },
 )
 
