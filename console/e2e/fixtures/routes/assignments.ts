@@ -67,7 +67,9 @@ const assignments: RouteModule = async ({path, method, url, reader, scenario, js
   if (run && method === 'GET') {
     const found = runOf(world, run[1]);
     if (!found) return false;
-    return (json(200, found), true);
+    // A read of a past moment answers the moment it resolved to and its journal position, as the server does.
+    const past: Record<string, string> = url.searchParams.get('as_of') ? {'Baton-As-Of': '2026-12-21T09:05:00Z', 'Baton-Journal-Position': '1204400'} : {};
+    return (json(200, found, past), true);
   }
 
   if (path === `/v1/plans/${LAUNCH_PLAN}/work` && method === 'GET') {
