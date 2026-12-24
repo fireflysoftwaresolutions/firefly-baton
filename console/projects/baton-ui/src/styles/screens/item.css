@@ -62,3 +62,8 @@
 .changes{max-width:calc(var(--layout-reading-max) + 2 * var(--space-4))}
 .changes .changelog{margin:0;padding:0;list-style:none}
 .changes .changelog p{margin:0;overflow-wrap:anywhere}
+/* On a phone the columns stack: who does what and the details, with what the item waits on and its parts, come before
+   what it is, its work and its comments, so they are not a long scroll away (D782). */
+@media (max-width:759px){
+  .item-grid > aside.aside-stack{order:-1}
+}

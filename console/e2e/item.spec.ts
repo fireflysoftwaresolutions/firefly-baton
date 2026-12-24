@@ -48,10 +48,13 @@ test.describe('A work item', () => {
     await signIn(page, '/items/T-ihu5cyodam75');
     await expect(page.getByRole('heading', {level: 1, name: 'Refunds API'})).toBeVisible();
     await expect(page).toHaveTitle('Refunds API · Payments · baton');
-    // Who does what and the details sit beside the work from 1100 px, and follow it on narrower screens.
+    // Who does what and the details sit beside the work from 1100 px, follow it between 760 and 1100 px, and come
+    // before it on a phone (D782).
     const details = (await page.getByRole('complementary', {name: 'Item details'}).boundingBox())!;
     const description = (await page.getByRole('region', {name: 'What it is'}).boundingBox())!;
-    if (page.viewportSize()!.width < 1100) expect(details.y).toBeGreaterThan(description.y);
+    const width = page.viewportSize()!.width;
+    if (width < 760) expect(details.y).toBeLessThan(description.y);
+    else if (width < 1100) expect(details.y).toBeGreaterThan(description.y);
     else expect(details.x).toBeGreaterThan(description.x);
     await expect(page.locator('.answer')).toHaveText('Locked by Ana Ruiz on feat/refunds; it lapses at 18:02 unless Ana keeps working');
     await expect(page.locator('.criteria li').first()).toContainText('Refund amounts keep the original currency');
@@ -74,6 +77,17 @@ test.describe('A work item', () => {
     // target-size rule counts as a covered target (focus scrolling keeps focused controls clear with scroll-padding).
     await page.evaluate(() => window.scrollTo(0, 0));
     await expectAccessible(page);
+  });
+
+  test('puts what an item waits on and its parts above what it is and its comments on a phone (D782)', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'Only a phone stacks the columns.');
+    await world('full', 'lea');
+    await signIn(page, '/items/T-ihu5cyodam75');
+    const top = async (locator: ReturnType<typeof page.locator>) => (await locator.boundingBox())!.y;
+    const details = page.getByRole('heading', {level: 2, name: 'Details'});
+    await expect(page.getByRole('term').filter({hasText: 'Waits on'})).toBeVisible();
+    expect(await top(details)).toBeLessThan(await top(page.getByRole('heading', {level: 2, name: 'What it is'})));
+    expect(await top(details)).toBeLessThan(await top(page.getByRole('heading', {level: 2, name: 'Comments'})));
   });
 
   test('keeps the comment text when baton does not answer', async ({page, world}) => {
