@@ -64,6 +64,7 @@ __all__ = [
     "MemberNotices",
     "MemberRepository",
     "MergeCounts",
+    "OpenNotices",
     "OrganizationRepository",
     "PendingSignInStore",
     "PersonConfirmationRepository",
@@ -648,6 +649,15 @@ class MemberNotices(Protocol):
     async def tell(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, summary: str, ref_type: str, ref_id: str
     ) -> None: ...
+
+
+class OpenNotices(Protocol):
+    """Who still holds an open inbox notice of ``MemberNotices``, read in the open unit."""
+
+    async def holders(self, org_id: uuid.UUID, *, summary: str, ref_type: str, ref_id: str) -> frozenset[uuid.UUID]:
+        """The members with an open notice saying ``summary`` about the record; another notice about it, or one
+        marked done, does not count."""
+        ...
 
 
 class PersonConfirmationRepository(Protocol):

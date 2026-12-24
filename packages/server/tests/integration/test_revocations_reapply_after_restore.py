@@ -29,7 +29,7 @@ restored backup:
   Zed is told; the legal holds are applied again, set and released, and Zed is told of the release, as the
   runbook's check of each release line finds it in the live journal;
 - Ana's console session ends;
-- a second run finds every revocation applied already;
+- a second run finds every revocation applied already, and tells Zed nothing again while his notice is open;
 - ``--all-tokens`` then revokes the two tokens nobody revoked, the bot's among them, and moves the watermark of every
   connector client, Ana's and Gus's, and exits 0.
 """
@@ -804,7 +804,7 @@ def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything
     assert found["cleaner"] == ("disabled", "admin")
     assert found["holds"] == {org.id: True, zed_org.id: False}
     told = (zed_org.member_id, "identity_provider", encode("idp", ids.providers["zed"]))
-    assert found["zed told"] == [told, told], "each run that leaves the provider on tells the admins"
+    assert found["zed told"] == [told], "a second run tells no admin again while their first notice is open"
     assert found["attributions"] == [
         ("domain.removed", "system"),
         ("identity_link.revoked", "system"),

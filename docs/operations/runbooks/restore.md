@@ -88,7 +88,8 @@ Use this runbook when the database host or its data is lost, or the data must go
       team member removed or lowered after the restored moment who is the team's only lead in the restored database
       (the lead who came after them is not in it): a team keeps a lead, so they stay one, and every admin has an inbox
       notice to make another person a lead, then change them again in the console. Tell the organization's admins
-      before you open writes; the line does not block them either.
+      before you open writes; the line does not block them either. Each run of the list prints these lines again,
+      but an admin who still has the first notice open gets no second one.
    4. Exit code `1` lists the ones that wait, and writes stay closed (step 9) while any does:
       - `last admin`: the member is the only active admin of their organization in the restored database, and an
         organization never loses its last admin, so nothing of theirs changed. Agree with the organization who takes

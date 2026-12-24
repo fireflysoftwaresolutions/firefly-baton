@@ -68,6 +68,7 @@ OTHER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
+PROVIDER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1d0000000001")
 BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
 BENS_DIRECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000002")
 """Ben's direct record: his console sign-in and his CLI in a terminal, which are Ben himself, never an agent."""
@@ -436,6 +437,31 @@ async def test_closing_a_reference_ends_every_open_copy_and_names_who_took_it(ha
     items = harness.inbox.of(ANA) + harness.inbox.of(BEN)
     assert [(item.done_at, item.taken_by_member_id) for item in items] == [(harness.clock.current, BEN)] * 2
     assert await api.close(ORG, ref_type="handoff", ref_id="hof_01jfb0q4z6x8n2m4k6h8g0f2d4") == 0
+
+
+async def test_a_notice_holder_has_an_open_notice_saying_the_same_about_the_record(harness: Harness) -> None:
+    api, ref_id = harness.api, encode("idp", PROVIDER)
+    said = "A sign-in provider stays on: check the organization's sign-in settings."
+    for member, kind, summary in (
+        (ANA, "notice", said),
+        (BEN, "notice", said),
+        (CARL, "notice", "The provider's certificate ends in 7 days."),
+        (CARL, "handoff", said),
+    ):
+        await api.notify(
+            ORG,
+            member_ids=[member],
+            kind=kind,
+            ref_type="identity_provider",
+            ref_id=ref_id,
+            summary=summary,
+            project_id=None,
+        )
+    await harness.service.mark_done(principal(BEN), harness.inbox.of(BEN)[0].id)
+
+    holders = await api.open_notice_holders(ORG, ref_type="identity_provider", ref_id=ref_id, summary=said)
+
+    assert holders == frozenset({ANA})
 
 
 async def test_a_new_device_lands_in_its_members_inbox_with_its_host_and_network_sanitized(harness: Harness) -> None:

@@ -27,7 +27,7 @@ from baton_server.inbox.application.ports import (
     RequestRepository,
 )
 from baton_server.inbox.domain.events import TeamAssignmentTaken
-from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.inbox.domain.inbox import SUMMARY_LIMIT, InboxItem, InboxKind
 from baton_server.inbox.domain.mentions import mention_handles
 from baton_server.inbox.domain.requests import TEXT_LIMIT, Addressee, Request, RequestKind, RequestState
 from baton_server.inbox.domain.values import parse_enum
@@ -382,6 +382,18 @@ class InboxService:
             await self._d.inbox.save(item)
             closed += 1
         return closed
+
+    async def open_notice_holders(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, summary: str
+    ) -> frozenset[uuid.UUID]:
+        """The members with an open notice about one record that says ``summary``, as ``notify`` stored it: another
+        notice about the record, or one the member marked done, does not count."""
+        stored = summary[:SUMMARY_LIMIT]
+        return frozenset(
+            item.member_id
+            for item in await self._d.inbox.open_for_ref(org_id, ref_type, ref_id)
+            if item.kind is InboxKind.NOTICE and item.summary == stored
+        )
 
     async def lock_renewed(self, org_id: uuid.UUID, holder_member_id: uuid.UUID, claim_id: uuid.UUID) -> int:
         """A renewed lock ends later than its holder's open warnings say: each closes, so the inbox never shows an end

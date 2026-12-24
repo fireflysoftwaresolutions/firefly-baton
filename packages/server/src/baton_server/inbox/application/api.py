@@ -324,6 +324,13 @@ class InboxApi:
             org_id, ref_type=ref_type, ref_id=ref_id, taken_by_member_id=taken_by_member_id
         )
 
+    async def open_notice_holders(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, summary: str
+    ) -> frozenset[uuid.UUID]:
+        """The members who still hold an open notice saying ``summary`` about one record, so a caller that says it
+        again (a command run once more) tells each person once while their first notice is open."""
+        return await self.service.open_notice_holders(org_id, ref_type=ref_type, ref_id=ref_id, summary=summary)
+
     # -- standing asks (D493) ----------------------------------------------------------------------------------------
 
     def _standing(self) -> StandingAsks:

@@ -29,7 +29,8 @@ and ``baton-server revocations reapply <file>`` (``identity/adapters/revocations
 removed and a service account disabled are applied again as their services do; nothing is ever turned on or raised.
 A legal hold set or released after the restored moment is applied again too, before the erasures of the next step of
 the runbook look at it. Without a database that holds the later journal, ``--all-tokens`` revokes every token
-instead. Running it twice is safe: a revocation applied already answers ``already revoked``.
+instead. Running it twice is safe: a revocation applied already answers ``already revoked``, and an admin who still
+holds the open notice of a line left as it is (``still required``, ``last lead``) is not told it again.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from baton_server.identity.application.ports import (
     IdentityLinkRepository,
     MemberNotices,
     MemberRepository,
+    OpenNotices,
     OrganizationRepository,
     RestoredGrants,
     ServiceAccountRepository,
@@ -277,10 +279,10 @@ class Revoked(StrEnum):
     ALREADY_APPLIED = "already applied"
     ABSENT = "absent"
     REQUIRED = "still required"
-    """A provider the organization requires in the restored database: it stays on, and every admin is told."""
+    """A provider the organization requires in the restored database: it stays on, and every admin is told once."""
     LAST_ADMIN = "last admin"
     LAST_LEAD = "last lead"
-    """A team's only lead in the restored database: left as they are, and every admin is told."""
+    """A team's only lead in the restored database: left as they are, and every admin is told once."""
     FAILED = "failed"
 
 
@@ -337,6 +339,7 @@ class RevocationReapplication:
         watermarks: ConnectorRevocationStore,
         notifier: TokenRevocationNotifier,
         notices: MemberNotices,
+        open_notices: OpenNotices,
         authenticator: Authenticator,
         journal: Journal,
         facts: FactPublisher,
@@ -358,6 +361,7 @@ class RevocationReapplication:
         self._watermarks = watermarks
         self._notifier = notifier
         self._notices = notices
+        self._open_notices = open_notices
         self._authenticator = authenticator
         self._journal = journal
         self._facts = facts
@@ -535,13 +539,7 @@ class RevocationReapplication:
         org_id = listed.org_id
         done = await self._sign_in.turn_off_after_restore(org_id, listed.subject_id, remove=listed.removed)
         if done is TurnedOffAfterRestore.REQUIRED:
-            await self._notices.tell(
-                org_id,
-                sorted(await self._members.active_admin_ids(org_id), key=str),
-                summary=REQUIRED_NOTICE,
-                ref_type="identity_provider",
-                ref_id=encode("idp", listed.subject_id),
-            )
+            await self._tell_admins(org_id, REQUIRED_NOTICE, "identity_provider", encode("idp", listed.subject_id))
         return {
             TurnedOffAfterRestore.APPLIED: Revoked.REVOKED,
             TurnedOffAfterRestore.ALREADY: Revoked.ALREADY,
@@ -670,7 +668,10 @@ class RevocationReapplication:
         return ACCESS_OUTCOMES[done]
 
     async def _tell_admins(self, org_id: uuid.UUID, summary: str, ref_type: str, ref_id: str) -> None:
-        admins = sorted(await self._members.active_admin_ids(org_id), key=str)
+        """Every active admin who does not hold this notice open already: a line left as it is (``still required``,
+        ``last lead``) comes back on each run of the list, and its admins are told once."""
+        told = await self._open_notices.holders(org_id, summary=summary, ref_type=ref_type, ref_id=ref_id)
+        admins = sorted((admin for admin in await self._members.active_admin_ids(org_id) if admin not in told), key=str)
         await self._notices.tell(org_id, admins, summary=summary, ref_type=ref_type, ref_id=ref_id)
 
     @retry_transient

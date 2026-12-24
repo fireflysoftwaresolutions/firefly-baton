@@ -19,7 +19,7 @@ from the restored moment on, and the command applies them to the restored backup
   her work handed to Cy; Cy becomes a member of Core;
 - Eve is the only lead of Docs in the backup: she stays, ``last lead``, Ana is told, and the line does not block;
 - the project and the team created after the backup are ``absent``;
-- a second run finds every change applied already.
+- a second run finds every change applied already, and tells Ana nothing again while her notices are open.
 """
 
 from __future__ import annotations
@@ -291,8 +291,8 @@ def test_the_restored_database_holds_the_lowered_rights_the_handoffs_and_the_not
     )
     only_lead = (org.member_id, "team", encode("team", people.docs))
     nobody = [(org.member_id, "member", encode("mbr", member)) for member in (people.cy, people.kim)]
-    assert found["told"] == sorted([*nobody, only_lead, only_lead]), (
-        "each run that leaves the only lead tells the admins; work with nobody to take it, once"
+    assert found["told"] == sorted([*nobody, only_lead]), (
+        "each notice once: a second run tells no admin again of the only lead while their first notice is open"
     )
     assert found["attributions"] == [
         ("project.grant_removed", "system"),

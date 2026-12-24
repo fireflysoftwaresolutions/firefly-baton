@@ -14,6 +14,7 @@ from pyfly.container import Provider, component
 from baton_server.identity.application.ports import (
     AccessRestored,
     MemberNotices,
+    OpenNotices,
     ProjectDirectory,
     RestoredGrants,
     TeamHandover,
@@ -93,3 +94,12 @@ class InboxMemberNotices(MemberNotices):
                 summary=summary,
                 project_id=None,
             )
+
+
+@component
+class InboxOpenNotices(OpenNotices):
+    def __init__(self, inbox: Provider[InboxApi]) -> None:
+        self._inbox = inbox
+
+    async def holders(self, org_id: uuid.UUID, *, summary: str, ref_type: str, ref_id: str) -> frozenset[uuid.UUID]:
+        return await self._inbox.get().open_notice_holders(org_id, ref_type=ref_type, ref_id=ref_id, summary=summary)
