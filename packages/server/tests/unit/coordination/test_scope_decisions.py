@@ -110,6 +110,17 @@ def test_an_upgrade_beside_another_shared_holder_queues() -> None:
     assert decision.position == 1
 
 
+def test_a_renewal_lists_the_compatible_claims_of_others_as_a_grant_does() -> None:
+    """AC-20, R5.8: compatible claims of others are shown to both holders, so Ana's repeated intent claim on the guide
+    lists Ben's, as her first one would have had he claimed first."""
+    mine = path_claim(ANA, "docs/guide.md", mode=Mode.INTENT)
+    theirs = path_claim(BEN, "docs/guide.md", mode=Mode.INTENT)
+    decision = decide_request(
+        request(ANA, "docs/guide.md", mode=Mode.INTENT), [mine, theirs], now=START, policy=POLICY, wait=False
+    )
+    assert (decision.outcome, decision.existing, decision.listed) == (Outcome.RENEWED, mine, (theirs,))
+
+
 def test_compatible_holders_are_listed() -> None:
     theirs = path_claim(BEN, "docs/**", mode=Mode.INTENT)
     decision = decide_request(request(ANA, "docs/a.md"), [theirs], now=START, policy=POLICY, wait=False)

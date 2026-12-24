@@ -155,7 +155,6 @@ def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder
 
 
 @pytest.mark.criteria("AC-20")
-@pytest.mark.waits_for("B-iiekdoimd9xk")
 def test_a_renewed_intent_claim_lists_the_other_intent_holder_too(acme: Acme, ana: Seat, ben: Seat) -> None:
     """AC-20, R5.8: each holder's answer lists the other. Ben's intent claim on docs/guide.md lists Ana's; when Ana
     claims it again, her renewed answer lists Ben's (decision of the tech lead: shown to both holders)."""
@@ -171,6 +170,4 @@ def test_a_renewed_intent_claim_lists_the_other_intent_holder_too(acme: Acme, an
 
     assert (anas["outcome"], bens["outcome"], again["outcome"]) == ("granted", "granted", "renewed")
     assert [one["claim"] for one in bens["listed"]] == [anas["claim"]["id"]]
-    if not again["listed"]:
-        raise FeatureMissingError("a renewed intent claim's outcome lists no compatible claims of others")
     assert [one["claim"] for one in again["listed"]] == [bens["claim"]["id"]]

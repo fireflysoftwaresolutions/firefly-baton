@@ -82,9 +82,11 @@ def decide_request(
     """P1 steps 4 to 11 on candidates already cleared of due claims (step 3)."""
     granted, waiting = _active(candidates, now)
     mine = [claim for claim in granted if claim.same_holder(request.holder)]
+    others = [claim for claim in granted if not claim.same_holder(request.holder) and claim.overlaps(request)]
+    listed = tuple(claim for claim in others if compatible(request.mode, claim.mode))
     for claim in mine:
-        if claim.same_resource(request) and claim.mode is request.mode:
-            return RequestDecision(Outcome.RENEWED, existing=claim)
+        if claim.same_resource(request) and claim.mode is request.mode:  # compatible claims shown to both (R5.8)
+            return RequestDecision(Outcome.RENEWED, existing=claim, listed=listed)
     for claim in mine:
         if claim.mode.strength >= request.mode.strength and claim.covers_claim(request):
             return RequestDecision(Outcome.COVERED, existing=claim)
@@ -92,9 +94,7 @@ def decide_request(
         for claim in mine:
             if claim.mode is Mode.SHARED and claim.same_resource(request) and upgrade_allowed(claim, granted, waiting):
                 return RequestDecision(Outcome.UPGRADE, existing=claim)
-    others = [claim for claim in granted if not claim.same_holder(request.holder) and claim.overlaps(request)]
     conflicts = tuple(claim for claim in others if not compatible(request.mode, claim.mode))
-    listed = tuple(claim for claim in others if compatible(request.mode, claim.mode))
     possible = tuple(
         claim
         for claim in granted
