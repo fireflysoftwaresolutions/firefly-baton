@@ -3,7 +3,6 @@
    consequences as option cards, and the save bar pinned to the bottom while changes wait. Role tokens and the
    --space-* scale only. */
 :host{display:block}
-.warn-text{color:var(--warning-ink)}
 .unsaved{display:flex;align-items:center;gap:var(--space-2);font:var(--type-body)}
 .why.origin{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:var(--layout-control)}
 .why.origin .btn{font:var(--type-label)}

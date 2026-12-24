@@ -709,6 +709,8 @@ details > :not(summary){margin-top:var(--space-2)}
      a part moves to the next line before it shrinks, so only a name longer than the whole line is cut. */
   .inbox-list .row-item > .cell.quiet{flex-wrap:wrap;row-gap:0}
 }
+/* Warning ink for a warning in a line of text, on every screen: an overdue date, a claim that lapses. */
+.warn-text{color:var(--warning-ink)}
 .inbox-list .deadline{color:var(--warning-ink)}
 .inbox-list .cell.end{font-variant-numeric:tabular-nums}
 /* A step approval's ask and the step's first mark: on one line when both fit; otherwise the mark goes under the ask,

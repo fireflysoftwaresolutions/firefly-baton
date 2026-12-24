@@ -10,7 +10,6 @@
 .card.list.src > .tree > li:first-child > .node{border-top:0}
 .card.list.src .kind-tile bt-icon{color:inherit}
 .toolbar .built{font:var(--type-caption);color:var(--muted)}
-.warn-text{color:var(--warning-ink)}
 .nothing{padding:var(--space-2) var(--space-4) var(--space-4);color:var(--muted)}
 .sources-map > .nothing{padding:var(--space-4) 0}
 .slow{margin-top:var(--space-4);color:var(--muted)}

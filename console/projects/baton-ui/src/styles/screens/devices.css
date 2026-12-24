@@ -30,7 +30,6 @@
 .note.banner{margin:0}
 p.context[sheet-context]{white-space:normal}
 .facts{align-items:baseline}
-.warn-text{color:var(--warning-ink)}
 .steps-ol{display:grid;gap:var(--space-3);padding-left:var(--space-6);list-style:decimal}
 /* A step's last line keeps more than one word in the narrow sheet. */
 .steps-ol li,section > p{text-wrap:pretty}

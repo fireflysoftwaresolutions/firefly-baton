@@ -98,6 +98,18 @@ describe('MyWorkPage', () => {
     expect(step.querySelector('bt-state-chip')!.textContent).toContain('Pending');
   });
 
+  it('draws an overdue date in warning ink, as every screen draws a warning', async () => {
+    const late = unit('DOC-ii8w0latexyz', 'Source review for FR fees', {due_date: '2026-12-20', overdue: true});
+    const element = await render(() => http().expectOne((request) => request.url === '/v1/assignments').flush(page([late])));
+    const due = element.querySelector('.due-cell.warn-text') as HTMLElement;
+    expect(visibleText(due)).toContain('Overdue, due Dec 20');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--warning-ink)';
+    document.body.append(probe);
+    expect(getComputedStyle(due).color).toBe(getComputedStyle(probe).color);
+    probe.remove();
+  });
+
   it('counts the work given to the reader’s team under the last card, and opens the Inbox to take it', async () => {
     const element = await render(() => answer('/v1/assignments', page([fees], 2)));
     const line = element.querySelector('.team-line')!;

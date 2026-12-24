@@ -20,7 +20,6 @@ article.person .none{color:var(--muted)}
 /* What a session does opens its run: inside a row that opens the session, the link is a 24 px target of its own
    (WCAG 2.5.8), its text on the line it had. */
 article.person .c-doing a{line-height:var(--layout-target-min)}
-.warn-text{color:var(--warning-ink)}
 @container (max-width:44rem){
   .sessions article.person .row-item{grid-template-columns:12px minmax(0,1fr) auto;row-gap:var(--space-1)}
   /* Stronger than the phone rule that gives every cell after the second its own full line. */

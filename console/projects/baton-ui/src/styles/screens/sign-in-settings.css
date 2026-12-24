@@ -13,7 +13,6 @@
 .card-body{display:grid;gap:var(--space-4);min-width:0}
 .card .facts dd.mono{font:var(--type-code);overflow-wrap:anywhere}
 .staged{display:flex;gap:var(--space-2);align-items:flex-start;color:var(--warning-ink)}
-.warn-text{color:var(--warning-ink)}
 .error-line{display:flex;gap:var(--space-2);align-items:flex-start;color:var(--danger-ink)}
 .done-line{display:flex;gap:var(--space-2);align-items:center;color:var(--success-ink)}
 .muted{color:var(--muted)}

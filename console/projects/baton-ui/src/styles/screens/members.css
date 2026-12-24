@@ -20,7 +20,6 @@
   /* Another person's devices and agents, which a member is not given (D703): no label with no value after it. */
   .org-members .row-item > .cell.unseen{display:none}
 }
-.warn-text{color:var(--warning-ink)}
 .away-tag{display:inline-flex;align-items:center;gap:var(--space-1);flex:none;font:var(--type-caption);white-space:nowrap}
 .row-item .avatar.sm{flex:none}
 /* How to invite people while the console cannot: a caption under the list, on the reading width, with the commands. */
