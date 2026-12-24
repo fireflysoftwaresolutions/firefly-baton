@@ -209,8 +209,7 @@ jobs:
           The install scripts install, run, upgrade, refuse and uninstall the CLI from a local copy of a release built
           from this commit (tools/tests/test_release_installers.py)
         run: >-
-          uv run --frozen pytest tools/tests/test_release_installers.py
-          --junitxml=reports/junit-installers-${{ matrix.os }}.xml
+          uv run --frozen pytest tools/tests/test_release_installers.py --junitxml=reports/junit-installers.xml
       - name: Failed tests and the command that re-runs only them
         if: failure()
         shell: bash
