@@ -25,6 +25,14 @@ test.describe('Project pages', () => {
     await expectAccessible(page);
   });
 
+  test('says whole who wrote the handoff note and when, on a phone too', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, BASE);
+    const meta = page.getByRole('region', {name: 'Handoff note'}).locator('header .meta');
+    await expect(meta).toContainText('What the next person needs to know;');
+    expect(await meta.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(false);
+  });
+
   test('a maintainer adds a milestone and is asked why before closing one with open items', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, `${BASE}/work/milestones`);

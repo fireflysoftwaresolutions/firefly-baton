@@ -38,3 +38,5 @@
 .limits-set .hint{font:var(--type-caption);color:var(--muted)}
 .limits{display:grid;grid-template-columns:repeat(4,minmax(6rem,8rem));gap:var(--space-4);margin-top:var(--space-2)}
 @media (max-width:759px){.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* On a phone the handoff note's line (who wrote it, and when) takes two balanced lines rather than lose its end. */
+@media (max-width:759px){.ov-note > header .meta{white-space:normal;text-wrap:balance}}
