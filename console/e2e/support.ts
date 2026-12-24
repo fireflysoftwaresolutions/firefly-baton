@@ -1,6 +1,6 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {expect, test as base, type Page} from '@playwright/test';
+import {expect, test as base, type APIResponse, type Browser, type BrowserContext, type Cookie, type Page} from '@playwright/test';
 import type {Person} from './fixtures/world.ts';
 import type {Scenario} from './fixtures/server.ts';
 
@@ -18,8 +18,12 @@ let reader: Person = 'lea';
 interface ConsoleFixtures {
   /** Console errors of the page; a test fails when one appears that it did not expect. */
   consoleErrors: string[];
-  /** Resets the fixture world to a scenario, seen by a reader. */
-  world: (scenario?: Scenario, reader?: Person) => Promise<void>;
+  /**
+   * Resets the fixture world to a scenario, seen by a reader. On the real server, which keeps its world from one test
+   * to the next, `own` names the records the test changes (an answer, a decision): each is created anew for the test
+   * through the API, and its fixture id leads to that copy (realId).
+   */
+  world: (scenario?: Scenario, reader?: Person, own?: string[]) => Promise<void>;
 }
 
 export const test = base.extend<ConsoleFixtures>({
@@ -34,18 +38,29 @@ export const test = base.extend<ConsoleFixtures>({
     const unexpected = errors.filter((text) => !/401 \(Unauthorized\)/.test(text));
     expect(unexpected, 'console errors').toEqual([]);
   },
-  world: async ({request}, use) => {
+  world: async ({request, browser}, use) => {
     reader = 'lea';
-    await use(async (scenario = 'full', person = 'lea') => {
+    await use(async (scenario = 'full', person = 'lea', own = []) => {
       reader = person;
       if (realServer) {
         // The real server holds the demo world, the fixture's full moment; the other scenarios exist only there.
         test.skip(scenario !== 'full', `The ${scenario} scenario exists only on the fixture server.`);
+        for (const fixtureId of own) {
+          const create = OWN[fixtureId];
+          if (!create) throw new Error(`no recipe creates ${fixtureId} on the real server: add it to OWN in e2e/support.ts`);
+          owned.set(fixtureId, await create(browser));
+        }
         return;
       }
       const answer = await request.post(`${FIXTURE}/__fixture/reset`, {data: {scenario, reader: person}});
       expect(answer.ok()).toBe(true);
     });
+    try {
+      for (const lookup of owned.values()) await lookup.undo?.();
+    } finally {
+      owned.clear();
+      for (const context of opened.splice(0)) await context.close();
+    }
   },
 });
 
@@ -54,18 +69,244 @@ export {expect};
 /**
  * Signs in through the BFF's /auth/login and lands on `path`. On the real server the provider is Keycloak, whose
  * login form the reader of the test's world fills in; the fixture server signs its reader in at once.
+ *
+ * The real server lets one address start 20 sign-ins in 10 minutes, fewer than the flows need, so there each person
+ * signs in once per run: later tests reuse the console session's cookies, and sign in again only when the server no
+ * longer knows that session (a flow signed it out).
  */
 export async function signIn(page: Page, path = '/inbox'): Promise<void> {
+  const saved = realServer ? readSessions()[reader] : undefined;
+  if (saved) {
+    await page.context().addCookies(saved);
+    await page.goto(path);
+    const me = await page.request.get('/v1/me');
+    if (me.ok()) {
+      await page.waitForURL((url) => url.pathname === path.split('?')[0]);
+      return;
+    }
+    writeSession(reader, null);
+  }
   await page.goto(`/auth/login?return_to=${encodeURIComponent(path)}`);
   // A browser already signed in at the provider comes straight back; one that is not lands on its login form.
-  if (realServer && (await page.locator('#kc-login').count())) {
-    const account = people[reader];
-    if (!account) throw new Error(`BATON_E2E_PEOPLE holds no account for ${reader}`);
-    await page.locator('#username').fill(account.username);
-    await page.locator('#password').fill(account.password);
-    await page.locator('#kc-login').click();
-  }
+  if (realServer && (await page.locator('#kc-login').count())) await fillProviderLogin(page, reader);
   await page.waitForURL((url) => url.pathname === path.split('?')[0]);
+  if (realServer) writeSession(reader, await page.context().cookies());
+}
+
+/**
+ * Each person's console session on the real server, as the cookies of the browser context that signed in. Kept in a
+ * file beside the people file, readable by the user only, since Playwright starts a new worker after a failed test
+ * and the run's folder goes with the run.
+ */
+const sessionsFile = `${process.env['BATON_E2E_PEOPLE'] ?? ''}.sessions.json`;
+function readSessions(): Partial<Record<Person, Cookie[]>> {
+  return existsSync(sessionsFile) ? JSON.parse(readFileSync(sessionsFile, 'utf8')) : {};
+}
+function writeSession(person: Person, cookies: Cookie[] | null): void {
+  const sessions = readSessions();
+  if (cookies) sessions[person] = cookies;
+  else delete sessions[person];
+  writeFileSync(sessionsFile, JSON.stringify(sessions), {mode: 0o600});
+}
+
+/** Fills Keycloak's login form as a person of the demo world. */
+async function fillProviderLogin(page: Page, person: Person): Promise<void> {
+  const account = people[person];
+  if (!account) throw new Error(`BATON_E2E_PEOPLE holds no account for ${person}`);
+  await page.locator('#username').fill(account.username);
+  await page.locator('#password').fill(account.password);
+  await page.locator('#kc-login').click();
+}
+
+/** The REST API as one person of the demo world, signed in to the console in a browser context of its own. */
+export interface PersonApi {
+  get: (path: string) => Promise<APIResponse>;
+  post: (path: string, data?: unknown) => Promise<APIResponse>;
+}
+
+/**
+ * The real server's API as another person than the reader: a flow that changes data creates the records it changes
+ * through it, since the real server keeps its world from one test to the next. Signs in through Keycloak in a
+ * browser context of its own and sends the console's CSRF echo on every change; the context closes with the test.
+ */
+export async function apiAs(browser: Browser, person: Person): Promise<PersonApi> {
+  if (!realServer) throw new Error('apiAs is for the real server; the fixture world resets per test instead');
+  const context = await browser.newContext({baseURL: process.env['BATON_E2E_BASE_URL']});
+  opened.push(context);
+  const page = await context.newPage();
+  const before = reader;
+  reader = person;
+  try {
+    await signIn(page, '/inbox');
+  } finally {
+    reader = before;
+  }
+  const csrf = (await context.cookies()).find((cookie) => /baton_csrf$/.test(cookie.name));
+  if (!csrf) throw new Error(`the console set no CSRF cookie for ${person}`);
+  await page.close();
+  return {
+    get: (path) => context.request.get(path),
+    post: (path, data) => context.request.post(path, {data: data ?? {}, headers: {'X-Baton-CSRF': csrf.value}}),
+  };
+}
+/** The browser contexts apiAs opened in the running test, closed when it ends. */
+const opened: BrowserContext[] = [];
+
+type Row = Record<string, unknown>;
+/** How a record the fixture world names by id is found on the real server: the list that holds it and its name there. */
+interface Lookup {
+  /** The list, or a function of the page that gives it (a project's own list needs the project's id first). */
+  list: string | ((page: Page) => Promise<string>);
+  /** What names the record, said in words for the error when the real server holds none. */
+  name: string;
+  match: (row: Row) => boolean;
+  /** For a record a test created for itself: closes it when the test ends, so the next test finds the world as seeded. */
+  undo?: () => Promise<void>;
+}
+
+/** The fixture world's ids that flows open by deep link, each with the name that finds it on the real server. */
+const LOOKUPS: Record<string, Lookup> = {
+  team_payments: {list: '/v1/teams', name: 'the team Payments', match: (team) => team['name'] === 'Payments'},
+  mst_pricing: {
+    list: async (page) => `/v1/projects/${await realId(page, 'prj_eu_fee_launch')}/milestones`,
+    name: 'the milestone Pricing proposal of EU fee launch',
+    match: (milestone) => milestone['name'] === 'Pricing proposal',
+  },
+  prj_eu_fee_launch: {list: '/v1/projects', name: 'the project acme/eu-fee-launch', match: (project) => project['key'] === 'acme/eu-fee-launch'},
+  prj_payments: {list: '/v1/projects', name: 'the project acme/payments', match: (project) => project['key'] === 'acme/payments'},
+  run_01jfb0q4z6x8n2m4k6h8g0f2b1: {list: '/v1/runs', name: 'the run EU fee benchmarks', match: (run) => text(run['goal']) === 'EU fee benchmarks' || run['headline'] === 'EU fee benchmarks'},
+  clm_ana_api: {
+    list: '/v1/claims',
+    name: 'Ana’s claim on src/api/**',
+    match: (claim) => JSON.stringify((claim['resource'] as Row | undefined)?.['patterns'] ?? []) === '["src/api/**"]' && JSON.stringify(claim['holder'] ?? '').includes('Ana Ruiz'),
+  },
+  inb_handoff: {list: '/v1/inbox', name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
+  inb_study: {list: '/v1/inbox', name: 'Lea Park’s handoff of the study in Ben’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/fee-pricing'},
+  inb_eu_take: {list: '/v1/inbox', name: 'Ana’s request to take Source review for FR fees', match: (item) => item['kind'] === 'request' && item['summary'] === 'Asked to take Source review for FR fees'},
+};
+
+/** The records this test created for itself (world's own), by fixture id: they win over the demo world's. */
+const owned = new Map<string, Lookup>();
+
+/** The id of one member of the demo world, by display name, as `api` sees the organization. */
+async function memberId(api: PersonApi, name: string): Promise<string> {
+  const answer = await api.get('/v1/members?limit=200');
+  expect(answer.ok(), 'GET /v1/members').toBe(true);
+  const rows = Object.values((await answer.json()) as Row).find(Array.isArray) as Row[];
+  const member = rows.find((row) => row['display_name'] === name || (row['person'] as Row | undefined)?.['display_name'] === name);
+  if (!member) throw new Error(`no member ${name} on the real server`);
+  return String(member['id']);
+}
+
+/** A decision `from` asks Lea Park in `project`, as the fixture world holds it; its inbox item is the lookup. */
+function decision(from: Person, fixtureProject: string, question: string, options: [string, string], recommended: 'A' | 'B', dueAt: string | null, inboxName: string) {
+  return async (browser: Browser): Promise<Lookup> => {
+    const api = await apiAs(browser, from);
+    const lea = await memberId(api, 'Lea Park');
+    const project = await idAs(api, fixtureProject);
+    const answer = await api.post('/v1/decisions', {
+      project,
+      question,
+      options: [
+        {letter: 'A', text: options[0]},
+        {letter: 'B', text: options[1]},
+      ],
+      recommended,
+      mode: 'guided',
+      addressee: lea,
+      ...(dueAt ? {due_at: dueAt} : {}),
+    });
+    expect(answer.status(), `POST /v1/decisions: ${await answer.text()}`).toBe(201);
+    const id = String(((await answer.json()) as Row)['id']);
+    return {
+      list: '/v1/inbox',
+      name: inboxName,
+      match: (item) => item['kind'] === 'decision' && String(item['ref']).endsWith(id),
+      // Withdrawn unless the test took it; either way it no longer waits for Lea.
+      undo: async () => {
+        await api.post(`/v1/decisions/${id}:withdraw`, {reason: 'The flow that asked it has ended.'});
+        const after = await api.get(`/v1/decisions/${id}`);
+        expect(((await after.json()) as Row)['state'], `decision ${id} still open after its flow`).not.toBe('open');
+      },
+    };
+  };
+}
+
+/** A project's id by its fixture id, as `api` sees it. */
+async function idAs(api: PersonApi, fixtureProject: string): Promise<string> {
+  const key = {prj_payments: 'acme/payments', prj_eu_fee_launch: 'acme/eu-fee-launch'}[fixtureProject];
+  const answer = await api.get('/v1/projects?limit=200');
+  const rows = Object.values((await answer.json()) as Row).find(Array.isArray) as Row[];
+  const project = rows.find((row) => row['key'] === key);
+  if (!project) throw new Error(`no project ${key} on the real server`);
+  return String(project['id']);
+}
+
+/** A day from now, when a decision's answer is needed: the real server refuses a due time in the past. */
+function tomorrowAt(hourUtc: number): string {
+  const day = new Date(Date.now() + 24 * 3600_000);
+  day.setUTCHours(hourUtc, 0, 0, 0);
+  return day.toISOString();
+}
+
+/** The records a test that changes them creates for itself on the real server, by the fixture world's id. */
+const OWN: Record<string, (browser: Browser) => Promise<Lookup>> = {
+  inb_decision: decision('ben', 'prj_payments', 'Round JPY refunds up or down?', ['Round half up', 'Round half to even'], 'B', tomorrowAt(16), 'Ben Okafor’s decision on JPY refunds'),
+  inb_eu_decision: decision('ana', 'prj_eu_fee_launch', 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', ['Include NL with a note on the source', 'Leave NL out until the 2026 source is in'], 'A', null, 'Ana Ruiz’s decision on NL'),
+};
+
+/** Authored text's words, or the string itself. */
+function text(value: unknown): unknown {
+  return value && typeof value === 'object' ? (value as Row)['text'] : value;
+}
+
+/**
+ * The id a record has where the flow runs. The fixture world gives its records fixed ids (inb_handoff,
+ * run_01jfb…, team_payments), which a deep link names; the real server gives its own, so there the record is found
+ * by its name through the API, as the signed-in reader sees it. The page must be signed in.
+ */
+export async function realId(page: Page, fixtureId: string): Promise<string> {
+  if (!realServer) return fixtureId;
+  const lookup = owned.get(fixtureId) ?? LOOKUPS[fixtureId];
+  if (!lookup) throw new Error(`no name finds ${fixtureId} on the real server: add it to LOOKUPS in e2e/support.ts`);
+  let path: string | null = typeof lookup.list === 'string' ? lookup.list : await lookup.list(page);
+  while (path) {
+    const answer = await page.request.get(path);
+    expect(answer.ok(), `GET ${path}`).toBe(true);
+    const body = (await answer.json()) as Row;
+    const rows = (Object.values(body).find(Array.isArray) ?? []) as Row[];
+    const found = rows.find(lookup.match);
+    if (found) return String(found['id']);
+    const cursor = body['next_cursor'];
+    path = typeof cursor === 'string' && cursor ? `${path.split('?')[0]}?cursor=${encodeURIComponent(cursor)}` : null;
+  }
+  throw new Error(`the real server holds no ${lookup.name} (${fixtureId}) for this reader`);
+}
+
+/** A console path with each fixture id it names replaced by the record's id where the flow runs. */
+export async function realPath(page: Page, path: string): Promise<string> {
+  if (!realServer) return path;
+  let resolved = path;
+  for (const fixtureId of new Set([...owned.keys(), ...Object.keys(LOOKUPS)])) {
+    if (new RegExp(`(^|[/=&?])${fixtureId}($|[/?&#])`).test(resolved)) resolved = resolved.replaceAll(fixtureId, await realId(page, fixtureId));
+  }
+  return resolved;
+}
+
+/**
+ * Signs in and opens `path`, a console path that may name records by their fixture ids (/org/teams/team_payments).
+ * On the real server the sign-in lands on the Inbox first, since only a signed-in reader can find the records by name.
+ * Returns the path as it was opened.
+ */
+export async function signInTo(page: Page, path: string): Promise<string> {
+  if (!realServer) {
+    await signIn(page, path);
+    return path;
+  }
+  await signIn(page, '/inbox');
+  const resolved = await realPath(page, path);
+  await page.goto(resolved);
+  return resolved;
 }
 
 /** Sends one live event through the fixture server's stream. */

@@ -1,9 +1,16 @@
-import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
+import {expect, expectAccessible, realServer, signIn, signInTo, test} from './support.ts';
 
 test.describe('Inbox', () => {
-  test.skip(realServer, 'Runs on the fixture world until the server seeds the same inbox.');
+/** Why a flow runs on the fixture world only: the real server's demo world does not hold what it reads yet. */
+const unseeded = (what: string) => `The real server's demo world has no ${what} yet.`;
+const REFUNDS_HANDOFF = unseeded('handoff of Refunds API from Ana Ruiz, with its run and its claims on src/api/** and docs/refunds.md');
+const STUDY_HANDOFF = unseeded('handoff of the study from Lea to Ben, nor Ben’s Claude Cowork');
+const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
+const COMMIT_APPROVAL = unseeded('commit 7e8f9a0 waiting for Lea’s approval');
+const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
   test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
+    test.skip(realServer, STUDY_HANDOFF);
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
@@ -25,6 +32,7 @@ test.describe('Inbox', () => {
   });
 
   test('keeps the side column and an open sheet whole while a long inbox scrolls to its end', async ({page, world, isMobile}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const sheet = page.locator('dialog.sheet');
@@ -48,6 +56,7 @@ test.describe('Inbox', () => {
   });
 
   test('quotes the run a handoff carries as one phrase, with no space inside the quotes', async ({page, world}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const run = page.locator('dialog.sheet .carries li').filter({hasText: 'Refunds split'});
@@ -69,6 +78,7 @@ test.describe('Inbox', () => {
   });
 
   test('opens and closes items where the reader scrolled to, and gives focus to the row of the last one shown', async ({page, world}) => {
+    test.skip(realServer, FULL_INBOX);
     await world('full', 'lea');
     await signIn(page, '/inbox');
     const rows = page.locator('.inbox-lists a.row-link');
@@ -99,12 +109,16 @@ test.describe('Inbox', () => {
 
   test('paints the side column the whole height of a full-page capture, as the screen shows it while scrolling', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'A phone has no side column.');
+    // The capture must be taller than the screen: an inbox as long as the fixture's.
+    test.skip(realServer, FULL_INBOX);
     await world('full', 'lea');
     await signIn(page, '/inbox');
     await expect(page.getByRole('region', {name: 'Waiting for you'})).toBeVisible();
     const shot = await page.screenshot({fullPage: true});
-    // The picture's pixel near its bottom, inside the side column, read in the page (no image library needed).
-    const {height, below} = await page.evaluate(async (data) => {
+    // The picture's pixel near its bottom, inside the side column, read in a blank page (no image library needed):
+    // the real server's Content Security Policy refuses a data: image in the console's own page.
+    const blank = await page.context().newPage();
+    const {height, below} = await blank.evaluate(async (data) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
       await image.decode();
@@ -116,12 +130,16 @@ test.describe('Inbox', () => {
       const [r, g, b] = context.getImageData(40, image.height - 20, 1, 1).data;
       return {height: image.height, below: `rgb(${r}, ${g}, ${b})`};
     }, shot.toString('base64'));
+    await blank.close();
     expect(height).toBeGreaterThan(page.viewportSize()!.height);
     const column = await page.evaluate(() => getComputedStyle(document.querySelector('.app > nav.side')!).backgroundColor);
     expect(below).toBe(column);
   });
 
   test('names who sent each row whole with its time, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
+    // A console bug the real server shows: a long kind word with a deadline on another day (due Dec 25, 22:14) cuts
+    // the sender's name at 1440 px; the fixture's deadlines fall today. Remove this skip with its fix.
+    test.skip(realServer && !isMobile, 'The real server’s dated deadlines cut the sender’s name at 1440 px: a known console bug.');
     await world('full', 'lea');
     await signIn(page, '/inbox');
     // Both cards: For your information holds the dated times (Dec 20, 16:40), the widest the time column shows.
@@ -145,6 +163,7 @@ test.describe('Inbox', () => {
   });
 
   test('keeps the last claim choice clear of the handoff’s action bar when the arrow keys reach it on a phone (WCAG 2.4.11)', async ({page, world}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
@@ -161,6 +180,7 @@ test.describe('Inbox', () => {
   });
 
   test('casts the side sheet’s shadow to its left only, so a full-page capture shows one clean sheet column', async ({page, world, isMobile}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     test.skip(isMobile, 'A phone’s sheet covers the screen; it sits beside nothing.');
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
@@ -194,6 +214,7 @@ test.describe('Inbox', () => {
   });
 
   test('lists what waits, the lessons to confirm among it (D69), then what is for information', async ({page, world, consoleErrors}) => {
+    test.skip(realServer, FULL_INBOX);
     await world('full', 'lea');
     await signIn(page, '/inbox');
     await expect(page).toHaveTitle('Inbox · baton');
@@ -222,6 +243,7 @@ test.describe('Inbox', () => {
   });
 
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -248,6 +270,7 @@ test.describe('Inbox', () => {
   });
 
   test('puts the sheet’s chips under its title on a phone, so the title keeps the width it needs', async ({page, world}) => {
+    test.skip(realServer, COMMIT_APPROVAL);
     // A phone's width, in either project: at 1440 px the chips sit beside the title.
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
@@ -280,6 +303,7 @@ test.describe('Inbox', () => {
   });
 
   test('closes an item’s sheet with its chips without an error in the console', async ({page, world, consoleErrors}) => {
+    test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
@@ -291,6 +315,7 @@ test.describe('Inbox', () => {
   });
 
   test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
+    test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_approval');
     const chips = page.locator('dialog.sheet .sheet-head bt-state-chip');
@@ -304,6 +329,7 @@ test.describe('Inbox', () => {
   });
 
   test('declines a handoff with a reason and says where the claims go', async ({page, world}) => {
+    test.skip(realServer, REFUNDS_HANDOFF);
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -320,8 +346,8 @@ test.describe('Inbox', () => {
   });
 
   test('keeps a short item’s action at the sheet’s foot, where a long one has it', async ({page, world}) => {
-    await world('full', 'lea');
-    await signIn(page, '/inbox/inb_decision');
+    await world('full', 'lea', ['inb_decision']);
+    await signInTo(page, '/inbox/inb_decision');
     const sheet = page.locator('dialog.sheet');
     const row = sheet.locator('.detail .actions').filter({has: page.getByRole('button', {name: 'Decide'})});
     await expect(row).toBeVisible();
@@ -335,8 +361,9 @@ test.describe('Inbox', () => {
   });
 
   test('decides with the recommended option preselected', async ({page, world}) => {
-    await world('full', 'lea');
-    await signIn(page, '/inbox/inb_decision');
+    test.skip(realServer, EXPORT_REQUEST);
+    await world('full', 'lea', ['inb_decision']);
+    await signInTo(page, '/inbox/inb_decision');
     const detail = page.locator('dialog.sheet');
     const options = detail.getByRole('group', {name: 'Round JPY refunds up or down?'});
     await expect(options.getByRole('radio', {name: /Round half to even/})).toBeChecked();
@@ -351,6 +378,7 @@ test.describe('Inbox', () => {
   });
 
   test('answers a request to take work from its row, then opens the next ask', async ({page, world, consoleErrors}) => {
+    test.skip(realServer, unseeded('lessons to confirm, the ask that follows the take request'));
     await world('full', 'lea');
     await signIn(page, '/inbox');
     await page.getByRole('region', {name: 'Waiting for you'}).getByRole('link', {name: 'Ana asks to take Source review for FR fees'}).click();
@@ -372,6 +400,7 @@ test.describe('Inbox', () => {
   });
 
   test('closes the sheet after the last answer and says nothing else waits', async ({page, world}) => {
+    test.skip(realServer, unseeded('team assignment of Partial refunds for Ben, nor the study handoff under it'));
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_team');
     const detail = page.locator('dialog.sheet');
@@ -388,6 +417,7 @@ test.describe('Inbox', () => {
   });
 
   test('hands a claim over to the member who asked for it', async ({page, world, isMobile}) => {
+    test.skip(realServer, EXPORT_REQUEST);
     test.skip(isMobile, 'The hand-over dialog is the same on a phone; it runs once, on desktop.');
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_request');
@@ -402,6 +432,7 @@ test.describe('Inbox', () => {
   });
 
   test('shows the plan approval command instead of an answer', async ({page, world, isMobile}) => {
+    test.skip(realServer, unseeded('request to approve version 5 of Refunds redesign'));
     test.skip(isMobile, 'Covered on desktop.');
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_plan');
