@@ -17,12 +17,33 @@
       } @else {
         {{ playbook.title }}
       },
-      {{ versionWords() }} ·
+      @if (withdrawn(); as withdrawn) {
+        <!-- AC-281 (D874): the pinned version is withdrawn, and the version that fixed it is a link. -->
+        version {{ playbook.version }}, which is withdrawn and fixed by
+        @if (withdrawn.link; as link) {
+          <a [routerLink]="link">version {{ withdrawn.fixed }}</a>
+        } @else {
+          version {{ withdrawn.fixed }}
+        } ·
+      } @else {
+        {{ versionWords() }} ·
+      }
     }
     {{ facts() }}
   </p>
   @if (ended(); as line) {
     <p class="run-ended" dir="auto">{{ line }}</p>
+  }
+  @if (withdrawn(); as withdrawn) {
+    <div class="run-withdrawn">
+      <bt-icon name="info" [size]="16" />
+      <div class="grow">
+        <p class="what">{{ withdrawn.what }}</p>
+        @if (withdrawn.reason; as reason) {
+          <bt-authored-text [text]="reason" />
+        }
+      </div>
+    </div>
   }
 </div>
 
@@ -131,6 +152,9 @@
               <dd>
                 @for (approval of approvals; track $index) {
                   <p class="approval">{{ approval.text }}@if (approval.reason; as reason) {: <span dir="auto">{{ reason }}</span>}</p>
+                  @if (approval.wrote; as wrote) {
+                    <p class="approval-wrote">{{ wrote }}</p>
+                  }
                 }
               </dd>
             }

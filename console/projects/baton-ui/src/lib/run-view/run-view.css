@@ -9,6 +9,11 @@
 .run-view .run-facts{margin:0;font:var(--type-caption);color:var(--muted);text-wrap:pretty}
 .run-view .run-facts a{color:var(--link)}
 .run-view .run-ended{margin:var(--space-1) 0 0;font:var(--type-body);max-width:var(--layout-reading-max);text-wrap:pretty}
+/* A withdrawn pinned version (D114): an info line under the status line, no warning color, since the run is safe. */
+.run-view .run-withdrawn{display:flex;gap:var(--space-2);align-items:flex-start;margin:var(--space-2) 0 0;max-width:var(--layout-reading-max);font:var(--type-body);color:var(--text)}
+.run-view .run-withdrawn > bt-icon{flex:none;display:flex;align-items:center;block-size:1lh;color:var(--info-ink)}
+.run-view .run-withdrawn .grow{display:grid;gap:var(--space-2);min-width:0}
+.run-view .run-withdrawn .what{margin:0;font:var(--type-body);text-wrap:pretty}
 
 /* The step list: an ordered list whose rows share one column template (number, step, state, who, one fact). */
 .run-view .run-steps{container:run-steps / inline-size}

@@ -96,7 +96,9 @@ test.describe('AC-276: an approver reads the marks and their own inputs before a
     await expect(marks).toHaveText('Uses 1 finding whose source changed: DE fees.');
     await expect(evidence.getByRole('checkbox')).toBeChecked();
     await expect(evidence).toContainText('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed');
-    const order = await detail.evaluate((root) => ['.marks-banner', 'fieldset.evidence'].map((selector) => root.querySelector(selector)!.getBoundingClientRect().top));
+    // AC-276, AC-427: what the approver wrote of the step's inputs, between the marks and the evidence.
+    await expect(detail.locator('.wrote')).toHaveText('You wrote none of its inputs.');
+    const order = await detail.evaluate((root) => ['.marks-banner', '.wrote', 'fieldset.evidence'].map((selector) => root.querySelector(selector)!.getBoundingClientRect().top));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     await expectAccessible(page, 'bt-inbox-detail');
 
@@ -129,5 +131,22 @@ test.describe('AC-276: an approver reads the marks and their own inputs before a
     await dialog.getByRole('textbox').fill('The DE figure must be checked against the new fee table.');
     await dialog.getByRole('button', {name: 'Reject'}).click();
     await expect(page.getByText('Rejected step 8 of EU fee benchmarks. It closes as Changes requested.')).toBeVisible();
+  });
+});
+
+test.describe('AC-281: a run pinned to a withdrawn playbook version says so and links the version that fixed it', () => {
+  test.skip(realServer, 'Runs on the fixture world until the server seeds a run on a withdrawn version.');
+
+  test('the Run view says the version is withdrawn, links its fix, and says when and why', async ({page, world, consoleErrors}) => {
+    await world('run-withdrawn', 'lea');
+    await signIn(page, '/items/RS-ii8vx2k4m9pq/run');
+    const facts = page.locator('bt-run-view .run-facts');
+    await expect(facts).toContainText('Follows Vendor due diligence, version 1, which is withdrawn and fixed by version 2');
+    await expect(facts.getByRole('link', {name: 'version 2'})).toHaveAttribute('href', '/org/work-types/playbooks/org/vendor-due-diligence');
+    const line = page.locator('bt-run-view .run-withdrawn');
+    await expect(line.locator('.what')).toHaveText('Withdrawn on Dec 20; this run stays on version 1, as its steps say.');
+    await expect(line.locator('bt-authored-text')).toContainText('Step 2 asked for a legal review the vendor team does not do.');
+    await expectAccessible(page, 'bt-run-view');
+    expect(consoleErrors).toEqual([]);
   });
 });

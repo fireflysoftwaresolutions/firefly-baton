@@ -405,6 +405,8 @@
           [marks]="loaded.step.marks ?? loaded.item?.marks ?? []"
           [results]="loaded.results"
           [playbook]="loaded.playbook"
+          [project]="projectName()"
+          [historyLink]="projectHistory()"
           [busy]="busy()"
           [error]="actionError()"
           (approve)="approveStep($event)"

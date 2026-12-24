@@ -57,7 +57,7 @@ import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {isWaiting, lockTitle, releasedLine} from './inbox-model';
 import {receiverName} from '../../sessions/end-words';
-import {inUseLink, settingsLink} from '../../core/routes';
+import {historyLink, inUseLink, settingsLink} from '../../core/routes';
 
 /** What the detail shows: an inbox item and the record behind it, or a record the reader sent. */
 export type InboxSelection = {readonly kind: 'item'; readonly item: InboxItem} | {readonly kind: 'sent-handoff'; readonly id: string} | {readonly kind: 'sent-request'; readonly id: string};
@@ -168,6 +168,8 @@ export class InboxDetail {
     return id ? this.projects.byId(id) ?? null : null;
   });
   protected readonly projectName = computed(() => this.project()?.name ?? 'the project');
+  /** The project's History, where an input the approver wrote opens (D873). */
+  protected readonly projectHistory = computed(() => (this.project()?.key ? historyLink(this.project()!.key) : null));
 
   protected readonly targets = computed(() => {
     const loaded = this.loaded();
@@ -474,6 +476,12 @@ export class InboxDetail {
     if (!request && item?.project) {
       const open = await firstValueFrom(this.api.get('/v1/requests', {query: {direction: 'received', state: 'open', project: item.project.id, limit: 100}})).catch(() => null);
       request = open?.items.find((one) => one.subject === subject) ?? null;
+    }
+    // getRequest carries what the addressee wrote of the step's inputs, which a list omits (D78); the listed request
+    // still answers when it cannot be read whole.
+    if (request && !request.approver_inputs) {
+      const listed: Request = request;
+      request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: listed.id}})).catch(() => listed);
     }
     const runId =
       request?.run ??

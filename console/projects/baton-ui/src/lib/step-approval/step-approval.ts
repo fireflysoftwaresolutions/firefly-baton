@@ -52,6 +52,36 @@ export function markSentences(marks: readonly ResultMark[]): string[] {
   return lines;
 }
 
+/** The approver's inputs line: its words, or its lead and the inputs it names, each to link to its record. */
+export interface ApproverInputsLine {
+  readonly text: string;
+  readonly refused: boolean;
+  readonly lead: string | null;
+  readonly named: readonly {readonly id: string; readonly name: string; readonly before: string}[];
+  readonly after: string;
+}
+
+/**
+ * What the approver wrote of the step's inputs, between the marks and the evidence (D78, D127, AC-427): none, which of
+ * them by name (the server lists the first 20 and counts them all), or, when they produced what the step approves,
+ * that they cannot approve it. Null when the request does not carry it (a list or a past moment omits it).
+ */
+export function approverInputsLine(inputs: Request['approver_inputs'] | null | undefined, project: string | null): ApproverInputsLine | null {
+  if (!inputs) return null;
+  const plain = (text: string, refused = false): ApproverInputsLine => ({text, refused, lead: null, named: [], after: ''});
+  if (inputs.produced.length) {
+    const what = inputs.produced.length === 1 ? `the ${inputs.produced[0].kind.replace(/_/g, ' ')}` : `${inputs.produced.length} of the results`;
+    return plain(`You wrote ${what} this step approves, so you cannot approve it. Ask another maintainer of ${project ?? 'this project'}.`, true);
+  }
+  if (!inputs.wrote_count) return plain('You wrote none of its inputs.');
+  const more = inputs.wrote_count - inputs.wrote.length;
+  const last = inputs.wrote.length - 1;
+  const named = inputs.wrote.map((one, index) => ({id: one.id, name: one.title ?? 'a finding without a topic', before: index === 0 ? '' : index === last && more <= 0 ? ' and ' : ', '}));
+  const lead = `You wrote ${inputs.wrote_count} of its ${inputs.inputs} inputs: `;
+  const after = `${more > 0 ? ` and ${more} more` : ''}.`;
+  return {text: `${lead}${named.map((one) => one.before + one.name).join('')}${after}`, refused: false, lead, named, after};
+}
+
 /**
  * The inbox's approval of a run step (docs/design/run-view.md, AC-276): the marks of what the step uses first, then
  * what the approver wrote of its inputs (D78, D127), then the evidence to approve against, all checked by default.
@@ -79,6 +109,13 @@ export function markSentences(marks: readonly ResultMark[]): string[] {
     } @else {
       <p class="unchanged"><bt-icon name="circle-check" [size]="16" />Every record it uses is unchanged since its check.</p>
     }
+    @if (wrote(); as wrote) {
+      @if (wrote.lead) {
+        <p class="wrote">{{ wrote.lead }}@for (one of wrote.named; track one.id) {<ng-container>{{ one.before }}</ng-container>@if (historyLink(); as link) {<a [routerLink]="link" [queryParams]="{from: 'result:' + one.id}" dir="auto">{{ one.name }}</a>} @else {<bdi>{{ one.name }}</bdi>}}{{ wrote.after }}</p>
+      } @else {
+        <p class="wrote">{{ wrote.text }}</p>
+      }
+    }
     @if (request()) {
     <form class="decide" (submit)="$event.preventDefault(); submit()">
       <fieldset class="evidence">
@@ -100,7 +137,9 @@ export function markSentences(marks: readonly ResultMark[]): string[] {
       }
       <div class="actions">
         <button type="button" class="btn" (click)="reject.emit()">Reject…</button>
-        <button type="submit" class="btn primary" [disabled]="busy() || !chosen().size" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">Approve</button>
+        @if (!wrote()?.refused) {
+          <button type="submit" class="btn primary" [disabled]="busy() || !chosen().size" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">Approve</button>
+        }
       </div>
     </form>
     }
@@ -113,8 +152,15 @@ export function markSentences(marks: readonly ResultMark[]): string[] {
     }
     .sub,
     .unchanged,
+    .wrote,
     .hint {
       margin: 0;
+    }
+    /* What the step uses, its marks and the approver's own inputs, is one group; the evidence to approve against is the
+       next, so the space before it is larger (DESIGN.md: inside is smaller). The marks banner's own margin is off in
+       system.css. */
+    .decide {
+      margin-top: var(--space-3);
     }
     .sub {
       font: var(--type-body);
@@ -181,6 +227,10 @@ export class StepApproval {
   readonly results = input<readonly Result[]>([]);
   /** "Market and desk research, version 1". */
   readonly playbook = input<string | null>(null);
+  /** The run's project by name, for whom a self-approver asks instead. */
+  readonly project = input<string | null>(null);
+  /** The project's History, where each input the approver wrote links to its record (D873); null shows names only. */
+  readonly historyLink = input<readonly string[] | null>(null);
   readonly busy = input(false);
   readonly error = input<string | null>(null);
   readonly approve = output<readonly string[]>();
@@ -191,6 +241,7 @@ export class StepApproval {
   protected readonly chosen = signal<ReadonlySet<string>>(new Set());
 
   protected readonly sentences = computed(() => markSentences(this.marks() ?? this.step().marks ?? []));
+  protected readonly wrote = computed(() => approverInputsLine(this.request()?.approver_inputs, this.project()));
   protected readonly asked = computed(() => {
     const request = this.request();
     if (!request) return null;

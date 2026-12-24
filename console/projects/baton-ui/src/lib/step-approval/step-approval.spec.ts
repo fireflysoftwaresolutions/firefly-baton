@@ -48,7 +48,7 @@ const request = (): Request =>
 
 @Component({
   imports: [StepApproval],
-  template: `<bt-step-approval [run]="run" [step]="run.steps[7]" [request]="request()" [marks]="marks()" [results]="results()" playbook="Market and desk research, version 1" (approve)="approved.set($event)" (reject)="rejecting.set(true)" />`,
+  template: `<bt-step-approval [run]="run" [step]="run.steps[7]" [request]="request()" [marks]="marks()" [results]="results()" playbook="Market and desk research, version 1" project="EU fee launch" [historyLink]="['/projects', 'acme', 'eu-fee-launch', 'history']" (approve)="approved.set($event)" (reject)="rejecting.set(true)" />`,
 })
 class Host {
   readonly run: Run = run();
@@ -76,6 +76,56 @@ describe('StepApproval', () => {
     expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(visibleText(element.querySelector('.marks-banner'))).toBe('Uses 1 finding whose source changed: DE fees.');
     await expectNoAxeViolations(element);
+  });
+
+  describe('what the approver wrote (D78, D127)', () => {
+    const nl = {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding' as const, title: 'NL fees'};
+    const es = {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2e5', kind: 'finding' as const, title: 'ES fees'};
+    const withInputs = (inputs: Partial<NonNullable<Request['approver_inputs']>>): Request => ({...request(), approver_inputs: {member: lea, inputs: 4, wrote_count: 0, wrote: [], produced: [], ...inputs}});
+    const line = (element: HTMLElement) => visibleText(element.querySelector('.wrote'));
+
+    it('says between the marks and the evidence which of the step’s inputs the approver wrote, or that they wrote none', async () => {
+      const none = await render((host) => host.request.set(withInputs({})));
+      expect(line(none.element)).toBe('You wrote none of its inputs.');
+      const order = ['.marks-banner', '.wrote', 'fieldset.evidence'].map((selector) => none.element.querySelector(selector)!);
+      expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      none.host.request.set(withInputs({wrote_count: 1, wrote: [nl]}));
+      await none.fixture.whenStable();
+      expect(line(none.element)).toBe('You wrote 1 of its 4 inputs: NL fees.');
+      none.host.request.set(withInputs({wrote_count: 2, wrote: [nl, es]}));
+      await none.fixture.whenStable();
+      expect(line(none.element)).toBe('You wrote 2 of its 4 inputs: NL fees and ES fees.');
+      // Each input it names links to it in History, as its Trace does (D873).
+      expect([...none.element.querySelectorAll('.wrote a')].map((one) => one.getAttribute('href'))).toEqual([
+        '/projects/acme/eu-fee-launch/history?from=result:res_01jfb0q4z6x8n2m4k6h8g0f2n1',
+        '/projects/acme/eu-fee-launch/history?from=result:res_01jfb0q4z6x8n2m4k6h8g0f2e5',
+      ]);
+      none.host.request.set(withInputs({inputs: 30, wrote_count: 23, wrote: [nl, es]}));
+      await none.fixture.whenStable();
+      expect(line(none.element)).toBe('You wrote 23 of its 30 inputs: NL fees, ES fees and 21 more.');
+    });
+
+    it('keeps the inputs line with the marks, closer to them than to the evidence (DESIGN.md: inside is smaller)', async () => {
+      const {element} = await render((host) => host.request.set(withInputs({})));
+      const marks = element.querySelector('.marks-banner .banner')!.getBoundingClientRect();
+      const wrote = element.querySelector('.wrote')!.getBoundingClientRect();
+      const evidence = element.querySelector('form.decide')!.getBoundingClientRect();
+      expect(wrote.top - marks.bottom).toBeLessThan(evidence.top - wrote.bottom);
+    });
+
+    it('tells an approver who produced what the step approves that they cannot approve it, keeping Reject… and no Approve', async () => {
+      const {element} = await render((host) => host.request.set(withInputs({produced: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report', title: 'EU fee report'}]})));
+      expect(line(element)).toBe('You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
+      const buttons = [...element.querySelectorAll('.actions .btn')].map((one) => visibleText(one));
+      expect(buttons).toEqual(['Reject…']);
+      await expectNoAxeViolations(element);
+    });
+
+    it('says nothing of the approver’s inputs when the request does not carry them', async () => {
+      const {element} = await render();
+      expect(element.querySelector('.wrote')).toBeNull();
+    });
   });
 
   it('names the step, its pinned playbook, the run at that step, who asks and when it is due', async () => {

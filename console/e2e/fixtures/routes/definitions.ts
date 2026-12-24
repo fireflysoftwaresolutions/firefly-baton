@@ -52,6 +52,13 @@ const definitions: RouteModule = ({path, method, url, json, problem, scenario}) 
     const found = PLAYBOOKS.find((one) => one.name === playbook[2] && one.ref.startsWith(`${playbook[1]}:`));
     return found ? (json(200, {summary: summaryOf(found), digest: '3e91c0b4'.padEnd(64, '0'), document: found}), true) : (problem(404, 'not-found'), true);
   }
+  // getSchemaVersion of a playbook version, withdrawn ones included (a run pinned to one reads why).
+  const playbookVersion = /^\/v1\/schemas\/playbook\/([a-z][a-z0-9_-]*)\/versions\/(\d+)$/.exec(path);
+  if (playbookVersion) {
+    const document = PLAYBOOKS.find((one) => one.name === playbookVersion[1] && (!url.searchParams.get('namespace') || one.ref.startsWith(`${url.searchParams.get('namespace')}:`)));
+    const found = document ? versionsOf('playbook', playbookVersion[1], document).find((one) => one.version === Number(playbookVersion[2])) : undefined;
+    return found ? (json(200, found), true) : (problem(404, 'not-found'), true);
+  }
   if (path === '/v1/schemas') {
     if (scenario === 'error') return (problem(500, 'unavailable'), true);
     const all = registry();

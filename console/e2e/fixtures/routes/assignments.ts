@@ -7,11 +7,12 @@ import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
 import {AGENTS, ELIGIBLE, LAUNCH_PLAN, LAUNCH_PROJECT, buildPlanWorkWorld, inputsDigest, planWork, planWorkState, preview, runOf, teamRef} from '../worlds/plan-work.ts';
 import {workState} from '../worlds/work.ts';
-import {momentOf, runsState} from '../worlds/runs.ts';
+import {momentOf, runsState, readWhole} from '../worlds/runs.ts';
 
 export function reset(_reader: Person, scenario: Scenario): void {
   // The plan's step states follow the run's moment, which the scenario picks (worlds/runs.ts).
   runsState.moment = momentOf(scenario);
+  runsState.withdrawn = scenario === 'run-withdrawn';
   runsState.answered = null;
   runsState.reason = null;
   runsState.long = scenario === 'run-long';
@@ -179,7 +180,7 @@ const assignments: RouteModule = async ({path, method, url, reader, scenario, js
   const one = /^\/v1\/requests\/([^/:]+)$/.exec(path);
   if (one && method === 'GET') {
     const found = world.requests.find((request) => request.id === one[1]);
-    if (found) return (json(200, found), true);
+    if (found) return (json(200, readWhole(found)), true);
   }
   const answer = /^\/v1\/requests\/([^/:]+):(answer|decline|withdraw)$/.exec(path);
   if (answer && method === 'POST') {

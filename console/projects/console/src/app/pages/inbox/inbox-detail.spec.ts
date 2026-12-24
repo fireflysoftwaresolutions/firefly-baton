@@ -482,6 +482,8 @@ describe('InboxDetail, a run step’s approval', () => {
         else if (url === '/v1/results/res_01jfb0q4z6x8n2m4k6h8g0f2r6') request.flush(reportV6);
         else if (url === '/v1/playbooks') request.flush({items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research', description: '', item_type: 'research', steps: 8, capabilities: []}], next_cursor: null});
         else if (url === '/v1/requests/req_step8:answer') request.flush({...stepRequest, state: 'answered'});
+        // getRequest carries what the addressee wrote of the step's inputs; the list omits it.
+        else if (url === '/v1/requests/req_step8' && request.request.method === 'GET') request.flush({...stepRequest, approver_inputs: {member: {id: 'mbr_lea', display_name: 'Lea Park'}, inputs: 4, wrote_count: 1, wrote: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding', title: 'NL fees'}], produced: []}});
         else request.flush({items: [], next_cursor: null});
       }
       await fixture.whenStable();
@@ -515,8 +517,8 @@ describe('InboxDetail, a run step’s approval', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(fixture.componentInstance.detail().title()).toBe('Approve step 8 of EU fee benchmarks?');
     expect(visibleText(element.querySelector('bt-step-approval .sub'))).toBe('Review and approve · Market and desk research, version 1 · Open the run at step 8');
-    const lines = ['.marks-banner', 'fieldset.evidence'].map((selector) => visibleText(element.querySelector(selector)));
-    expect(lines).toEqual(['Uses 1 finding whose source changed: DE fees.', expect.stringContaining('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed')]);
+    const lines = ['.marks-banner', '.wrote', 'fieldset.evidence'].map((selector) => visibleText(element.querySelector(selector)));
+    expect(lines).toEqual(['Uses 1 finding whose source changed: DE fees.', 'You wrote 1 of its 4 inputs: NL fees.', expect.stringContaining('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed')]);
     await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('bt-step-approval .actions button')].find((button) => visibleText(button) === 'Approve')!);
     await serveStep(fixture, posts);

@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom, tap} from 'rxjs';
-import {Banner, Command, Empty, LiveAnnouncer, RunView, RunViewSkeleton, type PlaybookSummary, type Result, type Run, type RunPlaybook, type StepAsk, type WorkItem} from 'baton-ui';
+import {Banner, Command, Empty, LiveAnnouncer, RunView, RunViewSkeleton, type AuthoredText, type PlaybookSummary, type Result, type Run, type RunPlaybook, type StepAsk, type WorkItem} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -262,8 +262,12 @@ export class ItemRun {
         .filter((one) => one.ref.startsWith('step:') && steps.has(one.ref.slice('step:'.length)))
         .map((one) => ({step: one.ref.slice('step:'.length), kind: 'approval' as const, inbox: one.id, askedAt: one.created_at}));
       const produced = results.filter((one) => one.run === run.id || (!!one.step && steps.has(one.step)));
+      // A pinned version that was withdrawn says when and why from its own record (D114); the run shows its fix anyway.
+      const withdrawn = run.playbook_withdrawn_by ? await this.withdrawalOf(run.playbook) : null;
+      if (generation !== this.generation) return;
+      const pinned = pinnedPlaybook(run.playbook, playbooks);
       this.announce(this.loaded()?.run ?? null, run);
-      this.loaded.set({run, earlier: runs.filter((one) => one.id !== run.id), results: produced, asks, playbook: pinnedPlaybook(run.playbook, playbooks)});
+      this.loaded.set({run, earlier: runs.filter((one) => one.id !== run.id), results: produced, asks, playbook: pinned && withdrawn ? {...pinned, withdrawn} : pinned});
       this.failure.set(null);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -274,6 +278,14 @@ export class ItemRun {
   }
 
   /** The run's results: the item's, of the run's steps; a run with no item reads each step's results. */
+  /** When the pinned playbook version was withdrawn, and why: getSchemaVersion of that version; null if it cannot be read. */
+  private async withdrawalOf(ref: string | null | undefined): Promise<{on: string | null; reason: AuthoredText | null} | null> {
+    const pinned = playbookRef(ref);
+    if (!pinned) return null;
+    const version = await firstValueFrom(this.api.get('/v1/schemas/{kind}/{name}/versions/{version}', {path: {kind: 'playbook', name: pinned.name, version: pinned.version}, query: {namespace: pinned.namespace}})).catch(() => null);
+    return version ? {on: version.withdrawn_at ?? null, reason: version.withdraw_reason ?? null} : null;
+  }
+
   private async resultsOf(item: WorkItem | null, run: Run, as_of: string | undefined, min_position: number | undefined): Promise<Result[]> {
     if (item) {
       return firstValueFrom(this.api.get('/v1/results', {query: {item: item.id, limit: 100, as_of}, headers: minPosition(min_position)}))

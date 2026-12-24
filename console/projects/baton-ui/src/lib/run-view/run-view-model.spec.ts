@@ -103,10 +103,22 @@ describe('run view model', () => {
   it('lists each approval with who gave it, when, and the reason of a rejection', () => {
     const running = run();
     const one = numbered(running, 1);
-    expect(approvalLines(one, now, zone)).toEqual([{text: 'Approved by Omar Haddad, Dec 18, 16:02', reason: null}]);
+    expect(approvalLines(one, now, zone)).toEqual([{text: 'Approved by Omar Haddad, Dec 18, 16:02', reason: null, wrote: null}]);
     const approval = one.approvals![0];
     const rejected = {...one, approvals: [{...approval, verdict: 'rejected' as const, approver: {...approval.approver, member: lea}, reason: {text: 'The DE figure must be checked against the new fee table.', author: lea}}]};
-    expect(approvalLines(rejected, now, zone)[0]).toEqual({text: 'Changes requested by Lea Park, Dec 18, 16:02', reason: '“The DE figure must be checked against the new fee table.”'});
+    expect(approvalLines(rejected, now, zone)[0]).toEqual({text: 'Changes requested by Lea Park, Dec 18, 16:02', reason: '“The DE figure must be checked against the new fee table.”', wrote: null});
+  });
+
+  it('names the inputs an approver had written when they approved, and nothing when they wrote none (D869)', () => {
+    const one = numbered(run(), 1);
+    const approval = one.approvals![0];
+    const nl = {result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding' as const, title: 'NL fees'}, version: 2};
+    const es = {result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2e5', kind: 'finding' as const, title: 'ES fees'}, version: 1};
+    const wrote = (approver_wrote: typeof approval.approver_wrote) => approvalLines({...one, approvals: [{...approval, approver_wrote}]}, now, zone)[0].wrote;
+    expect(wrote({count: 1, inputs: [nl]})).toBe('Omar Haddad wrote 1 of its inputs: NL fees.');
+    expect(wrote({count: 2, inputs: [nl, es]})).toBe('Omar Haddad wrote 2 of its inputs: NL fees and ES fees.');
+    expect(wrote({count: 0, inputs: []})).toBeNull();
+    expect(wrote(null)).toBeNull();
   });
 
   it('names each mark’s record, and a finding without a topic as such', () => {

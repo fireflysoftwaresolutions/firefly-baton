@@ -386,6 +386,8 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 .empty h2{font:var(--type-title)}
 .empty p{color:var(--muted)}
 .banner{display:flex;gap:var(--space-3);align-items:flex-start;margin-bottom:var(--space-6);padding:var(--space-3) var(--space-4);border:1px solid;border-radius:var(--radius-md)}
+/* The step approval's marks banner sits in its group's gap, with the approver's inputs right under it. */
+bt-step-approval .marks-banner > .banner{margin:0}
 .banner .grow{flex:1;display:grid;gap:var(--space-1)}
 .cmd{display:flex;align-items:center;gap:var(--space-2);max-width:100%;padding:var(--space-1) var(--space-1) var(--space-1) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--canvas)}
 .cmd code{flex:1;min-width:0}

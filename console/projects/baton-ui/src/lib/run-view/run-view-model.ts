@@ -54,6 +54,8 @@ export interface MarkLine {
 export interface ApprovalLine {
   readonly text: string;
   readonly reason: string | null;
+  /** The inputs of what was approved that the approver had written then (Approval.approver_wrote, D78); null for none. */
+  readonly wrote: string | null;
 }
 
 export interface Fold {
@@ -286,7 +288,15 @@ export function approvalLines(step: Step, now: Date, zone: string): ApprovalLine
   return (step.approvals ?? []).map((approval) => ({
     text: `${approval.verdict === 'approved' ? 'Approved' : 'Changes requested'} by ${approverName(approval)}, ${absoluteTime(new Date(approval.created_at), now, zone)}`,
     reason: approval.reason?.text ? `“${approval.reason.text}”` : null,
+    wrote: approval.approver_wrote?.count ? approverWrote(approverName(approval), approval.approver_wrote) : null,
   }));
+}
+
+/** "Lea Park wrote 1 of its inputs: NL fees.", worded as the step approval request's line (D869). */
+function approverWrote(who: string, wrote: NonNullable<Approval['approver_wrote']>): string {
+  const named = wrote.inputs.map((one) => one.result.title ?? 'a finding without a topic');
+  const more = wrote.count - named.length;
+  return `${who} wrote ${wrote.count} of its inputs: ${more > 0 ? `${named.join(', ')} and ${more} more` : listOf(named)}.`;
 }
 
 /** "at 10:31" today, "on Dec 19 at 16:40" another day. */

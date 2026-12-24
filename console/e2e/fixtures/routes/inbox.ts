@@ -3,7 +3,7 @@ import type {RouteModule, Scenario} from '../server.ts';
 import {inboxItems, planRequest, results, sentHandoff, sentRequests} from '../worlds/inbox.ts';
 import {at, members, ref, type Person, type World} from '../world.ts';
 import {itemsState} from '../worlds/items.ts';
-import {answerStepApproval} from '../worlds/runs.ts';
+import {answerStepApproval, readWhole} from '../worlds/runs.ts';
 
 let world: World | null = null;
 let resultRecords: Result[] = results();
@@ -151,6 +151,12 @@ const inbox: RouteModule = async ({path, method, url, json, problem, body, reade
     const wanted = url.searchParams.get('state');
     const found = core.requests.filter((request) => (sent ? request.from.member?.id === me : request.to.member?.id === me) && (!wanted || request.state === wanted));
     return (json(200, {items: found, next_cursor: null}), true);
+  }
+  // getRequest reads a request whole: a step approval carries what its addressee wrote of the step's inputs.
+  const one = /^\/v1\/requests\/([^/:]+)$/.exec(path);
+  if (one && method === 'GET') {
+    const request: Request | undefined = core.requests.find((candidate) => candidate.id === one[1]);
+    return request ? (json(200, readWhole(request)), true) : (problem(404, 'not-found'), true);
   }
   const requestAction = /^\/v1\/requests\/([^/:]+):(answer|decline|withdraw)$/.exec(path);
   if (requestAction && method === 'POST') {

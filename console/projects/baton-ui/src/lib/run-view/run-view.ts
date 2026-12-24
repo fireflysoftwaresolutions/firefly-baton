@@ -1,7 +1,8 @@
 import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {NgTemplateOutlet} from '@angular/common';
 import {RouterLink} from '@angular/router';
-import type {Result, Run, Step} from '../api';
+import type {AuthoredText, Result, Run, Step} from '../api';
+import {AuthoredTextBlock} from '../authored-text/authored-text';
 import {Command} from '../command/command';
 import {Icon} from '../icon/icon';
 import {Meter} from '../meter/meter';
@@ -37,6 +38,8 @@ export interface RunPlaybook {
   /** The latest published version; null when the console does not know it. */
   readonly latest: number | null;
   readonly link: readonly string[] | null;
+  /** The pinned version's withdrawal when Run.playbook_withdrawn_by names its fix: when, and the reason given. */
+  readonly withdrawn?: {readonly on: string | null; readonly reason: AuthoredText | null} | null;
 }
 
 const KIND_WORDS: Record<Result['kind'], string> = {
@@ -65,7 +68,7 @@ const MARK_CHIP: Record<string, string> = {source_changed: 'sourceChanged', sour
  */
 @Component({
   selector: 'bt-run-view',
-  imports: [Command, Icon, Meter, NgTemplateOutlet, RouterLink, StateChip, Time],
+  imports: [AuthoredTextBlock, Command, Icon, Meter, NgTemplateOutlet, RouterLink, StateChip, Time],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './run-view.css',
@@ -119,6 +122,24 @@ export class RunView {
     return this.run().steps.filter((one) => !hidden.has(one.id));
   });
   protected readonly facts = computed(() => runFacts(this.run(), this.now(), this.zone));
+  /** The pinned playbook version withdrawn and fixed by a later one (D114, AC-281): when and why, in an info line. */
+  protected readonly withdrawn = computed(() => {
+    const run = this.run();
+    const fixed = Number(/@(\d+)$/.exec(run.playbook_withdrawn_by ?? '')?.[1]);
+    if (!run.playbook_withdrawn_by || !Number.isFinite(fixed)) return null;
+    const playbook = this.playbook();
+    const version = playbook?.version ?? Number(/@(\d+)$/.exec(run.playbook ?? '')?.[1]);
+    const stays = `this run stays on version ${version}, as its steps say.`;
+    const on = playbook?.withdrawn?.on ? new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: this.zone}).format(new Date(playbook.withdrawn.on)) : null;
+    // The facts line names the fix when it names the playbook; without it, this line says it.
+    const what = !playbook ? `Its playbook's version ${version} was withdrawn and fixed by version ${fixed}; ${stays}` : on ? `Withdrawn on ${on}; ${stays}` : `${stays.charAt(0).toUpperCase()}${stays.slice(1)}`;
+    return {
+      what,
+      reason: playbook?.withdrawn?.reason ?? null,
+      link: playbook?.link ?? null,
+      fixed,
+    };
+  });
   protected readonly versionWords = computed(() => {
     const playbook = this.playbook();
     if (!playbook) return null;

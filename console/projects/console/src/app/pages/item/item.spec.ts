@@ -270,6 +270,24 @@ describe('ItemPage', () => {
     }
   });
 
+  it('says in the Run tab that the run’s playbook version was withdrawn, when and why, from that version’s record (D114)', async () => {
+    const vendor = run({item: 'T-ihu5cyodam75', project: 'prj_payments', playbook: 'org:playbook/vendor-due-diligence@2', playbook_withdrawn_by: 'org:playbook/vendor-due-diligence@3'});
+    const reads = {
+      '/v1/runs': {items: [vendor], next_cursor: null},
+      [`/v1/runs/${vendor.id}`]: vendor,
+      '/v1/inbox': {items: [], next_cursor: null},
+      '/v1/playbooks': {items: [{ref: 'org:playbook/vendor-due-diligence@3', namespace: 'org', name: 'vendor-due-diligence', version: 3, title: 'Vendor due diligence'}], next_cursor: null},
+      '/v1/schemas/playbook/vendor-due-diligence/versions/2': {ref: 'org:playbook/vendor-due-diligence@2', namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: 2, title: 'Vendor due diligence', digest: 'd'.repeat(64), published_at: '2026-12-12T15:30:00Z', withdrawn_at: '2026-12-20T09:12:00Z', withdrawn_by: 'org:playbook/vendor-due-diligence@3', withdraw_reason: {text: 'Step 4 asked for no independent check.', author: {id: 'mbr_omar', display_name: 'Omar Haddad'}}},
+    };
+    const fixture = await render(refunds, reads, 'run');
+    await serveUntil(fixture, reads, 'bt-run-view .run-withdrawn bt-authored-text');
+    const line = fixture.nativeElement.querySelector('bt-run-view .run-withdrawn') as HTMLElement;
+    expect(visibleText(fixture.nativeElement.querySelector('bt-run-view .run-facts'))).toMatch(/^Follows Vendor due diligence, version 2, which is withdrawn and fixed by version 3 · /);
+    expect(visibleText(line.querySelector('.what'))).toBe('Withdrawn on Dec 20; this run stays on version 2, as its steps say.');
+    expect(visibleText(line.querySelector('bt-authored-text'))).toContain('Step 4 asked for no independent check.');
+    expect(requested.some((url) => url.startsWith('/v1/schemas/playbook/vendor-due-diligence/versions/2?') && url.includes('namespace=org'))).toBe(true);
+  });
+
   it('says in the Run tab where each outcome of the open step leads, as the run’s steps say', async () => {
     const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
     const reads = {

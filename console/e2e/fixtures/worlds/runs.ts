@@ -174,7 +174,8 @@ export function benchmarksRun(moment: RunMoment, responsible: (step: string) => 
     ended_by: ended ? ref('ana') : null,
     end_reason: ended ? {text: 'The client paused the study until February.', author: ref('ana')} : null,
     version: 9,
-    playbook: 'baton:playbook/market-research@1',
+    playbook: runsState.withdrawn ? 'org:playbook/vendor-due-diligence@1' : 'baton:playbook/market-research@1',
+    playbook_withdrawn_by: runsState.withdrawn ? 'org:playbook/vendor-due-diligence@2' : null,
     playbook_digest: '3e91c0b4'.padEnd(64, '0'),
     inputs: {},
     unassigned_steps: moment === 'running' && !responsible(stepId(7)) ? ['synthesize'] : [],
@@ -211,8 +212,17 @@ export function stepApproval(): {item: InboxItem; request: Request} {
   return {item, request};
 }
 
+/**
+ * A request as getRequest reads it whole: an open step approval carries what its addressee wrote of the step's inputs
+ * (D78), which a list omits. Lea wrote none of the four inputs of step 8.
+ */
+export function readWhole(request: Request): Request {
+  const stepApproval = request.kind === 'approval' && !!request.subject?.startsWith('step:') && request.state === 'open';
+  return stepApproval ? ({...request, approver_inputs: {member: request.to.member, inputs: 4, wrote_count: 0, wrote: [], produced: []}} as Request) : request;
+}
+
 /** The run world of the fixture: the moment and what an approval or a rejection changed since the reset. */
-export const runsState: {moment: RunMoment; answered: 'approved' | 'rejected' | null; reason: string | null; long: boolean} = {moment: 'running', answered: null, reason: null, long: false};
+export const runsState: {moment: RunMoment; answered: 'approved' | 'rejected' | null; reason: string | null; long: boolean; withdrawn: boolean} = {moment: 'running', answered: null, reason: null, long: false, withdrawn: false};
 
 const thrice = (text: string) => [text, text, text].join(' ');
 

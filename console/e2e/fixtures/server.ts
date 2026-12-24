@@ -12,6 +12,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import type {Claim, Problem, Session} from '../../projects/baton-ui/src/lib/api/index.ts';
 import {globMatch} from '../../projects/baton-ui/src/lib/glob/glob.ts';
 import {chooseOrganization, startPendingSignIn, startsPendingSignIn} from './routes/organizations.ts';
+import {readWhole} from './worlds/runs.ts';
 import {NOW, buildWorld, meOf, meta, members, organization, ownedRunStepWords, placeholder, runStepOf, signInState, teams, type Person, type World} from './world.ts';
 
 /**
@@ -39,6 +40,8 @@ export type Scenario =
   // The EU fee benchmarks run (worlds/runs.ts): its last step waits for Lea's approval; ended by its owner early.
   | 'run-approval'
   | 'run-ended'
+  // The same run pinned to Vendor due diligence version 1, which Omar withdrew and fixed by version 2 (D114).
+  | 'run-withdrawn'
   // The same run with its names and authored text three times their usual length, for the long-content captures.
   | 'run-long'
   // AC-431: Ben's only Claude Cowork session is in Fee pricing study, so no session of EU fee launch runs step 6.
@@ -430,8 +433,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   const requestMatch = /^\/v1\/requests\/([^/:]+)$/.exec(path);
   if (requestMatch && method === 'GET') {
     // A request the core does not hold may be an area's (a take request of the plan): its route module answers it.
+    // getRequest reads it whole: a step approval carries what its addressee wrote of the step's inputs (readWhole).
     const found = world.requests.find((one) => one.id === requestMatch[1]);
-    if (found) return json(response, 200, found);
+    if (found) return json(response, 200, readWhole(found));
   }
   const decisionMatch = /^\/v1\/decisions\/([^/:]+)$/.exec(path);
   if (decisionMatch && method === 'GET') {

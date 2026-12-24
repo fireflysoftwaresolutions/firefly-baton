@@ -57,6 +57,31 @@ describe('RunView', () => {
     expect(visibleText(element.querySelector('.run-facts') as HTMLElement)).toBe('Follows Market and desk research, version 1, the latest · started by Lea Park on Dec 18 · owned by Ana Ruiz');
   });
 
+  it('says when the run’s playbook version was withdrawn and which version fixed it, that the run stays on it, and why (D114)', async () => {
+    const omar = {id: 'mbr_omar', display_name: 'Omar Haddad'};
+    const {element} = await render((host) => {
+      host.run.set(run({playbook: 'org:playbook/vendor-due-diligence@2', playbook_withdrawn_by: 'org:playbook/vendor-due-diligence@3'}));
+      host.playbook.set({title: 'Vendor due diligence', version: 2, latest: 3, link: ['/org/work-types/playbooks', 'org', 'vendor-due-diligence'], withdrawn: {on: '2026-12-21T09:12:00Z', reason: {text: 'Step 4 asked for no independent check.', author: omar}}});
+    });
+    // AC-281 (D874): the facts line says the version is withdrawn and links the version that fixed it.
+    const facts = element.querySelector('.run-facts') as HTMLElement;
+    expect(visibleText(facts)).toMatch(/^Follows Vendor due diligence, version 2, which is withdrawn and fixed by version 3 · /);
+    const fix = [...facts.querySelectorAll('a')].find((one) => visibleText(one) === 'version 3') as HTMLAnchorElement;
+    expect(fix.getAttribute('href')).toBe('/org/work-types/playbooks/org/vendor-due-diligence');
+    // The info line under it says when and why, without saying the fix again.
+    const line = element.querySelector('.run-withdrawn') as HTMLElement;
+    expect(visibleText(line.querySelector('.what'))).toBe('Withdrawn on Dec 21; this run stays on version 2, as its steps say.');
+    expect(visibleText(line.querySelector('bt-authored-text'))).toContain('Step 4 asked for no independent check.');
+    // A safe state: an info line, never a warning.
+    expect(line.querySelector('bt-icon')?.getAttribute('name') ?? line.querySelector('bt-icon')?.getAttribute('ng-reflect-name')).not.toBe('triangle-alert');
+    await expectNoAxeViolations(element);
+  });
+
+  it('says nothing of a withdrawn version while the run’s version stands', async () => {
+    const {element} = await render((host) => host.playbook.set({title: 'Market and desk research', version: 1, latest: 1, link: null}));
+    expect(element.querySelector('.run-withdrawn')).toBeNull();
+  });
+
   it('folds the closed steps before the open one into one row and opens the running step with who is on it', async () => {
     const {element, step} = await render();
     const fold = element.querySelector('.fold > details') as HTMLDetailsElement;
