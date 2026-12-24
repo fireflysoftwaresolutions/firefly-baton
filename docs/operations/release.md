@@ -224,11 +224,13 @@ When a budget misses, the release waits for one of two things (R53.5):
   an entry to `e2e/perf/waivers.json` in the release branch's pull request:
 
   ```json
-  {"budget": "Claim check, one path (NFR-1)", "version": "26.12.0", "profile": "e2e/perf/profiles/26.12.0-check.svg",
-   "approved_by": "the Product owner's name", "reason": "why the miss can ship"}
+  {"budget": "Claim check, one path (NFR-1)", "statistic": "p99", "version": "26.12.0",
+   "profile": "e2e/perf/profiles/26.12.0-check.svg", "approved_by": "the Product owner's name",
+   "reason": "why the miss can ship"}
   ```
 
-  The check passes that budget's miss only for that version, and only while the profile file exists.
+  The check passes the miss of that budget and statistic only (a waiver of the one-path p50 does not pass its p99),
+  only for that version, and only while the profile is a file in `e2e/perf/profiles`.
 
 ## If a release is wrong
 

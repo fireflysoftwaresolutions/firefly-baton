@@ -3,9 +3,9 @@
 Each :class:`Budget` is a row of the published budget table (docs/architecture/overview.md, "Performance budgets"):
 a path, the statistic its target names and the limit. :func:`judge` reads the statistic off the measured times and
 says whether the budget held. A miss blocks the release, naming the budget, unless ``e2e/perf/waivers.json`` holds a
-waiver for that budget and the version under test whose profile file is in the repository: R53.5 lets a path that
-misses its budget ship only with a profile that shows the cause and the Product owner's waiver. A waiver is reviewed
-like any change, in the pull request that adds it.
+waiver for that budget (its name and its statistic) and the version under test whose profile is a file committed in
+``e2e/perf/profiles``: R53.5 lets a path that misses its budget ship only with a profile that shows the cause and
+the Product owner's waiver. A waiver is reviewed like any change, in the pull request that adds it.
 
 :class:`Results` keeps every verdict, with its times, in the JSON file ``BATON_PERF_RESULTS`` names, which the release
 check uploads as its evidence.
@@ -17,12 +17,14 @@ import json
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 Statistic = Literal["p50", "p95", "p99", "max"]
 
 WAIVERS = Path(__file__).with_name("waivers.json")
+PROFILES = "e2e/perf/profiles"
+"""The folder of the repository that holds the profiles waivers name, as a waiver names it."""
 
 
 @dataclass(frozen=True)
@@ -53,9 +55,11 @@ PUSH = Budget("pre-push of 100,000 paths (EC-16)", "max", 15_000)
 
 @dataclass(frozen=True)
 class Waiver:
-    """The Product owner's waiver of one budget for one release, with the profile that shows the miss's cause."""
+    """The Product owner's waiver of one budget for one release, with the profile that shows the miss's cause. The
+    budget is its name and its statistic: the one-path check has two budgets of one name, its p50 and its p99."""
 
     budget: str
+    statistic: Statistic
     version: str
     profile: str
     approved_by: str
@@ -89,9 +93,19 @@ class Verdict:
         return f"{self.budget.name}: {measured}, budget {self.budget.limit_ms:,.0f} ms: {outcome}"
 
 
+def profile_in(root: Path, profile: str) -> bool:
+    """Whether ``profile`` names a file of ``root``'s :data:`PROFILES` folder: a relative path without ``..`` that,
+    its links followed, ends in that folder. Any other file, however it is named, shows no cause."""
+    given = PurePosixPath(profile.replace("\\", "/"))
+    if given.is_absolute() or ".." in given.parts:
+        return False
+    found = (root / given).resolve()
+    return found.is_relative_to((root / PROFILES).resolve()) and found.is_file()
+
+
 def judge(budget: Budget, times_ms: Sequence[float], *, version: str, waivers: Sequence[Waiver], root: Path) -> Verdict:
-    """Whether ``times_ms`` meet ``budget``; a miss passes only with a waiver of this budget for ``version`` whose
-    profile is a file under ``root``."""
+    """Whether ``times_ms`` meet ``budget``; a miss passes only with a waiver of this budget, by name and statistic,
+    for ``version``, whose profile is a file of ``root``'s profiles folder."""
     measured = budget.measure(times_ms)
     if measured < budget.limit_ms:
         return Verdict(budget, measured, len(times_ms))
@@ -99,7 +113,8 @@ def judge(budget: Budget, times_ms: Sequence[float], *, version: str, waivers: S
         (
             waiver
             for waiver in waivers
-            if waiver.budget == budget.name and waiver.version == version and (root / waiver.profile).is_file()
+            if (waiver.budget, waiver.statistic, waiver.version) == (budget.name, budget.statistic, version)
+            and profile_in(root, waiver.profile)
         ),
         None,
     )

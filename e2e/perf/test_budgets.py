@@ -5,15 +5,36 @@ server, so they run in every suite."""
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 
-from e2e.perf.budgets import ONE_PATH_P99, TEN_THOUSAND_PATHS, Waiver, blocking, judge, load_waivers
+from e2e.perf.budgets import (
+    ONE_PATH_P50,
+    ONE_PATH_P99,
+    PROFILES,
+    TEN_THOUSAND_PATHS,
+    Budget,
+    Waiver,
+    blocking,
+    judge,
+    load_waivers,
+)
 
 P99_OF_260 = [20.0] * 98 + [260.0] * 2
 """100 one-path checks whose 99th percentile is 260 ms."""
+
+
+def attached(root: Path, name: str) -> str:
+    """A profile committed in ``root``'s profiles folder; answers its path as a waiver names it."""
+    (root / PROFILES).mkdir(parents=True, exist_ok=True)
+    (root / PROFILES / name).write_text("<svg/>", encoding="utf-8")
+    return f"{PROFILES}/{name}"
+
+
+def waiver_of(budget: Budget, *, profile: str, version: str = "26.12.0") -> Waiver:
+    return Waiver(budget.name, budget.statistic, version, profile, "Councillor Hamann", "a cold index")
 
 
 @pytest.mark.criteria("AC-241")
@@ -30,14 +51,12 @@ def test_a_p99_of_260_ms_on_the_claim_check_blocks_the_release_naming_the_budget
 def test_a_miss_passes_only_with_a_waiver_of_its_budget_for_this_version_whose_profile_is_attached(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "profiles").mkdir()
-    (tmp_path / "profiles" / "check-p99.svg").write_text("<svg/>", encoding="utf-8")
-    waiver = Waiver(ONE_PATH_P99.name, "26.12.0", "profiles/check-p99.svg", "Councillor Hamann", "a cold index")
+    waiver = waiver_of(ONE_PATH_P99, profile=attached(tmp_path, "check-p99.svg"))
     waivers = tmp_path / "waivers.json"
     others = [
-        Waiver(ONE_PATH_P99.name, "26.12.1", waiver.profile, waiver.approved_by, waiver.reason),
-        Waiver(ONE_PATH_P99.name, "26.12.0", "profiles/missing.svg", waiver.approved_by, waiver.reason),
-        Waiver(TEN_THOUSAND_PATHS.name, "26.12.0", waiver.profile, waiver.approved_by, waiver.reason),
+        replace(waiver, version="26.12.1"),
+        replace(waiver, profile=f"{PROFILES}/missing.svg"),
+        replace(waiver, budget=TEN_THOUSAND_PATHS.name, statistic=TEN_THOUSAND_PATHS.statistic),
     ]
     waivers.write_text(json.dumps({"waivers": [asdict(each) for each in others]}), encoding="utf-8")
 
@@ -48,6 +67,48 @@ def test_a_miss_passes_only_with_a_waiver_of_its_budget_for_this_version_whose_p
     assert (unwaived.passed, unwaived.waiver) == (False, None)
     assert (waived.passed, waived.waiver) == (True, waiver)
     assert waived.line().endswith("budget 200 ms: missed, waived")
+
+
+def test_a_waiver_of_the_one_path_p50_does_not_pass_a_p99_miss_of_the_same_check(tmp_path: Path) -> None:
+    """The one-path check has two budgets of one name: a waiver names the statistic it covers too."""
+    p50 = waiver_of(ONE_PATH_P50, profile=attached(tmp_path, "check-p50.svg"))
+
+    verdict = judge(ONE_PATH_P99, P99_OF_260, version="26.12.0", waivers=[p50], root=tmp_path)
+
+    assert (verdict.passed, verdict.waiver) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "an absolute path, even into the profiles folder",
+        "a path that climbs out of the repository",
+        "a path with .. that comes back into the profiles folder",
+        "a file outside the profiles folder",
+        "a link in the folder that leads out of it",
+    ],
+)
+def test_a_waiver_whose_profile_is_not_in_the_profiles_folder_passes_no_miss(tmp_path: Path, where: str) -> None:
+    """Only a profile committed in e2e/perf/profiles, named by a relative path without .., shows a miss's cause: a
+    path out of the repository, another file of it, or a link in the folder that leads out of it is no profile."""
+    root, outside = tmp_path / "repository", tmp_path / "outside.svg"
+    outside.write_text("<svg/>", encoding="utf-8")
+    attached(root, "kept.svg")
+    (root / "README.md").write_text("# a file of the repository\n", encoding="utf-8")
+    (root / PROFILES / "link.svg").symlink_to(outside)
+    profile = {
+        "an absolute path, even into the profiles folder": str(root / PROFILES / "kept.svg"),
+        "a path that climbs out of the repository": f"{PROFILES}/../../../../outside.svg",
+        "a path with .. that comes back into the profiles folder": f"{PROFILES}/../profiles/kept.svg",
+        "a file outside the profiles folder": "README.md",
+        "a link in the folder that leads out of it": f"{PROFILES}/link.svg",
+    }[where]
+
+    verdict = judge(
+        ONE_PATH_P99, P99_OF_260, version="26.12.0", waivers=[waiver_of(ONE_PATH_P99, profile=profile)], root=root
+    )
+
+    assert (verdict.passed, verdict.waiver) == (False, None)
 
 
 def test_the_committed_waivers_file_loads() -> None:

@@ -1,4 +1,4 @@
 {
- "$comment": "Waivers of NFR-1 budget misses (R53.5, AC-241): each names the budget as e2e/perf/budgets.py does, the release version it is granted for, the profile file in this repository that shows the miss's cause, the Product owner who approved it, and why. A miss passes the release check only with a waiver of its budget for that version whose profile exists.",
+ "$comment": "Waivers of NFR-1 budget misses (R53.5, AC-241): each names the budget and its statistic as e2e/perf/budgets.py does, the release version it is granted for, the profile that shows the miss's cause (a file committed in e2e/perf/profiles, named by its path from the repository's root), the Product owner who approved it, and why. A miss passes the release check only with a waiver of its budget and statistic for that version whose profile is there.",
  "waivers": []
 }
