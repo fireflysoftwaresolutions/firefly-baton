@@ -143,3 +143,17 @@ no hooks. Every record carries a session (R1.2).
 > the variable means something else), and leaving it (the token crosses servers, against C-DX-03). Setting the
 > origin without `BATON_URL` in the context would fix it at the root but changes the token selection of every
 > command; the refusal keeps the change inside the helper.
+>
+> **Amended** (2026-12-24, D755; spike P-iidteahk653u): two windows of one host on one device whose hooks give no
+> session token keep sharing one MCP session per origin in v1, so their claims never conflict with each other. The
+> helper cannot pair with a conversation's hook session: Claude Code 2.1.353 gives `headersHelper` no session id
+> (only `CLAUDE_CODE_MCP_SERVER_NAME`, `CLAUDE_CODE_MCP_SERVER_URL`, its messaging socket and `AI_AGENT`), while the
+> SessionStart hook gets it with `CLAUDE_PID`, and Codex 0.177.4 passes the helper only `PATH`. Both Claude Code
+> children have the host process as their parent, so the next release may pair them by the host's process id and
+> its start time (a pid alone is reused): the SessionStart hook keeps its session token under them and the helper
+> reads the entry of its nearest host ancestor, falling back to today's session; it is unverified on Codex and on
+> Windows. Options rejected: a variable or argument carrying the session id (neither host offers one), and pairing
+> by process in v1 (new code under the scope freeze, D723, for a risk the tech lead accepted). Also on this date,
+> with `BATON_TOKEN` set and `BATON_URL` naming the server, the helper prints `{}` before any request: nothing stores
+> a session token for `BATON_TOKEN`, so a session it started would stay unused for its 12 hours
+> ([packaging.md](../../contracts/packaging.md)).
