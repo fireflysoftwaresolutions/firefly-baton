@@ -384,6 +384,23 @@ async def test_presence_lists_each_devices_sessions_with_its_members_work_item_l
     assert entry["locks"] == [lock]
 
 
+async def test_a_direct_session_holding_only_a_work_item_lock_is_no_session_of_presence_but_its_lock_shows() -> None:
+    """The one rule getPresence states (D726): a work item lock alone does not list the person's direct session;
+    the member's lock shows on the device entry, so Live still shows what she holds."""
+    world = World()
+    terminal = SessionStartRequest(host_kind="direct", remote="github.com/acme/payments", hooks_state="none")
+    direct = (await world.sessions.start(device_principal(), terminal)).session
+    lock = {"id": "clm_lock", "resource_key": "item:T-1"}
+    world.coordination.locks[ANA] = [lock]
+    principal = session_principal(direct.id)
+    found = await world.sessions.presence(principal, project_id=None, member_id=None)
+
+    body = await world.views.presence(principal, found, world.clock.current)
+
+    (entry,) = body["devices"]
+    assert (entry["sessions"], entry["locks"]) == ([], [lock])
+
+
 async def test_knowledge_reads_live_rows_with_the_running_step_and_each_projects_latest_status() -> None:
     world = World()
     principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "api", assignee_member_id=ANA))
