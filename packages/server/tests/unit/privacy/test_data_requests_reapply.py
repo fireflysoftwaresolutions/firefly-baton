@@ -134,7 +134,7 @@ def test_the_list_is_its_head_then_each_request_in_its_organizations_journal_ord
     [
         "not json",
         "[1, 2]",
-        json.dumps({"kind": "revocation", "org": str(ORG)}),
+        lost(kind="revocation"),
         lost(request_kind="portability"),
         lost(id="dsr_lost"),
         lost(org="acme"),
