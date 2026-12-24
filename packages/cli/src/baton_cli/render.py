@@ -67,6 +67,11 @@ def team(ref: object, *, in_text: bool = False) -> str:
     return f"the {words}" if in_text else words
 
 
+def _pseudonym(stored: str) -> str:
+    """An erased member as the console names one: the stored "former member 7" reads "Former member 7"."""
+    return stored[:1].upper() + stored[1:]
+
+
 def holder(ref: object, *, in_text: bool = False) -> str:
     """Who holds or did the work, in the console's words (DESIGN.md, People, agents and teams): "Ben Ortiz"; the
     person first for an agent, "Ben Ortiz · Claude" (its host kind when it has no label); a lane after its agent, "Ben
@@ -86,7 +91,7 @@ def holder(ref: object, *, in_text: bool = False) -> str:
         return f"{account}, for {name(acting_for)}" if acting_for else account  # "Fees, for Ben Ortiz"
     member, agent = who.get("member"), who.get("agent")
     member = member or dig(agent, "member")
-    words = [name(member)] if member else []
+    words = [_pseudonym(name(member)) if dig(member, "former") else name(member)] if member else []
     if agent:
         words.append(str(dig(agent, "label") or dig(agent, "host_kind")))
     if not words:
