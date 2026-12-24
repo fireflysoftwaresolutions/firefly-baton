@@ -136,6 +136,9 @@ class ApprovalModel(Base):
     evidence_result_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    approver_wrote: Mapped[Any] = mapped_column(JSONB, nullable=True)
+    """The count and the first 20 inputs the approver wrote, by result id and version; null but for an approval of a
+    result or a step."""
 
 
 class TraceEdgeModel(Base):
