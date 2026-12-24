@@ -83,3 +83,30 @@ async def test_with_as_of_the_past_read_wins_and_the_header_is_only_checked_for_
     assert then.headers["Baton-Journal-Position"] == str(head)
     assert malformed.status_code == 422, malformed.text
     assert malformed.json()["errors"][0]["pointer"] == f"/header/{HEADER}"
+
+
+async def test_a_read_that_does_not_answer_as_of_refuses_it_rather_than_answer_the_present(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """``getMe`` reads the caller as it is now: sent with ``as_of`` it answers 422 on ``/query/as_of`` before it
+    runs, so no past question gets a present answer; a read that answers ``as_of`` is not touched."""
+    token = await issue(organization)
+    async with http(token) as rest:
+        created = await rest.post(
+            f"{application.url}/v1/items",
+            json={"type": "task", "title": "Survey churn", "project": encode("prj", organization.project_id)},
+            headers={"Idempotency-Key": "create-survey-for-the-as-of-guard"},
+        )
+        item = f"{application.url}/v1/items/{created.json()['id']}"
+        head = (await rest.get(item)).headers["Baton-Journal-Position"]
+        me_now = await rest.get(f"{application.url}/v1/me")
+        me_then = await rest.get(f"{application.url}/v1/me", params={"as_of": head})
+        item_then = await rest.get(item, params={"as_of": head})
+    assert me_now.status_code == 200, me_now.text
+    assert me_then.status_code == 422, me_then.text
+    assert me_then.json()["slug"] == "validation"
+    assert me_then.json()["errors"] == [{"pointer": "/query/as_of", "message": "not answered by this read"}]
+    assert item_then.status_code == 200, item_then.text
+    assert item_then.headers["Baton-Journal-Position"] == head

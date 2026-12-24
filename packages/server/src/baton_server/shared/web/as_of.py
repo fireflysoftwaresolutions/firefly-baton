@@ -17,10 +17,14 @@ refuses it.
 
 ``Baton-Min-Position`` (ADR 0038, D751) asks to read at least a position the client was given. Every replica reads
 the one primary database and no cache holds a read older than a write, so a current read already stands at or after
-any position the organization committed: :class:`MinPositionFilter` keeps the header on the request, and the read
+any position the organization committed: :class:`ReadPositionFilter` keeps the header on the request, and the read
 checks it against the head its unit saw. Past the head it answers 422 ``as-of-in-future``, as ``as_of`` does; a
 malformed one 422 ``validation`` on ``/header/Baton-Min-Position``. With ``as_of`` the explicit past read wins and the
 header is only checked for its form.
+
+A read whose handler takes no ``as_of`` parameter does not answer a past moment, so :class:`ReadPositionFilter`
+refuses a request that sends one with 422 ``validation`` on ``/query/as_of`` before the handler runs: a past question
+never gets a present answer, and a read that records its access records nothing.
 
 Example::
 
@@ -31,9 +35,12 @@ Example::
 from __future__ import annotations
 
 import datetime as dt
+import importlib
+import inspect
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import cache
 from typing import Final, cast
 
 from pyfly.container import component
@@ -44,6 +51,7 @@ from pyfly.web.filters import OncePerRequestFilter
 from pyfly.web.ports.filter import CallNext
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.routing import Match, Route
 
 from baton_protocol.canonical import format_time
 from baton_protocol.problems import ProblemType
@@ -51,6 +59,7 @@ from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.persistence.positions import AsOfRefused
+from baton_server.shared.web.problems import problem_response
 from baton_server.shared.web.representation import rfc3339_moment
 
 AS_OF_PARAMETER: Final = "as_of"
@@ -102,13 +111,42 @@ def _min_position() -> int | None:
     return parse_min_position(request.get(MIN_POSITION_ATTRIBUTE) if request is not None else None)
 
 
+@cache
+def answers_as_of(route_name: str) -> bool:
+    """Whether the handler a route is named after (``module.Class.method``, as pyfly names a controller's routes)
+    takes the ``as_of`` parameter; a route named otherwise is not a controller's and is left alone."""
+    owner, _, method = route_name.rpartition(".")
+    module, _, cls = owner.rpartition(".")
+    try:
+        handler = getattr(getattr(importlib.import_module(module), cls), method)
+    except (ImportError, AttributeError, ValueError):
+        return True
+    return AS_OF_PARAMETER in inspect.signature(handler).parameters
+
+
+def _route_name(request: Request) -> str | None:
+    for route in request.app.routes:
+        if isinstance(route, Route) and route.matches(request.scope)[0] is Match.FULL:
+            return route.name
+    return None
+
+
 @component
 @order(MIN_POSITION_ORDER)
-class MinPositionFilter(OncePerRequestFilter):
-    """Keeps ``Baton-Min-Position`` on the request for the read that checks it (after authentication, so a refused
-    caller learns nothing of the journal)."""
+class ReadPositionFilter(OncePerRequestFilter):
+    """Keeps ``Baton-Min-Position`` on the request for the read that checks it, and refuses ``as_of`` on a read that
+    does not answer it (after authentication, so a refused caller learns nothing of the journal)."""
 
     async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        if request.method == "GET" and AS_OF_PARAMETER in request.query_params:
+            name = _route_name(request)
+            if name is not None and not answers_as_of(name):
+                return problem_response(
+                    ValidationFailed(
+                        "This read does not answer as_of; read the present without it.",
+                        errors=[(f"/query/{AS_OF_PARAMETER}", "not answered by this read")],
+                    )
+                )
         value = request.headers.get(MIN_POSITION_HEADER)
         context = RequestContext.current()
         if value is not None and context is not None:
