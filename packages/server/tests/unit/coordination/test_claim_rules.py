@@ -13,9 +13,9 @@ from baton_server.coordination.domain.claims import (
     Holder,
     LeaseClass,
     Mode,
-    Overlap,
     ResourceKind,
 )
+from baton_server.coordination.domain.resources import Overlap
 from baton_server.shared.kernel.errors import TransitionNotAllowed
 from packages.server.tests.unit.coordination.builders import ORG, START, path_claim, session
 

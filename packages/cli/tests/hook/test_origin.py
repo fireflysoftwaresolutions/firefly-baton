@@ -19,6 +19,7 @@ from baton_cli.hook.origin import (
 )
 
 ACME = "https://baton.acme.dev"
+LONGEST_NAME = f"https://{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 61}"  # 253 characters, the most a name holds
 
 
 @pytest.mark.parametrize(
@@ -99,7 +100,7 @@ def test_a_host_that_is_no_host_name_or_ip_address_is_refused(url: str) -> None:
         ("https://\u0435xample.com", "https://xn--xample-2of.com"),
         ("https://10.0.0.7", "https://10.0.0.7"),
         ("https://baton-1.acme.dev", "https://baton-1.acme.dev"),
-        (f"https://{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 61}", f"https://{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 61}"),
+        (LONGEST_NAME, LONGEST_NAME),
     ],
 )
 def test_host_names_in_any_script_and_ip_addresses_are_origins(url: str, origin: str) -> None:
@@ -192,4 +193,4 @@ def test_a_blank_environment_token_is_no_token_and_a_padded_one_is_trimmed(tmp_p
     padded = select_origin(tmp_path, {"BATON_TOKEN": " btn_svc_x\n", "BATON_URL": "https://ci.acme.dev"})
 
     assert (blank.origin, blank.environment_token, blank.warning) == (ACME, None, None)
-    assert padded.environment_token == "btn_svc_x"
+    assert (padded.origin, padded.environment_token) == ("https://ci.acme.dev", "btn_svc_x")
