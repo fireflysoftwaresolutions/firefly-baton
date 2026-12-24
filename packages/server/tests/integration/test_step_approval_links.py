@@ -1,8 +1,10 @@
 """A run step's result and its approval request, on PostgreSQL 17 through the running server: each names its run
-(``Result.run``, ``Request.run``), read with the beans the server wires.
+(``Result.run``, ``Request.run``), and the request read alone shows Ben what the step uses that he wrote
+(``Request.approver_inputs``), read with the beans the server wires.
 
-The work is a market study: Ana frames the question on the built-in market research playbook and records the framing
-note under the step; the step waits for a maintainer's approval, which baton asks of Ben.
+The work is a market study: Ben records the fee survey he wrote; Ana frames the question on the built-in market
+research playbook and records the framing note under the step, derived from Ben's survey; the step waits for a
+maintainer's approval, which baton asks of Ben.
 """
 
 from __future__ import annotations
@@ -37,6 +39,11 @@ NOTE = {
     "document_version_id": "v1",
     "content_hash": "ab" * 32,
 }
+SURVEY = {
+    "uri": "https://docs.acme.example/surveys/merchant-fees.pdf",
+    "document_version_id": "v3",
+    "content_hash": "cd" * 32,
+}
 
 
 async def posted(rest: Any, url: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -60,6 +67,7 @@ async def maintainer(baton: Any, org: Organization, member: Member) -> None:
 class Framed:
     run: str
     note: str
+    survey: str
     ben: str
     """Ben's token."""
 
@@ -71,6 +79,10 @@ async def framed(running: Running, org: Organization, tokens: Callable[..., Any]
     await maintainer(baton, org, ben)
     ana, bens = await tokens(org), await tokens(org, member=ben)
     url, project = running.url, encode("prj", org.project_id)
+    async with http(bens) as rest:
+        survey = await posted(
+            rest, f"{url}/v1/results", {"kind": "document_version", "details": SURVEY, "project": project}
+        )
     async with http(ana) as rest:
         session = await session_in_project(running, ana, org)
         run = await posted(
@@ -84,9 +96,11 @@ async def framed(running: Running, org: Organization, tokens: Callable[..., Any]
         note = await posted(
             rest, f"{url}/v1/results", {"kind": "report", "details": NOTE, "project": project, "step": frame}
         )
+        derived = {"from": f"document:{note['id']}", "relation": "wasDerivedFrom", "to": f"document:{survey['id']}"}
+        await posted(rest, f"{url}/v1/trace/links", derived)
         closed = await posted(rest, moves, {"event": "close", "glyph": "✓", "text": "The question is framed."})
     assert [need["type"] for need in closed["needs"]] == ["approval"], closed
-    return Framed(run["id"], note["id"], bens)
+    return Framed(run["id"], note["id"], survey["id"], bens)
 
 
 async def test_a_steps_result_and_its_approval_request_name_the_run(
@@ -107,3 +121,11 @@ async def test_a_steps_result_and_its_approval_request_name_the_run(
     assert request["subject"].startswith("step:stp_")
     assert (request.get("run"), read.json().get("run")) == (work.run, work.run)
     assert result.json().get("run") == work.run
+    assert "approver_inputs" not in request
+    assert read.json().get("approver_inputs") == {
+        "member": read.json()["to"]["member"],
+        "inputs": 1,
+        "wrote_count": 1,
+        "wrote": [{"id": work.survey, "kind": "document_version", "title": "merchant-fees.pdf"}],
+        "produced": [],
+    }

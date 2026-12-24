@@ -34,10 +34,11 @@ class MarkReader:
         self._findings = findings
         self._graph = graph
 
-    async def _ancestors(
+    async def ancestors(
         self, org_id: uuid.UUID, starts: Sequence[NodeRef], visible: frozenset[uuid.UUID], moment: AsOf | None
     ) -> Mapping[NodeRef, set[NodeRef]]:
-        """For each start, the results it was derived from, through ``wasDerivedFrom`` up to five hops."""
+        """For each start, the results it was derived from, through ``wasDerivedFrom`` up to five hops: the walk that
+        both the marks and an approver's inputs read, so they read the same results."""
         parents: dict[NodeRef, set[NodeRef]] = defaultdict(set)
         query = WalkQuery(tuple(starts), Direction.UP, DERIVED_HOPS, frozenset({Relation.WAS_DERIVED_FROM}), visible)
         cursor: str | None = None
@@ -101,7 +102,7 @@ class MarkReader:
         as they stood then."""
         if not results:
             return {}
-        ancestors = await self._ancestors(org_id, [r.node for r in results], visible, moment)
+        ancestors = await self.ancestors(org_id, [r.node for r in results], visible, moment)
         nodes = {node for found in ancestors.values() for node in found}
         derived = await self._results.by_nodes(org_id, nodes, moment=moment) if nodes else {}
         everyone = {r.id: r for r in [*results, *derived.values()]}

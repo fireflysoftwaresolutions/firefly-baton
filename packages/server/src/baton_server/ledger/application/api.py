@@ -18,7 +18,7 @@ from pyfly.container import service
 from baton_protocol.ids import encode
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.accounting import AccountingService
-from baton_server.ledger.application.bodies import LedgerBodies, approval_body, mark_body
+from baton_server.ledger.application.bodies import LedgerBodies, approval_body, approver_inputs_body, mark_body
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.ledger.application.ports import (
     ApprovalRepository,
@@ -275,6 +275,13 @@ class LedgerApi:
         """``Step.marks`` as the contract's ``ResultMark`` bodies (OQ-81, ADR 0043 decision 10): computed when read
         from the results the step produced and what they were derived from."""
         return [mark_body(mark) for mark in await self._results.step_marks(org_id, step_id, project_id)]
+
+    async def approver_inputs(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """``ApproverInputs`` without its ``member``, for the member a step approval request is addressed to: what the
+        step uses that they wrote and what it approves that they produced, computed when read (R37.9, R44.7)."""
+        return approver_inputs_body(await self._results.approver_inputs(org_id, step_id, project_id, member_id))
 
     async def steps_marks(
         self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]

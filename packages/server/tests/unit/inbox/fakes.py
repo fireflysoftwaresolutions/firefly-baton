@@ -266,6 +266,16 @@ class StepLedger:
     def __init__(self) -> None:
         self.producers: dict[uuid.UUID, set[uuid.UUID]] = {}
         self.approvals: list[dict[str, Any]] = []
+        self.inputs: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
+        """``ApproverInputs`` without its member, by step and member, as a test sets them; none by default."""
+        self.inputs_asked: list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]] = []
+
+    async def approver_inputs(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> Mapping[str, Any]:
+        self.inputs_asked.append((step_id, project_id, member_id))
+        none: dict[str, Any] = {"inputs": 0, "wrote_count": 0, "wrote": [], "produced": []}
+        return self.inputs.get((step_id, member_id), none)
 
     async def approve_step(self, principal: Principal, **recorded: Any) -> Mapping[str, Any]:
         if principal.member_id in self.producers.get(recorded["step_id"], set()):

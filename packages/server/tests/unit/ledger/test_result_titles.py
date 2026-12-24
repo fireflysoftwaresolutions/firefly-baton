@@ -1,0 +1,76 @@
+"""A result as people name it (``ResultRef.title``): from its details by kind, never from a finding's statement, cut
+to 200 characters.
+
+The examples are a market study's records first (findings, a report, a dataset and its analysis), then a software
+team's (a commit, a pull request, a deployment)."""
+
+import pytest
+
+from baton_server.ledger.domain.results import DatasetRef, ResultDetails, ResultKind
+from baton_server.ledger.domain.titles import TITLE_LIMIT, result_title
+
+
+@pytest.mark.parametrize(
+    ("kind", "details", "title"),
+    [
+        (ResultKind.DECISION, ResultDetails(question="Which fee table do we quote?"), "Which fee table do we quote?"),
+        (
+            ResultKind.ANALYSIS,
+            ResultDetails(method_uri="https://git.acme.example/notebooks/eu-fees.ipynb"),
+            "eu-fees.ipynb",
+        ),
+        (
+            ResultKind.DATASET_VERSION,
+            ResultDetails(dataset=DatasetRef("s3://acme-data", "payouts/fees")),
+            "payouts/fees",
+        ),
+        (
+            ResultKind.DOCUMENT_VERSION,
+            ResultDetails(uri="https://docs.acme.example/studies/fees/framing.md"),
+            "framing.md",
+        ),
+        (
+            ResultKind.REPORT,
+            ResultDetails(uri="https://docs.acme.example/reports/EU%20pricing.docx"),
+            "EU pricing.docx",
+        ),
+        (ResultKind.DECK, ResultDetails(uri="https://docs.acme.example/decks/q4-board.pptx/"), "q4-board.pptx"),
+        (ResultKind.FILE, ResultDetails(path="docs/fees/de.md"), "docs/fees/de.md"),
+        (ResultKind.COMMIT, ResultDetails(sha="3cff637466e3a1b2c3d4e5f60718293a4b5c6d7e"), "3cff637466e3"),
+        (ResultKind.PULL_REQUEST, ResultDetails(number=42), "#42"),
+        (ResultKind.RELEASE_TAG, ResultDetails(tag="v26.12.0"), "v26.12.0"),
+        (
+            ResultKind.DEPLOYMENT,
+            ResultDetails(environment="production", deploy_version="26.12.0"),
+            "production 26.12.0",
+        ),
+        (ResultKind.CI_RUN, ResultDetails(system="github", run_id="12345"), "github 12345"),
+        (ResultKind.TEST_REPORT, ResultDetails(format="junit"), "junit"),
+    ],
+)
+def test_each_kind_is_named_from_its_own_details(kind: ResultKind, details: ResultDetails, title: str) -> None:
+    assert result_title(kind, details, None) == title
+
+
+def test_a_finding_is_named_by_its_topic_or_question_without_the_prefix() -> None:
+    details = ResultDetails()
+    assert result_title(ResultKind.FINDING, details, "topic:DE fees") == "DE fees"
+    assert (
+        result_title(ResultKind.FINDING, details, "question:Do merchants pay the fee?") == "Do merchants pay the fee?"
+    )
+
+
+def test_a_finding_without_a_topic_has_no_title() -> None:
+    """Its statement is the author's text and never becomes a name (D434)."""
+    assert result_title(ResultKind.FINDING, ResultDetails(), None) is None
+
+
+def test_a_result_whose_details_name_nothing_has_no_title() -> None:
+    assert result_title(ResultKind.REPORT, ResultDetails(uri="https://docs.acme.example/"), None) is None
+    assert result_title(ResultKind.DEPLOYMENT, ResultDetails(), None) is None
+
+
+def test_a_long_name_is_cut_to_200_characters() -> None:
+    question = "Which of the forty fee tables " + "x" * 300
+    title = result_title(ResultKind.DECISION, ResultDetails(question=question), None)
+    assert (TITLE_LIMIT, title) == (200, question[:200])

@@ -15,6 +15,7 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.ledger.application.inputs import ApproverInputs
 from baton_server.ledger.application.ports import Execution
 from baton_server.ledger.application.views import (
     ApprovalView,
@@ -34,6 +35,7 @@ from baton_server.ledger.domain.checks import Check
 from baton_server.ledger.domain.findings import Citation
 from baton_server.ledger.domain.marks import Mark
 from baton_server.ledger.domain.results import Result
+from baton_server.ledger.domain.titles import ResultLabel
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
@@ -83,6 +85,21 @@ def evidence_body(check: Check) -> Body:
 
 def mark_body(mark: Mark) -> Body:
     return {"mark": mark.kind.value, "because": mark.because, "since": format_time(mark.since)}
+
+
+def result_ref_body(label: ResultLabel) -> Body:
+    """``ResultRef``: a result's id, kind and title."""
+    return {"id": encode("res", label.id), "kind": label.kind.value, "title": label.title}
+
+
+def approver_inputs_body(found: ApproverInputs) -> Body:
+    """``ApproverInputs`` without ``member``, which the request names."""
+    return {
+        "inputs": found.inputs,
+        "wrote_count": found.wrote_count,
+        "wrote": [result_ref_body(written.label) for written in found.wrote],
+        "produced": [result_ref_body(label) for label in found.produced],
+    }
 
 
 def citation_body(citation: Citation) -> Body:

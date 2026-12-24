@@ -190,7 +190,9 @@ class GetRequestHandler(QueryHandler[GetRequest, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: GetRequest) -> Body:
         return await self._bodies.request(
-            await self._inbox.request(query.principal, query.request_id, moment=query.moment), query.principal
+            await self._inbox.request(query.principal, query.request_id, moment=query.moment),
+            query.principal,
+            approver_inputs=query.moment is None,
         )
 
 

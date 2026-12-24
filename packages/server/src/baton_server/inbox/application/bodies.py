@@ -21,6 +21,7 @@ from baton_server.inbox.application.ports import (
     PersonLoad,
     RequesterLoads,
     RequestSubjects,
+    StepLedger,
     StepMarks,
     StepRuns,
 )
@@ -60,14 +61,17 @@ class InboxBodies:
         marks: StepMarks | None = None,
         subjects: RequestSubjects | None = None,
         runs: StepRuns | None = None,
+        ledger: StepLedger | None = None,
     ) -> None:
-        """``runs`` names each step approval request's run (``Request.run``); a page of such requests needs it."""
+        """``runs`` names each step approval request's run (``Request.run``); a page of such requests needs it.
+        ``ledger`` answers the approver's inputs a step approval request shows when read alone."""
         self._references = references
         self._directory = directory
         self._loads = loads
         self._marks = marks
         self._subjects = subjects
         self._runs = runs
+        self._ledger = ledger
 
     async def _step_runs(self, org_id: uuid.UUID, requests: Sequence[Request]) -> dict[uuid.UUID, uuid.UUID]:
         """Each step approval request's run, in one read for the page: request id to run id."""
@@ -79,14 +83,32 @@ class InboxBodies:
         runs = await self._runs.step_runs(org_id, set(steps.values()))
         return {request_id: runs[step] for request_id, step in steps.items() if step in runs}
 
-    async def request(self, view: RequestView, reader: Principal | None = None) -> Body:
-        return (await self.requests(view.request.org_id, [view], reader))[0]
+    async def request(
+        self, view: RequestView, reader: Principal | None = None, *, approver_inputs: bool = False
+    ) -> Body:
+        """One request; with ``approver_inputs`` (getRequest, read in the present) it adds ``approver_inputs``: for a
+        step approval request to a member, what the step uses that they wrote and what it approves that they
+        produced (D435), and null for every other request."""
+        body = (await self.requests(view.request.org_id, [view], reader))[0]
+        if approver_inputs:
+            body["approver_inputs"] = await self._approver_inputs(view.request, body)
+        return body
+
+    async def _approver_inputs(self, request: Request, body: Body) -> Body | None:
+        step = _approved_step(request)
+        member = request.to.member_id
+        if step is None or member is None:
+            return None
+        if self._ledger is None:
+            raise RuntimeError("the inbox was built without the ledger's step approvals")
+        found = await self._ledger.approver_inputs(request.org_id, step, request.project_id, member)
+        return {"member": body["to"]["member"], **found}
 
     async def requests(
         self, org_id: uuid.UUID, views: Sequence[RequestView], reader: Principal | None = None
     ) -> list[Body]:
         """The requests of one page; a take request shows its requester's load as ``reader`` may see it (R56.9),
-        in one read for the page, and null without a reader."""
+        in one read for the page, and null without a reader. A page never carries ``approver_inputs``."""
         requests = [view.request for view in views]
         takers = {r.from_member_id for r in requests if r.is_take}
         loads = await self._loads.loads(reader, takers) if reader and self._loads is not None and takers else {}

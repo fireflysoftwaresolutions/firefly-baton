@@ -34,6 +34,7 @@ from baton_server.inbox.application.ports import (
     StepMarks,
     StepRuns,
 )
+from baton_server.inbox.application.ports import StepLedger as StepLedgerPort
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
@@ -183,6 +184,7 @@ async def web() -> AsyncIterator[Web]:
         RequesterLoads: loads,
         StepMarks: marks,
         StepRuns: runs,
+        StepLedgerPort: harness.ledger,
         RequestSubjects: HarnessSubjects(harness),
         InboxService: harness.service,
         StepApprovalService: harness.steps,
@@ -412,6 +414,31 @@ async def test_a_step_approval_request_names_its_steps_run_and_another_request_n
         encode("req", take.id): None,
     }
     assert web.runs.asked == [{STEP}, {STEP}]
+
+
+async def test_the_addressee_reads_a_step_approval_request_with_their_own_inputs(web: Web) -> None:
+    """getRequest of a step approval request to a member answers what the step uses that they wrote and what it
+    approves that they produced (R37.9, D435); a page and a read as of a moment leave it out, and another request
+    read alone answers null."""
+    web.harness.facts.steps[STEP] = state(web.harness)
+    web.harness.ledger.producers[STEP] = {BEN}
+    web.runs.found[STEP] = RUN
+    hers = {"inputs": 2, "wrote_count": 0, "wrote": [], "produced": []}
+    web.harness.ledger.inputs[(STEP, ANA)] = hers
+    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    web.harness.history.take(3)
+    question = answer(ask(web, who="ben", to_member=encode("mbr", ANA)), "createRequest", 201)
+    path = f"/v1/requests/{encode('req', request_id)}"
+    read = answer(web.client.get(path, headers=bearer("ana")), "getRequest", 200)
+    asked = answer(web.client.get(f"/v1/requests/{question['id']}", headers=bearer("ana")), "getRequest", 200)
+    listed = answer(web.client.get("/v1/requests?direction=received", headers=bearer("ana")), "listRequests", 200)
+    past = answer(web.client.get(f"{path}?as_of=3", headers=bearer("ana")), "getRequest", 200)
+    assert read.get("approver_inputs") == {"member": read["to"]["member"], **hers}
+    assert read["to"]["member"]["id"] == encode("mbr", ANA)
+    assert asked.get("approver_inputs", "absent") is None
+    assert ["approver_inputs" in found for found in listed["items"]] == [False, False]
+    assert "approver_inputs" not in past
+    assert web.harness.ledger.inputs_asked == [(STEP, web.harness.project, ANA)]
 
 
 async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:

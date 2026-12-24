@@ -332,3 +332,10 @@ class StepLedger(Protocol):
     ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
         """The members and sessions that produced the step's results or the checks on them."""
         ...
+
+    async def approver_inputs(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> Mapping[str, Any]:
+        """``ApproverInputs`` without its ``member``: what the step uses that the member wrote and what it approves
+        that they produced, computed when read (R37.9, R44.7)."""
+        ...

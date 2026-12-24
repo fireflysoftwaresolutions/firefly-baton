@@ -125,3 +125,8 @@ class LedgerStepApprovals(StepLedger):
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
         return await self._ledger.get().step_producers(org_id, step_id, project_id)
+
+    async def approver_inputs(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> Mapping[str, Any]:
+        return await self._ledger.get().approver_inputs(org_id, step_id, project_id, member_id)
