@@ -12,6 +12,8 @@ import {Tip, Tips} from './tooltip';
       <button id="copy" type="button" btTip="Copy the address" aria-label="Copy the address">C</button>
       <button id="more" type="button" popovertarget="more-menu" data-tip="More" aria-label="More for Fact check">…</button>
       <div id="more-menu" popover><button type="button">Give to…</button></div>
+      <a class="row-link" id="clamped" href="#c" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal">Cap EU fees in the fee engine for every country we serve, at the caps each regulator set this year</a>
+      <a class="row-link" id="two-lines" href="#d" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal">Cap EU fees in the fee engine</a>
     </div>
   `,
 })
@@ -60,6 +62,15 @@ describe('Tips', () => {
     menu.hidePopover();
     over(more);
     expect(tips.current()).toBe('More');
+  });
+
+  it('shows a name clamped to two lines whole, and nothing for one that ends within them (D853)', async () => {
+    const {tips, element} = await render();
+    over(element.querySelector('#clamped')!);
+    expect(tips.current()).toBe('Cap EU fees in the fee engine for every country we serve, at the caps each regulator set this year');
+    tips.hide();
+    over(element.querySelector('#two-lines')!);
+    expect(tips.current()).toBeNull();
   });
 
   it('shows nothing for a value that fits', async () => {

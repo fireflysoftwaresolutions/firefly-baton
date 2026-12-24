@@ -32,7 +32,12 @@
    but the fr ones is fixed: the columns line up from row to row. */
 /* Responsible holds a person and an agent with Give to… beside them, so it gets the room Accountable's one name does
    not need (the Work list's and My work's template). */
-.units{--cols:minmax(0,1fr) 6.5rem minmax(17rem,1.4fr) minmax(7rem,.7fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+.units{--cols:minmax(0,1fr) 6.5rem minmax(17rem,1.4fr) 5rem var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+/* Accountable holds one name, so it takes what its caption and a name need (a longer name is cut, whole in its tip),
+   and the work takes the rest. A
+   work or step name wraps to two lines at every width and is cut only after the second; its tip and its sheet show it
+   whole (D853). */
+.units .row-link > .trunc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;text-wrap:pretty}
 /* Nobody, Ana asks to take and Answer in your inbox share one column: past its width the link wraps to its own line
    instead of being clipped under the row's link, so it stays whole and takes its own click. The values wrap as one
    group, so on a phone they keep to the right of the column's caption. */
@@ -74,8 +79,6 @@
   .units .reveal{opacity:1}
   /* A work or step name takes two lines, cut only after the second; the state and More center on its first line. */
   .units .row-item > .cell:first-child{align-items:flex-start;min-height:var(--layout-target-touch);padding-top:calc((var(--layout-target-touch) - 1lh) / 2)}
-  .units .row-item > .cell:first-child > .row-link{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal}
-  .units .row-item > .cell:first-child > .row-link > .trunc{white-space:normal}
   .units .row-item > .cell:nth-child(2){min-height:var(--layout-target-touch)}
 }
 

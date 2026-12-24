@@ -6,9 +6,11 @@ const CUT = '.trunc, .row-link, .context, .meta, .lbl, .name, .for, .wtitle, .na
 const GAP = 4;
 const EDGE = 8;
 
-/** Whether an element's text is cut: it is wider than its box and does not wrap. */
+/** Whether an element's text is cut: wider than its box where it does not wrap, or longer than the lines it is clamped to. */
 export function isCut(element: Element): boolean {
-  return element instanceof HTMLElement && element.scrollWidth > element.clientWidth + 1;
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.scrollWidth > element.clientWidth + 1) return true;
+  return getComputedStyle(element).webkitLineClamp !== 'none' && element.scrollHeight > element.clientHeight + 1;
 }
 
 /** The popover or menu a control opens: its popovertarget, else the element its aria-controls names. */

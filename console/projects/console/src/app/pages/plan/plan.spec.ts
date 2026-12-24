@@ -308,16 +308,21 @@ describe('PlanPage, Who does what', () => {
     }
   });
 
-  it('gives the work’s names the room at 1440 px, where Responsible has more than it needs', async () => {
+  it('shows every work name whole at 1440 px on at most two lines, with Responsible and Accountable whole beside it (D853)', async () => {
     const {fixture, rows} = await render('lea');
     // The page's width at 1440 px, beside the 240 px sidebar and inside the 32 px margins.
     (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:1136px';
     await fixture.whenStable();
-    const cut = rows()
-      .map((one) => one.querySelector('.row-link') as HTMLElement)
-      .filter((link) => link.scrollWidth > link.clientWidth)
-      .map((link) => link.textContent?.trim());
+    const names = rows().map((one) => one.querySelector('.row-link .trunc') as HTMLElement);
+    // Cut neither by the link around the name nor by the name's own two lines.
+    const cutOff = (name: HTMLElement) => [name, name.closest('.row-link') as HTMLElement].some((box) => box.scrollWidth > box.clientWidth) || name.scrollHeight > name.clientHeight + 1;
+    const cut = names.filter(cutOff).map((name) => name.textContent?.trim());
     expect(cut).toEqual([]);
+    // A long name wraps under itself instead of being cut, and never past two lines.
+    const lines = (name: HTMLElement) => Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight));
+    expect(Math.max(...names.map(lines))).toBe(2);
+    const accountable = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.units [data-label="Accountable"] .trunc')] as HTMLElement[];
+    expect(accountable.filter((value) => value.scrollWidth > value.clientWidth).map((value) => value.textContent?.trim())).toEqual([]);
     const responsible = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.units [data-label="Responsible"] .trunc')] as HTMLElement[];
     expect(responsible.filter((value) => value.scrollWidth > value.clientWidth).map((value) => value.textContent?.trim())).toEqual([]);
     // A person with their agent stays on one line beside their mark.
