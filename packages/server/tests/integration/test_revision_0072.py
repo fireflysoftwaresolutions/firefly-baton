@@ -171,6 +171,7 @@ async def read_steps_while_the_revision_waits(
     output, _ = await asyncio.wait_for(revision.communicate(), timeout=180)
     async with database.connect() as connection:
         version = await connection.fetchval("SELECT version_num FROM baton.alembic_version")
+    assert steps is not None
     return revision.returncode, output.decode(errors="replace")[-2000:], version, int(steps)
 
 

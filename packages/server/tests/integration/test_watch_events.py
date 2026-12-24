@@ -95,6 +95,11 @@ class SharedFolder:
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return self.source_id
 
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        return None  # a folder binds no dataset
+
     # The watch's WatchedSources
     async def folder_of(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> WatchedFolder | None:
         return WatchedFolder(self.project_id, "folder", archived=False) if source_id == self.source_id else None

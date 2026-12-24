@@ -94,6 +94,7 @@ async def test_a_projects_item_linked_with_a_reason_counts_toward_its_initiative
             "PATCH",
             item_url,
             {"initiative": refunds["id"], "reason": "Ledger needs the refund API"},
+            status=200,
             **{"If-Match": f'"{t9["version"]}"'},
         )
         counted = await progress(rest, url, refunds)

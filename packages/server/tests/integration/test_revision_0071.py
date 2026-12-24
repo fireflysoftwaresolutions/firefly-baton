@@ -102,6 +102,7 @@ async def read_runs_while_the_revision_waits(database: BatonDatabase) -> tuple[i
     output, _ = await asyncio.wait_for(revision.communicate(), timeout=180)
     async with database.connect() as connection:
         version = await connection.fetchval("SELECT version_num FROM baton.alembic_version")
+    assert runs is not None
     return revision.returncode, output.decode(errors="replace")[-2000:], version, int(runs)
 
 

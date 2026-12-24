@@ -15,6 +15,7 @@ def test_no_module_level_function_carries_a_pyfly_stereotype() -> None:
     for info in pkgutil.walk_packages(baton_server.__path__, prefix="baton_server."):
         module = importlib.import_module(info.name)
         for name, function in inspect.getmembers(module, inspect.isfunction):
-            if function.__module__ == module.__name__ and getattr(function, "__pyfly_stereotype__", None):
-                marked.append(f"{module.__name__}.{name} ({function.__pyfly_stereotype__})")
+            stereotype = getattr(function, "__pyfly_stereotype__", None)
+            if function.__module__ == module.__name__ and stereotype:
+                marked.append(f"{module.__name__}.{name} ({stereotype})")
     assert marked == []
