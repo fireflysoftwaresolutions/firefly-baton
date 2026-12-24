@@ -31,7 +31,7 @@ class HandoffReceiverNames(HandoffReceivers):
         self, principal: Principal, handoff_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, str | None]:
         org_id = principal.org_id
-        found = [h for h in [await self._handoffs.get(org_id, i) for i in dict.fromkeys(handoff_ids)] if h is not None]
+        found = await self._handoffs.get_many(org_id, handoff_ids)
         if not found:
             return {}
         visible = await self._projects.visible_projects(principal)

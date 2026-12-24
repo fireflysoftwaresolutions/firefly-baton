@@ -5,13 +5,16 @@ lock; its lists as sent or received; and the sweeper's and the briefing's reads.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
 from pyfly.context import ApplicationContext
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from baton_server.handoffs.adapters.persistence.handoffs import SqlHandoffs
 from baton_server.handoffs.application.ports import HandoffHistory, HandoffQuery, HandoffRepository
@@ -337,3 +340,36 @@ async def test_a_save_replaces_the_carried_claims_by_their_difference_and_keeps_
             kept,
         )
     assert after == before  # the claim it still carries kept its version
+
+
+@contextlib.contextmanager
+def statements() -> Iterator[list[str]]:
+    """The statements sent while the block runs."""
+    sent: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool) -> None:
+        sent.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+
+
+async def test_many_handoffs_are_read_together_with_as_many_statements_as_one(
+    baton: Any, handoff_context: ApplicationContext, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    made = [handoff_of(organization, n, Receiver(ReceiverKind.MEMBER, member_id=bea)) for n in (41, 42, 43)]
+    await add_all(organization, *made)
+
+    async def read(ids: list[uuid.UUID]) -> tuple[set[uuid.UUID], int]:
+        with statements() as sent:
+            found = await handoffs.get_many(organization.id, ids)
+        return {handoff.id for handoff in found}, len(sent)
+
+    one, one_sent = await run(organization, lambda: read([made[0].id]))
+    every, every_sent = await run(organization, lambda: read([h.id for h in made] + [uuid.uuid4()]))
+    assert (one, every) == ({made[0].id}, {h.id for h in made})
+    assert one_sent == every_sent

@@ -32,14 +32,22 @@ class MemoryHandoffs:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Handoff] = {}
         self.locked: list[uuid.UUID] = []
+        self.reads = 0
+        """How many reads of handoffs by id were made (``get`` and ``get_many``)."""
 
     async def add(self, handoff: Handoff) -> None:
         assert handoff.id not in self.rows
         self.rows[handoff.id] = copy.deepcopy(handoff)
 
     async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
+        self.reads += 1
         found = self.rows.get(handoff_id)
         return copy.deepcopy(found) if found is not None and found.org_id == org_id else None
+
+    async def get_many(self, org_id: uuid.UUID, handoff_ids: Collection[uuid.UUID]) -> list[Handoff]:
+        self.reads += 1
+        found = [self.rows[i] for i in dict.fromkeys(handoff_ids) if i in self.rows and self.rows[i].org_id == org_id]
+        return copy.deepcopy(found)
 
     async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
         self.locked.append(handoff_id)

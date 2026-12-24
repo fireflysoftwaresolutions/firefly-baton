@@ -46,6 +46,11 @@ class HandoffRepository(Protocol):
         """The handoff and what it carries, without a row lock."""
         ...
 
+    async def get_many(self, org_id: uuid.UUID, handoff_ids: Collection[uuid.UUID]) -> list[Handoff]:
+        """The handoffs of ``handoff_ids`` that exist, with what they carry, in one read without row locks; unknown
+        ids are left out."""
+        ...
+
     async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
         """The same, with the handoffs row read ``FOR UPDATE``."""
         ...

@@ -218,6 +218,12 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
             found = await self._where(org_id, HandoffModel.id == handoff_id)
         return found[0] if found else None
 
+    async def get_many(self, org_id: uuid.UUID, handoff_ids: Collection[uuid.UUID]) -> list[Handoff]:
+        """The handoffs of ``handoff_ids`` that exist, read as ``list`` reads a page of them."""
+        if not handoff_ids:
+            return []
+        return await self._where(org_id, HandoffModel.id.in_(sorted(handoff_ids)))
+
     async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
         """The handoff with its row ``FOR UPDATE`` (after the carried claims' scope locks)."""
         row = await self._require_session().scalar(
