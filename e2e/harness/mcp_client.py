@@ -35,6 +35,7 @@ class ToolAnswer:
     is_error: bool
     structured: dict[str, Any] | None
     text: str
+    meta: dict[str, Any] | None = None  # the result's ``_meta``
 
     @property
     def problem(self) -> str | None:
@@ -70,7 +71,8 @@ class McpReference:
             raise AssertionError(f"{name} answered {type(result).__name__}, not a tool result")
         text = "\n".join(part.text for part in result.content if isinstance(part, mcp_types.TextContent))
         structured = result.structured_content if isinstance(result.structured_content, dict) else None
-        return ToolAnswer(bool(result.is_error), structured, text)
+        meta = result.meta if isinstance(result.meta, dict) else None
+        return ToolAnswer(bool(result.is_error), structured, text, meta)
 
     async def read(self, uri: str) -> list[mcp_types.TextResourceContents | mcp_types.BlobResourceContents]:
         result = await self.client.read_resource(uri)
@@ -80,8 +82,11 @@ class McpReference:
 
 
 @asynccontextmanager
-async def connect(url: str, *, version: ProtocolVersion, token: str | None = None) -> AsyncIterator[McpReference]:
-    """An MCP session at ``url`` (``<origin>/mcp``) speaking exactly ``version``."""
+async def connect(
+    url: str, *, version: ProtocolVersion, token: str | None = None, client_name: str | None = None
+) -> AsyncIterator[McpReference]:
+    """An MCP session at ``url`` (``<origin>/mcp``) speaking exactly ``version``; ``client_name`` is the name the
+    client calls itself (``clientInfo.name``), as a chat host names itself "Claude" or "ChatGPT"."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     # 2026-07-28 goes through the server/discover probe ("auto"), not the SDK's version pin: a pin adopts the version
     # without asking the server, while the probe falls back to the handshake when the server does not serve it, and
@@ -91,7 +96,8 @@ async def connect(url: str, *, version: ProtocolVersion, token: str | None = Non
     try:
         async with httpx2.AsyncClient(headers=headers, timeout=30) as http:
             transport = streamable_http_client(url, http_client=http)
-            async with Client(transport, mode=mode, cache=None) as client:
+            info = mcp_types.Implementation(name=client_name, version="1") if client_name else None
+            async with Client(transport, mode=mode, cache=None, client_info=info) as client:
                 negotiated = client.protocol_version
                 if negotiated == version:
                     yield McpReference(client)

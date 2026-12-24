@@ -259,10 +259,13 @@ def sign_in(client: httpx.Client, url: str, person: Person, *, stop_at: str, ste
 class Keycloak:
     """A running Keycloak and its admin API."""
 
-    def __init__(self, base_url: str, admin: str, admin_password: str) -> None:
+    def __init__(self, base_url: str, admin: str, admin_password: str, *, sender_address: str = "127.0.0.1") -> None:
         self.base_url = base_url.rstrip("/")
         self._admin = admin
         self._admin_password = admin_password
+        # The address Keycloak sees this process connect from: loopback for a native Keycloak, the container
+        # network's gateway for a container.
+        self.sender_address = sender_address
 
     def issuer(self, realm: str) -> str:
         return f"{self.base_url}/realms/{realm}"
@@ -283,6 +286,25 @@ class Keycloak:
         return httpx.Client(
             base_url=f"{self.base_url}/admin/realms", headers={"Authorization": f"Bearer {token}"}, timeout=30
         )
+
+    @contextmanager
+    def trusting_sender(self, realm: str) -> Iterator[None]:
+        """Trust this process's address in ``realm``'s Trusted Hosts registration policy for the block, as the realm
+        trusts a vendor's own servers (contracts/mcp-auth.md, "Client registration per host"); the policy as it was
+        comes back afterwards, so no other registration of the run is trusted."""
+        kind = "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy"
+        with self._admin_client() as admin:
+            policies = admin.get(f"/{realm}/components", params={"type": kind}).raise_for_status().json()
+            policy = next(item for item in policies if item["providerId"] == "trusted-hosts")
+            before = list(policy["config"]["trusted-hosts"])
+            policy["config"]["trusted-hosts"] = [*before, self.sender_address]
+            admin.put(f"/{realm}/components/{policy['id']}", json=policy).raise_for_status()
+        try:
+            yield
+        finally:
+            with self._admin_client() as admin:
+                policy["config"]["trusted-hosts"] = before
+                admin.put(f"/{realm}/components/{policy['id']}", json=policy).raise_for_status()
 
     def create_realm(self, representation: Mapping[str, Any]) -> str:
         with self._admin_client() as admin:
@@ -473,7 +495,14 @@ def keycloak(log_dir: Path) -> Iterator[Keycloak]:
 
         try:
             eventually(ready, timeout=STARTUP_SECONDS, what="Keycloak readiness", interval=1.0)
-            yield Keycloak(f"http://{host}:{container.get_exposed_port(8080)}", "admin", admin_password)
+            networks = container.get_wrapped_container().attrs["NetworkSettings"]["Networks"]
+            gateway = next((network["Gateway"] for network in networks.values() if network.get("Gateway")), None)
+            yield Keycloak(
+                f"http://{host}:{container.get_exposed_port(8080)}",
+                "admin",
+                admin_password,
+                sender_address=gateway or "127.0.0.1",
+            )
         finally:
             # Kept for the log scan of abuse case AB-61 and for diagnosing a failed sign-in.
             stdout, stderr = container.get_logs()

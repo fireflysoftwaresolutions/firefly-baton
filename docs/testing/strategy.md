@@ -147,7 +147,7 @@ test.
 | AC-41 | [`e2e/scenarios/test_fail_open.py::test_a_replay_never_grants_back_in_time`](../../e2e/scenarios/test_fail_open.py) | written | Backend engineer (Tank) |
 | AC-43 | [`e2e/scenarios/test_journal_integrity.py::test_an_altered_entry_breaks_the_chain_at_that_entry`](../../e2e/scenarios/test_journal_integrity.py) | written | Backend engineer (Tank) |
 | AC-51 | [`e2e/scenarios/test_contention.py::test_three_agents_queue_in_arrival_order_with_growing_tokens`](../../e2e/scenarios/test_contention.py) | written | Backend engineer (Tank) |
-| AC-53 | planned: `test_mcp.py`, MCP `baton_check` against `checkPaths` | planned | AI engineer (Rama-Kandra) |
+| AC-53 | [`e2e/scenarios/test_chat_first.py::test_mcp_and_rest_give_the_same_conflict_answer`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
 | AC-56 | [`e2e/live/test_live_hosts.py::test_claude_code_is_registered_and_briefed_at_start`](../../e2e/live/test_live_hosts.py); planned: `test_sessions.py` for both simulated hosts | written in part | Backend engineer (Tank), Senior engineer (Neo) |
 | AC-61 | [`e2e/scenarios/test_leases.py::test_session_end_releases_the_sessions_claims`](../../e2e/scenarios/test_leases.py) | written | Backend engineer (Tank) |
 | AC-62 | [`e2e/scenarios/security/test_ab_09_lost_device_replay.py::test_a_lost_device_stops_working_within_five_seconds`](../../e2e/scenarios/security/test_ab_09_lost_device_replay.py) | written | Backend engineer (Tank) |
@@ -158,22 +158,22 @@ test.
 | AC-115 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |
 | AC-128 | [`e2e/scenarios/test_handoffs.py::test_handing_off_to_ones_own_next_session`](../../e2e/scenarios/test_handoffs.py) | written | Backend engineer (Tank) |
 | AC-140 | planned: `test_notices.py`, hook and MCP `status` | planned | Backend engineer (Tank), AI engineer (Rama-Kandra) |
-| AC-141 | planned: `test_mcp.py`; the client for both versions is proven in [`e2e/harness/tests/test_mcp_client.py`](../../e2e/harness/tests/test_mcp_client.py) | planned | AI engineer (Rama-Kandra) |
+| AC-141 | [`e2e/scenarios/test_chat_first.py::test_both_mcp_versions_list_the_same_tools_and_give_the_same_conflict`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
 | AC-144 | [`e2e/scenarios/test_git_hooks.py::test_enforcement_holds_when_a_host_hook_fails`](../../e2e/scenarios/test_git_hooks.py) | written | DevEx engineer (Kid) |
 | AC-155 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |
 | AC-159 | [`e2e/scenarios/security/test_ab_54_token_for_another_audience.py::test_a_token_for_another_audience_gets_the_resource_challenge`](../../e2e/scenarios/security/test_ab_54_token_for_another_audience.py); planned: the 403 `insufficient_scope` half | written in part | Security engineer (The Keymaker) |
-| AC-160 | planned: `test_mcp_oauth.py`; PKCE through the real form is proven in [`e2e/harness/tests/test_keycloak.py`](../../e2e/harness/tests/test_keycloak.py) | planned | Security engineer (The Keymaker) |
-| AC-161 | planned: `test_mcp_oauth.py` | planned | AI engineer (Rama-Kandra) |
-| AC-165 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
-| AC-167 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
+| AC-160 | [`e2e/scenarios/test_chat_first.py::test_the_reference_client_signs_in_with_pkce_and_a_token_for_another_audience_is_refused`](../../e2e/scenarios/test_chat_first.py) (the vendor's discovery, registration, broker sign-in and PKCE exchange, e2e/harness/connector_oauth.py) | written | Security engineer (The Keymaker) |
+| AC-161 | [`e2e/scenarios/test_chat_first.py::test_a_chat_agents_claim_is_attributed_to_its_connector`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
+| AC-165 | [`e2e/scenarios/test_chat_first.py::test_the_board_is_served_as_an_mcp_app`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
+| AC-167 | [`e2e/scenarios/test_chat_first.py::test_a_handoff_is_accepted_on_the_board`](../../e2e/scenarios/test_chat_first.py); the board's choice and write in the host: `console/e2e/live-board.spec.ts` ("accepts a handoff from the keyboard, through the host, and moves focus to who works here") | written | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
 | AC-173 | planned: `test_platforms.py`, `platforms("windows")` | planned | DevEx engineer (Kid) |
 | AC-178 | planned: `test_platforms.py`, the simulator's `shell` for PowerShell 7, 5.1, cmd.exe and Git Bash | planned | DevEx engineer (Kid) |
-| AC-181 | missing: `test_connectors.py`; the server makes the token and its connector device, the scenario is not written yet | missing | Security engineer (The Keymaker), Frontend engineer (Trinity) |
+| AC-181 | [`e2e/scenarios/test_chat_first.py::test_a_connector_token_is_shown_once_and_works_as_a_header`](../../e2e/scenarios/test_chat_first.py); the console's form, its preselected scopes and the secret shown once: `console/e2e/devices.spec.ts` ("makes a connector token, shows it once, and clears it") | written | Security engineer (The Keymaker), Frontend engineer (Trinity) |
 | AC-184 | [`e2e/scenarios/test_lessons.py::test_an_agents_lesson_reaches_only_its_author_until_a_person_confirms_it`](../../e2e/scenarios/test_lessons.py) | written | Senior engineer (Neo) |
 | AC-186 | missing: the step-up needs a console sign-in older than 15 minutes, which the harness cannot age yet; the console's heading lacks the final period | missing | Security engineer (The Keymaker), Frontend engineer (Trinity) |
 | AC-187 | missing: an admin token also carries `import` (for imports that map other members), so the criterion's two scopes no longer hold | missing | Security engineer (The Keymaker) |
 | AC-188 | [`e2e/scenarios/test_history_window.py::test_an_auditor_gives_a_reason_to_read_an_older_session_and_a_lead_is_told_why_not`](../../e2e/scenarios/test_history_window.py) (Ida Novak, and Cara Lind as the lead, D575; the session ends moved back by hand); the console's sentence in `console/e2e/trace.spec.ts` | written | Backend engineer (Tank) |
-| AC-190 | missing: `test_handoffs.py`, a connector session of `mcp:claude-ai` beside two host sessions; the server is built, the scenario is not written yet | missing | Backend engineer (Tank), AI engineer (Rama-Kandra) |
+| AC-190 | [`e2e/scenarios/test_chat_first.py::test_an_accept_names_another_live_session_of_the_receiver`](../../e2e/scenarios/test_chat_first.py) | written | Backend engineer (Tank), AI engineer (Rama-Kandra) |
 | AC-193 | missing: the conflict text says `reserved for …'s next session in this project` where the criterion says `parked for … until his next session in Payments`; the briefing never names adopted claims | missing | Backend engineer (Tank) |
 | AC-194 | missing: neither the parked claim's warning nor its lapse reaches the inbox | missing | Backend engineer (Tank) |
 | AC-197 | missing: the import report gives no reach ("6 people") and does not split author-only lessons from placeholder ones | missing | Migration engineer (The Trainman) |
@@ -184,7 +184,7 @@ test.
 | AC-211 | [`e2e/scenarios/test_findings.py::test_a_changed_or_missing_source_fails_the_fact_check`](../../e2e/scenarios/test_findings.py) | written | Backend engineer (Tank) |
 | AC-212 | missing: the approver's own inputs are later (D630, D658); the rest of the criterion stays v1 and its scenario is not written yet | missing | QA engineer (Mouse) |
 | AC-214 | [`e2e/scenarios/test_playbook_routing.py::test_the_market_research_playbook_starts_with_its_steps_assigned_by_capability`](../../e2e/scenarios/test_playbook_routing.py) | written | Senior engineer (Neo) |
-| AC-218 | missing: `test_mcp.py`, the reference client doing research through MCP alone; the server is built, the scenario is not written yet | missing | AI engineer (Rama-Kandra) |
+| AC-218 | [`e2e/scenarios/test_chat_first.py::test_a_chat_agent_does_research_through_mcp_alone`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
 | AC-219 | [`e2e/scenarios/test_watcher.py::test_a_save_under_someone_elses_claim_is_recorded_and_warned_within_ten_seconds`](../../e2e/scenarios/test_watcher.py) | written | DevEx engineer (Kid) |
 | AC-224 | missing: no operation changes a published version; a publication naming version 1 again answers 422 `validation`, the criterion says 409 | missing | Backend engineer (Tank) |
 | AC-228 | [`e2e/scenarios/test_journal_reads.py::test_two_replicas_answer_one_journal_list_alike`](../../e2e/scenarios/test_journal_reads.py) | written, waits: the journal refuses `as_of` and answers no `Baton-Journal-Position` | Backend engineer (Tank) |
@@ -193,9 +193,9 @@ test.
 | AC-236 | missing: needs a replica killed between its claim and its commit, which the harness cannot do yet | missing | Backend engineer (Tank) |
 | AC-237 | missing: no e2e scenario; the server side is `packages/server/tests/web/test_runs_playbooks.py::test_a_step_its_ended_session_left_unverified_is_resumed_in_a_new_one` | missing | Senior engineer (Neo) |
 | AC-253 | missing: a resumed host session gets a new session token; nothing proves the held claim keeps its token after a restart | missing | DevEx engineer (Kid), Backend engineer (Tank) |
-| AC-258 | missing: the connector device is named `<host> connector` where the criterion says `connector · claude.ai`; the chat board needs a browser | missing | Backend engineer (Tank), Frontend engineer (Trinity) |
-| AC-259 | missing: the briefing's first line names no adopted claim | missing | Backend engineer (Tank) |
-| AC-270 | missing: the inbox warning says "runs out in 10 minutes" and names no end time; the 60-minute lease is real time | missing | Backend engineer (Tank) |
+| AC-258 | [`e2e/scenarios/test_chat_first.py::test_a_researcher_who_works_only_in_claude_gets_a_handed_off_section_in_her_chat`](../../e2e/scenarios/test_chat_first.py); the accept line naming who keeps waiting: `console/projects/baton-ui/src/lib/session-pick/claim-targets.spec.ts` | written | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-259 | [`e2e/scenarios/test_chat_first.py::test_a_chat_session_adopts_parked_claims_that_are_not_git_paths`](../../e2e/scenarios/test_chat_first.py) | written | Backend engineer (Tank) |
+| AC-270 | [`e2e/scenarios/test_chat_first.py::test_a_chat_keeps_a_section_claim_while_its_member_drafts`](../../e2e/scenarios/test_chat_first.py); waits for a connector session's calls to renew its claims (the Backend engineer's fix) | written, waits | Backend engineer (Tank) |
 | AC-276 | later: the result and request run links and the approver's own inputs it shows are later (D630, D658) | later | Product owner (Councillor Hamann) |
 | AC-281 | missing: a run's fixed-by line is later (D630, D658); the rest of the criterion stays v1 and its scenario is not written yet | missing | QA engineer (Mouse) |
 | AC-294 | [`e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |

@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from e2e.harness.api import Api
 from e2e.harness.cli import ClientMachine
+from e2e.harness.connector_oauth import ChatHost, ConnectorGrant, chat_session, connect_chat_host
 from e2e.harness.console import Console, DeviceLogin, Platform, device_login
 from e2e.harness.gitrepo import GitRepository
 from e2e.harness.hosts import HostKind, SimulatedHost
@@ -111,6 +112,8 @@ class Acme:
     members: dict[str, Member] = field(default_factory=dict[str, Member])
     projects: dict[str, Project] = field(default_factory=dict[str, Project])
     hosts: list[SimulatedHost] = field(default_factory=list[SimulatedHost])  # closed with their device (close_hosts)
+    # The realm the chat connectors sign in at (e2e/conftest.py, ``connector_realm``).
+    connector_realm: str = "baton"
 
     @property
     def admin(self) -> Member:
@@ -208,6 +211,62 @@ def document_seat(acme: Acme, owner: str, surface: str, project: str = "acme/eu-
     body = {"name": surface, "scopes": ["read", "claims", "work", "handoffs", "inbox"], "project_ids": [chosen.id]}
     issued = member.api.call("createConnectorToken", body=body).expect(201).json()
     return DocumentSeat(acme, member, str(issued["token"]), str(issued["token_info"]["id"]), chosen)
+
+
+@dataclass
+class ChatSeat:
+    """One person in a chat host (claude.ai, ChatGPT) that signed in to baton's connector through OAuth, as the
+    vendor does it (e2e/harness/connector_oauth.py): no device, no checkout, no hook; only ``/mcp``."""
+
+    acme: Acme
+    member: Member
+    grant: ConnectorGrant
+
+    @property
+    def host(self) -> ChatHost:
+        return self.grant.host
+
+    @property
+    def mcp_url(self) -> str:
+        return f"{self.acme.server_url}/mcp"
+
+    @asynccontextmanager
+    async def connector(self, version: ProtocolVersion = "2025-11-25") -> AsyncIterator[McpReference]:
+        async with chat_session(self.mcp_url, self.grant, version) as client:
+            yield client
+
+    def device(self) -> dict[str, Any] | None:
+        """The connector device baton made for this client at its first call (R38.6), or None before it."""
+        listed = self.member.api.call("listDevices", query={"member": self.member.id}).expect(200).json()["items"]
+        found = [one for one in listed if one["kind"] == "connector" and one.get("connector_host") == self.host.key]
+        live = [one for one in found if one["status"] == "active"]
+        return live[-1] if live else None
+
+
+def chat_seat(acme: Acme, owner: str, host: ChatHost) -> ChatSeat:
+    """``owner`` connects ``host`` to baton: the vendor's discovery, registration, the person's sign-in and consent
+    through baton's broker, and the code exchange."""
+    member = acme.members[owner]
+    grant = connect_chat_host(f"{acme.server_url}/mcp", acme.keycloak, acme.connector_realm, host, member.person)
+    return ChatSeat(acme, member, grant)
+
+
+def disconnect(seat: ChatSeat) -> None:
+    """The person removes the connector in the console: its device is revoked, its sessions end and its claims are
+    released (R17.4), so the next scenario of the shared world meets none of them."""
+    device = seat.device()
+    if device is None:
+        return
+    owner = seat.member.api
+    answer = owner.call("revokeDevice", path={"deviceId": device["id"]}, body={"reason": "end of the scenario"})
+    if not (answer.status == 409 and answer.problem == "device-revoked"):
+        answer.expect(200)
+
+    def ended() -> bool | None:
+        listed = owner.call("listSessions", query={"device": device["id"]}).expect(200).json()["items"]
+        return True if all(one["state"] == "ended" for one in listed) else None
+
+    eventually(ended, timeout=REVOCATION_SECONDS, what=f"the sessions of {seat.host.client_name}'s connector to end")
 
 
 # R17.4: a revoked device's sessions end and its claims are released within 5 seconds.
