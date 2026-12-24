@@ -64,7 +64,6 @@ from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk
 from baton_server.portfolio.domain.milestones import MilestoneChanges
-from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 
 
@@ -421,11 +420,6 @@ class PreviewProjectMoveHandler(QueryHandler[PreviewProjectMove, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, m: PreviewProjectMove) -> Body:
-        if m.moment is not None:
-            raise ValidationFailed(
-                "A move is previewed at the present; as_of is not kept for it.",
-                errors=[("/query/as_of", "not kept for this read")],
-            )
         people = await self._moves.preview_move(m.principal, m.project_id, m.team_id)
         return await self._bodies.work_to_hand_over(m.principal.org_id, people)
 
@@ -440,11 +434,6 @@ class PreviewProjectGrantRevokeHandler(QueryHandler[PreviewProjectGrantRevoke, B
 
     @transactional(read_only=True)
     async def do_handle(self, m: PreviewProjectGrantRevoke) -> Body:
-        if m.moment is not None:
-            raise ValidationFailed(
-                "A revoke is previewed at the present; as_of is not kept for it.",
-                errors=[("/query/as_of", "not kept for this read")],
-            )
         people = await self._moves.preview_revoke(m.principal, m.project_id, m.member_id)
         return await self._bodies.work_to_hand_over(m.principal.org_id, people)
 

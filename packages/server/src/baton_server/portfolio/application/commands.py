@@ -186,7 +186,6 @@ class PreviewProjectMove(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
     team_id: uuid.UUID
-    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -196,7 +195,6 @@ class PreviewProjectGrantRevoke(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
     member_id: uuid.UUID
-    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)

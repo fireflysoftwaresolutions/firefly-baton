@@ -239,17 +239,14 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id:typeid}:move-preview")
     @pre_authorize(READ)
-    async def preview_project_move(
-        self, project_id: PathVar[str], team: QueryParam[str], as_of: QueryParam[str | None] = None
-    ) -> Response:
+    async def preview_project_move(self, project_id: PathVar[str], team: QueryParam[str]) -> Response:
+        """A preview of a move made now (D850): ``as_of`` answers 422 before the handler (``ReadPositionFilter``)."""
         principal, found = current_principal(), path_id(project_id, "prj", "project")
         team_id = query_id(team, "team", "team")
         if team_id is None:
             raise ValidationFailed("Name the team the project would move to.", errors=[("/query/team", "required")])
         body, at = await self._reads.read(
-            principal,
-            parse_as_of(as_of),
-            lambda moment: self._queries.query(PreviewProjectMove(principal, found, team_id, moment)),
+            principal, None, lambda _: self._queries.query(PreviewProjectMove(principal, found, team_id))
         )
         answer = json_answer(body)
         answer.headers.update(at.headers())
@@ -513,15 +510,12 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/grants/{member_id:typeid}:revoke-preview")
     @pre_authorize(READ)
-    async def preview_project_grant_revoke(
-        self, project_id: PathVar[str], member_id: PathVar[str], as_of: QueryParam[str | None] = None
-    ) -> Response:
+    async def preview_project_grant_revoke(self, project_id: PathVar[str], member_id: PathVar[str]) -> Response:
+        """A preview of a revoke made now (D850): ``as_of`` answers 422 before the handler."""
         principal = current_principal()
         project, member = path_id(project_id, "prj", "project"), path_id(member_id, "mbr", "member")
         body, at = await self._reads.read(
-            principal,
-            parse_as_of(as_of),
-            lambda moment: self._queries.query(PreviewProjectGrantRevoke(principal, project, member, moment)),
+            principal, None, lambda _: self._queries.query(PreviewProjectGrantRevoke(principal, project, member))
         )
         answer = json_answer(body)
         answer.headers.update(at.headers())

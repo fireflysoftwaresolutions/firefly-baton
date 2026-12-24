@@ -25,7 +25,7 @@ from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
-from baton_server.shared.web.as_of import StateReads
+from baton_server.shared.web.as_of import ReadPositionFilter, StateReads
 from packages.server.tests.unit.portfolio.fakes import MemoryMilestones
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
     ANA,
@@ -82,9 +82,8 @@ async def web() -> AsyncIterator[Web]:
         StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
         ProjectMoves: ProjectMoves(harness.service, HandOverWork()),
     }
-    async with web_client(
-        PortfolioController, PortfolioBodies, *HANDLERS, callers=CALLERS, overrides=overrides
-    ) as client:
+    beans = (PortfolioController, PortfolioBodies, *HANDLERS, ReadPositionFilter)  # the guard refuses as_of (D850)
+    async with web_client(*beans, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)
 
 
