@@ -79,9 +79,9 @@ The session is always the host's own, never the person's direct session (D728, [
 With `--url`, `BATON_TOKEN` set and `BATON_URL` empty, the helper prints `{}` (the table below) before it reads any
 token (D745). `BATON_TOKEN` belongs to the server `BATON_URL` names, and without it every command refuses the token and
 works uncoordinated ([hooks.md](hooks.md)); `--url` names the server Codex calls, never the server a token in
-the environment was issued for, so it never stands in for `BATON_URL`. With `BATON_URL` naming the origin of `--url`
-on a device signed in to it, the helper starts the session with `BATON_TOKEN` at that server, as every command
-uses it; with `BATON_TOKEN` nothing is stored, so it then prints `{}` (the last row).
+the environment was issued for, so it never stands in for `BATON_URL`. With `BATON_TOKEN` set and `BATON_URL` naming
+the server, the helper prints `{}` before any request: nothing stores a session token for `BATON_TOKEN`, so a session
+it started would stay unused for its 12 hours.
 
 Every `{}` goes with one line on stderr (two when the credential store refused the session token, the last row) and
 exit code 0, as a host reads the helper's output and not its code. The checks run in the order of the table, and the
@@ -94,11 +94,12 @@ first that fails prints its line:
 | `--url` given, `BATON_TOKEN` set and `BATON_URL` empty (D745) | `baton: mcp-headers prints no token for <url>: BATON_TOKEN is set without BATON_URL` |
 | `--url` names a server this device is not signed in to | `baton: mcp-headers prints no token for <url>: you are not signed in to <origin>; run baton login --url <origin>, or baton hooks install --codex to point Codex at the server you use` |
 | No `--url`, and the login origin cannot be chosen | the login origin's refusal, as every command prints it ([hooks.md](hooks.md)): `baton: BATON_TOKEN is set without BATON_URL; working uncoordinated.`, `baton: BATON_URL is not a server origin (https://host[:port])`, `baton: <origin> is not a server you logged in to; run baton login --url <origin>`, or, with no login at all, `not signed in: run baton login --url https://<your baton server>` |
+| `BATON_TOKEN` set (with `BATON_URL` naming the server) | `baton: mcp-headers prints no token while BATON_TOKEN is set; unset it where the agent host runs` |
 | `CLAUDE_CODE_MCP_SERVER_URL` or `BATON_MCP_URL` is not the origin's `/mcp` | `baton: mcp-headers prints no token for <url>: it is not <origin>/mcp` |
 | A `codex` host without `--url` | `baton: this Codex helper names no server (--url); run baton hooks install --codex, or baton doctor --repair` |
 | No host (step 5) | `baton: mcp-headers cannot tell which agent host runs it; baton hooks install --codex writes the helper for Codex` |
 | An error before a token while the helper starts the host's session: the origin's device token is missing, or the server refuses startSession or does not answer it | `baton: no session token for MCP (<error>)`; with no device token stored, `baton: no session token for MCP (not signed in: run baton login --url https://<your baton server>)` |
-| The session started, but its token was not stored: `BATON_TOKEN` is set, so nothing is stored, or the credential store refused it | `baton: no session token is stored here; mcp-headers never prints the device token`; when the store refused it, after `baton: the session token was not stored (<error>); mcp-headers prints no token` |
+| The session started, but the credential store refused its token | `baton: the session token was not stored (<error>); mcp-headers prints no token`, then `baton: no session token is stored here; mcp-headers never prints the device token` |
 
 The helper never reads, writes or forgets `direct-session.json`, the CLI's own session for commands in a terminal.
 `/mcp` answers 403 `forbidden` to a direct session's token ([mcp-auth.md](mcp-auth.md#challenges)), so a CLI that
@@ -210,6 +211,8 @@ when baton gave no answer. [ADR 0027](../docs/adr/0027-pull-request-check.md) ha
   `--url` server in startSession, where the same environment without `--url` is refused (D745, C-DX-03).
 - **Added:** the helper's stderr table lists every refusal it prints, in the order it checks them: the login origin's
   refusals without `--url`, the missing host, an error before a token, and a session whose token is not stored.
+- **Changed:** `baton mcp-headers` with `BATON_TOKEN` set prints `{}` and one line before any request, instead of
+  starting a session whose token nothing stores.
 
 ### 2026-12-24: the Codex helper names its server
 
