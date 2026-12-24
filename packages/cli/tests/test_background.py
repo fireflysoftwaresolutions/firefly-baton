@@ -19,7 +19,7 @@ from baton_cli.heartbeat import run
 from baton_cli.hook.buffer import BufferedEvent, OutageBuffer
 from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.entry import process_alive
-from baton_cli.hook.host import HostWatch, find_host
+from baton_cli.hook.host import HostWatch, find_host, own_start
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import device_item, session_item
 from baton_cli.hook.spawn import spawn_detached
@@ -198,6 +198,31 @@ def test_a_process_that_started_after_the_heartbeat_never_passes_for_its_host() 
     try:
         assert HostWatch(later.pid).alive() is False
         assert HostWatch(os.getpid()).alive() is True
+    finally:
+        assert later.stdin is not None
+        later.stdin.close()
+        later.wait(timeout=30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows reuses process ids and never reparents")
+def test_a_process_that_started_after_the_hook_never_passes_for_its_host_even_before_the_heartbeat() -> None:
+    """A process can take the host's id between the hook finding the host and the heartbeat starting: it started
+    after the hook, whose start the heartbeat gets, so it is not the host; a process that started before is."""
+    hook_started = own_start()  # this test's process stands for the hook
+    later = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    watch = (
+        "import sys; from baton_cli.hook.host import HostWatch; "
+        "print(HostWatch(int(sys.argv[1]), hook_started=int(sys.argv[2])).alive())"
+    )
+    try:
+        answers = [  # each heartbeat starts after the later process did
+            subprocess.run(
+                [sys.executable, "-c", watch, str(pid), str(hook_started)], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            for pid in (later.pid, os.getpid())
+        ]
+
+        assert answers == ["False", "True"]
     finally:
         assert later.stdin is not None
         later.stdin.close()

@@ -3,7 +3,8 @@
 The session-start hook finds the host while its launchers still run: on Windows ``cmd.exe`` and ``baton.exe`` end
 right after the hook, and Windows never reparents, so a heartbeat that looked for the host itself could find only a
 launcher that is already gone. The heartbeat then watches that host. On Windows, which reuses process ids, the watch
-holds a handle to the host from the heartbeat's start, so a later process given the same id never passes for it.
+holds a handle to the host from the heartbeat's start, so a later process given the same id never passes for it; and
+the hook hands the heartbeat its own start, so a process given the id between the two does not either.
 
 Only the standard library: the hook imports this module (contracts/hooks.md, the light start path).
 """
@@ -77,14 +78,23 @@ def process_info(pid: int) -> tuple[int, str] | None:
     return (int(fields[0]), fields[1]) if len(fields) == 2 else None
 
 
+def own_start() -> int | None:
+    """This process's creation time as Windows counts it (100-nanosecond units), or None elsewhere: the hook hands
+    it to the heartbeat, since the host it found started before the hook did."""
+    if sys.platform != "win32":
+        return None
+    kernel = _kernel32()
+    return _created(kernel, kernel.GetCurrentProcess())
+
+
 class HostWatch:
     """Whether the host still runs. On Windows the watch opens a handle to the host when it starts and asks that
-    handle, never the id again; a process created after this one is not the host (the host started before its
-    heartbeat), so an id Windows reused before the watch began is refused too."""
+    handle, never the id again; a process created after the hook that found the host (``hook_started``), or after
+    this one, is not the host, so an id Windows reused before the watch began is refused too."""
 
-    def __init__(self, pid: int) -> None:
+    def __init__(self, pid: int, *, hook_started: int | None = None) -> None:
         self.pid = pid
-        self._handle = _open_host(pid) if sys.platform == "win32" else None
+        self._handle = _open_host(pid, hook_started) if sys.platform == "win32" else None
 
     def alive(self) -> bool:
         if sys.platform == "win32":
@@ -116,8 +126,9 @@ def _kernel32() -> Any:
     return kernel
 
 
-def _open_host(pid: int) -> int | None:
-    """A handle to ``pid`` kept for the watch's life, or None when it is gone or started after this process."""
+def _open_host(pid: int, hook_started: int | None) -> int | None:
+    """A handle to ``pid`` kept for the watch's life, or None when it is gone or started after the hook or this
+    process."""
     if sys.platform != "win32":
         return None
     kernel = _kernel32()
@@ -125,7 +136,7 @@ def _open_host(pid: int) -> int | None:
     if not handle:
         return None
     host, own = _created(kernel, handle), _created(kernel, kernel.GetCurrentProcess())
-    if host is None or own is None or host > own:
+    if host is None or own is None or host > own or (hook_started is not None and host > hook_started):
         kernel.CloseHandle(handle)
         return None
     return int(handle)

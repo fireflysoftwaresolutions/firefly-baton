@@ -578,7 +578,11 @@ class HookRun:
 
         # Found now, while the hook's launchers still run: the heartbeat starts after they may have ended.
         found = host.find_host(os.getppid(), host.process_info)
-        started = self.spawn(baton_command("heartbeat", "--cache", str(cache.path), "--parent", str(found)))
+        arguments = ["heartbeat", "--cache", str(cache.path), "--parent", str(found)]
+        hook_started = host.own_start()  # Windows: a process given the host's id from now on is not the host
+        if hook_started is not None:
+            arguments += ["--hook-started", str(hook_started)]
+        started = self.spawn(baton_command(*arguments))
         if started is not None:
             pid, broke_away = started
             cache.update(lambda data: data.update(heartbeat_pid=pid, liveness="heartbeat" if broke_away else "calls"))

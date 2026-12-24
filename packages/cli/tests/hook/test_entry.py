@@ -105,6 +105,13 @@ def _hook(
     return json.loads(out)
 
 
+def _heartbeat(command: list[str]) -> dict[str, str]:
+    """The options of a spawned ``baton heartbeat`` command, which must be one."""
+    assert "heartbeat" in command
+    rest = command[command.index("heartbeat") + 1 :]
+    return dict(zip(rest[::2], rest[1::2], strict=True))
+
+
 def _answer(decision: str = "allow", text: str = "", **fields: Any) -> dict[str, Any]:
     return {
         "decision": decision,
@@ -157,7 +164,8 @@ def test_session_start_registers_briefs_keeps_the_token_and_starts_the_heartbeat
     assert sent.body["client"]["seq"] == 1
     assert sent.headers["idempotency-key"] == sent.body["client"]["idempotency_key"]
     assert read_secret(session_item(server.origin, SESSION), signed_in) == "btn_ses_secret"
-    assert spawns.commands[0][-5:-2] == ["heartbeat", "--cache", spawns.commands[0][-3]]
+    cache = SessionCache.open(Path(signed_in["BATON_DATA_DIR"]), "claude-code", "00000000-0000-4000-8000-000000000001")
+    assert _heartbeat(spawns.commands[0])["--cache"] == str(cache.path)
 
 
 def test_the_session_start_hands_the_heartbeat_the_host_it_found_past_its_launchers(
@@ -172,7 +180,20 @@ def test_the_session_start_hands_the_heartbeat_the_host_it_found_past_its_launch
 
     _start(server, repository, signed_in, spawns)
 
-    assert spawns.commands[0][-2:] == ["--parent", "4000"]
+    assert _heartbeat(spawns.commands[0])["--parent"] == "4000"
+
+
+def test_the_session_start_hands_the_heartbeat_its_own_start_on_windows(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows reuses process ids: a process given the host's id after the hook found the host started after the
+    hook did, so the hook hands the heartbeat its own start and the heartbeat refuses a host that started later."""
+    monkeypatch.setattr("baton_cli.hook.host.own_start", lambda: 133_800_000_000_000_000)
+    spawns = Spawns()
+
+    _start(server, repository, signed_in, spawns)
+
+    assert _heartbeat(spawns.commands[0])["--hook-started"] == "133800000000000000"
 
 
 def _route_event(server: FakeServer, answer: dict[str, Any]) -> list[Recorded]:
@@ -599,7 +620,7 @@ def test_a_session_that_ended_answers_409_and_the_hook_starts_a_new_one_with_its
         f"POST /v1/sessions/{NEW_SESSION}/events",
     ]
     assert server.requests[-1].headers["authorization"] == "Bearer btn_ses_secret"  # the new session's own token
-    assert [command[-5] for command in spawns.commands] == ["heartbeat"]  # the new session is kept alive too
+    assert [_heartbeat(command)["--cache"] for command in spawns.commands] == [str(cache.path)]  # kept alive too
 
 
 def test_a_revoked_token_of_a_session_the_cli_saw_end_starts_a_new_session(

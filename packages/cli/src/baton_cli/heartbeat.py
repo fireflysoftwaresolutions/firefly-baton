@@ -28,12 +28,18 @@ INTERVAL = 30.0
 BUDGET = 5.0
 
 
-def main(context: Context, *, cache: str, parent: int) -> int:
+def main(context: Context, *, cache: str, parent: int, hook_started: int | None = None) -> int:
     cache_file = Path(cache)
     host = find_host(parent, process_info)
     cache_file.with_suffix(".pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
     try:
-        return run(cache_file, host, context.environment, replay=lambda origin: replay_if_buffered(context, origin))
+        return run(
+            cache_file,
+            host,
+            context.environment,
+            replay=lambda origin: replay_if_buffered(context, origin),
+            hook_started=hook_started,
+        )
     finally:
         cache_file.with_suffix(".pid").unlink(missing_ok=True)
 
@@ -47,9 +53,11 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
     replay: Callable[[str], None] | None = None,
     beats: int | None = None,
+    hook_started: int | None = None,
 ) -> int:
-    """Beat until the host or the session ends; ``beats`` bounds the loop in tests."""
-    watch = HostWatch(host) if alive is None else None
+    """Beat until the host or the session ends; ``beats`` bounds the loop in tests. ``hook_started`` is the start of
+    the hook that found the host, as Windows counts it: a process that started later is not the host."""
+    watch = HostWatch(host, hook_started=hook_started) if alive is None else None
     is_alive: Callable[[int], bool] = alive or (lambda _pid: watch is not None and watch.alive())
     seen = -1
     count = 0

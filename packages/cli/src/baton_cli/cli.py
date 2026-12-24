@@ -268,6 +268,7 @@ def _parser() -> argparse.ArgumentParser:
     beat = sub.add_parser("heartbeat")  # started by the session-start hook; no help entry
     beat.add_argument("--cache", required=True)
     beat.add_argument("--parent", type=int, required=True)
+    beat.add_argument("--hook-started", type=int)
     replay = command("replay", "send events buffered during an outage, in order")
     replay.add_argument("--origin", help=argparse.SUPPRESS)
 
@@ -412,7 +413,9 @@ def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
         "trace": lambda c: commands.trace(c, options.node, direction=options.direction, hops=options.hops),
         "doctor": lambda c: doctor.doctor(c, repair=options.repair),
         "mcp-headers": lambda c: commands.mcp_headers(c, host=options.host, url=options.url),
-        "heartbeat": lambda c: heartbeat.main(c, cache=options.cache, parent=options.parent),
+        "heartbeat": lambda c: heartbeat.main(
+            c, cache=options.cache, parent=options.parent, hook_started=options.hook_started
+        ),
         "replay": lambda c: replay.main(c, origin=options.origin),
     }
     actions: dict[str, Callable[[Context], int]]
