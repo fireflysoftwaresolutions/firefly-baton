@@ -405,6 +405,8 @@ ALTER TABLE agents
   ADD COLUMN device_id uuid,   -- a devices row of kind local, cloud or connector; null for the agent on no device
                                -- (the console's, an integrating system's)
   ADD CONSTRAINT agents_device_id_fk FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id);
+-- agents_device_id_fk needs no index led by (org_id, device_id): devices are never deleted or rekeyed (a revoked or
+-- lost device keeps its row, an erasure renames it), so no delete or key change scans agents for references (D844).
 CREATE UNIQUE INDEX agents_owner_device_uq
   ON agents (org_id, coalesce(member_id, service_account_id), host_kind, device_id) NULLS NOT DISTINCT;
   -- built concurrently (0063): one agent per person or service account, host kind and device, one on no device, and
@@ -3869,6 +3871,11 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: no index for an agent's device
+
+- **Recorded:** `agents_device_id_fk` `(org_id, device_id)` needs no index led by its columns, since devices are
+  never deleted or rekeyed; the session's agent lookup reads `agents_owner_device_uq` (D844).
 
 ### 2026-12-24: the restore's order, sign-in and hold lines, and data requests
 
