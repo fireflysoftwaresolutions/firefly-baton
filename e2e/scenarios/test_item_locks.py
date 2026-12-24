@@ -43,7 +43,7 @@ def test_ben_starting_an_item_on_his_branch_holds_its_lock_for_eight_hours_linke
         ben.api.call(
             "transitionItem",
             path={"itemId": created.json()["id"]},
-            body={"event": "start", "session": session, "branch": BRANCH},
+            body={"event": "start", "session": session},  # the branch comes from Ben's session, never the body
         )
         .expect(200)
         .json()
