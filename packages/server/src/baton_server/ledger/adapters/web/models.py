@@ -19,7 +19,6 @@ ResultId = Annotated[str, StringConstraints(pattern=rf"^res_{ID}")]
 CheckId = Annotated[str, StringConstraints(pattern=rf"^chk_{ID}")]
 ClaimId = Annotated[str, StringConstraints(pattern=rf"^clm_{ID}")]
 SourceId = Annotated[str, StringConstraints(pattern=rf"^src_{ID}")]
-MemberId = Annotated[str, StringConstraints(pattern=rf"^mbr_{ID}")]
 ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
 GitObject = Annotated[str, StringConstraints(pattern=GIT_OBJECT)]
 Digest = Annotated[str, StringConstraints(pattern=DIGEST)]
@@ -51,6 +50,8 @@ Topic = Annotated[str, StringConstraints(pattern=r"^(question|topic):.{1,159}$")
 class ResultDetailsBody(BaseModel):
     """The contract's fields (R33.1, R44.1); each kind's exact set is its registry version's schema."""
 
+    # author, session_resolution and session_candidates are left out on purpose: only baton sets them, on a commit
+    # the post-commit hook records, so a reported result naming one answers 422 validation (contracts/hooks.md).
     model_config = ConfigDict(extra="forbid")
 
     repository: SourceId | None = None
@@ -58,7 +59,6 @@ class ResultDetailsBody(BaseModel):
     branch: str | None = None
     parents: list[GitObject] | None = None
     paths_changed: int | None = None
-    author: MemberId | None = None
     url: str | None = None
     number: int | None = None
     pr_state: Literal["open", "merged", "closed"] | None = None

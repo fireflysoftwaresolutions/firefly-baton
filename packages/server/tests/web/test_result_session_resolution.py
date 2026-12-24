@@ -1,6 +1,6 @@
-"""``recordResult`` refuses a commit's session resolution and candidates: only the post-commit hook sets them
-(contracts/hooks.md "Git hooks", R13.4), so a reporter cannot frame other sessions as a commit's candidates or call
-its commit named."""
+"""``recordResult`` refuses a commit's session resolution, candidates and author: only the post-commit hook sets them
+(contracts/hooks.md "Git hooks", R13.4), so a reporter cannot frame other sessions as a commit's candidates, call its
+commit named or name another member as its author."""
 
 import uuid
 
@@ -14,7 +14,14 @@ from packages.server.tests.web.test_ledger import Web, record, web  # noqa: F401
 CANDIDATES = [encode("ses", uuid.UUID(int=1)), encode("ses", uuid.UUID(int=2))]
 
 
-@pytest.mark.parametrize(("field", "value"), [("session_resolution", "ambiguous"), ("session_candidates", CANDIDATES)])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("session_resolution", "ambiguous"),
+        ("session_candidates", CANDIDATES),
+        ("author", encode("mbr", uuid.UUID(int=3))),
+    ],
+)
 def test_a_reported_commit_naming_its_session_resolution_answers_422(
     web: Web,  # noqa: F811 - the ledger slice's fixture
     field: str,

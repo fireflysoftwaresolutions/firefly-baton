@@ -81,7 +81,6 @@ def details_of(body: ResultDetailsBody) -> ResultDetails:
     """The domain's details from the contract's: TypeIDs to UUIDs, lists to tuples, the dataset to its reference."""
     sent = body.model_dump(exclude_none=True)
     sent["repository"] = body_id(body.repository, "src", "/details/repository")
-    sent["author"] = body_id(body.author, "mbr", "/details/author")
     sent["decision"] = body_id(body.decision, "dec", "/details/decision")
     sent["parents"] = tuple(body.parents or ())
     sent["options"] = tuple(body.options or ())

@@ -182,13 +182,15 @@ async def test_a_citation_check_gets_the_outcome_the_ledger_gives_its_citations(
     [
         ("session_resolution", "named"),
         ("session_candidates", [encode("ses", uuid.UUID(int=1)), encode("ses", uuid.UUID(int=2))]),
+        ("author", encode("mbr", uuid.UUID(int=3))),
     ],
 )
 async def test_a_reported_commit_cannot_say_how_its_session_was_resolved(
     field: str, value: Any, application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
-    """Only the post-commit hook sets a commit's session resolution and candidates (contracts/hooks.md "Git hooks"):
-    an agent reporting a commit cannot frame other sessions as candidates or call its commit named."""
+    """Only the post-commit hook sets a commit's session resolution, candidates and author (contracts/hooks.md "Git
+    hooks"): an agent reporting a commit cannot frame other sessions as candidates, call its commit named or name
+    another member as its author."""
     token = await issue(organization)
     async with connected(application.url, token, "2026-07-28") as client:
         handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
