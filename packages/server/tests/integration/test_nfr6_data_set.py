@@ -356,10 +356,12 @@ UPDATE baton.sessions
        last_activity_at = last_activity_at - interval '1 hour', lease_end = lease_end - interval '1 hour'
  WHERE state IN ('active', 'idle');
 UPDATE baton.claims SET wait_until = wait_until - interval '1 hour' WHERE state = 'waiting';
+UPDATE baton.claims SET hold_until = hold_until - interval '8 hours'
+ WHERE state = 'granted' AND lease_class = 'session';
 COMMIT;
 """
-"""The data set an hour after its load, as a measurement run finds it: every lease, wait and idle timer of it run
-out."""
+"""The data set after a pause, as a measurement run finds it: every lease, wait and idle timer of it run out, and its
+held claims past their longest hold (7 hours after the load)."""
 DUE = """
 SELECT (SELECT count(*) FROM baton.sessions WHERE state IN ('active', 'idle')
            AND (lease_end <= now() + interval '5 minutes' OR last_heartbeat_at < now() - interval '20 seconds'))
@@ -368,10 +370,13 @@ SELECT (SELECT count(*) FROM baton.sessions WHERE state IN ('active', 'idle')
          AS turning_idle,
        (SELECT count(*) FROM baton.claims WHERE state = 'waiting' AND wait_until <= now() + interval '5 minutes')
          AS waiting,
+       (SELECT count(*) FROM baton.claims WHERE state = 'granted' AND lease_class = 'session'
+           AND hold_until <= now() + interval '5 minutes') AS held,
        (SELECT count(*) FROM baton.sessions WHERE state IN ('active', 'idle')) AS live
 """
 """What the sweeper would take within five minutes: sessions whose lease ends or heartbeat stopped, active sessions
-the idle timer (15 minutes by default) would turn idle, waiters past their wait; and the live sessions there are."""
+the idle timer (15 minutes by default) would turn idle, waiters past their wait, held claims past their hold; and the
+live sessions there are."""
 LIVE_SESSION = (
     "SELECT org_id, id, member_id, device_id FROM baton.sessions WHERE state = 'active' AND org_id = $1 "
     "ORDER BY id OFFSET $2 LIMIT 1"
@@ -403,7 +408,7 @@ async def test_keep_live_holds_the_live_sessions_and_waiting_claims_off_the_swee
         await connection.execute(KEEP_LIVE.read_text(encoding="utf-8"))
         due = await connection.fetchrow(DUE)
     assert due is not None
-    assert (due["sessions"], due["turning_idle"], due["waiting"]) == (0, 0, 0)
+    assert (due["sessions"], due["turning_idle"], due["waiting"], due["held"]) == (0, 0, 0, 0)
     assert due["live"] > 0
 
 
