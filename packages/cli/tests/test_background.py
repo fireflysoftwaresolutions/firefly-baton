@@ -107,6 +107,38 @@ def test_the_heartbeat_stops_when_the_server_ended_the_session_or_the_token(
     assert len(seen) == 1
 
 
+def test_a_session_token_past_its_12_hours_beats_on_with_the_device_token_until_a_new_one_is_stored(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    """macOS and Windows keep a session token past its 12 hours: its 401 token-expired makes the heartbeat beat again
+    with the device token, which may renew its device's own sessions (C-BE-12), so an idle session's leases never
+    expire while its host runs; the session token the hook stores at its next event takes over again."""
+    seen: list[Recorded] = []
+
+    def handle(request: Recorded) -> Reply:
+        seen.append(request)
+        if request.headers["authorization"] == "Bearer btn_ses_secret":
+            return Reply(401, {"type": "https://baton.firefly.dev/problems/token-expired", "status": 401})
+        return Reply(204)
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}/heartbeat")] = handle
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:  # a hook ran, started the session again and stored its new token
+            CredentialStore(sandbox).set(session_item(server.origin, SESSION), "btn_ses_renewed", expires_in=60)
+
+    run(live.path, os.getpid(), sandbox, sleep=sleep, beats=3)
+
+    assert [request.headers["authorization"] for request in seen] == [
+        "Bearer btn_ses_secret",
+        "Bearer btn_dev_secret",  # the same beat, again with the device token
+        "Bearer btn_dev_secret",  # the expired token is never sent again
+        "Bearer btn_ses_renewed",
+    ]
+
+
 def test_a_session_that_ended_on_the_server_stops_the_heartbeat_and_is_recorded_as_ended(
     live: SessionCache, server: FakeServer, sandbox: dict[str, str]
 ) -> None:

@@ -3,7 +3,9 @@
 Started by the session-start hook. Every 30 seconds it renews the session (``POST …/heartbeat``, 5-second budget,
 retried at the next interval), says whether hooks ran since the last beat, and sends the outage buffer when there
 is one. It stops when the host process ends (a crash or a closed window: the leases then expire), when the session
-ends, or when the server no longer knows the session or the token.
+ends, or when the server no longer knows the session or the token. A session token past its 12 hours, which macOS
+and Windows keep, beats again with the device token, which may renew its device's own sessions (C-BE-12), until the
+hook stores the session's new token.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from baton_cli.hook.files import read_json
 from baton_cli.hook.host import HostWatch, find_host, process_info
 from baton_cli.hook.origin import environment_token
 from baton_cli.hook.secrets import device_item, read_secret, session_item
-from baton_cli.hook.transport import Unreachable, call
+from baton_cli.hook.transport import Response, Unreachable, call
 
 INTERVAL = 30.0
 BUDGET = 5.0
@@ -51,14 +53,17 @@ def run(
     is_alive: Callable[[int], bool] = alive or (lambda _pid: watch is not None and watch.alive())
     seen = -1
     count = 0
+    expired: set[str] = set()
     while beats is None or count < beats:
         count += 1
         data = read_json(cache_file) or {}
         session, origin = data.get("session"), data.get("origin")
         if data.get("ended") or not isinstance(session, str) or not isinstance(origin, str) or not is_alive(host):
             return 0
-        token = environment_token(environment) or read_secret(session_item(origin, session), environment)
-        token = token or read_secret(device_item(origin), environment)
+        token = environment_token(environment)
+        stored = None if token else read_secret(session_item(origin, session), environment)
+        if not token:
+            token = stored if stored and stored not in expired else read_secret(device_item(origin), environment)
         if not token:
             return 0
         seq = data.get("seq") if isinstance(data.get("seq"), int) else 0
@@ -67,19 +72,12 @@ def run(
         if isinstance(repo.get("branch"), str):
             body["branch"] = repo["branch"]
         seen = cast(int, seq)
-        try:
-            answer = call(
-                "POST",
-                origin,
-                f"/v1/sessions/{session}/heartbeat",
-                token=token,
-                environment=environment,
-                body=body,
-                budget=BUDGET,
-                connect=1.0,
-            )
-        except Unreachable:
-            answer = None
+        answer = _beat(origin, session, token, body, environment)
+        if answer is not None and token == stored and answer.status == 401 and problem_slug(answer) == "token-expired":
+            expired.add(token)  # kept past its 12 hours: the device token renews the device's own session (C-BE-12)
+            device = read_secret(device_item(origin), environment)
+            if device:
+                answer = _beat(origin, session, device, body, environment)
         if answer is not None and answer.status == 409 and problem_slug(answer) == "session-ended":
             _record_server_end(cache_file, session)  # the next hook starts a new session (ADR 0037 decision 3)
             return 0
@@ -89,6 +87,25 @@ def run(
             replay(origin)
         sleep(INTERVAL)
     return 0
+
+
+def _beat(
+    origin: str, session: str, token: str, body: dict[str, object], environment: dict[str, str]
+) -> Response | None:
+    """One renewal of ``session``; None when baton is unreachable (retried at the next interval)."""
+    try:
+        return call(
+            "POST",
+            origin,
+            f"/v1/sessions/{session}/heartbeat",
+            token=token,
+            environment=environment,
+            body=body,
+            budget=BUDGET,
+            connect=1.0,
+        )
+    except Unreachable:
+        return None
 
 
 def _record_server_end(cache_file: Path, session: str) -> None:
