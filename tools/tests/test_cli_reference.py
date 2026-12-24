@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 import pytest
@@ -80,13 +81,19 @@ def test_check_fails_on_a_stale_page_and_passes_once_it_is_written(
     assert "## baton login\n" in page.read_text(encoding="utf-8")
 
 
-def test_the_pipx_install_updates_pipxs_own_pip_first_as_the_install_guide_does() -> None:
-    """Without it, pipx 1.6 and later update their shared pip during the install, with the requirements file, whose
-    hashes then stop the install before the CLI (docs/how-to/install-the-clients.md)."""
+def test_the_page_installs_from_the_release_with_each_system_s_paste_command() -> None:
+    """baton's clients ship from the GitHub release only (ADR 0054): the page gives the install guide's paste commands
+    and never an install by name from a package index, where anyone can publish baton's names."""
     page = render(_cli())
 
-    commands = [line for line in page.splitlines() if line.startswith("pipx ")]
-    assert commands == [
-        "pipx upgrade-shared",
-        f'pipx install --pip-args="-c {cli_reference.REQUIREMENTS}" firefly-baton-cli',
-    ]
+    lines = page.splitlines()
+    assert (
+        "curl --proto '=https' --tlsv1.2 -fsSL "
+        "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh"
+    ) in lines
+    assert (
+        "irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex"
+        in lines
+    )
+    assert "[Install the clients](how-to/install-the-clients.md)" in page
+    assert re.findall(r"\b(?:pipx|uv tool install|pip install)\b", page) == []

@@ -20,17 +20,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
+from baton_cli.installation import PASTE_UNIX, PASTE_WINDOWS
+
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "docs" / "cli.md"
 # The width argparse wraps help at: fixed, so the page does not depend on the terminal that ran this.
 COLUMNS = 100
-
-REQUIREMENTS = (
-    "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/"
-    "firefly-baton-cli-requirements.txt"
-)
-"""The newest release's requirements file: each package the CLI installs at the version the release was tested with."""
-WITH_REQUIREMENTS = "pipx or uv with the release's requirements file"
 
 INTRO = f"""\
 # baton command reference
@@ -45,28 +40,21 @@ Every command takes `--json` to print the API's fields, `--debug` for debug outp
 or a time, to read a past moment. The hooks of Claude Code, Codex and git call `baton hook` and `baton git-hook`; those
 entry points are for the hosts, not for people, and are not listed here.
 
-Install the command for your system, then sign in with `baton login`:
-
-| System | Install |
-| --- | --- |
-| macOS | {WITH_REQUIREMENTS} (baton has no Homebrew tap yet) |
-| Windows 11 | {WITH_REQUIREMENTS}, in PowerShell |
-| Linux | {WITH_REQUIREMENTS} |
-
-Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the version
-the release was tested with. pipx checks every file against its hashes, once `pipx upgrade-shared` has updated its own
-pip (pipx before 1.6 has no such command and needs only the install line); uv takes only its versions:
+Install the command for your system, then sign in with `baton login`. On macOS or Linux, in a terminal:
 
 ```bash
-pipx upgrade-shared
-pipx install --pip-args="-c {REQUIREMENTS}" firefly-baton-cli
-uv tool install --constraints {REQUIREMENTS} firefly-baton-cli
+{PASTE_UNIX}
 ```
 
-`baton import devkit` needs the `devkit` extra, and `baton watch`, which records the edits in a shared folder (a
-synced SharePoint, OneDrive or Google Drive folder), the `watch` extra: write `"firefly-baton-cli[devkit]"`,
-`"firefly-baton-cli[watch]"` or `"firefly-baton-cli[devkit,watch]"` in place of `firefly-baton-cli`.
-[Getting started](getting-started.md#install-the-baton-command-on-your-teams-machines) has each step.
+On Windows 11, in PowerShell:
+
+```powershell
+{PASTE_WINDOWS}
+```
+
+The script installs the newest release from baton's GitHub release and checks every file by its hash; run it again to
+upgrade. Every install includes `baton import devkit` and `baton watch`.
+[Install the clients](how-to/install-the-clients.md) has the details.
 
 ## Contents
 
