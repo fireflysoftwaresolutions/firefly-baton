@@ -554,6 +554,45 @@ def test_steps_a_decision_names_need_an_approval_before_the_run_ends() -> None:
     assert run.state is RunState.DONE
 
 
+def test_a_reason_of_white_space_only_is_no_reason_to_skip_or_to_end_early() -> None:
+    run = run_with_steps()
+    blank = TextField("reason", "   ", ANA)
+    with pytest.raises(ValidationFailed) as refused:
+        run.transition_step(run.steps[0].id, "skip", now=START, reason=blank)
+    assert refused.value.slug == "reason-required"
+    with pytest.raises(Conflict):
+        run.end(now=START, waiting_decisions=0, reason=blank, by=ANA)
+    assert run.steps[0].state is StepState.PENDING
+    assert run.live
+
+
+def test_a_run_that_follows_end_goes_on_while_an_approval_is_missing() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    run.require_approvals([design.id])
+    for step in run.steps:
+        run.transition_step(step.id, "start", now=START)
+        run.transition_step(step.id, "close", now=START, glyph="✓", text=evidence())
+    not_reached = TextField("reason", "the run followed end", ANA)
+    assert run.end_by_transition(now=START, waiting_decisions=0, not_reached=not_reached, by=ANA) == []
+    assert run.live
+    design.approved = True
+    assert run.end_by_transition(now=START, waiting_decisions=0, not_reached=not_reached, by=ANA)
+    assert run.state is RunState.DONE
+
+
+def test_releasing_a_hold_leaves_a_step_that_waits_for_no_approval_as_it_was() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    run.transition_step(design.id, "start", now=START)
+    version = design.version
+    assert run.release_hold(design.id) == []
+    assert design.version == version
+    run.hold_for_approvals(design.id, glyph="✓", text=evidence(), results=())
+    assert [event.type for event in run.release_hold(design.id)] == ["step.changed"]
+    assert design.evidence is None
+
+
 def sample(ratio: float, owner: uuid.UUID, estimate: int = 60) -> CalibrationSample:
     return CalibrationSample(estimate, estimate * ratio, owner)
 
