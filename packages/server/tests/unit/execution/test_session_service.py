@@ -919,9 +919,20 @@ async def test_the_console_still_carries_its_members_orphaned_run_into_her_lapto
     world = World()
     run_id, laptop = await _orphaned_study(world)
     before = len(world.types())
-    carried = await world.runs.carry_run(await world.console(), run_id, laptop)
+    console = await world.console()
+    carried = await world.runs.carry_run(console, run_id, laptop)
     assert (carried.state, carried.session_id) == (RunState.RUNNING, laptop)
     assert "run.carried" in world.types()[before:]
+    # AC-456: the carry's entry names Ana through her console sign-in session, not the laptop session's agent
+    (entry,) = [
+        found
+        for entries in world.journal_store.entries_by_chain.values()
+        for found in entries
+        if found.type == "run.carried"
+    ]
+    laptop_agent = world.state.sessions[laptop].agent_id
+    assert (entry.attribution.member_id, entry.attribution.session_id) == (ANA, console.session_id)
+    assert entry.attribution.agent_id != laptop_agent
 
 
 def _in_the_project() -> SessionStartRequest:
