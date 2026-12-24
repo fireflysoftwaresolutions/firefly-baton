@@ -337,7 +337,7 @@ AC-338	named	A team that owns active work is not archived
 AC-339	named	Work that closes withdraws its take requests
 AC-340	named	[e2e] A device CLI write that only a person may make waits for the person and lands once
 AC-341	named	A declined or late confirmation changes nothing
-AC-342	open	A confirmation fits its one request, and agent tokens never reach one
+AC-342	named	A confirmation fits its one request, and agent tokens never reach one
 AC-343	named	Five pending at most, and the page shows baton's own words
 AC-344	open	A person's own actions renew their lock, with an hour's notice before it ends
 AC-345	named	A distribution by capability proposes a person
