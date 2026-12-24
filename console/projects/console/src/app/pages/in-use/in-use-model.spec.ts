@@ -180,6 +180,19 @@ describe('claims map model', () => {
     expect(cardTree(both, 'attention', '', now, zone, false).matchOrder).toEqual(['src_engine:caps']);
   });
 
+  it('matches Find a part on a part’s path and name, never on the id of its source', () => {
+    const known = new Map([caraCaps].map((one) => [one.id, one]));
+    const nodes = [mapNode('src', 'dir', 1), mapNode('src/fees', 'dir', 1), mapNode('src/fees/caps', 'dir', 0, [caraCaps])];
+    const parts = partsFromPaths('src_01jfb0q4z6x8n2m4k6h8g0eng1', entriesOf(nodes, known), noNote);
+    const found = (words: string) => cardTree(parts, 'all', words, now, zone, false).matchOrder;
+    // src_ and the source's ULID are in every part's id, so they matched every part.
+    expect(found('01jf')).toEqual([]);
+    expect(found('eng1')).toEqual([]);
+    // The path after the source matches, whole or in part, and so does the name a row shows.
+    expect(found('fees/caps')).toEqual(['src_01jfb0q4z6x8n2m4k6h8g0eng1:src/fees/caps']);
+    expect(found('caps/')).toEqual(['src_01jfb0q4z6x8n2m4k6h8g0eng1:src/fees/caps']);
+  });
+
   it('leaves out of Needs attention a claim a handoff carries, a parked claim, and at a past moment every stale holder', () => {
     const entries = (one: Claim) => partsFromPaths('src_engine', entriesOf([mapNode('caps', 'dir', 0, [one])], new Map([[one.id, one]])), noNote);
     expect(cardTree(entries({...caraCaps, carried_by: 'hof_caps'}), 'attention', '', now, zone, false).nodes).toEqual([]);

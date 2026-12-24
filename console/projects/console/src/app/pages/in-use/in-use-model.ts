@@ -143,6 +143,8 @@ export interface Part {
   readonly name: string;
   /** The file a part belongs to: "EU fee report.docx" for its section "2 Market size". */
   readonly within?: string | null;
+  /** A path part's whole path in its source, which Find a part matches too: "src/fees/caps" for the row "caps/". */
+  readonly path?: string | null;
   /** The name screen readers and voice control hear: the visible text, then the kind, "EU fee report.docx › 2 Market size, section". */
   readonly spoken?: string | null;
   readonly key: boolean;
@@ -303,6 +305,7 @@ export function partsFromPaths(cardId: string, entries: ReadonlyMap<string, MapE
     return {
       id: `${cardId}:${entry.path}`,
       name: nodeName(entry.path, entry.kind),
+      path: entry.path,
       key: true,
       icon: entry.kind === 'pattern' ? 'list-filter' : null,
       tag: entry.kind === 'pattern' ? 'pattern' : null,
@@ -420,7 +423,7 @@ export function cardTree(parts: readonly Part[], show: ShowFilter, find: string,
   const open = new Set<string>();
   const matchOrder: string[] = [];
   const matches = (part: Part) =>
-    (show !== 'attention' || needsAttention(part, past)) && (!words || `${part.within ?? ''} ${part.name}`.toLowerCase().includes(words) || part.id.toLowerCase().includes(words));
+    (show !== 'attention' || needsAttention(part, past)) && (!words || `${part.within ?? ''} ${part.name}`.toLowerCase().includes(words) || !!part.path?.toLowerCase().includes(words));
   const anyBelow = (part: Part): boolean => (part.children ?? []).some((child) => child.claims.length > 0 || anyBelow(child));
   const claimedBelow = (part: Part): number => (part.children ?? []).reduce((sum, child) => sum + new Set(child.claims.filter((claim) => claim.state === 'granted').map((claim) => claim.resource_key)).size + claimedBelow(child), 0);
 
