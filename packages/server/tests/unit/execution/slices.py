@@ -410,6 +410,12 @@ class ClaimsAndLocks(CoordinationGateway):
             claim.id for claim in (await self._coordination.claims_of(org_id, found, PageRequest.of(500, None))).items
         )
 
+    async def renew_connector_claims(self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution) -> int:
+        return await self._coordination.renew_connector_claims(org_id, session_id, attribution)
+
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        return await self._coordination.connector_lease_end(org_id, session_id)
+
 
 @dataclass
 class Slice:
