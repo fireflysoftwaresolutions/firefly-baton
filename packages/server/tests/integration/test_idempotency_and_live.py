@@ -66,7 +66,7 @@ async def test_the_first_use_runs_and_a_repeat_replays_the_stored_answer(
 
 
 async def test_a_key_reused_with_another_body_or_route_is_refused(data: ApplicationContext, organization: Any) -> None:
-    """AC-55: the store refuses a key sent again with another body (another path) or route."""
+    """AC-55 and AC-250: the store refuses a key sent again with another body (another path) or route."""
     store = IdempotencyKeyRepository()
     principal = uuid.uuid4()
 
