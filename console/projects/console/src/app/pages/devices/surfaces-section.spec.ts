@@ -281,8 +281,8 @@ describe('SurfacesSection, Surfaces in Acme for every member', () => {
     ]);
     expect(visibleText(element.querySelector('blockquote'))).toBe('Ask an admin of Acme; the console lists them.');
     expect(visibleText(element.querySelector('.admins-line'))).toBe('Acme’s admins are Lea Park and Omar Haddad.');
-    // People has no role filter yet, so the link opens the list (D620).
-    expect(element.querySelector('.admins a')?.getAttribute('href')).toBe('/org/people');
+    // The link lands on the admins, not everyone (People's ?role=admin).
+    expect(element.querySelector('.admins a')?.getAttribute('href')).toBe('/org/people?role=admin');
     expect(visibleText(element.querySelector('.only-admins'))).toBe('Only an admin of Acme changes this.');
     // No control that changes the setting.
     expect(element.querySelector('input, .savebar, button')).toBeNull();

@@ -12,7 +12,7 @@ const person = (id: string, display_name: string, org_role: Member['org_role']):
 let asked: string[] = [];
 
 /** Renders People for Lea Park in `role`; `reads` answers chosen list reads by path, the others answer no items. */
-async function render(role: 'admin' | 'auditor' | 'member', teams: Team[] = [], more: Member[] = [], placeholder?: string, reads: Record<string, readonly unknown[]> = {}) {
+async function render(role: 'admin' | 'auditor' | 'member', teams: Team[] = [], more: Member[] = [], placeholder?: string, reads: Record<string, readonly unknown[]> = {}, filter?: string) {
   asked = [];
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
@@ -21,6 +21,7 @@ async function render(role: 'admin' | 'auditor' | 'member', teams: Team[] = [], 
   await signedIn;
   const fixture = TestBed.createComponent(MembersPage);
   if (placeholder) fixture.componentRef.setInput('placeholder', placeholder);
+  if (filter) fixture.componentRef.setInput('role', filter);
   for (let round = 0; round < 4; round++) {
     await fixture.whenStable();
     answer('/v1/members', {items: [person('mbr_lea', 'Lea Park', 'admin'), person('mbr_ana', 'Ana Ruiz', 'member'), ...more], next_cursor: null});
@@ -126,6 +127,15 @@ describe('MembersPage', () => {
     expect(element.querySelector('.org-members.with-actions')).toBeNull();
     expect(element.querySelectorAll('.org-members .row-item .cell.end')).toHaveLength(0);
     expect(element.querySelector('.org-members .row-head')!.children).toHaveLength(5);
+  });
+
+  it('lists only the admins when the link asks for them (?role=admin), and offers everyone back', async () => {
+    const element = await render('admin', [], [person('mbr_omar', 'Omar Haddad', 'admin'), person('mbr_ben', 'Ben Okafor', 'member')], undefined, {}, 'admin');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 admins in Acme');
+    const names = [...element.querySelectorAll('.org-members .row-item .cell:first-child')].map((cell) => visibleText(cell).replace(/^[A-Z]{2} /, ''));
+    expect(names).toEqual(['Lea Park (you)', 'Omar Haddad']);
+    const back = [...element.querySelectorAll('a')].find((link) => visibleText(link) === 'Show everyone') as HTMLAnchorElement;
+    expect(back.getAttribute('href')).toBe('/org/people');
   });
 
   it('shows a member who is not an admin no way to invite', async () => {

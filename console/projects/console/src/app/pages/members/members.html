@@ -1,4 +1,8 @@
-<header bt-page-header heading="People" [trail]="orgTrail()" [context]="context()" [busy]="!members() && !failure()"></header>
+<header bt-page-header heading="People" [trail]="orgTrail()" [context]="context()" [busy]="!members() && !failure()">
+  @if (filtered()) {
+    <a class="btn" routerLink="/org/people">Show everyone</a>
+  }
+</header>
 
 @if (failure() && !members()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load the members">
@@ -28,7 +32,7 @@
               <span class="warn-text away-tag" [attr.data-tip]="'Away until ' + until"><bt-icon name="plane" [size]="14" class="inherit" />Away<span class="vh"> until {{ until }}</span></span>
             }
           </span>
-          <span class="cell" data-label="Role"><span class="trunc">{{ member.status === 'deactivated' ? 'Removed' : role(member) }}</span></span>
+          <span class="cell" data-label="Role"><span class="trunc">{{ member.status === 'deactivated' ? 'Removed' : roleOf(member) }}</span></span>
           <span class="cell" data-label="Teams" [class.quiet]="!teamLinks(member).length">
             <span class="trunc">
               @for (team of teamLinks(member); track team.id; let last = $last) {

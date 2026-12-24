@@ -64,6 +64,8 @@ interface Counts {
 export class MembersPage {
   /** ?placeholder=<member>: the import placeholder the inbox asks an admin to merge; its row opens selected. */
   readonly placeholder = input<string | undefined>(undefined);
+  /** `?role=admin`: only the people with that organization role, as the surfaces section's link asks. */
+  readonly role = input<string | undefined>(undefined);
   private readonly injector = inject(Injector);
   private focusedPlaceholder: string | null = null;
   protected readonly orgTrail = computed<Trail>(() => [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, icon: 'building-2'}]);
@@ -110,12 +112,18 @@ export class MembersPage {
   /** The reader's own teams: a member who oversees nothing reads only their people (console.md, People). */
   private readonly readerTeams = computed(() => this.teams().filter((team) => !team.archived && (team.members ?? []).some((one) => one.member.id === this.readerId())));
   private readonly scoped = computed(() => !this.overseer());
+  /** The role the list keeps, when the link names a known one. */
+  protected readonly filtered = computed(() => {
+    const role = this.role();
+    return role === 'admin' || role === 'auditor' || role === 'member' ? role : null;
+  });
   /** People in name order: everyone active, and for admins also those removed; a member's own teams' people only. */
   protected readonly people = computed(() => {
     const mates = new Set(this.readerTeams().flatMap((team) => (team.members ?? []).map((one) => one.member.id)));
     return (this.members() ?? [])
       .filter((member) => member.kind === 'person' && (member.status === 'active' || (this.admin() && member.status === 'deactivated')))
       .filter((member) => !this.scoped() || mates.has(member.id) || member.id === this.readerId())
+      .filter((member) => !this.filtered() || member.org_role === this.filtered())
       .sort((a, b) => a.display_name.localeCompare(b.display_name));
   });
   protected readonly placeholders = computed(() => (this.members() ?? []).filter((member) => member.kind === 'placeholder' && member.status === 'active'));
@@ -123,6 +131,7 @@ export class MembersPage {
   protected readonly context = computed(() => {
     if (this.failure() && !this.members()) return 'baton could not load the members';
     if (!this.members()) return 'Loading the members…';
+    if (this.filtered()) return `${count(this.people().length, this.filtered()!)} in ${this.organization()}`;
     if (this.scoped()) return teamsContext(this.readerTeams(), this.people().length);
     return membersContext(this.organization(), this.members() ?? []);
   });
@@ -143,7 +152,7 @@ export class MembersPage {
     return at ? absoluteTime(at, this.clock.now(), this.zone) : null;
   });
   protected readonly provider = computed(() => this.session.meta()?.auth.identity_provider_name ?? null);
-  protected readonly role = roleWord;
+  protected readonly roleOf = roleWord;
   protected readonly capitalize = capitalize;
   protected readonly placeholderLine = (member: Member) => placeholderLine(member, this.zone);
   protected readonly placeholderName = (member: Member) => member.placeholder_identity ?? member.display_name;

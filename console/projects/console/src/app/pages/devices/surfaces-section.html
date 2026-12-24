@@ -124,7 +124,7 @@
       <p class="admins">
         <span class="admins-line">{{ line }}</span>
         @if (!session.isAdmin()) {
-          <a class="btn" routerLink="/org/people">See them in People</a>
+          <a class="btn" routerLink="/org/people" [queryParams]="{role: 'admin'}">See them in People</a>
         }
       </p>
     }
