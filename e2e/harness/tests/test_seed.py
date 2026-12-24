@@ -269,6 +269,11 @@ def test_a_second_run_changes_nothing_and_says_so(seeded: Seeded) -> None:
     assert (again.report.created, again.report.refused) == ([], [])
     assert "nothing changed" in again.report.summary()
     assert snapshot() == before
+    # the rerun counts every record of the world, each as already there: the same total as the run that made them
+    first = world.report
+    assert len(again.report.existing) == len(first.created) + len(first.existing), sorted(
+        set(first.created + first.existing) ^ set(again.report.existing)
+    )
 
 
 def test_a_report_without_creations_says_nothing_changed() -> None:

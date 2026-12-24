@@ -1221,14 +1221,14 @@ def _move_to(world: DemoWorld, seed: ItemSeed, step: Step) -> None:
     path = PATH_TO[seed.state]
     reached = {"ready": 0, "backlog": 1, **{STATE_AFTER[event]: index + 1 for index, event in enumerate(path)}}
     position = reached.get(str(item["state"]))
+    if seed.blocked_by and seed.state == "blocked":
+        _depend(world, seed, step)  # before the state, so a rerun counts the dependency the first run added
     if item["state"] == seed.state:
         step("exists", f"{seed.title} is {seed.state}")
         return
     if position is None:
         step("refused", f"{seed.title} toward {seed.state}", f"it is {item['state']}, off the seed's path")
         return
-    if seed.blocked_by and seed.state == "blocked":
-        _depend(world, seed, step)
     for event in path[position:]:
         if event == "done" and not _criteria_checked(api, item_id, seed, step):
             return
@@ -1278,9 +1278,8 @@ def _depend(world: DemoWorld, seed: ItemSeed, step: Step) -> None:
     blocker = world.items.get(seed.blocked_by)
     if blocker is None:
         return
-    existing = api.call("listDependencies", path={"itemId": item_id}).expect(200).body
-    blockers = existing.get("blockers", existing.get("items", [])) if isinstance(existing, dict) else existing
-    if any(blocker in json.dumps(one) for one in blockers):
+    blockers = api.call("listDependencies", path={"itemId": item_id}).expect(200).body["blocked_by"]
+    if any(one["blocker"] == blocker for one in blockers):
         step("exists", f"{seed.title} depends on {seed.blocked_by}")
         return
     answer = api.call(
