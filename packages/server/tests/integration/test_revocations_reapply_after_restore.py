@@ -26,7 +26,8 @@ restored backup:
   command exits 1;
 - the sign-in changes and the service account are applied again as ``system``, and never turn anything on: the
   provider turned on again stays as the backup holds it, with no line; Zed's provider stays on, ``still required``, and
-  Zed is told; the legal holds are applied again, set and released;
+  Zed is told; the legal holds are applied again, set and released, and Zed is told of the release, as the
+  runbook's check of each release line finds it in the live journal;
 - Ana's console session ends;
 - a second run finds every revocation applied already;
 - ``--all-tokens`` then revokes the two tokens nobody revoked, the bot's among them, and moves the watermark of every
@@ -56,6 +57,7 @@ from packages.server.tests.integration.test_identity_erasure import add_text
 from packages.server.tests.integration.test_jobs_command import JOB_SECONDS, server_environment
 
 ROOT = Path(__file__).resolve().parents[4]
+RUNBOOK = ROOT / "docs/operations/runbooks/restore.md"
 REVOCATIONS_SQL = ROOT / "deploy/postgres/revocations.sql"
 CLIENT = "dyn-claude-1"
 GUS_CLIENT = "dyn-claude-2"
@@ -101,6 +103,9 @@ class Restored:
     before_everything: dt.datetime
     before_first: dt.datetime
     gus_watermark: dt.datetime | None
+    live: Any
+    listing: str
+    since: dt.datetime
 
 
 async def journal(connection: Any, org: Any, kind: str, subject_type: str, subject_id: Any, payload: Any) -> None:
@@ -436,6 +441,12 @@ def restored(
         listing = tmp_path_factory.mktemp("restore") / "revocations.jsonl"
         listing.write_text(source.run(revocation_list(source, backup)), encoding="utf-8")
 
+        async def newest() -> dt.datetime:
+            async with backup.connect() as connection:
+                return await connection.fetchval("SELECT max(recorded_at) FROM baton.journal_entries")
+
+        since = backup.run(newest())
+
         async def now() -> dt.datetime:
             async with backup.connect() as connection:
                 return await connection.fetchval("SELECT now()")
@@ -480,6 +491,9 @@ def restored(
             before_everything,
             before_first,
             gus_watermark,
+            source,
+            listing.read_text(encoding="utf-8"),
+            since,
         )
     finally:
         asyncio.run(drop(source.cluster, backup_name))
@@ -800,3 +814,59 @@ def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything
         ("org.legal_hold_set", "system"),
         ("service_account.disabled", "system"),
     ]
+
+
+def test_a_legal_hold_released_again_tells_every_active_admin_once_citing_the_entry(restored: Restored) -> None:
+    backup, org, zed_org = restored.backup, restored.org, restored.ids.zed_org
+
+    async def told() -> list[tuple[Any, ...]]:
+        async with backup.connect() as connection:
+            return [
+                tuple(row)
+                for row in await connection.fetch(
+                    "SELECT org_id, member_id, ref_id, summary FROM baton.inbox_items "
+                    "WHERE org_id = ANY($1::uuid[]) AND ref_type = 'org' ORDER BY org_id, created_at",
+                    [org.id, zed_org.id],
+                )
+            ]
+
+    found = backup.run(told())
+    released = re.search(
+        rf"^applied again: legal hold of organization {encode('org', zed_org.id)} \(journal entry (\d+), "
+        r"recorded ([^)]+)\)",
+        restored.first.stdout,
+        re.M,
+    )
+
+    assert released is not None, restored.first.stdout
+    ((where, member, about, summary),) = found
+    assert (where, member, about) == (zed_org.id, zed_org.member_id, encode("org", zed_org.id))
+    assert f"journal entry {released[1]} of the replaced database, recorded {released[2]}" in summary
+    assert summary.startswith("A restore released the organization's legal hold again")
+
+
+def test_the_runbooks_check_finds_each_release_line_as_its_organizations_last_hold_change(restored: Restored) -> None:
+    """The runbook's own grep and query, read from restore.md: the release line of the list is the last hold change
+    of its organization in the live database, with the line's seq."""
+    zed_org = restored.ids.zed_org
+    block = next(
+        part for part in RUNBOOK.read_text(encoding="utf-8").split("```bash") if "org.legal_hold_released" in part
+    )
+    pattern = re.search(r"grep -F '([^']+)' revocations.jsonl", block)
+    query = re.search(r"<<'SQL'\n(.*?)\n\s*SQL\n", block, re.S)
+    assert pattern is not None, block
+    assert query is not None, block
+
+    releases = [json.loads(line) for line in restored.listing.splitlines() if pattern[1] in line]
+
+    async def changes() -> list[tuple[Any, ...]]:
+        async with restored.live.connect() as connection:
+            rows = await connection.fetch(query[1].replace(":'since'", "$1::text"), restored.since.isoformat())
+        return [tuple(row) for row in rows]
+
+    rows = restored.live.run(changes())
+
+    assert [(line["org"], line["legal_hold"]) for line in releases] == [(str(zed_org.id), False)]
+    last = [row for row in rows if row[0] == zed_org.id][-1]
+    assert (last[1], last[2]) == (releases[0]["seq"], "org.legal_hold_released")
+    assert {row[2] for row in rows if row[0] == restored.org.id} == {"org.legal_hold_set"}

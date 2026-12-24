@@ -355,3 +355,19 @@ async def test_a_failed_line_is_logged_by_its_error_class_and_sqlstate_only(monk
             "sqlstate": "23505",
         }
     ]
+
+
+@pytest.mark.parametrize(("hold", "told"), [(False, True), (True, False)])
+def test_a_legal_hold_released_again_says_every_admin_was_told(hold: bool, told: bool) -> None:
+    code, out, _ = run(
+        argparse.Namespace(file="-", all_tokens=False),
+        CannedReapplication([Revoked.APPLIED]),
+        stdin=f"{entry('legal_hold', ORG, ORG, 5, legal_hold=hold)}\n",
+    )
+
+    assert code == 0
+    assert out[0].startswith(f"applied again: legal hold of organization {encode('org', ORG)} (journal entry 5")
+    assert (
+        out[0].endswith("; released: every admin was told, since the erasures applied next can remove members it kept")
+        is told
+    )

@@ -17,7 +17,8 @@ successor``, and every admin is told. ``last admin`` is a member, or a role, tha
 active admin: nothing changes until the operator makes another active person an admin (``baton-server admins add``)
 and runs the command again. A sign-in provider the list turns off that its organization still requires in the restored
 database is ``still required``: it stays on, and every admin of the organization is told to check the sign-in
-settings. A legal hold set or released again is ``applied again``. It prints ids only, never a name or an email.
+settings. A legal hold set or released again is ``applied again``; a release says every admin was told, since the
+erasures applied next can remove members the hold kept. It prints ids only, never a name or an email.
 
 ``--all-tokens`` revokes every token of every organization, sets the revocation watermark of every OAuth connector
 client to now and ends every console session: every device, agent, runner and service account enrolls again.
@@ -68,6 +69,7 @@ WHAT_TO_DO = {
     "check the sign-in settings; tell the organization before writes open",
     Revoked.FAILED: "the server's log says why: run this command again once it is fixed",
 }
+RELEASED = "released: every admin was told, since the erasures applied next can remove members it kept"
 NOUNS = {
     RevocationKind.TOKEN: ("token", "tok"),
     RevocationKind.DEVICE: ("device", "dev"),
@@ -125,6 +127,8 @@ def line_of(done: RevokedLine) -> str:
             f" (journal entry {listed.seq}, recorded {format_time(listed.at)})"
         )
     advice = WHAT_TO_DO.get(done.outcome)
+    if listed.kind is RevocationKind.LEGAL_HOLD and done.outcome is Revoked.APPLIED and listed.legal_hold is False:
+        advice = RELEASED
     line = f"{done.outcome.value}: {what}"
     return f"{line}; {advice.format(organization=organization, org_uuid=listed.org_id)}" if advice else line
 

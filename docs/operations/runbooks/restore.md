@@ -41,11 +41,36 @@ Use this runbook when the database host or its data is lost, or the data must go
       The list starts an hour before that moment and holds ids only, never a name or an email, but it still says who
       was deactivated: keep it on the server host only, never in a ticket, a chat, or a shared folder. To write no
       file at all, pipe the same `psql` command into `baton-server revocations reapply -`.
+
+      Before you apply the list, check each legal hold release in it against the database it came from: a release
+      applied again lets step 6 erase the members the hold was keeping. Print the release lines, then every legal hold
+      change of that database from the same hour on:
+
+      ```bash
+      grep -F '"legal_hold" : false' revocations.jsonl
+      psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
+        -v ON_ERROR_STOP=1 -v since="$since" <<'SQL'
+      SELECT e.org_id, e.seq, e.type, e.recorded_at, e.trust, e.member_id, m.org_role
+        FROM baton.organizations o
+       CROSS JOIN LATERAL (SELECT x.org_id, x.seq, x.type, x.recorded_at, x.trust, x.member_id
+                             FROM baton.journal_entries x
+                            WHERE x.org_id = o.id AND x.type IN ('org.legal_hold_set', 'org.legal_hold_released')
+                              AND x.recorded_at >= (:'since')::timestamptz - interval '1 hour') e
+        LEFT JOIN baton.members m ON m.org_id = e.org_id AND m.id = e.member_id
+       ORDER BY e.org_id, e.recorded_at, e.seq;
+      SQL
+      ```
+
+      Each release line must be its organization's last row there: `org.legal_hold_released`, with the line's `seq`,
+      made by a member whose role is `admin`, or by `system` when an earlier restore released it again. When a line
+      does not match, or the organization's admins say the hold must stay, delete that line from the list before step
+      5.2: the hold then stays as the restored database holds it. The command tells every active admin of each
+      release it applies again.
    2. Apply them: `baton-server revocations reapply revocations.jsonl`. It prints one line per revocation: `revoked
       again`, `already revoked`, or `absent` (created after the restored moment); `revoked again with no successor`
       for a member whose successor the restored database does not hold as an active person, of whom every admin gets
       an inbox notice and whose chat connectors lose their sign-ins; and `applied again` or `already applied` for a
-      legal hold. It applies, as `system`, sign-in providers turned off or removed, identity links revoked, verified
+      legal hold, and `; released: every admin was told` after a release applied again. It applies, as `system`, sign-in providers turned off or removed, identity links revoked, verified
       domains removed and service accounts disabled, and it never turns anything on or raises a role: a provider
       turned on again after the restored moment has no line, and a service account enabled again after its disable
       comes back disabled (enabling one is not journaled), so its admin enables it again. Then it ends every console

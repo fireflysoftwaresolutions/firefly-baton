@@ -40,6 +40,7 @@ from enum import StrEnum
 from pyfly.container import service
 from pyfly.logging import get_logger
 
+from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
 from baton_server.identity.application.accounts import revoked_events
 from baton_server.identity.application.authentication import Authenticator, _in_unit
@@ -94,6 +95,12 @@ HOLD_REASONS = {
     False: "the legal hold was released after the restored moment and is released again after the restore",
 }
 """The fixed text of a legal hold applied again: the reason the admin gave went with the replaced database."""
+RELEASED_NOTICE = (
+    "A restore released the organization's legal hold again, as journal entry {seq} of the replaced database, "
+    "recorded {recorded}, left it: the erasures applied again next can remove members it kept. If the hold must "
+    "stay, set it again in the organization's settings."
+)
+"""Told to every active admin when a release is applied again, so a release nobody expected is seen before erasures."""
 
 _log = get_logger(__name__)
 
@@ -523,7 +530,9 @@ class RevocationReapplication:
         return Revoked.REVOKED
 
     async def _legal_hold(self, listed: ListedRevocation) -> Revoked:
-        """The organization's legal hold set or released as the later journal last left it, with a fixed reason."""
+        """The organization's legal hold set or released as the later journal last left it, with a fixed reason. A
+        release applied again tells every active admin (``RELEASED_NOTICE``): the erasures of the runbook's next step
+        can then remove members the hold was keeping."""
         org_id, hold = listed.org_id, listed.legal_hold
         if hold is None:
             raise ValueError("a legal hold line says whether the hold is set")
@@ -536,6 +545,14 @@ class RevocationReapplication:
             return Revoked.ALREADY_APPLIED
         await self._organizations.save(organization, previous)
         await self._record(org_id, events)
+        if not hold:
+            await self._notices.tell(
+                org_id,
+                sorted(await self._members.active_admin_ids(org_id), key=str),
+                summary=RELEASED_NOTICE.format(seq=listed.seq, recorded=format_time(listed.at)),
+                ref_type="org",
+                ref_id=encode("org", org_id),
+            )
         return Revoked.APPLIED
 
     async def _watermark(self, listed: ListedRevocation) -> Revoked:
