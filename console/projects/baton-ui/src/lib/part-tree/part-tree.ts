@@ -12,7 +12,7 @@ export interface PartNode {
   readonly name: string;
   /** The file a part belongs to, shown before it as "EU fee report.docx ›", on its own line on phones. */
   readonly within?: string | null;
-  /** The name screen readers hear when it differs: "Section 2 Market size of EU fee report.docx". */
+  /** The name screen readers and voice control hear: the visible text, then the kind, "EU fee report.docx › 2 Market size, section". */
   readonly spoken?: string | null;
   /** A key people type or copy (a path, a table, a question), drawn in monospace. */
   readonly key?: boolean;

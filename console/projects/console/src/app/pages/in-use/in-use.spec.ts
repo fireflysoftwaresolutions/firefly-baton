@@ -131,7 +131,7 @@ describe('InUsePage', () => {
     expect(fees.getAttribute('aria-expanded')).toBeNull();
     expect(visibleText(fees.querySelector('.name .trunc'))).toBe('EU fee report.docx › 3 Fees by country');
     // Screen readers hear the part, then its file.
-    expect(fees.getAttribute('aria-label')).toBe('Section 3 Fees by country of EU fee report.docx');
+    expect(fees.getAttribute('aria-label')).toBe('EU fee report.docx › 3 Fees by country, section');
     expect([...fees.querySelectorAll('.pill')].map((pill) => [pill.className.match(/m-\w+/)?.[0], visibleText(pill)])).toEqual([
       ['m-exclusive', 'Lea Park'],
       ['m-waiting', 'Ben waits'],

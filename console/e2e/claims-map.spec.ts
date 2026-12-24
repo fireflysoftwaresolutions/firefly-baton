@@ -36,7 +36,7 @@ test.describe('Live, In use', () => {
     await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; edits in other apps are not stopped');
     const pricing = page.getByRole('tree', {name: 'Pricing'});
     // Flat rows, file › part; screen readers hear the part, then its file.
-    const fees = pricing.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
+    const fees = pricing.getByRole('treeitem', {name: 'EU fee report.docx › 3 Fees by country, section'});
     await expect(fees.locator('.name .trunc')).toHaveText('EU fee report.docx › 3 Fees by country');
     await expect(fees).not.toHaveAttribute('aria-expanded', /.*/);
     await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
@@ -53,10 +53,10 @@ test.describe('Live, In use', () => {
   test('opens a part’s claim in the sheet by keyboard, and F6 moves between the trees and the sheet', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
-    const market = page.getByRole('treeitem', {name: 'Section 2 Market size of EU fee report.docx'});
+    const market = page.getByRole('treeitem', {name: 'EU fee report.docx › 2 Market size, section'});
     await market.focus();
     await page.keyboard.press('ArrowDown');
-    const fees = page.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
+    const fees = page.getByRole('treeitem', {name: 'EU fee report.docx › 3 Fees by country, section'});
     await expect(fees).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/claim=clm_lea_fees/);
@@ -114,7 +114,7 @@ test.describe('Live, In use', () => {
     await expect(page).toHaveURL(/show=attention/);
     await expect(page.locator('section.card.src h2')).toHaveText(['Pricing', 'acme/fee-engine']);
     // Ben waits for 3 Fees by country; Cara's session stopped, so her claim lapses; Raj's live claim is not listed.
-    const fees = page.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
+    const fees = page.getByRole('treeitem', {name: 'EU fee report.docx › 3 Fees by country, section'});
     await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
     const engine = page.getByRole('tree', {name: 'acme/fee-engine'});
     const caps = engine.getByRole('treeitem', {name: 'caps/'});

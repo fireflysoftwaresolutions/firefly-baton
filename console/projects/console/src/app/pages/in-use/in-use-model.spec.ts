@@ -114,8 +114,9 @@ describe('claims map model', () => {
       [null, 'Topic: interchange-caps'],
     ]);
     expect(parts.every((part) => !part.children?.length)).toBe(true);
-    // Screen readers hear the part, then its file.
-    expect(parts[0]).toMatchObject({spoken: 'Section 2 Market size of EU fee report.docx', icon: 'file-type', key: false});
+    // Screen readers and voice control hear the visible text first, then the kind (WCAG 2.5.3).
+    expect(parts[0]).toMatchObject({spoken: 'EU fee report.docx › 2 Market size, section', icon: 'file-type', key: false});
+    expect(parts[3]).toMatchObject({spoken: 'sales.orders › region=EU, partition'});
     expect(parts[1].claims.map((one) => one.id)).toEqual(['clm_fees', 'clm_ben_fees']);
     expect(parts[4]).toMatchObject({key: false, icon: 'circle-question-mark', phrase: 'question'});
   });
@@ -141,7 +142,7 @@ describe('claims map model', () => {
   it('describes a part for screen readers: what it is, who holds it, who waits, and its last change', () => {
     const tree = cardTree(partsFromClaims('src_pricing', [leaMarket, leaFees, benWaits]), 'all', '', now, zone, false);
     const fees = tree.nodes.find((node) => node.name === '3 Fees by country')!;
-    expect(fees).toMatchObject({within: 'EU fee report.docx', spoken: 'Section 3 Fees by country of EU fee report.docx'});
+    expect(fees).toMatchObject({within: 'EU fee report.docx', spoken: 'EU fee report.docx › 3 Fees by country, section'});
     expect(fees.description).toBe('section of EU fee report.docx: exclusive, advisory, Lea Park, until 11:41; Ben Okafor waits, 1st. Last change 10:31, Ben Okafor');
   });
 

@@ -143,7 +143,7 @@ export interface Part {
   readonly name: string;
   /** The file a part belongs to: "EU fee report.docx" for its section "2 Market size". */
   readonly within?: string | null;
-  /** The name screen readers hear when it differs: "Section 2 Market size of EU fee report.docx". */
+  /** The name screen readers and voice control hear: the visible text, then the kind, "EU fee report.docx › 2 Market size, section". */
   readonly spoken?: string | null;
   readonly key: boolean;
   readonly icon: IconName | null;
@@ -201,7 +201,7 @@ export function partsFromClaims(cardId: string, claims: readonly Claim[]): Part[
     const id = `${cardId}:doc:${name}`;
     if (entry.own.length) parts.push({id, name, key: false, icon: entry.deck ? 'presentation' : 'file-type', phrase: entry.deck ? 'presentation' : 'document', claims: entry.own, childCount: 0});
     const sections = [...entry.parts]
-      .map(([label, on]): Part => ({id: `${id}#${label}`, name: label, within: name, spoken: `Section ${label} of ${name}`, key: false, icon: entry.deck ? 'presentation' : 'file-type', phrase: `section of ${name}`, claims: on, childCount: 0}))
+      .map(([label, on]): Part => ({id: `${id}#${label}`, name: label, within: name, spoken: `${name} › ${label}, section`, key: false, icon: entry.deck ? 'presentation' : 'file-type', phrase: `section of ${name}`, claims: on, childCount: 0}))
       .sort(byName);
     parts.push(...sections);
   }
@@ -209,7 +209,7 @@ export function partsFromClaims(cardId: string, claims: readonly Claim[]): Part[
     const id = `${cardId}:data:${name}`;
     if (entry.own.length) parts.push({id, name: `Dataset: ${name}`, key: false, icon: 'sheet', phrase: 'table', claims: entry.own, childCount: 0});
     const partitions = [...entry.parts]
-      .map(([label, on]): Part => ({id: `${id}#${label}`, name: label, within: name, spoken: `Partition ${label} of ${name}`, key: true, icon: 'sheet', phrase: `partition of ${name}`, claims: on, childCount: 0}))
+      .map(([label, on]): Part => ({id: `${id}#${label}`, name: label, within: name, spoken: `${name} › ${label}, partition`, key: true, icon: 'sheet', phrase: `partition of ${name}`, claims: on, childCount: 0}))
       .sort(byName);
     parts.push(...partitions);
   }
