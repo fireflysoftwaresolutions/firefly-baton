@@ -36,6 +36,9 @@ checks the links, heads and equality with the source, not baton's hash recompute
 
 Usage: uv run python tools/restore_drill.py [--scale 0.1] [--write-seconds 90] [--evidence drill.json] [--keep]
 
+``--write-seconds`` is at least 60, the ``archive_timeout``: a crash sooner comes before the first archive switch, so
+no acknowledged commit reaches the archive; the drill refuses it with exit code 2.
+
 Exit codes: 0 both targets met and the restore verified, 1 a target missed or the verification failed, 2 the drill
 could not run (the message says why).
 """
@@ -903,7 +906,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scale", type=float, default=0.1, help="share of the NFR-6 data set to load (default 0.1)")
     parser.add_argument(
-        "--write-seconds", type=float, default=90.0, help="seconds of acknowledged commits before the crash (90)"
+        "--write-seconds",
+        type=float,
+        default=90.0,
+        help=f"seconds of acknowledged commits before the crash (90; at least {ARCHIVE_TIMEOUT_SECONDS:g}, the "
+        "archive_timeout)",
     )
     parser.add_argument("--evidence", type=Path, help="write the measurements as JSON to this file")
     parser.add_argument(
@@ -914,6 +921,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"docker volume rm {BACKUP_VOLUME} {RESTORE_VOLUME}",
     )
     arguments = parser.parse_args(argv)
+    if not arguments.write_seconds >= ARCHIVE_TIMEOUT_SECONDS:
+        parser.error(
+            f"--write-seconds must be at least {ARCHIVE_TIMEOUT_SECONDS:g}: the WAL is archived every "
+            f"{ARCHIVE_TIMEOUT_SECONDS:g} s, so a crash sooner leaves no acknowledged commit in the archive and no "
+            "recovery point to measure"
+        )
 
     def say(text: str) -> None:
         print(f"restore drill: {text}", flush=True)

@@ -339,6 +339,42 @@ def test_main_writes_the_evidence_and_exits_by_the_verdict(monkeypatch: pytest.M
     assert restore_drill.main([]) == 1
 
 
+@pytest.mark.parametrize("seconds", ["59.9", "30", "0"])
+def test_main_refuses_a_write_window_shorter_than_the_archive_timeout_before_it_starts_anything(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], seconds: str
+) -> None:
+    """Under 60 s (``archive_timeout``) the crash comes before the first archive switch, so no acknowledged commit
+    reaches the archive and the recovery point would read as the epoch."""
+    started: list[str] = []
+
+    def drilled(scale: float, write_seconds: float, say: object) -> Measurements:
+        started.append("drill")
+        return passing()
+
+    monkeypatch.setattr(restore_drill, "drill", drilled)
+    monkeypatch.setattr(restore_drill, "remove_everything", lambda: started.append("cleanup"))
+
+    with pytest.raises(SystemExit) as refused:
+        restore_drill.main(["--write-seconds", seconds])
+
+    assert refused.value.code == 2
+    assert started == []
+    assert "--write-seconds must be at least 60" in capsys.readouterr().err
+
+
+def test_main_takes_a_write_window_of_the_archive_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    windows: list[float] = []
+
+    def drilled(scale: float, write_seconds: float, say: object) -> Measurements:
+        windows.append(write_seconds)
+        return passing()
+
+    monkeypatch.setattr(restore_drill, "drill", drilled)
+    monkeypatch.setattr(restore_drill, "remove_everything", lambda: None)
+    assert restore_drill.main(["--write-seconds", "60"]) == 0
+    assert windows == [60.0]
+
+
 def test_a_failing_command_never_shows_the_password_it_was_given() -> None:
     secret = secrets.token_hex(8)
     echo = "import os, sys; sys.exit('could not connect: baton_owner:' + os.environ['DRILL_PASSWORD'] + '@127.0.0.1')"
