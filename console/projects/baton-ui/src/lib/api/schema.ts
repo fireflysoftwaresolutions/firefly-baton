@@ -4552,7 +4552,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List data requests (own; admins: all) */
+        /**
+         * List data requests (own; admins and auditors, as the person: all)
+         * @description A token an agent holds reads only its member's own requests, whatever the member's role; anyone else's request answers 404 (D135).
+         */
         get: operations["listDataRequests"];
         put?: never;
         /** Request an export or an erasure */
@@ -4570,7 +4573,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a data request */
+        /**
+         * Read a data request
+         * @description A token an agent holds reads only its member's own requests, whatever the member's role; anyone else's request answers 404 (D135).
+         */
         get: operations["getDataRequest"];
         put?: never;
         post?: never;
