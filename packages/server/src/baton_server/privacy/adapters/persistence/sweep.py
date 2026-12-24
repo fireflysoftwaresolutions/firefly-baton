@@ -151,6 +151,9 @@ CUTS: Final = (NAME_LIMIT, 60, NAME_LIMIT // 2, NAME_LIMIT // 4)
 """The lengths a template's slot cuts a name to in a stored summary: a slot's 80 characters, the 60 of a watched
 save's holder line, and the half and the quarter a handoff's released notice cuts the owner's name to when the claims
 it names need the room."""
+IMPORTED_DEVICE_NAME: Final = 80
+"""An import names the device it makes for a mapped identity with the map's device name, its spaces collapsed and cut
+to the devices.name limit."""
 REWRITE: Final = text(
     "UPDATE baton.imports SET identity_map = :identity_map, report = :report, version = version + 1 "
     "WHERE org_id = :org_id AND id = :id"
@@ -259,6 +262,24 @@ def _starts(text: str, part: str) -> list[int]:
     return starts
 
 
+def devices_renamed(
+    identity_map: Mapping[str, Any], identities: Collection[str], devices: Mapping[str, str]
+) -> dict[str, Any]:
+    """``identity_map`` with the device name of each entry of ``identities`` replaced by the pseudonym of her device
+    of that name (``devices``, as written or as the import stored it: spaces collapsed, at most 80 characters), and
+    left out when no device of hers had it, such as a machine whose records were never imported."""
+    entries: dict[str, Any] = {}
+    for identity, target in identity_map.items():
+        if identity in identities and isinstance(target, Mapping) and "device_name" in target:
+            named = str(target["device_name"])
+            device = devices.get(named) or devices.get(" ".join(named.split())[:IMPORTED_DEVICE_NAME])
+            target = {key: value for key, value in target.items() if key != "device_name"}
+            if device is not None:
+                target["device_name"] = device
+        entries[identity] = target
+    return entries
+
+
 def mapped_to(identity_map: Mapping[str, Any], member: str) -> set[str]:
     return {
         identity
@@ -300,19 +321,21 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                 {**params, "member_text": str(member_id), "member_typeid": member, "ref_type": REF_TYPE},
             )
         ).rowcount  # type: ignore[attr-defined]
+        renamed = await self._renamed(org_id, devices)
         rows = (await session.execute(text(NAMING), {"org_id": org_id, "member": member})).mappings().all()
         for row in rows:
             identities = mapped_to(row["identity_map"] or {}, member)
+            identity_map = replaced(devices_renamed(row["identity_map"], identities, renamed), identities, pseudonym)
             await session.execute(
                 REWRITE,
                 {
                     "org_id": org_id,
                     "id": row["id"],
-                    "identity_map": replaced(row["identity_map"], identities, pseudonym),
+                    "identity_map": identity_map,
                     "report": replaced(row["report"], identities, pseudonym),
                 },
             )
-        summaries = await self._reworded(org_id, member_id, names, pseudonym, await self._renamed(org_id, devices))
+        summaries = await self._reworded(org_id, member_id, names, pseudonym, renamed)
         return Swept(int(documents), int(keys), len(rows), int(texts), summaries)
 
     async def _renamed(self, org_id: uuid.UUID, devices: Mapping[uuid.UUID, Collection[str]] | None) -> dict[str, str]:

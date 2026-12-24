@@ -1,15 +1,17 @@
 """What an erasure leaves of the erased member in the views other people read, through the running server on
 PostgreSQL 17 (ADR 0016, R9.10): baton words a person's name, and the name of her device, into inbox summaries it
 stores, and an approved erasure rewrites each of them to her pseudonyms in every member's inbox, however the summary
-spelled them."""
+spelled them; an import's map keeps no device name of hers beside her identity."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_server.handoffs.application.services import released_notice
 from baton_server.privacy.application.work import DataRequestWork, Outcome
 from packages.server.tests.integration.conftest import Organization
@@ -167,3 +169,68 @@ async def test_an_erasure_rewrites_her_device_names_in_other_members_inbox_summa
         token.replace("Lea Park", gone).replace("studio laptop", device),
     ]
     assert device == "former device 1"
+
+
+async def started(
+    baton: Any, org: Organization, member_id: uuid.UUID, identity_map: dict[str, Any], *, done: bool = False
+) -> uuid.UUID:
+    """An import the member started with ``identity_map``, open or completed (an organization has one open import)."""
+    imported = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.imports (org_id, id, source_system, source_ref, dry_run, identity_map, "
+            "started_by_member_id, state, completed_at) VALUES ($1, $2, 'devkit', $3, false, $4::jsonb, $5, "
+            "CASE WHEN $6 THEN 'completed' ELSE 'open' END, CASE WHEN $6 THEN now() END)",
+            org.id,
+            imported,
+            f"handoff {imported}",
+            json.dumps(identity_map),
+            member_id,
+            done,
+        )
+    return imported
+
+
+async def identity_map_of(baton: Any, org: Organization, imported: uuid.UUID) -> Any:
+    async with baton.transaction("baton_app", org.id, journaled=False) as connection:
+        found = await connection.fetchval(
+            "SELECT identity_map::text FROM baton.imports WHERE org_id = $1 AND id = $2", org.id, imported
+        )
+    return json.loads(found)
+
+
+async def test_an_erasure_leaves_no_device_name_of_hers_beside_her_identity_in_an_import_map(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """Ana Ruiz imports her history with her laptop mapped to her as "Ana Ruiz's MacBook Pro", the name of the device
+    the import made for it. Ben imports a shared history that maps his laptop to him and her old laptop, whose records
+    are not imported yet, to her as "Ana's old ThinkPad". Her erasure leaves neither name in a map: her laptop's entry
+    names the device's pseudonym, her old laptop's no device, and Ben's is as it was."""
+    ana = await add_member(baton, organization, "Ana Ruiz")
+    ben = await add_member(baton, organization, "Ben Okafor")
+    await rename_device(baton, organization, ana.device_id, "Ana Ruiz's MacBook Pro")
+    hers, his = encode("mbr", ana.member_id), encode("mbr", ben.member_id)
+    laptop = await started(
+        baton,
+        organization,
+        ana.member_id,
+        {"ana@m-a1b2c3d4": {"member": hers, "device_name": "Ana Ruiz's MacBook Pro"}},
+        done=True,
+    )
+    shared = {
+        "ana@old-laptop": {"member": hers, "device_name": "Ana's old ThinkPad"},
+        "ben@m-e5f6g7h8": {"member": his, "device_name": "Ben's laptop"},
+    }
+    old = await started(baton, organization, ben.member_id, shared)
+
+    gone = await erase(application, baton, organization, ana.member_id)
+
+    assert await identity_map_of(baton, organization, laptop) == {
+        gone: {"member": hers, "device_name": "former device 1"}
+    }
+    assert await identity_map_of(baton, organization, old) == {
+        gone: {"member": hers},
+        "ben@m-e5f6g7h8": {"member": his, "device_name": "Ben's laptop"},
+    }
