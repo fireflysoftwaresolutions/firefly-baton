@@ -337,6 +337,18 @@ def test_a_line_that_is_not_an_erasure_is_refused_by_its_number(bad: str) -> Non
         parse_erasures([line(ORG, member("ben"), 12), bad])
 
 
+@pytest.mark.parametrize("field", ["org", "recorded_at", "successor"])
+def test_a_refused_line_names_its_field_and_never_quotes_its_value(field: str) -> None:
+    fields = {"org": str(ORG), "member": str(member("ana")), "seq": 1, "recorded_at": T, "successor": None}
+    bad = json.dumps({**fields, field: "ana.garcia@example.com"})
+
+    with pytest.raises(ErasureListError) as refused:
+        parse_erasures([line(ORG, member("ben"), 12), bad])
+
+    assert str(refused.value) == f"line 2 is not an erasure ({field})"
+    assert "@" not in str(refused.value)
+
+
 class CannedReapplication:
     def __init__(self, outcomes: dict[uuid.UUID, Reapplied]) -> None:
         self.outcomes = outcomes

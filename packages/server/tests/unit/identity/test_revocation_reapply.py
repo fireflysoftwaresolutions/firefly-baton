@@ -154,6 +154,29 @@ def test_a_line_that_is_not_a_revocation_is_refused_by_its_number(bad: str) -> N
         parse_revocations([entry("token", ORG, TOKEN, 3, reason="admin"), bad])
 
 
+EMAIL = "ana.garcia@example.com"
+
+
+@pytest.mark.parametrize(
+    ("bad", "field"),
+    [
+        (entry(EMAIL, ORG, TOKEN, 3), "kind"),
+        (entry("token", ORG, TOKEN, 3, reason=EMAIL), "reason"),
+        (entry("grant", ORG, PROJECT, 3, member=str(BEN), project_role=EMAIL, receiver=None), "project_role"),
+        (json.dumps({"kind": "delegation", "org": str(ORG), "id": str(DELEGATION), "seq": 5, "recorded_at": EMAIL}),
+         "recorded_at"),
+        (entry("legal_hold", ORG, OTHER, 2, legal_hold=True), "id"),
+    ],
+    ids=["kind", "reason", "project-role", "recorded-at", "hold-of-another-organization"],
+)  # fmt: skip
+def test_a_refused_line_names_its_field_and_never_quotes_its_value(bad: str, field: str) -> None:
+    with pytest.raises(RevocationListError) as refused:
+        parse_revocations([entry("token", ORG, TOKEN, 3, reason="admin"), bad])
+
+    assert str(refused.value) == f"line 2 is not a revocation ({field})"
+    assert "@" not in str(refused.value)
+
+
 def listed(kind: RevocationKind, subject: uuid.UUID, seq: int | None, **fields: Any) -> ListedRevocation:
     return ListedRevocation(kind, ORG, subject, seq, RECORDED, **fields)
 

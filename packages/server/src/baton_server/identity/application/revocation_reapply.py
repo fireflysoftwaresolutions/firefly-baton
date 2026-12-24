@@ -180,7 +180,19 @@ class ListedRevocation:
 
 
 class RevocationListError(ValueError):
-    """A line of the revocation list that is not one revocation; the message names the line."""
+    """A line of the revocation list that is not one revocation; the message names the line and the field, never the
+    field's value."""
+
+
+class _Fields(dict[str, object]):
+    """A line's fields, remembering the last one read: a refused line is named by its field, since the error's own text
+    can quote the value (an enum's, ``fromisoformat``'s), an email among them."""
+
+    reading: str = ""
+
+    def __getitem__(self, name: str, /) -> object:
+        self.reading = name
+        return super().__getitem__(name)
 
 
 def parse_revocations(lines: Iterable[str]) -> list[ListedRevocation]:
@@ -196,13 +208,17 @@ def parse_revocations(lines: Iterable[str]) -> list[ListedRevocation]:
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
+        fields = _Fields()
         try:
             value = json.loads(line)
             if not isinstance(value, dict):
                 raise TypeError("not an object")
-            found.add(_listed(value))
-        except (KeyError, TypeError, ValueError) as error:
-            raise RevocationListError(f"line {number} is not a revocation ({error})") from None
+            fields = _Fields(value)
+            found.add(_listed(fields))
+        except (KeyError, TypeError, ValueError):
+            raise RevocationListError(
+                f"line {number} is not a revocation ({fields.reading or 'not a JSON object'})"
+            ) from None
     return sorted(found, key=lambda item: item.order)
 
 
@@ -235,7 +251,7 @@ def _listed(fields: dict[str, object]) -> ListedRevocation:
     if kind is RevocationKind.PROVIDER:
         return replace(found, removed=_flag(fields, "removed"))
     if kind is RevocationKind.LEGAL_HOLD:
-        if found.subject_id != org_id:
+        if uuid.UUID(str(fields["id"])) != org_id:
             raise ValueError("a legal hold's subject is its organization")
         return replace(found, legal_hold=_flag(fields, "legal_hold"))
     if kind is RevocationKind.GRANT:

@@ -169,6 +169,15 @@ def test_a_malformed_line_refuses_the_whole_list_by_its_number(bad: str) -> None
         parse_data_requests([head(), bad, lost()])
 
 
+@pytest.mark.parametrize("field", ["request_kind", "recorded_at", "member"])
+def test_a_refused_line_names_its_field_and_never_quotes_its_value(field: str) -> None:
+    with pytest.raises(DataRequestListError) as refused:
+        parse_data_requests([head(), lost(**{field: "ana.garcia@example.com"})])
+
+    assert str(refused.value) == f"line 2 is not a data request ({field})"
+    assert "@" not in str(refused.value)
+
+
 @pytest.mark.parametrize("lines", [[lost()], [head(), head(seq=5001), lost()]], ids=["no-head", "two-heads"])
 def test_a_list_without_exactly_one_head_line_is_refused(lines: list[str]) -> None:
     with pytest.raises(DataRequestListError, match=r"head"):

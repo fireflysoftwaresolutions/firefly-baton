@@ -66,7 +66,31 @@ class ListedErasure:
 
 
 class ErasureListError(ValueError):
-    """A line of the erasure list that is not one erasure; the message names the line."""
+    """A line of the erasure list that is not one erasure; the message names the line and the field, never the
+    field's value."""
+
+
+class _Fields(dict[str, object]):
+    """A line's fields, remembering the last one read: a refused line is named by its field, since the error's own text
+    can quote the value (an enum's, ``fromisoformat``'s), an email among them."""
+
+    reading: str = ""
+
+    def __getitem__(self, name: str, /) -> object:
+        self.reading = name
+        return super().__getitem__(name)
+
+
+def _refused(fields: _Fields) -> str:
+    return fields.reading or "not a JSON object"
+
+
+def _optional_id(fields: _Fields, name: str) -> uuid.UUID | None:
+    """The id the field holds; None when the line has no such field or holds null."""
+    if name not in fields:
+        return None
+    value = fields[name]
+    return uuid.UUID(str(value)) if value is not None else None
 
 
 def parse_erasures(lines: Iterable[str]) -> list[ListedErasure]:
@@ -78,29 +102,24 @@ def parse_erasures(lines: Iterable[str]) -> list[ListedErasure]:
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
+        fields = _Fields()
         try:
             value = json.loads(line)
             if not isinstance(value, dict):
                 raise TypeError("not an object")
-            fields: dict[str, object] = value
+            fields = _Fields(value)
             seq = fields["seq"]
             if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
                 raise ValueError("seq is not a positive integer")
-            recorded_at = dt.datetime.fromisoformat(str(fields["recorded_at"]))
-            if recorded_at.tzinfo is None:
-                raise ValueError("recorded_at has no time zone")
-            successor = fields.get("successor")
+            recorded_at = _zoned(fields["recorded_at"])
+            successor_id = _optional_id(fields, "successor")
             found.add(
                 ListedErasure(
-                    uuid.UUID(str(fields["org"])),
-                    seq,
-                    uuid.UUID(str(fields["member"])),
-                    recorded_at,
-                    uuid.UUID(str(successor)) if successor is not None else None,
+                    uuid.UUID(str(fields["org"])), seq, uuid.UUID(str(fields["member"])), recorded_at, successor_id
                 )
             )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ErasureListError(f"line {number} is not an erasure ({error})") from None
+        except (KeyError, TypeError, ValueError):
+            raise ErasureListError(f"line {number} is not an erasure ({_refused(fields)})") from None
     return sorted(found)
 
 
@@ -172,7 +191,8 @@ class DataRequestList:
 
 
 class DataRequestListError(ValueError):
-    """A list ``data-requests.sql`` did not write: the message names the line, or says the head line is missing."""
+    """A list ``data-requests.sql`` did not write: the message names the line and the field, never the field's value,
+    or says the head line is missing."""
 
 
 def parse_data_requests(lines: Iterable[str]) -> DataRequestList:
@@ -187,11 +207,12 @@ def parse_data_requests(lines: Iterable[str]) -> DataRequestList:
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
+        fields = _Fields()
         try:
             value = json.loads(line)
             if not isinstance(value, dict):
                 raise TypeError("not an object")
-            fields: dict[str, object] = value
+            fields = _Fields(value)
             kind = fields["kind"]
             if kind == "head":
                 heads.append(ListedHead(_seq(fields), _zoned(fields["recorded_at"])))
@@ -212,8 +233,8 @@ def parse_data_requests(lines: Iterable[str]) -> DataRequestList:
                     approved,
                 )
             )
-        except (KeyError, TypeError, ValueError) as error:
-            raise DataRequestListError(f"line {number} is not a data request ({error})") from None
+        except (KeyError, TypeError, ValueError):
+            raise DataRequestListError(f"line {number} is not a data request ({_refused(fields)})") from None
     if len(heads) != 1:
         raise DataRequestListError(f"the list has {len(heads)} head lines, not one")
     return DataRequestList(heads[0], sorted(found))
