@@ -15,6 +15,7 @@ from baton_server.ledger.domain.findings import Finding
 from baton_server.ledger.domain.marks import Mark
 from baton_server.ledger.domain.refs import NodeRef
 from baton_server.ledger.domain.results import Result
+from baton_server.ledger.domain.titles import ResultLabel
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,8 @@ class ApprovalView:
     approval: Approval
     target_ref: str
     """The approved record as the API names it: ``res_…``, ``stp_…``, ``P-…`` or ``T-…``."""
+    labels: Mapping[uuid.UUID, ResultLabel] = field(default_factory=dict[uuid.UUID, ResultLabel])
+    """The inputs ``approval.approver_wrote`` names, as people name them, read when the approval is read."""
 
 
 @dataclass(frozen=True, slots=True)

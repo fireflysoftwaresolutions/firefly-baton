@@ -264,8 +264,11 @@ class LedgerApi:
         every = [approval for approvals in found.values() for approval in approvals]
         authors = [a.reason.author_member_id for a in every if a.reason is not None and a.reason.author_member_id]
         book = await self._references.book(org_id, attributions=[a.approver for a in every], members=authors)
+        labels = await self._results.approval_labels(org_id, every)
         return {
-            step: [approval_body(approval, encode("stp", step), book) for approval in reversed(found.get(step, []))]
+            step: [
+                approval_body(approval, encode("stp", step), book, labels) for approval in reversed(found.get(step, []))
+            ]
             for step in wanted
         }
 

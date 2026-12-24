@@ -75,7 +75,7 @@ from baton_server.ledger.application.ports import (
     WalkStep,
 )
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
-from baton_server.ledger.domain.approvals import Approval, TargetKind, Verdict
+from baton_server.ledger.domain.approvals import Approval, ApproverWrote, TargetKind, Verdict
 from baton_server.ledger.domain.checks import Check
 from baton_server.ledger.domain.findings import (
     Citation,
@@ -561,6 +561,9 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
                 evidence_result_ids=tuple(row.evidence_result_ids or ()),
                 reason=texts[row.reason_text_id] if row.reason_text_id is not None else None,
                 self_approved_single_member=row.self_approved_single_member,
+                approver_wrote=ApproverWrote.from_stored(row.approver_wrote)
+                if row.approver_wrote is not None
+                else None,
             )
             for row in rows
         ]
@@ -579,6 +582,7 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
                 evidence_result_ids=list(approval.evidence_result_ids),
                 reason_text_id=text_id(approval.reason, "approvals.reason_text_id"),
                 self_approved_single_member=approval.self_approved_single_member,
+                approver_wrote=approval.approver_wrote.stored() if approval.approver_wrote is not None else None,
                 created_at=approval.created_at,
             )
         )

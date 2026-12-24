@@ -59,6 +59,7 @@ from baton_server.ledger.application.views import (
 from baton_server.ledger.domain.approvals import (
     Approval,
     ApprovalRules,
+    ApproverWrote,
     EvidenceKind,
     Producer,
     TargetKind,
@@ -80,6 +81,7 @@ from baton_server.ledger.domain.results import (
     SupersedeReason,
     pull_request_number,
 )
+from baton_server.ledger.domain.titles import ResultLabel
 from baton_server.ledger.domain.values import REASON_LIMIT, parse_enum
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import RegistryApi
@@ -236,11 +238,12 @@ class ResultService:
         approvals = await self._approvals.for_targets(org_id, TargetKind.RESULT, ids, moment=moment)
         items = await self._items.item_summaries(org_id, {r.item_id for r in results if r.item_id is not None})
         marks = await self._marks.marks(org_id, results, frozenset(await self._access.roles(principal)), moment=moment)
+        labels = await self.approval_labels(org_id, [a for found in approvals.values() for a in found])
         return [
             ResultView(
                 result,
                 checks.get(result.id, []),
-                [ApprovalView(a, encode("res", result.id)) for a in approvals.get(result.id, [])],
+                [ApprovalView(a, encode("res", result.id), labels) for a in approvals.get(result.id, [])],
                 items[result.item_id].human_id if result.item_id is not None and result.item_id in items else None,
                 marks.get(result.id, ()),
             )
@@ -599,6 +602,11 @@ class ResultService:
         )
         result.require_version(command.covers_version)
         reason = await self._text(principal, "reason", command.reason, REASON_LIMIT)
+        wrote = (
+            await self._approver_wrote(principal.org_id, [result], result.project_id, approver)
+            if verdict is Verdict.APPROVED
+            else None
+        )
         approval, drafts = Approval.record(
             id=uuid7(),
             org_id=principal.org_id,
@@ -611,6 +619,7 @@ class ResultService:
             covers_version=command.covers_version,
             evidence=list(command.evidence),
             reason=reason,
+            approver_wrote=wrote,
         )
         stored = result.version
         if verdict is Verdict.APPROVED:
@@ -631,7 +640,25 @@ class ResultService:
             entry_of(entries, "approval.recorded", approval.id),
             [(NodeRef.of(NodeType.APPROVAL, approval.id), Relation.APPROVES, result.node)],
         )
-        return ApprovalView(approval, encode("res", result.id))
+        return ApprovalView(
+            approval, encode("res", result.id), await self.approval_labels(principal.org_id, [approval])
+        )
+
+    async def _approver_wrote(
+        self, org_id: uuid.UUID, approved: Sequence[Result], project_id: uuid.UUID | None, approver: Attribution
+    ) -> ApproverWrote | None:
+        """The inputs of ``approved`` that the approver wrote, as they are now, to keep with the approval (D454): the
+        same walk an approver's inputs are read with (``ApproverInputs``)."""
+        if approver.member_id is None:
+            return None
+        found = await self._input_reader.of(org_id, approved, (), project_id, approver.member_id)
+        return ApproverWrote(found.wrote_count, tuple((written.label.id, written.version) for written in found.wrote))
+
+    async def approval_labels(self, org_id: uuid.UUID, approvals: Sequence[Approval]) -> dict[uuid.UUID, ResultLabel]:
+        """The inputs these approvals kept (``approver_wrote``), as people name them, in one read."""
+        ids = {result for a in approvals if a.approver_wrote is not None for result, _ in a.approver_wrote.inputs}
+        found = await self._results.many(org_id, ids) if ids else {}
+        return await self._input_reader.labels(org_id, list(found.values())) if found else {}
 
     async def record_approval(
         self,
@@ -859,6 +886,11 @@ class ResultService:
         self._require_not_producer(approver, results, checks)
         if evidence:
             await self._step_evidence(principal, evidence, evidence_kind, requires_checks, results, checks)
+        wrote = (
+            await self._approver_wrote(principal.org_id, results, project_id, approver)
+            if verdict is Verdict.APPROVED
+            else None
+        )
         approval, drafts = Approval.record(
             id=uuid7(),
             org_id=principal.org_id,
@@ -872,6 +904,7 @@ class ResultService:
             evidence=list(evidence),
             reason=await self._text(principal, "reason", reason, REASON_LIMIT),
             evidence_kind=evidence_kind,
+            approver_wrote=wrote,
         )
         await self._approvals.add(approval)
         entries = await self._record(principal.org_id, project_id, drafts, approver)
@@ -882,7 +915,7 @@ class ResultService:
             entry_of(entries, "approval.recorded", approval.id),
             [(NodeRef.of(NodeType.APPROVAL, approval.id), Relation.APPROVES, step)],
         )
-        return ApprovalView(approval, encode("stp", step_id))
+        return ApprovalView(approval, encode("stp", step_id), await self.approval_labels(principal.org_id, [approval]))
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> list[str]:
         return list(await self._results.commit_shas_of_session(org_id, session_id, limit))

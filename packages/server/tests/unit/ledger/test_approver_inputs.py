@@ -16,11 +16,21 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.ledger.application.commands import CreateTraceLink, RecordCheck, RecordFinding, RecordResult
+from baton_server.ledger.application.bodies import LedgerBodies
+from baton_server.ledger.application.commands import (
+    ApproveResult,
+    CreateTraceLink,
+    GetResult,
+    RecordCheck,
+    RecordFinding,
+    RecordResult,
+)
 from baton_server.ledger.application.views import FindingView
+from baton_server.ledger.domain.approvals import Approval, ApproverWrote, TargetKind, Verdict
 from baton_server.ledger.domain.findings import CitationTarget, NewCitation, Quote
 from baton_server.ledger.domain.results import ResultDetails
-from packages.server.tests.unit.ledger.test_findings_services import fact_check_of, wire
+from baton_server.shared.kernel.events import TextField
+from packages.server.tests.unit.ledger.test_findings_services import approve, fact_check_of, wire
 from packages.server.tests.unit.ledger.test_ledger_services import (
     AGENT,
     ANA,
@@ -34,6 +44,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     Harness,
     principal,
 )
+from packages.server.tests.web.support import FakeReferences
 
 WRITING = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000002")
 RETRIEVED = dt.datetime(2026, 12, 20, 16, 5, tzinfo=dt.UTC)
@@ -230,3 +241,94 @@ async def test_the_inputs_the_member_wrote_list_the_first_20_oldest_first_and_co
     assert [written["id"] for written in found["wrote"]] == [encode("res", study.nl.finding.id)] + [
         encode("res", made) for made in sources[:19]
     ]
+
+
+# -- what an approval keeps (Approval.approver_wrote, D454) -----------------------------------------------------------
+
+
+def wrote(*inputs: tuple[uuid.UUID, str, str | None, int]) -> dict[str, Any]:
+    return {
+        "count": len(inputs),
+        "inputs": [{"result": ref(result, kind, title), "version": version} for result, kind, title, version in inputs],
+    }
+
+
+async def test_an_approval_of_the_step_keeps_the_inputs_its_approver_wrote(harness: Harness, study: Study) -> None:
+    body = await approve(harness, BEN, BENS_SESSION)
+    (entry,) = harness.entries("approval.recorded")
+    listed = await harness.api.step_approvals(ORG, [STEP])
+    assert body["approver_wrote"] == wrote((study.nl.finding.id, "finding", "NL fees", 1))
+    assert listed[STEP][0]["approver_wrote"] == body["approver_wrote"]
+    assert entry.payload["approver_wrote"] == {
+        "count": 1,
+        "inputs": [{"result": str(study.nl.finding.id), "version": 1}],
+    }
+
+
+async def test_an_approver_who_wrote_none_of_the_inputs_is_recorded_with_none(harness: Harness, study: Study) -> None:
+    body = await approve(harness, LEA, None)
+    (entry,) = harness.entries("approval.recorded")
+    assert (body["approver_wrote"], entry.payload["approver_wrote"]) == (
+        {"count": 0, "inputs": []},
+        {"count": 0, "inputs": []},
+    )
+
+
+async def test_a_rejection_records_no_inputs(harness: Harness, study: Study) -> None:
+    body = await approve(harness, LEA, None, verdict=Verdict.REJECTED, reason="The DE figure needs the new fee table.")
+    (entry,) = harness.entries("approval.recorded")
+    assert (body["approver_wrote"], "approver_wrote" in entry.payload) == (None, False)
+
+
+async def test_an_approval_of_a_report_keeps_the_inputs_as_they_were_when_it_was_given(
+    harness: Harness, study: Study
+) -> None:
+    """AC-427: a finding Ben writes later that the report also uses changes no approval he already gave."""
+    review = await harness.service.record_check(
+        RecordCheck(principal(CARA), study.report, None, "passed", kind="peer_review", evidence={})
+    )
+    await harness.service.decide(
+        ApproveResult(principal(BEN, session=BENS_SESSION), study.report, evidence=(review.check.id,), covers_version=2)
+    )
+    later = await finding(harness, BEN, BENS_SESSION, "BE")
+    await harness.trace.link(
+        CreateTraceLink(
+            principal(ANA), f"document:{encode('res', study.report)}", "wasDerivedFrom", str(later.finding.node)
+        )
+    )
+    view = await harness.service.get(GetResult(principal(LEA), study.report))
+    body = await LedgerBodies(FakeReferences(), harness.execution).result(view)
+    assert [approval["approver_wrote"] for approval in body["approvals"]] == [
+        wrote((study.nl.finding.id, "finding", "NL fees", 1))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target_kind", "verdict", "kept"),
+    [
+        (TargetKind.STEP, Verdict.APPROVED, True),
+        (TargetKind.RESULT, Verdict.APPROVED, True),
+        (TargetKind.STEP, Verdict.REJECTED, False),
+        (TargetKind.PLAN, Verdict.APPROVED, False),
+        (TargetKind.ITEM, Verdict.APPROVED, False),
+    ],
+)
+def test_only_an_approval_of_a_result_or_a_step_keeps_its_approvers_inputs(
+    target_kind: TargetKind, verdict: Verdict, kept: bool
+) -> None:
+    wrote = ApproverWrote(1, ((uuid.UUID(int=5), 2),))
+    reason = TextField("reason", "The DE figure needs the new fee table.", LEA)
+    approval, drafts = Approval.record(
+        id=uuid.UUID(int=1),
+        org_id=ORG,
+        target_kind=target_kind,
+        target_id=uuid.UUID(int=2),
+        verdict=verdict,
+        approver=principal(LEA).attribution(),
+        now=RETRIEVED,
+        reason=reason,
+        approver_wrote=wrote,
+    )
+    assert (approval.approver_wrote, "approver_wrote" in drafts[0].payload) == (
+        (wrote, True) if kept else (None, False)
+    )

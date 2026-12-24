@@ -30,7 +30,7 @@ from baton_server.ledger.application.views import (
     TraceView,
 )
 from baton_server.ledger.domain.accounting import Figure
-from baton_server.ledger.domain.approvals import Approval, EvidenceKind
+from baton_server.ledger.domain.approvals import Approval, ApproverWrote, EvidenceKind
 from baton_server.ledger.domain.checks import Check
 from baton_server.ledger.domain.findings import Citation
 from baton_server.ledger.domain.marks import Mark
@@ -155,7 +155,25 @@ def _ran_by(check: Check) -> Attribution:
     raise ValueError("a stored check names who ran it")
 
 
-def approval_body(approval: Approval, target_ref: str, book: ReferenceBook) -> Body:
+def approver_wrote_body(wrote: ApproverWrote | None, labels: Mapping[uuid.UUID, ResultLabel]) -> Body | None:
+    """``ApproverWrote``: the kept inputs, each named as people name it now beside the version the approval saw. A
+    result is never deleted, so each kept input has its label."""
+    if wrote is None:
+        return None
+    return {
+        "count": wrote.count,
+        "inputs": [
+            {"result": result_ref_body(labels[result]), "version": version}
+            for result, version in wrote.inputs
+            if result in labels
+        ],
+    }
+
+
+def approval_body(
+    approval: Approval, target_ref: str, book: ReferenceBook, labels: Mapping[uuid.UUID, ResultLabel] | None = None
+) -> Body:
+    """``labels``: the inputs ``approval.approver_wrote`` names, read with the approval."""
     return {
         "id": encode("apr", approval.id),
         "target_kind": approval.target_kind.value,
@@ -169,6 +187,7 @@ def approval_body(approval: Approval, target_ref: str, book: ReferenceBook) -> B
         "reason": _authored(approval.reason, book, REASON_LIMIT),
         "approver": book.attribution(approval.approver, approval.created_at),
         "self_approved_single_member": approval.self_approved_single_member,
+        "approver_wrote": approver_wrote_body(approval.approver_wrote, labels or {}),
         "created_at": format_time(approval.created_at),
     }
 
@@ -235,7 +254,7 @@ class LedgerBodies:
             else None,
             "unattributed": result.session_id is None,
             "checks": [check_body(check, book) for check in view.checks],
-            "approvals": [approval_body(a.approval, a.target_ref, book) for a in view.approvals],
+            "approvals": [approval_body(a.approval, a.target_ref, book, a.labels) for a in view.approvals],
             "superseded_by": _id("res", result.superseded_by_result_id),
             "self_approved_single_member": result.self_approved_single_member,
             "recorded_at": format_time(result.recorded_at),
@@ -293,7 +312,7 @@ class LedgerBodies:
         reason = approval.reason
         authors = [reason.author_member_id] if reason is not None and reason.author_member_id else []
         book = await self._references.book(approval.org_id, attributions=[approval.approver], members=authors)
-        return approval_body(approval, view.target_ref, book)
+        return approval_body(approval, view.target_ref, book, view.labels)
 
     @staticmethod
     def edge(view: EdgeView) -> Body:

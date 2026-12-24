@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Final
+from typing import Any, Final, cast
 
 from pyfly.domain import AggregateRoot, ValueObject
 
@@ -105,6 +105,38 @@ def self_approved(
     return own and single
 
 
+WROTE_TARGETS: Final = frozenset({TargetKind.RESULT, TargetKind.STEP})
+"""What an approval keeps its approver's inputs for: a result or a run step, never a plan or an item."""
+WROTE_LISTED: Final = 20
+"""``ApproverWrote.inputs`` names at most this many."""
+
+
+@dataclass(frozen=True, slots=True)
+class ApproverWrote(ValueObject):
+    """The inputs of what an approval approved that its approver wrote, as they were when it was given (D454): how many,
+    and the first 20, oldest first, each by its result id and the version it had then. Never changed afterwards."""
+
+    count: int
+    inputs: tuple[tuple[uuid.UUID, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.inputs) > WROTE_LISTED or self.count < len(self.inputs):
+            raise ValueError("an approval keeps the count and at most 20 of the inputs its approver wrote")
+
+    def stored(self) -> dict[str, Any]:
+        """``approvals.approver_wrote``: result ids and versions, never titles or text."""
+        return {"count": self.count, "inputs": [{"result_id": str(r), "version": v} for r, v in self.inputs]}
+
+    def payload(self) -> dict[str, Any]:
+        """``approval.recorded.approver_wrote`` (contracts/events.md)."""
+        return {"count": self.count, "inputs": [{"result": str(r), "version": v} for r, v in self.inputs]}
+
+    @classmethod
+    def from_stored(cls, value: Mapping[str, Any]) -> ApproverWrote:
+        inputs = cast("list[Mapping[str, Any]]", value.get("inputs") or [])
+        return cls(int(value["count"]), tuple((uuid.UUID(str(i["result_id"])), int(i["version"])) for i in inputs))
+
+
 @dataclass(slots=True, eq=False)
 class Approval(AggregateRoot[uuid.UUID]):
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
@@ -121,6 +153,9 @@ class Approval(AggregateRoot[uuid.UUID]):
     self_approved_single_member: bool = False
     evidence_result_ids: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
     """For a run step that requires no check: the results it produced (D124); then ``evidence_check_ids`` is empty."""
+    approver_wrote: ApproverWrote | None = None
+    """An approval of a result or a run step: the inputs its approver wrote (D454); None for a rejection, a plan or an
+    item."""
 
     @property
     def evidence_kind(self) -> EvidenceKind:
@@ -161,7 +196,9 @@ class Approval(AggregateRoot[uuid.UUID]):
         evidence: Sequence[uuid.UUID] = (),
         reason: TextField | None = None,
         evidence_kind: EvidenceKind = EvidenceKind.CHECK,
+        approver_wrote: ApproverWrote | None = None,
     ) -> tuple[Approval, list[EntryDraft]]:
+        """``approver_wrote`` is kept only with an approval of a result or a run step, never with a rejection."""
         if len(evidence) > EVIDENCE_LIMIT:
             raise ValidationFailed(
                 "An approval names at most 50 pieces of evidence.", errors=[("/evidence", "too many")]
@@ -175,6 +212,7 @@ class Approval(AggregateRoot[uuid.UUID]):
         flagged = self_approved_single_member
         if approver.member_id is None:
             raise Forbidden("Approvals are made by a member or that member's agent.")
+        kept = approver_wrote if verdict is Verdict.APPROVED and target_kind in WROTE_TARGETS else None
         approval = cls(
             id=id,
             org_id=org_id,
@@ -188,8 +226,9 @@ class Approval(AggregateRoot[uuid.UUID]):
             evidence_result_ids=tuple(evidence) if evidence_kind is EvidenceKind.RESULT else (),
             reason=reason if reason is not None and reason.text else None,
             self_approved_single_member=flagged,
+            approver_wrote=kept,
         )
-        payload = {
+        payload: dict[str, Any] = {
             "target_kind": target_kind.value,
             "target": str(target_id),
             "verdict": verdict.value,
@@ -198,5 +237,7 @@ class Approval(AggregateRoot[uuid.UUID]):
             "evidence_kind": evidence_kind.value,
             "self_approved_single_member": flagged,
         }
+        if kept is not None:
+            payload["approver_wrote"] = kept.payload()
         texts = (approval.reason,) if approval.reason is not None else ()
         return approval, [EntryDraft("approval.recorded", "approval", id, payload, texts)]
