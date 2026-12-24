@@ -100,14 +100,20 @@ class Swept:
     imports: int
     texts: int
     """The texts other people wrote on records about the member that the sweep erased."""
+    summaries: int = 0
+    """The inbox summaries, of any member, in which baton had worded the member's name."""
 
 
 class ErasureSweep(Protocol):
-    async def sweep(self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str) -> Swept:
+    async def sweep(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
+    ) -> Swept:
         """What an erasure removes outside identity and the journal (data-model.md, "Retention, partitions and
         erasure"): the member's search documents, the idempotency rows of their tokens and console sessions, their
-        ``user@machine`` identities in import maps and reports, replaced by ``pseudonym``, and the texts others wrote
-        on her data requests, her notices of them and her project grants (body and salt cleared, D707)."""
+        ``user@machine`` identities in import maps and reports, replaced by ``pseudonym``, the texts others wrote on
+        her data requests, her notices of them and her project grants (body and salt cleared, D707), and ``names``,
+        the member's name as it was before identity erased it, wherever baton worded it into an inbox summary,
+        replaced by ``pseudonym``."""
         ...
 
 
@@ -124,6 +130,11 @@ class MemberFacts(Protocol):
     @property
     def status(self) -> str:
         """``invited``, ``active``, ``deactivated`` or ``erased``."""
+        ...
+
+    @property
+    def display_name(self) -> str:
+        """The name baton shows, and words into some inbox summaries; ``former member <n>`` once erased."""
         ...
 
 

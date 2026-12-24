@@ -141,6 +141,7 @@ class Organization:
 class MemberRow:
     status: str = "active"
     kind: str = "person"
+    display_name: str = ""
 
 
 @dataclass
@@ -282,9 +283,14 @@ class FakeProfiles:
 class MemorySweep:
     def __init__(self) -> None:
         self.calls: list[tuple[uuid.UUID, str]] = []
+        self.names: list[tuple[str, ...]] = []
+        """The names each sweep was given to reword in inbox summaries."""
 
-    async def sweep(self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str) -> Swept:
+    async def sweep(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
+    ) -> Swept:
         self.calls.append((member_id, pseudonym))
+        self.names.append(tuple(names))
         return Swept(2, 1, 0, 3)
 
 
