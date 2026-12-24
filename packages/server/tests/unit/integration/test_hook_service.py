@@ -297,7 +297,7 @@ async def test_an_edit_inside_a_foreign_claim_warns_in_advise_and_denies_in_enfo
         (conflict,) = wire["conflicts"]
         assert conflict["holder"]["member"]["display_name"] == "Ben"
         assert conflict["holder"]["session"]["id"] == encode("ses", ben.session_id)  # type: ignore[arg-type]
-        assert ("edit.inside_foreign_claim" in world.types()) is (enforcement is Enforcement.ENFORCE)
+        assert "edit.inside_foreign_claim" in world.types(), "both levels journal the edit (R8.3)"
 
 
 async def test_a_denied_edit_names_its_path_so_the_journal_finds_it_by_path() -> None:

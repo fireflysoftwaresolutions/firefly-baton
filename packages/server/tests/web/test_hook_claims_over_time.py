@@ -231,3 +231,28 @@ async def test_two_agents_editing_a_shared_by_default_file_both_proceed_with_sha
         assert sorted((str(c.holder.session_id), c.mode) for c in live) == sorted(
             [(str(ana), Mode.SHARED), (str(ben), Mode.SHARED)]
         )
+
+
+async def test_advise_lets_a_conflicting_edit_through_with_a_warning_and_an_intent_claim() -> None:
+    """AC-34: Payments advises and Ana holds src/a.py exclusively; Ben's agent's edit of src/a.py through the hook
+    proceeds with the conflict answer as a warning, his session holds an intent claim on src/a.py, no second
+    exclusive claim exists, and the journal records the edit inside a foreign claim."""
+    world = Slice(policy=CoordinationPolicy(enforcement=Enforcement.ADVISE))
+    async with serve(world) as client:
+        _, ana = started(client, "ana")
+        anas = await claim(world, "ana", ana, "src/a.py")
+        wire, ben = started(client, "ben")
+
+        warned = edit(client, world, "ben", wire, "src/a.py", seq=2)
+
+        assert warned["decision"] == "warn"
+        assert "src/a.py is held by Ana" in warned["text"]
+        assert [conflict["claim"] for conflict in warned["conflicts"]] == [encode("clm", anas.claim.id)]
+        live = [c for c in world.claims_store.rows.values() if c.state is ClaimState.GRANTED]
+        assert sorted((c.holder.session_id == ben, c.mode) for c in live) == [
+            (False, Mode.EXCLUSIVE),
+            (True, Mode.INTENT),
+        ]
+        (intent,) = [c for c in live if c.holder.session_id == ben]
+        assert [(g["claim"], g["mode"]) for g in warned["granted"]] == [(encode("clm", intent.id), "intent")]
+        assert "edit.inside_foreign_claim" in world.types()

@@ -476,9 +476,10 @@ class HookService:
         for claimed in result.claimed:
             claim = claimed.claim
             path = claim.patterns[0].text if claim.patterns else ""
-            if claimed.outcome.value in CLAIMED and claim.fencing_token is not None:
+            # A warned edit inside another's claim still holds the intent claim it was granted (R8.3).
+            if claimed.outcome.value in (*CLAIMED, "warned") and claim.fencing_token is not None:
                 answer.granted.append(Granted(path, claim.id, claim.fencing_token, claim.mode.value))
-            elif claimed.outcome.value in REFUSED:
+            if claimed.outcome.value in REFUSED:
                 conflicts.extend((path, other) for other in claimed.conflicts)
         now = result.checked_at or await self._clock.now()
         answer.lost = await self._lost(principal, result.lost, now)

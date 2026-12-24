@@ -660,14 +660,18 @@ async def test_a_check_refuses_more_than_ten_thousand_paths_and_invalid_paths() 
     assert invalid.value.slug == "invalid-path"
 
 
-async def test_auto_claim_claims_the_free_paths_of_a_check() -> None:
+async def test_auto_claim_claims_the_free_paths_of_a_check_and_only_intent_inside_anothers_claim() -> None:
+    """R8.3: the project advises, so the path inside Ben's claim gets an intent claim, never a second exclusive one."""
     world = World()
     await world.claim(BEN, "docs/**")
     result = await world.service.check(
         ANA, source_id=SOURCE, branch=None, paths=["src/a.py", "docs/a.md"], auto_claim=True
     )
-    assert [claimed.outcome for claimed in result.claimed] == [Outcome.GRANT]
-    assert result.claimed[0].claim.auto
+    assert [(claimed.outcome, claimed.claim.mode) for claimed in result.claimed] == [
+        (Outcome.GRANT, Mode.EXCLUSIVE),
+        (Outcome.WARN, Mode.INTENT),
+    ]
+    assert all(claimed.claim.auto for claimed in result.claimed)
 
 
 async def test_more_than_one_hundred_patterns_are_refused() -> None:

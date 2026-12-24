@@ -1256,8 +1256,10 @@ class ClaimService:
         if auto_claim and not viewer_refused:
             for answer in answers:
                 # Others' compatible claims do not stop the automatic claim: two sessions share a shared-by-default
-                # file (R8.7), as two intent claims share one (R5.8).
-                if answer.answer in (PathAnswer.OK, PathAnswer.LISTED):
+                # file (R8.7), as two intent claims share one (R5.8). Where the project advises, an edit inside
+                # another's claim is claimed too, and P1 grants it as an intent claim and journals it (R8.3).
+                advised = answer.answer is PathAnswer.CONFLICT and policy.enforcement is Enforcement.ADVISE
+                if answer.answer in (PathAnswer.OK, PathAnswer.LISTED) or advised:
                     spec = ClaimSpec(
                         kind=ResourceKind.PATH,
                         mode=auto_mode_for(keys[answer.path], policy),

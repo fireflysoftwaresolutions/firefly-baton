@@ -35,7 +35,7 @@ AC-30	named	[e2e] A lead breaks a stale claim
 AC-31	open	A break without the right or the reason is refused
 AC-32	named	A policy change is versioned and validated
 AC-33	open	A kind that needs no claim is not checked
-AC-34	open	Advise warns, lets the edit through and grants only intent
+AC-34	named	Advise warns, lets the edit through and grants only intent
 AC-35	named	Lockfiles are exempt
 AC-36	named	Shared-by-default files take shared automatic claims
 AC-37	open	A policy change waits for the next renewal
