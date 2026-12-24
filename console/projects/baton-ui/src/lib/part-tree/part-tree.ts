@@ -96,8 +96,9 @@ const MORE_PREFIX = '\u0000more:';
               @if (node.type) {
                 <span class="type">{{ node.type }}</span>
               }
-              <span class="trunc" [class.key]="node.key" [class.plain]="node.plain" [class.quiet]="node.quiet" [id]="domId(node.id) + '-n'" dir="auto"
-                >@if (node.within) {<span class="within">{{ node.within }}<span aria-hidden="true"> › </span></span>}{{ node.name }}</span
+              <!-- A part's document is cut first, never the part: "EU fee re… › 3 Fees by country". -->
+              <span class="trunc" [class.split]="!!node.within" [class.key]="node.key" [class.plain]="node.plain" [class.quiet]="node.quiet" [id]="domId(node.id) + '-n'" dir="auto"
+                >@if (node.within) {<span class="within"><span class="doc">{{ node.within }}</span><span class="sep" aria-hidden="true"> › </span></span><span class="part">{{ node.name }}</span>} @else {{{ node.name }}}</span
               >
               @if (node.tag) {
                 <span class="chip neutral">{{ node.tag }}</span>
@@ -165,6 +166,32 @@ const MORE_PREFIX = '\u0000more:';
     @media (max-width: 759px) {
       .tree .rel {
         min-width: 0;
+      }
+    }
+    @media (min-width: 760px) {
+      .tree .name > .trunc.split {
+        display: flex;
+        min-width: 0;
+      }
+      /* The document shrinks long before the part does, so the part stays whole while it fits. */
+      .tree .trunc.split > .within {
+        display: flex;
+        flex: 0 1000 auto;
+        min-width: 0;
+      }
+      .tree .trunc.split .doc,
+      .tree .trunc.split > .part {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tree .trunc.split .sep {
+        flex: none;
+        white-space: pre;
+      }
+      .tree .trunc.split > .part {
+        flex: 0 1 auto;
       }
     }
     .tree .name > .trunc.more {

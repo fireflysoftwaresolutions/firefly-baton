@@ -68,7 +68,33 @@ class TraceHost {
   readonly open = new Set(['t0']);
 }
 
+@Component({
+  imports: [PartTree],
+  template: `<div style="width: 640px"><bt-part-tree label="In use" [nodes]="nodes"><ng-template let-node><span class="cell">Lea Park</span><span class="end">10:41</span></ng-template></bt-part-tree></div>`,
+})
+class NarrowHost {
+  readonly nodes: PartNode[] = [
+    {id: 'a', name: '2 Market size', within: 'EU fee report.docx', hasChildren: false},
+    {id: 'b', name: '3 Fees by country', within: 'EU fee report.docx', hasChildren: false},
+  ];
+}
+
 describe('PartTree', () => {
+  it('cuts the document a part belongs to, never the part, when a row is narrow', async () => {
+    const fixture = TestBed.createComponent(NarrowHost);
+    await fixture.whenStable();
+    const rows = [...fixture.nativeElement.querySelectorAll('[role=treeitem] .name > .trunc')] as HTMLElement[];
+    expect(rows.map((row) => visibleText(row))).toEqual(['EU fee report.docx › 2 Market size', 'EU fee report.docx › 3 Fees by country']);
+    for (const row of rows) {
+      const part = row.querySelector('.part') as HTMLElement;
+      const document = row.querySelector('.within .doc') as HTMLElement;
+      // The part shows whole; the document's name gives way first.
+      expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth);
+      expect(document.scrollWidth).toBeGreaterThan(document.clientWidth);
+      expect(getComputedStyle(document).textOverflow).toBe('ellipsis');
+    }
+  });
+
   it('puts the link before a part, the kind of record before the start, and quiets what the reader cannot see', async () => {
     const fixture = TestBed.createComponent(TraceHost);
     await fixture.whenStable();

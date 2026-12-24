@@ -91,8 +91,10 @@
           </div>
         </header>
         @if (one.tree.nodes.length) {
+          <!-- The holders share the row with the part, so a part keeps room beside an open sheet. -->
           <bt-part-tree
             [label]="one.card.name"
+            cols="minmax(0,1.4fr) minmax(0,1fr) 7rem"
             [nodes]="one.tree.nodes"
             [expanded]="treeExpanded()"
             (expandedChange)="onExpanded($event)"
