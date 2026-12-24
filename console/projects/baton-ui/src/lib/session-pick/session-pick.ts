@@ -63,7 +63,7 @@ let next = 0;
     }
     .what {
       display: grid;
-      gap: 2px;
+      gap: var(--space-1);
       min-width: 0;
     }
     .title {

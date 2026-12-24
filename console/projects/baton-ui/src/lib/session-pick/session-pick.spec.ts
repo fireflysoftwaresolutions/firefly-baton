@@ -60,6 +60,8 @@ describe('SessionPick', () => {
       'Claude in claude.ai, active 2 min ago A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.',
     ]);
     expect(radio(/lea-mbp/).checked).toBe(true);
+    // Each option's name and its explanation are one step of the spacing scale apart (--space-1).
+    expect(getComputedStyle(element.querySelector('.opt .what')!).rowGap).toBe('4px');
     await userEvent.click(radio(/claude\.ai/));
     const chosen = fixture.componentInstance.chosen();
     expect(chosen?.kind === 'session' && chosen.session.id).toBe('ses_lea_chat');
