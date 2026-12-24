@@ -8,7 +8,8 @@ license carries a duty.
 - **Checked:** 2026-12-21 on `feat/platform-foundation` (commit `550e088`), by the Compliance reviewer (Persephone).
 - **Updated:** 2026-12-22, with the release's packaging: `NOTICE` in the wheels and the image, CPython's dbm modules
   removed from the image, the integration zips, the console's packages in the SBOM, and the vendored Public Suffix
-  List.
+  List. 2026-12-24: the clients ship as files of the GitHub release and never on PyPI or another index
+  ([ADR 0054](../adr/0054-clients-ship-from-the-github-release-never-an-index.md)).
 - **How:** Python licenses read from the installed distributions' metadata (`License-Expression`, `License`, and
   license classifiers) in the workspace environment `uv sync` built from `uv.lock`, and from the uv cache for the
   optional and platform-specific packages; npm licenses from `npm view <package> license` and from the installed
@@ -20,10 +21,16 @@ license carries a duty.
 | Artifact | What it carries | Duty |
 | --- | --- | --- |
 | Server container image (`deploy/docker/Dockerfile`) | baton's server packages, the whole server `.venv` (pyfly and every Python dependency), the built console (`/app/console`) and MCP App live board (`/app/mcp-app/index.html`), the database migrations (`/app/alembic.ini`, `/app/migrations`), baton's `LICENSE` and `NOTICE` (`/app`), and the Debian-based `python:3.13-slim` base image without CPython's `_dbm` and `_gdbm` modules and without GNU dbm's library (`libgdbm6t64`) | Every license and notice file of what it contains; source for GPL and LGPL packages of the base image when the image is given to others |
-| PyPI wheels `firefly-baton-*` | baton's own code only; dependencies are installed by the user from PyPI | baton's `LICENSE` and `NOTICE` inside each wheel and sdist (`license-files`; `tools/build_integrations.py` writes the copies from the root files), which the release workflow checks for all four (`tools/check_packaging.py`) |
+| Client wheels and sdists `firefly-baton-*` on the GitHub release, never on PyPI or another index | baton's own code only; the third-party packages they need are downloaded onto the person's computer from PyPI, each by its hash | baton's `LICENSE` and `NOTICE` inside each wheel and sdist (`license-files`; `tools/build_integrations.py` writes the copies from the root files), which the release workflow checks for all four (`tools/check_packaging.py`) |
+| The CLI's install scripts and requirements file on the GitHub release (`install.sh`, `install.ps1`, `firefly-baton-cli-requirements.txt`) | baton's own scripts, and the list of every package the CLI installs with its version and hashes; no third-party code | baton's `LICENSE` and `NOTICE` travel in the same release, inside each wheel and sdist |
 | Integration zips on the GitHub release (`baton-skill`, `baton-claude-code-plugin`, `baton-codex-plugin`, `baton-chatgpt-app`, `baton-claude-code-cloud`, `baton-codex-cloud`) | baton's skill, plugins, ChatGPT app and cloud setups | baton's `LICENSE` at each archive's top folder, and in both plugins' copy of the skill; `tools/build_integrations.py` writes every copy from the root file |
 | Console and MCP App bundles (Angular) | Compiled Angular, RxJS, tslib and baton code; Manrope font files; Lucide icon paths | License notices of bundled code, `OFL.txt` with the fonts, Lucide's `LICENSE` with the icons |
 | Compose file and Keycloak realm (`deploy/`) | References to the upstream PostgreSQL and Keycloak images by digest; baton's own configuration | None for the images: the operator pulls them from their publishers |
+
+baton redistributes no third-party Python package to people who install the clients. The install script downloads
+them onto the person's computer from PyPI, or from the organization's mirror, each checked by its hash; it downloads
+uv 0.13.7 from uv's own GitHub release, and uv downloads the CPython 3.13 it installs with from its publisher. Each
+comes from its publisher under its own license.
 
 ## Direct dependencies named in the design
 
