@@ -51,7 +51,8 @@ def _refused(origin: str) -> Selection:
 
 
 def normalize_origin(url: str) -> str:
-    """``scheme://host[:port]`` in lower case; HTTPS, or plain HTTP on the loopback only (development)."""
+    """``scheme://host[:port]`` in lower case, a name outside ASCII in its IDNA form; HTTPS, or plain HTTP on the
+    loopback only (development)."""
     text = url.strip()
     if any(ord(character) <= 0x20 or ord(character) == 0x7F for character in text):
         raise ValueError("a server origin has no space or control character")  # urlsplit would drop a tab silently
@@ -71,7 +72,9 @@ def normalize_origin(url: str) -> str:
         raise ValueError("a server origin has no user, path, query or fragment")
     if scheme == "http" and not _is_loopback(host):
         raise ValueError("a server origin uses https; plain http only on the loopback")
-    shown = f"[{host}]" if ":" in host else host
+    # A name outside ASCII is kept in its IDNA form (xn--), the server it connects to: a fullwidth letter or a
+    # zero-width space is mapped away, and a look-alike from another script shows as what it is.
+    shown = f"[{host}]" if ":" in host else host if host.isascii() else host.encode("idna").decode("ascii")
     default_port = 443 if scheme == "https" else 80
     return f"{scheme}://{shown}" if port in (None, default_port) else f"{scheme}://{shown}:{port}"
 

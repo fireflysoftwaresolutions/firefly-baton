@@ -76,8 +76,12 @@ def test_a_host_that_is_no_host_name_or_ip_address_is_refused(url: str) -> None:
 @pytest.mark.parametrize(
     ("url", "origin"),
     [
-        ("https://Bücher.Example", "https://bücher.example"),
+        ("https://Bücher.Example", "https://xn--bcher-kva.example"),
         ("https://xn--bcher-kva.example:8443", "https://xn--bcher-kva.example:8443"),
+        # A look-alike is kept in its IDNA form, so what baton stores and shows is the server it connects to.
+        ("https://\uff25XAMPLE.com", "https://example.com"),
+        ("https://exa\u200bmple.com", "https://example.com"),
+        ("https://\u0435xample.com", "https://xn--xample-2of.com"),
         ("https://10.0.0.7", "https://10.0.0.7"),
         ("https://baton-1.acme.dev", "https://baton-1.acme.dev"),
     ],
