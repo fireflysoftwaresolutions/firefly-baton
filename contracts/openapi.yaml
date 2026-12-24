@@ -11934,7 +11934,6 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -11944,13 +11943,13 @@ paths:
               schema: {$ref: '#/components/schemas/ImportPage'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'An import is followed by its journal entries; the record keeps no versions'}
       x-baton-sort:
       - {key: created_at, order: desc}
       - {key: id, order: asc}
@@ -12006,7 +12005,6 @@ paths:
       summary: Read an import and its report
       parameters:
       - {$ref: '#/components/parameters/P_importId'}
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -12016,13 +12014,13 @@ paths:
               schema: {$ref: '#/components/schemas/Import'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'An import is followed by its journal entries; the record keeps no versions'}
       x-baton-authorization:
         scopes: [import]
         roles: any member who may see the resource
