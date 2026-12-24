@@ -170,6 +170,30 @@ def test_a_document_library_a_research_corpus_and_a_dataset_bind_with_their_sett
     assert answer(refused, "bindSource", 422)["slug"] == "credentials-in-address"
 
 
+def test_a_dataset_address_with_a_password_is_refused_and_no_source_answer_entry_or_log_line_holds_it(
+    web: Web, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-205 (R42.5): Ana adds the dataset source ``postgresql://ana:s3cret@db.acme.example/sales/public.orders``; it
+    is refused with 422 naming the user information, and no source, answer, journal entry or log line holds the
+    password."""
+    created = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{created['id']}/sources"
+    sent = {"url": "postgresql://ana:s3cret@db.acme.example/sales/public.orders", "kind": "dataset"}
+
+    refused = web.client.post(path, headers=bearer("ana"), json=sent)
+
+    problem = answer(refused, "bindSource", 422)
+    assert (problem["slug"], problem["errors"]) == (
+        "credentials-in-address",
+        [{"pointer": "/url", "message": "password"}],
+    )
+    assert web.harness.sources.rows == {}
+    entries = [entry for chain in web.harness.memory.entries_by_chain.values() for entry in chain]
+    captured = capsys.readouterr()
+    written = [refused.body.decode(), repr(entries), caplog.text, captured.out, captured.err]
+    assert [text for text in written if "s3cret" in text] == []
+
+
 def corpus_of(web: Web) -> str:
     created = answer(register(web), "createProject", 201)
     sent = {"url": "urn:baton:corpus:vendor-studies", "kind": "corpus", "name": "Vendor studies"}

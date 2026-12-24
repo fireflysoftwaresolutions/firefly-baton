@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import hashlib
 import uuid
 from typing import Any
 
@@ -200,6 +201,48 @@ async def test_an_organization_that_keeps_hashes_only_stores_no_quote(harness: H
     view = await record_finding(harness)
     assert [c.exact for c in view.finding.citations] == [None, None]
     assert view.finding.citations[0].quote_sha256 == quote_sha256(PASSAGE)
+
+
+EU_PRICES = "https://example.org/eu-prices"
+EU_PASSAGE = "Retail prices of heat pumps fell by 6% across the EU in 2025."
+
+
+def eu_prices() -> dict[str, Any]:
+    """Ben's finding citing ``https://example.org/eu-prices`` with a quoted passage."""
+    page = NewCitation(CitationTarget.of(uri=EU_PRICES), RETRIEVED, Quote.of(EU_PASSAGE))
+    sent = wire(uri=EU_PRICES, selector={"type": "TextQuoteSelector", "exact": EU_PASSAGE})
+    return {"citations": (page,), "citation_wire": (sent,)}
+
+
+async def test_a_finding_needs_a_citation_and_the_journal_keeps_only_the_passages_hash(harness: Harness) -> None:
+    """AC-210 (R44.1, R44.2; D920 words it as D89): Ben records a finding with no citation, then one citing
+    ``https://example.org/eu-prices`` with a quoted passage. The first is refused with 422; the second is stored with
+    the URI, the retrieval date and the passage's SHA-256, no journal entry holds the passage, and its text is only the
+    citation's erasable text; an organization that keeps hashes only stores no passage at all."""
+    with pytest.raises(ValidationFailed) as refused:
+        await record_finding(harness, by=BEN, session=None, citations=(), citation_wire=())
+    view = await record_finding(harness, by=BEN, session=None, **eu_prices())
+    (citation,) = view.finding.citations
+    journaled = repr([entry for chain in harness.memory.entries_by_chain.values() for entry in chain])
+    held = [text.field for text in harness.memory.texts.values() if EU_PASSAGE in text.body]
+
+    assert (refused.value.status, refused.value.slug) == (422, ProblemType.CITATION_REQUIRED)
+    assert (citation.target_key, citation.retrieved_at, citation.quote_sha256) == (
+        EU_PRICES,
+        RETRIEVED,
+        hashlib.sha256(EU_PASSAGE.encode()).hexdigest(),
+    )
+    assert EU_PASSAGE not in journaled
+    assert quote_sha256(EU_PASSAGE) in journaled
+    assert (citation.exact.text if citation.exact else None, len(held)) == (EU_PASSAGE, 1)
+
+    fresh = dataclasses.replace(principal(ANA), step_up_until=harness.clock.current + dt.timedelta(minutes=10))
+    await harness.portfolio.put_project_policy(
+        fresh, harness.project, {"store_quotes": False}, reason="keep hashes of quotes only", based_on=1
+    )
+    hashes_only = await record_finding(harness, by=BEN, session=None, **eu_prices())
+    assert hashes_only.finding.citations[0].exact is None
+    assert len([text for text in harness.memory.texts.values() if EU_PASSAGE in text.body]) == 1, "only the first"
 
 
 async def test_a_citation_of_a_result_names_one_the_author_may_see(harness: Harness) -> None:

@@ -188,28 +188,28 @@ AC-188	named	[e2e] An auditor gives a reason to read older history; a lead is to
 AC-189	open	A placeholder is merged into a member, with its counts and no way back
 AC-190	named	[e2e] An accept names another live session of the receiver
 AC-191	open	The console preselects the latest coding session and names the waiter
-AC-192	open	An accept naming a session it may not name changes nothing
+AC-192	named	An accept naming a session it may not name changes nothing
 AC-193	named	[e2e] Parked claims wait for the receiver's next coding session
 AC-194	named	[e2e] A parked claim not adopted lapses at the maximum hold
 AC-195	open	Adoption keeps the end set at the acceptance
 AC-196	open	A chat accept of a git path with no coding session parks by default
 AC-197	named	[e2e] The importing member's own lessons arrive confirmed, and the reports say whom they reach
 AC-198	open	A merge confirms no lesson
-AC-199	open	An item of an organization's type needs its required fields
-AC-200	open	A template change leaves existing items on their version
+AC-199	named	An item of an organization's type needs its required fields
+AC-200	named	A template change leaves existing items on their version
 AC-201	named	[e2e] A project with no repository works end to end
 AC-202	open	A reason does not replace a required check or approval
 AC-203	named	[e2e] A synced folder and its library URI are one resource
 AC-204	open	One folder at two local paths is one source
-AC-205	open	A source address with credentials is refused
+AC-205	named	A source address with credentials is refused
 AC-206	named	[e2e] Two agents on one document section
 AC-207	named	Cell ranges overlap only when they share a cell
 AC-208	named	Partitions cover the partitions that add keys
 AC-209	named	[e2e] A refresh waits for a running analysis, and a later version flags it
-AC-210	open	A finding needs a citation and keeps only the passage's hash
+AC-210	named	A finding needs a citation and keeps only the passage's hash
 AC-211	named	[e2e] A changed or missing source fails the fact check
 AC-212	named	[e2e] A report from several people traces every finding and the ones its approver wrote
-AC-213	open	An analysis keeps its notebook as a URI and a hash
+AC-213	named	An analysis keeps its notebook as a URI and a hash
 AC-214	named	[e2e] The market research playbook starts with its steps assigned by capability
 AC-215	open	A step closes only with its required evidence
 AC-216	open	A new playbook version leaves running runs on theirs

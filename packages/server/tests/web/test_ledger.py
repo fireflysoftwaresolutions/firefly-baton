@@ -296,6 +296,27 @@ def test_a_finding_without_a_citation_answers_citation_required(web: Web) -> Non
     assert answer(wrong, "recordFinding", 422)["errors"][0]["pointer"] == "/citations/0/quote_sha256"
 
 
+def test_a_finding_is_validated_against_the_version_it_names_and_one_naming_none_follows_version_1(
+    web: Web,
+) -> None:
+    """AC-223 (R48.2; D925 words its third case as the contract's default): ``finding@1`` requires at least one
+    citation. A finding naming it with no citations is refused with 422 and the pointer ``/citations``, one naming
+    ``finding@9`` is refused as an unknown version, and one naming none follows version 1 (the REST API's version
+    names it), so it is refused without citations too and stored as version 1 with them."""
+    named = answer(finding(web, citations=[], kind_ref="baton:result-kind/finding@1"), "recordFinding", 422)
+    unknown = answer(finding(web, kind_ref="baton:result-kind/finding@9"), "recordFinding", 422)
+    unnamed = answer(finding(web, citations=[]), "recordFinding", 422)
+    stored = answer(finding(web), "recordFinding", 201)
+
+    assert [error["pointer"] for error in named["errors"]] == ["/citations"]
+    assert (unknown["slug"], [error["pointer"] for error in unknown["errors"]]) == (
+        "schema-version-unknown",
+        ["/kind_ref"],
+    )
+    assert [error["pointer"] for error in unnamed["errors"]] == ["/citations"]
+    assert stored["result"]["kind_ref"] == "baton:result-kind/finding@1"
+
+
 def test_a_result_names_its_kind_version_and_a_check_its_kind(web: Web) -> None:
     dataset = {
         "dataset": {"namespace": "postgres://db.acme.example:5432", "name": "sales.public.orders"},
@@ -324,6 +345,40 @@ def test_a_result_names_its_kind_version_and_a_check_its_kind(web: Web) -> None:
         },
     )
     assert answer(validation, "recordCheck", 201)["evidence"]["validator"] == "great_expectations"
+
+
+NOTEBOOK = "https://git.acme.example/notebooks/eu.ipynb"
+
+
+def test_an_analysis_keeps_its_notebook_as_a_uri_and_a_hash_and_one_sending_its_text_is_refused(web: Web) -> None:
+    """AC-213 (R44.1, D77): Ana records an analysis with the notebook ``https://git.acme.example/notebooks/eu.ipynb``,
+    its SHA-256 and an output digest, and another that sends the notebook's text: the first is stored with the URI,
+    the hash and the digest, and the second is refused with 422."""
+    dataset = {
+        "dataset": {"namespace": "postgres://db.acme.example:5432", "name": "sales.public.orders"},
+        "tool": "lakefs",
+        "tool_ref": "c0ffee02",
+        "row_count": 48120,
+        "schema_digest": "a" * 64,
+    }
+    orders = answer(record(web, "ana", kind="dataset_version", details=dataset), "recordResult", 201)
+    analysis = {
+        "inputs": [orders["id"]],
+        "method_uri": NOTEBOOK,
+        "method_sha256": "b" * 64,
+        "language": "notebook",
+        "output_digest": "c" * 64,
+    }
+    text = '{"cells": [{"cell_type": "code", "source": ["prices.groupby(\'country\').mean()"]}]}'
+
+    stored = answer(record(web, "ana", kind="analysis", details=analysis), "recordResult", 201)
+    refused = record(web, "ana", kind="analysis", details={**analysis, "output_digest": "d" * 64, "notebook": text})
+
+    read = answer(web.client.get(f"/v1/results/{stored['id']}", headers=bearer("ana")), "getResult", 200)
+    assert read["details"] == analysis
+    problem = answer(refused, "recordResult", 422)
+    assert [error["pointer"] for error in problem["errors"]] == ["/details/notebook"]
+    assert "prices.groupby" not in refused.body.decode()
 
 
 def test_a_link_and_the_walk_answer_the_trace_shapes(web: Web) -> None:

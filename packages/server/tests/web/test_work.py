@@ -518,6 +518,79 @@ async def test_an_item_moves_onto_a_newer_template_with_the_fields_it_now_requir
     assert (body["template"], body["fields"], body["version"]) == ("org:item-type/research@1", {"market": "EU"}, 2)
 
 
+MARKET_BRIEF: dict[str, Any] = {
+    "title": "Market brief",
+    "description": "A short market brief.",
+    "fields": [{"name": "region", "label": "Region", "value_kind": "text", "required": True}],
+    "sections": [],
+    "done_when": [],
+    "required_checks": [],
+    "required_approvals": [],
+    "result_kinds": ["report"],
+    "procedure": "baton:playbook/single-step@1",
+}
+
+
+async def market_brief(web: Web) -> Any:
+    """Omar, an admin with a fresh sign-in, creates the type ``market-brief`` (prefix ``MB``) requiring "region"."""
+    omar = dataclasses.replace(
+        principal(ANA), org_role=OrgRole.ADMIN, step_up_until=web.harness.clock.current + dt.timedelta(minutes=5)
+    )
+    registry = web.harness.registry.service
+    await registry.create_item_type(
+        omar, key="market-brief", name="Market brief", prefix="MB", template=MARKET_BRIEF, reason="briefs per market"
+    )
+    return omar
+
+
+async def test_an_item_of_an_organizations_type_is_refused_without_its_required_field_and_takes_its_prefix(
+    web: Web,
+) -> None:
+    """AC-199 (R41.1, R41.4): Omar's type ``market-brief`` (prefix ``MB``) requires "region": an item without it is
+    refused with 422 naming "region", and one with "region: EU" is created with an id starting ``MB-``."""
+    await market_brief(web)
+
+    lacking = answer(create(web, who="ana", type="market-brief", title="EU outlook"), "createItem", 422)
+    created = answer(
+        create(web, who="ana", type="market-brief", title="EU outlook", fields={"region": "EU"}), "createItem", 201
+    )
+
+    assert lacking["errors"] == [{"pointer": "/fields/region", "message": "required"}]
+    assert (created["id"][:3], created["fields"]) == ("MB-", {"region": "EU"})
+
+
+async def test_a_new_template_version_leaves_an_item_on_its_own_and_binds_only_new_items(web: Web) -> None:
+    """AC-200 (R41.5): MB-1 was created under ``market-brief`` version 1; Omar publishes version 2, which requires
+    "audience". MB-1 still validates against version 1 and is done without "audience", and a new item needs it."""
+    omar = await market_brief(web)
+    item = answer(create(web, type="market-brief", title="EU outlook", fields={"region": "EU"}), "createItem", 201)
+    newer = {
+        **MARKET_BRIEF,
+        "fields": [
+            *MARKET_BRIEF["fields"],
+            {"name": "audience", "label": "Audience", "value_kind": "text", "required": True},
+        ],
+    }
+    await web.harness.registry.service.update_item_type(
+        omar, "market-brief", based_on=1, reason="every brief names its audience", template=newer
+    )
+    path = f"/v1/items/{item['id']}"
+
+    changed = web.client.patch(
+        path, headers=bearer("ben", **{"If-Match": '"1"'}), json={"fields": {"region": "Iberia"}}
+    )
+    transitions = f"{path}/transitions"
+    answer(web.client.post(transitions, headers=bearer("ben"), json={"event": "start"}), "transitionItem", 200)
+    done = web.client.post(transitions, headers=bearer("ben"), json={"event": "done"})
+    lacking = create(web, type="market-brief", title="US outlook", fields={"region": "US"})
+
+    assert (answer(changed, "updateItem", 200)["template"], answer(done, "transitionItem", 200)["state"]) == (
+        "org:item-type/market-brief@1",
+        "done",
+    )
+    assert answer(lacking, "createItem", 422)["errors"] == [{"pointer": "/fields/audience", "message": "required"}]
+
+
 def test_a_maintainer_delegates_an_item_with_a_reason(web: Web) -> None:
     created = answer(create(web), "createItem", 201)
     outsider = {"to": encode("mbr", CARL), "reason": "Carl owns the exports now"}

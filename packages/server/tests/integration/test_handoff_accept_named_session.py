@@ -22,6 +22,7 @@ import pytest
 
 from baton_protocol.ids import decode, encode
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
+from baton_server.execution.domain.sessions import EndReason
 from baton_server.handoffs.application.services import HandoffService
 from baton_server.handoffs.domain.handoffs import HandoffState
 from baton_server.identity.application.authentication import Authenticator
@@ -62,12 +63,17 @@ async def connector_of(baton: Any, org: Organization, member: Member) -> Member:
     return Member(member.member_id, device_id, member.agent_id)
 
 
-async def host_session(served: Running, token: str, org: Organization, host_kind: str) -> str:
-    """A coding session of ``host_kind`` in the project's repository, started by the server's own session service, as
-    ``session.start`` does."""
+async def host_session(
+    served: Running, token: str, org: Organization, host_kind: str, *, repository: str = "repo"
+) -> str:
+    """A coding session of ``host_kind`` in the organization's ``repository``, started by the server's own session
+    service, as ``session.start`` does."""
     principal = await served.bean(Authenticator).authenticate_bearer(token, "req-accept-named")
     request = SessionStartRequest(
-        host_kind=host_kind, host_session_id=uuid.uuid4().hex, branch="main", remote=f"github.com/{org.slug}/repo"
+        host_kind=host_kind,
+        host_session_id=uuid.uuid4().hex,
+        branch="main",
+        remote=f"github.com/{org.slug}/{repository}",
     )
     sessions = served.bean(SessionService)
     begun = await served.in_unit(org.id, principal.member_id, lambda: sessions.start(principal, request))
@@ -234,6 +240,115 @@ async def test_a_chat_agent_naming_a_session_its_caller_does_not_hold_is_refused
     assert (accepted, in_her_session) == (0, 0), "nothing accepted, nothing attributed to Ana's session"
     assert holder is not None
     assert (encode("ses", holder["holder_session_id"]), holder["state"]) == (ana_session, "granted")
+
+
+async def ledger_project(baton: Any, org: Organization) -> None:
+    """A second project, Ledger, with its own repository bound to it as a whole."""
+    source_id, project_id = uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'git', $3, $3)",
+            org.id,
+            source_id,
+            f"github.com/{org.slug}/ledger",
+        )
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, 'Ledger', $4)",
+            org.id,
+            project_id,
+            f"{org.slug}/ledger",
+            org.team_id,
+        )
+        await connection.execute(
+            "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+            "VALUES ($1, $2, $3, $4, '', '(,)')",
+            org.id,
+            uuid.uuid4(),
+            project_id,
+            source_id,
+        )
+
+
+async def test_an_accept_naming_another_persons_an_ended_or_another_projects_session_changes_nothing(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """AC-192 (R35.12): Ana's handoff carrying ``src/a.py`` is proposed to Ben; Cara's session is live in Payments,
+    Ben's S-2 ended and his S-3 is live in Ledger. Ben's claude.ai agent accepts naming Cara's session, then S-2, then
+    S-3: each is refused as a session that cannot receive the claims, the handoff stays proposed, and Ana still holds
+    ``src/a.py`` with her token."""
+    await ledger_project(baton, organization)
+    ana = await issue(organization)
+    ana_session = await host_session(application, ana, organization, "claude-code")
+    cara = await issue(organization, member=await add_member(baton, organization, "Cara"))
+    caras = await host_session(application, cara, organization, "codex")
+    ben_member = await add_member(baton, organization, "Ben")
+    ben = await issue(organization, member=ben_member)
+    ended = await host_session(application, ben, organization, "claude-code")
+    principal = await application.bean(Authenticator).authenticate_bearer(ben, "req-end-s2")
+    sessions = application.bean(SessionService)
+    await application.in_unit(
+        organization.id,
+        ben_member.member_id,
+        lambda: sessions.end(principal, decode(ended, "ses"), reason=EndReason.HOST_END),
+    )
+    in_ledger = await host_session(application, ben, organization, "codex", repository="ledger")
+    chat = await issue(
+        organization, kind=TokenKind.CONNECTOR, member=await connector_of(baton, organization, ben_member)
+    )
+    opened = await call(
+        application, chat, "baton_session", {"project": encode("prj", organization.project_id)}, client_name=CLAUDE_AI
+    )
+    assert not opened.is_error, text_of(opened)
+    chat_session = (opened.structured_content or {})["session"]["id"]
+    held = await call(application, ana, "baton_claim", {**path_claim(organization, "src/a.py"), "session": ana_session})
+    claim = (held.structured_content or {})["claim"]
+    handed = await call(
+        application,
+        ana,
+        "baton_handoff",
+        {
+            "session": ana_session,
+            "receiver": {"kind": "member", "member": encode("mbr", ben_member.member_id)},
+            "claims": [{"claim": claim["id"], "fencing_token": claim["fencing_token"]}],
+            "context": {"current_state": "The refund module is half done.", "next_steps": "Finish its tests."},
+        },
+    )
+    assert not handed.is_error, text_of(handed)
+    handoff = (handed.structured_content or {})["id"]
+
+    answers = []
+    for named in (caras, ended, in_ledger):
+        refused = await call(
+            application,
+            chat,
+            "baton_handoff_respond",
+            {"session": chat_session, "handoff": handoff, "action": "accept", "claims_session": named},
+            client_name=CLAUDE_AI,
+        )
+        answers.append((problem(refused)["slug"], problem(refused)["detail"]))
+
+    assert answers == [("session-not-eligible", "That session cannot receive this handoff's claims.")] * 3, (
+        "one answer for every reason, so the refusal never tells whether Cara's session exists"
+    )
+    async with baton.transaction("baton_app", organization.id) as connection:
+        state = await connection.fetchval(
+            "SELECT state FROM handoffs WHERE org_id = $1 AND id = $2", organization.id, decode(handoff, "hof")
+        )
+        holder = await connection.fetchrow(
+            "SELECT holder_session_id, state, fencing_token FROM claims WHERE org_id = $1 AND id = $2",
+            organization.id,
+            decode(claim["id"], "clm"),
+        )
+    assert state == "proposed"
+    assert holder is not None
+    assert (encode("ses", holder["holder_session_id"]), holder["state"], holder["fencing_token"]) == (
+        ana_session,
+        "granted",
+        claim["fencing_token"],
+    )
 
 
 async def test_a_call_that_leaves_session_out_journals_the_session_it_resolves_to_and_its_agent(
