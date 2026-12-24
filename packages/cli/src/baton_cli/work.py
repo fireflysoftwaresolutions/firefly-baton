@@ -27,7 +27,7 @@ _STATES = ("backlog", "ready", "in_progress", "blocked", "in_review", "done", "c
 
 
 def task_event(context: Context, options: argparse.Namespace) -> int:
-    body: dict[str, Any] = {"event": options.task_action}
+    body: dict[str, Any] = {"event": options.action}
     if options.reason:
         body["reason"] = options.reason
     with context.client() as client:
