@@ -6,19 +6,6 @@
   gap: var(--space-4);
   padding: var(--space-4);
 }
-.head {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  flex-wrap: wrap;
-}
-h2 {
-  font: var(--type-title);
-  overflow-wrap: anywhere;
-}
-h2:focus {
-  outline: none;
-}
 h3 {
   font: var(--type-label);
   color: var(--muted);
@@ -86,4 +73,16 @@ legend {
 .released {
   font: var(--type-caption);
   color: var(--warning-ink);
+}
+/* The action row stays in view at the foot of the sheet, as the sheet's own footer does: it bleeds through the
+   sheet's and the detail's padding to the sheet's edges, and keeps the buttons on the content's edge. */
+.detail > .actions,
+.detail > form > .actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  margin-inline: calc(-1 * (var(--space-6) + var(--space-4)));
+  padding: var(--space-3) calc(var(--space-6) + var(--space-4));
+  background: var(--raised);
+  border-block-start: 1px solid var(--line);
 }

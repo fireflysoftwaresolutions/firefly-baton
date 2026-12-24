@@ -18,6 +18,8 @@ test.describe('Inbox', () => {
     await expect(pick.getByRole('radio', {name: /Claude Cowork/})).toBeChecked();
     await expect(pick.getByRole('radio', {name: /ChatGPT/})).not.toBeChecked();
     await expect(detail.locator('.outcome')).toContainText('EU fee study.docx › Market sizing/Europe and Question: eu-fees-de');
+    // The one action the handoff asks for stays in view at the sheet's foot, at every width, before any scroll.
+    await expect(detail.getByRole('button', {name: 'Accept handoff'})).toBeInViewport({ratio: 1});
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');
   });
