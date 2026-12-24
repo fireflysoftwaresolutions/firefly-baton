@@ -224,8 +224,8 @@ export const approval: InboxItem = {
   actions: ['open', 'approve', 'reject'],
   // A finding the step uses cites a source whose fact check failed (R44.4).
   marks: [
-    {mark: 'source_changed', because: 'cit_de_fees', since: '2026-12-21T09:20:00Z'},
-    {mark: 'source_changed', because: 'cit_nl_fees', since: '2026-12-21T09:21:00Z'},
+    {mark: 'source_changed', because: 'cit_de_fees', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}},
+    {mark: 'source_changed', because: 'cit_nl_fees', since: '2026-12-21T09:21:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding', title: 'NL fees'}},
   ],
 };
 

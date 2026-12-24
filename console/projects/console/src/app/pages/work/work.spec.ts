@@ -44,7 +44,7 @@ const interview = card('RS-1', 'Interview two DE acquirers', 'ready', {due_date:
 const benchmarks = card('RS-2', 'EU fee benchmarks', 'in_progress', {
   responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'claude', label: 'Claude'}},
   steps: {done: 5, counted: 8},
-  marks: [{mark: 'source_changed', because: 'DE fees', since: '2026-12-21T09:20:00Z'}],
+  marks: [{mark: 'source_changed', because: 'DE fees', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}}],
 });
 const volumes = card('DAT-1', 'EU fee volumes', 'in_progress', {type: 'analysis', source: {id: 'src_o', kind: 'dataset', name: 'sales.orders'}, responsible: {kind: 'person', member: ben, team: null, agent: null}});
 const review = card('RS-3', 'Source review for FR fees', 'ready', {responsible: null, take_requested: true});

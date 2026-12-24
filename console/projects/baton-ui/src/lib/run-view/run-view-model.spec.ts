@@ -26,7 +26,7 @@ describe('run view model', () => {
   it('never folds a step that needs attention: unverified, to recheck, or marked', () => {
     const running = run();
     const steps = running.steps.map((one) =>
-      one.number === 3 ? {...one, needs_recheck: true} : one.number === 5 ? {...one, marks: [{mark: 'input_changed' as const, because: 'res_01jfb0q4z6x8n2m4k6h8g0f2v1', since: '2026-12-21T09:40:00Z'}]} : one,
+      one.number === 3 ? {...one, needs_recheck: true} : one.number === 5 ? {...one, marks: [{mark: 'input_changed' as const, because: 'res_01jfb0q4z6x8n2m4k6h8g0f2v1', since: '2026-12-21T09:40:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2v2', kind: 'analysis' as const, title: 'EU fee volumes'}}]} : one,
     );
     const fold = foldOf(run({steps}));
     expect(fold?.steps.map((one) => one.number)).toEqual([1, 2, 4]);
@@ -109,18 +109,18 @@ describe('run view model', () => {
     expect(approvalLines(rejected, now, zone)[0]).toEqual({text: 'Changes requested by Lea Park, Dec 18, 16:02', reason: '“The DE figure must be checked against the new fee table.”'});
   });
 
-  it('names each mark’s record, a finding without a topic as such, and leaves the name out when the contract gives no record', () => {
+  it('names each mark’s record, and a finding without a topic as such', () => {
     const marked = step(7, 'Write the report', {
       marks: [
         {mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: at('2026-12-21T09:20:00Z'), result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}},
         {mark: 'source_missing', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2fr', since: at('2026-12-21T09:20:00Z'), result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2fr', kind: 'finding', title: null}},
-        {mark: 'input_changed', because: 'res_01jfb0q4z6x8n2m4k6h8g0f2v1', since: at('2026-12-21T09:40:00Z')},
+        {mark: 'input_changed', because: 'res_01jfb0q4z6x8n2m4k6h8g0f2v1', since: at('2026-12-21T09:40:00Z'), result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2v2', kind: 'analysis', title: 'EU fee volumes'}},
       ],
     });
     expect(markLines(marked)).toEqual([
       {state: 'sourceChanged', name: 'DE fees', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2de'},
       {state: 'sourceMissing', name: 'a finding without a topic', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2fr'},
-      {state: 'inputChanged', name: null, result: null},
+      {state: 'inputChanged', name: 'EU fee volumes', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2v2'},
     ]);
   });
 

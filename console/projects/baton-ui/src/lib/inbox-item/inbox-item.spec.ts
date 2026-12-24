@@ -54,8 +54,8 @@ describe('InboxItem', () => {
   it('shows a step approval’s first mark after its ask, and no mark on a row without one', async () => {
     const fixture = TestBed.createComponent(Host);
     const marks: InboxItemRecord['marks'] = [
-      {mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z'},
-      {mark: 'source_missing', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2fr', since: '2026-12-21T09:20:00Z'},
+      {mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}},
+      {mark: 'source_missing', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2fr', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2fr', kind: 'finding', title: 'FR fees'}},
     ];
     fixture.componentInstance.item.set({...handoff, kind: 'approval', ref: 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', summary: 'Approve step 8 of EU fee benchmarks: Review and approve', marks});
     await fixture.whenStable();
@@ -91,7 +91,7 @@ describe('InboxItem', () => {
       kind: 'approval',
       ref: 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008',
       summary: 'Approve step 8 of EU fee benchmarks: Review and approve',
-      marks: [{mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z'}],
+      marks: [{mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}}],
     });
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;

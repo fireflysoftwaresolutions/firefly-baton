@@ -95,9 +95,10 @@ export function run(overrides: Partial<Run> = {}): Run {
     end_reason: null,
     version: 9,
     playbook: 'baton:playbook/market-research@1',
+    playbook_withdrawn_by: null,
     unassigned_steps: [],
     steps: [
-      step(1, 'Frame the question', {definition_key: 'frame', state: 'done', depends_on: [], assignee: {kind: 'person', member: lea, agent: null, team: null}, performer: {role: 'requester'}, outcome: 'approved', started_at: '2026-12-18T13:10:00Z', ended_at: '2026-12-18T15:02:00Z', approvals: [{id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a1', target_kind: 'step', target: stepId(1), verdict: 'approved', evidence: [], approver: {member: omar, agent: null, device: null, session: null, trust: 'console', at: '2026-12-18T15:02:00Z'}, self_approved_single_member: false, created_at: '2026-12-18T15:02:00Z'}]}),
+      step(1, 'Frame the question', {definition_key: 'frame', state: 'done', depends_on: [], assignee: {kind: 'person', member: lea, agent: null, team: null}, performer: {role: 'requester'}, outcome: 'approved', started_at: '2026-12-18T13:10:00Z', ended_at: '2026-12-18T15:02:00Z', approvals: [{id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a1', target_kind: 'step', target: stepId(1), verdict: 'approved', evidence: [], approver: {member: omar, agent: null, device: null, session: null, trust: 'console', at: '2026-12-18T15:02:00Z'}, self_approved_single_member: false, approver_wrote: {count: 0, inputs: []}, created_at: '2026-12-18T15:02:00Z'}]}),
       step(2, 'Plan the sources', {definition_key: 'plan-sources', state: 'skipped', optional: true, performer: {capability: 'research'}, ended_at: '2026-12-18T15:02:00Z', skip_reason: {text: 'The corpus EU fee benchmarks was planned before the run.', author: lea}}),
       step(3, 'Collect sources', {definition_key: 'collect', state: 'done', assignee: {kind: 'agent', member: ana, agent: claudeCode, team: null}, performer: {capability: 'research'}, outcome: 'done', started_at: '2026-12-18T15:02:00Z', ended_at: '2026-12-19T15:40:00Z', results: []}),
       step(4, 'Screen sources', {definition_key: 'screen', state: 'skipped', optional: true, performer: {capability: 'research'}, ended_at: '2026-12-19T15:40:00Z', skip_reason: {text: 'Every corpus entry was screened when it was added.', author: ana}}),

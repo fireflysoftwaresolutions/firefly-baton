@@ -74,7 +74,7 @@ const MILESTONES = {
 };
 
 const SEEDS: Seed[] = [
-  {id: 'RS-ii8vx2k4m9pq', title: 'EU fee benchmarks', type: 'research', state: 'in_progress', who: {person: 'ana', agent: 'ana-claude'}, steps: [5, 8], due: '2027-01-09', marks: [{mark: 'source_changed', because: 'DE fees', since: '2026-12-21T09:20:00Z'}], lock: 'ana', milestone: 'Pricing proposal', priority: 'high', labels: ['benchmarks', 'de', 'fr']},
+  {id: 'RS-ii8vx2k4m9pq', title: 'EU fee benchmarks', type: 'research', state: 'in_progress', who: {person: 'ana', agent: 'ana-claude'}, steps: [5, 8], due: '2027-01-09', marks: [{mark: 'source_changed', because: 'DE fees', since: '2026-12-21T09:20:00Z', result: {id: 'res_de_fees', kind: 'finding', title: 'DE fees'}}], lock: 'ana', milestone: 'Pricing proposal', priority: 'high', labels: ['benchmarks', 'de', 'fr']},
   {id: 'RS-ii8w0a1mzk3d', title: 'Interview two DE acquirers', type: 'research', state: 'ready', who: {person: 'ana'}, due: '2026-12-20', overdue: true, milestone: 'Pricing proposal', labels: ['de']},
   {id: 'RS-ii8w0b7qnv5c', title: 'Source review for FR fees', type: 'research', state: 'ready', who: null, take: 'ana', milestone: 'Pricing proposal', labels: ['fr']},
   {id: 'RS-ii8w0a9hcn2x', title: 'Desk research', type: 'research', state: 'done', who: {person: 'ana', agent: 'ana-claude'}, milestone: 'Pricing proposal'},
@@ -82,7 +82,7 @@ const SEEDS: Seed[] = [
   {id: 'DOC-ii8w0c8hd2lm', title: '2 Market size', type: 'writing', state: 'in_review', who: {person: 'lea'}, due: '2027-01-07', milestone: 'Pricing proposal', labels: ['report']},
   {id: 'DOC-ii8w0cbx4twn', title: '4 Recommendation', type: 'writing', state: 'ready', who: {team: 'payments'}, due: '2027-01-14', milestone: 'Pricing proposal', labels: ['report']},
   {id: 'DOC-ii8w0bz1ksqe', title: '1 Summary', type: 'writing', state: 'done', who: {person: 'lea'}, milestone: 'Pricing proposal'},
-  {id: 'DAT-ii8w0d9kq2re', title: 'EU fee volumes', type: 'analysis', state: 'in_progress', who: {person: 'ben', agent: 'ben-codex'}, due: '2027-01-08', marks: [{mark: 'input_changed', because: 'sales.orders v13', since: '2026-12-21T09:40:00Z'}], lock: 'ben', milestone: 'Pricing proposal', priority: 'high', labels: ['volumes']},
+  {id: 'DAT-ii8w0d9kq2re', title: 'EU fee volumes', type: 'analysis', state: 'in_progress', who: {person: 'ben', agent: 'ben-codex'}, due: '2027-01-08', marks: [{mark: 'input_changed', because: 'sales.orders v13', since: '2026-12-21T09:40:00Z', result: {id: 'res_volumes', kind: 'analysis', title: 'EU fee volumes'}}], lock: 'ben', milestone: 'Pricing proposal', priority: 'high', labels: ['volumes']},
   // Due after its milestone of Jan 15 (R58.6): the board and the overview say so.
   {id: 'DAT-ii8w0dq7yb4e', title: 'Volume check for NL', type: 'analysis', state: 'in_progress', who: {person: 'ben'}, due: '2027-01-19', milestone: 'Pricing proposal', labels: ['nl']},
   {id: 'DAT-ii8w0dmw3vxa', title: 'Fee elasticity by segment', type: 'analysis', state: 'backlog', who: {person: 'ben'}, milestone: 'Public launch'},

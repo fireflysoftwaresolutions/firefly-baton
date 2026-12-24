@@ -209,7 +209,7 @@ describe('RunView', () => {
   it('lists what the run produced, newest first, each with its kind, the step and who, and its trace', async () => {
     const {element} = await render((host) =>
       host.results.set([
-        finding('res_01jfb0q4z6x8n2m4k6h8g0f2de', 'DE fees', {recorded_at: '2026-12-21T08:40:00Z', marks: [{mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z'}]}),
+        finding('res_01jfb0q4z6x8n2m4k6h8g0f2de', 'DE fees', {recorded_at: '2026-12-21T08:40:00Z', marks: [{mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}}]}),
         finding('res_01jfb0q4z6x8n2m4k6h8g0f2n1', 'NL fees', {recorded_at: '2026-12-21T08:42:00Z'}),
       ]),
     );

@@ -115,7 +115,7 @@ export function benchmarksRun(moment: RunMoment, responsible: (step: string) => 
       outcomes: ['approved', 'changes_requested'],
       started_at: RUN_STARTED,
       ended_at: FRAMED,
-      approvals: [{id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a1', target_kind: 'step', target: stepId(1), verdict: 'approved', evidence: [], approver: by('omar', null, FRAMED_MINUTES), self_approved_single_member: false, created_at: FRAMED}],
+      approvals: [{id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a1', target_kind: 'step', target: stepId(1), verdict: 'approved', evidence: [], approver: by('omar', null, FRAMED_MINUTES), self_approved_single_member: false, approver_wrote: {count: 0, inputs: []}, created_at: FRAMED}],
     }),
     step(2, 'Plan the sources', {definition_key: 'plan-sources', state: 'skipped', optional: true, performer: {capability: 'research'}, ended_at: FRAMED, skip_reason: {text: 'The corpus EU fee benchmarks was planned before the run.', author: ref('lea')}}),
     step(3, 'Collect sources', {definition_key: 'collect', state: 'done', assignee: {kind: 'agent', member: ref('ana'), agent: anaCode, team: null}, performer: {capability: 'research'}, outcome: 'done', started_at: FRAMED, ended_at: COLLECTED}),
@@ -252,7 +252,7 @@ export function answerStepApproval(input: {approve?: unknown; text?: unknown; ev
 export function answered(run: Run): Run {
   if (!runsState.answered) return run;
   const approver = by('lea', null, 0);
-  const approval = {id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a8', target_kind: 'step' as const, target: stepId(8), verdict: runsState.answered, evidence: ['chk_01jfb0q4z6x8n2m4k6h8g0f2pr'], approver, self_approved_single_member: false, reason: runsState.reason ? {text: runsState.reason, author: ref('lea')} : null, created_at: at(0)};
+  const approval = {id: 'apr_01jfb0q4z6x8n2m4k6h8g0f2a8', target_kind: 'step' as const, target: stepId(8), verdict: runsState.answered, evidence: ['chk_01jfb0q4z6x8n2m4k6h8g0f2pr'], approver, self_approved_single_member: false, approver_wrote: runsState.answered === 'approved' ? {count: 0, inputs: []} : null, reason: runsState.reason ? {text: runsState.reason, author: ref('lea')} : null, created_at: at(0)};
   const steps = run.steps.map((one) =>
     one.number === 8 ? {...one, state: 'done' as const, outcome: runsState.answered === 'approved' ? 'approved' : 'changes_requested', ended_at: at(0), needs: [], approvals: [approval]} : one,
   );
