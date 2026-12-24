@@ -10,7 +10,8 @@ behind every line is in [the data model](../../docs/architecture/data-model.md).
 | `postgresql.baton.conf` | Server settings for v1, included from `postgresql.conf` |
 | `pg_hba.conf` | Client authentication: `hostssl` and SCRAM-SHA-256 only |
 | `verify.sql` | The deployment check: one row per failed check, empty when the deployment passes |
-| `erasures.sql` | After a restore: the member erasures a database's journal holds, one JSON line each, for `baton-server erasures reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
+| `revocations.sql` | After a restore: the revocations, sign-in changes and legal hold changes a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server revocations reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
+| `erasures.sql` | After a restore: the member erasures a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server erasures reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
 
 ## Install a database
 
@@ -64,9 +65,10 @@ on the same cluster.
   can turn triggers off, which the external checkpoint sink covers.
 - **Backups.** Base backups daily and WAL archiving (`archive_timeout = 60s`) through pgBackRest or WAL-G, which set
   `archive_command` in their own include file. Keep backups and WAL at most 30 days, so an erased text leaves them
-  within the erasure window; a restore re-applies every `member.erased` before writes open, except an erasure a
-  legal hold holds, whose member stays deactivated until the hold ends
-  ([restore runbook](../../docs/operations/runbooks/restore.md), step 5).
+  within the erasure window; a restore re-applies every revocation and legal hold change, then every
+  `member.erased`, before writes open; an erasure a legal hold holds keeps its member deactivated and its request
+  approved, and the data request job runs it when the hold ends
+  ([restore runbook](../../docs/operations/runbooks/restore.md), steps 5 and 6).
 - **Disk.** Journal partitions are created three months ahead and dropped when retention empties them; the server's
   maintenance jobs do both.
 
