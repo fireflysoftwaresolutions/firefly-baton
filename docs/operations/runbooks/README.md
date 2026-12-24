@@ -16,7 +16,8 @@ and gives the check to run by hand until it exists.
 | PostgreSQL down or failing over | [postgresql-down.md](postgresql-down.md) |
 | A replica crashes | [replica-crash.md](replica-crash.md) |
 | A migration is stuck or failed | [migration-stuck.md](migration-stuck.md) |
-| The LISTEN connection is lost | [listen-connection-lost.md](listen-connection-lost.md) |
+| The live stream's LISTEN connection is lost | [listen-connection-lost.md](listen-connection-lost.md) |
+| The lesson cache's LISTEN connection is lost | [lesson-cache-listen-lost.md](lesson-cache-listen-lost.md) |
 | The live lock saturates | [live-lock-saturated.md](live-lock-saturated.md) |
 | The sweeper stopped | [sweeper-stopped.md](sweeper-stopped.md) |
 | A scheduled job stopped | [scheduled-job-stopped.md](scheduled-job-stopped.md) |

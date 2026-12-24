@@ -1,14 +1,18 @@
-# The LISTEN connection is lost
+# The live stream's LISTEN connection is lost
 
-Use this runbook when a replica's dedicated LISTEN connection to PostgreSQL drops and does not come back.
+Use this runbook when the live stream's dedicated LISTEN connection of a replica drops and does not come back. A
+replica holds a second one, for its lesson cache: when that one is lost, follow
+[The lesson cache's LISTEN connection is lost](lesson-cache-listen-lost.md).
 
 ## Detection
 
-- Each replica holds one connection whose last statement is a `LISTEN`; a replica without one cannot hear commits:
+- Each replica holds one live stream connection whose last statement is a `LISTEN` on a live channel; a replica
+  without one cannot hear commits:
 
   ```sql
-  SELECT client_addr, backend_start, left(query, 40) FROM pg_stat_activity
-   WHERE datname = 'baton' AND usename = 'baton_app' AND query ILIKE 'LISTEN %';
+  SELECT client_addr, backend_start, left(query, 60) FROM pg_stat_activity
+   WHERE datname = 'baton' AND usename = 'baton_app' AND query ILIKE 'LISTEN %'
+     AND query NOT ILIKE '%baton_lessons_changed%';
   ```
 
   The query returns one row per running replica.
@@ -19,10 +23,11 @@ Use this runbook when a replica's dedicated LISTEN connection to PostgreSQL drop
 
 ## Impact
 
-- The replica's live streams and caches fall behind: consoles and hooks on that replica see changes late.
+- The replica's live streams fall behind by up to a second: a 1-second poll covers the gap while the connection is
+  down, so its readers still get every event in order. Its token and console session caches hear no revocation and
+  keep a cached caller for their 2 seconds at most.
+- The replica is out of the load balancer while its readiness fails, so the other replicas take its readers.
 - Changes themselves are not affected: every write still commits and is journaled.
-- Not built yet: a 1-second poll that covers the gap while the connection is down. Until it is, a replica catches
-  up only when the connection is back.
 
 ## Steps
 
