@@ -310,7 +310,7 @@ AC-311	named	[e2e] A WIP limit warns and never blocks
 AC-312	open	A move is the item's transition, by drag or by the menu
 AC-313	open	Moving a card to another lane reassigns it, or asks to take it
 AC-314	open	A stale move is refused
-AC-315	open	The order in a column is shared and journaled
+AC-315	named	The order in a column is shared and journaled
 AC-316	open	An agent reads the board and moves only its person's work
 AC-317	open	Every record names the person first, then the agent, its surface and device
 AC-318	open	Integrating systems, lanes and erased members are named
