@@ -126,6 +126,8 @@ class ImportModel(Base):
     started_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     completed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    """Raised by every change of the identity map: updateImport checks the version it read."""
 
 
 class ImportRecordModel(Base):
