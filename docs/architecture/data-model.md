@@ -3439,7 +3439,7 @@ Every command runs in one transaction, READ COMMITTED, with `baton.org_id` set b
 default `statement_timeout` 5 s and `lock_timeout` 2 s, and the lock order of the
 [overview](overview.md#cross-cutting-rules): the park key of a handoff accept or a coding session start, claim-scope
 advisory locks (ascending), aggregate rows (ascending id),
-journal heads (ascending chain id), the live lock last. Two rules make that order hold in practice:
+journal heads (ascending chain id), the live lock last. These rules make that order hold in practice:
 
 - **Scope locks before any row lock, in every command.** A session end takes every scope lock of its batch before it
   updates the session row: on PostgreSQL 17, a grant holding a scope lock and waiting for the holder's session row
@@ -3460,6 +3460,12 @@ journal heads (ascending chain id), the live lock last. Two rules make that orde
 - **A board's key before its rows.** `putBoardLimits` and a move under a board's limits (`BoardLocks.lock`) take
   `hashtextextended('baton:board:' || org_id || ':' || scope_id, 0)` before they read or write the board's
   `board_wip_limits` rows, so a replace and a move that checks the limits serialize on one key.
+- **A source's mentions key before its DELETE.** `SqlMentions.replace` takes
+  `hashtextextended('baton:mentions:' || org || ':' || source_type || ':' || source, 0)` before it deletes and
+  re-inserts a source's `mentions` rows, so two saves of one source at once (two sections of one project note) run
+  one after the other and the source keeps the last save's mentions only: without it, under READ COMMITTED the second
+  save's DELETE did not see the first's uncommitted rows, and both lists stayed. Its callers take it after their rows
+  and journal entries; only the mention's inbox notices and the live lock at COMMIT follow it.
 
 **Decision time.** `now()` is the time the transaction started, before any lock wait. Lease decisions and the times
 they store (`granted_at`, `hold_until`, `lease_end`, `ended_at`, `live(…)`) use one decision time per transaction,
@@ -3822,6 +3828,12 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a source's mentions key
+
+- **Added:** the lock rule of a source's mentions key, `hashtextextended('baton:mentions:' || org || ':' ||
+  source_type || ':' || source, 0)`, which `SqlMentions.replace` takes before it replaces a source's mentions, beside
+  the park and board keys.
 
 ### 2026-12-24: one run step per part
 
