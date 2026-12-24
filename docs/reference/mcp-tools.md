@@ -245,7 +245,7 @@ Returns `Handoff`. REST: `createHandoff`. Scopes: `handoffs`.
 
 **Answer a handoff** · chat · confirmed
 
-Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens, all of them to claims\_session when you name one. Otherwise documents, datasets, folder paths and questions go to your latest chat or Cowork session working in their source when they share one and the handoff carries no files of a git repository, else to the agent session that accepts, else to your latest coding session in the project, then your latest chat or Cowork session there; files of a git repository go to the session that accepts when it is a coding session (Claude Code, Codex, an SDK runner), else to your latest coding session there. With no such session they wait for your next one in the project (reserved for you) and lapse after the maximum hold.
+Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens, all of them to claims\_session when you name one. Otherwise documents, datasets, folder paths and questions go to your latest chat or Cowork session working in their source when they share one and the handoff carries no files of a git repository, else to the agent session that accepts, else to your latest coding session in the project, then your latest chat or Cowork session there; files of a git repository go to the session that accepts when it is a coding session (Claude Code, Codex, an SDK runner), else to your latest coding session there. With no such session they wait for your next one in the project (reserved for you) and lapse after the maximum hold. Accept with park to keep every claim reserved for your next session instead.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
@@ -253,6 +253,7 @@ Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting mo
 | `handoff` | string | yes | — |
 | `action` | one of `acknowledge`, `accept`, `decline`, `withdraw` | yes | — |
 | `claims_session` | string | no | accept only: which of your live sessions in the handoff's project gets every claim (HandoffAccept.session): a chat, Cowork or coding session; omitted, each claim goes where the tool's description says, and with no such session it is reserved for your next one |
+| `park` | boolean | no | accept only: park every session-bound claim for you, whatever sessions you have, until a session of yours in the project adopts it or it lapses after the maximum hold (HandoffAccept.park, ADR 0046); park true with claims\_session, or with an action other than accept, answers 422 |
 | `reason` | string | no | — |
 
 Returns `Handoff`. REST: `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff`. Scopes: `handoffs`.
