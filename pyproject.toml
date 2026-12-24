@@ -16,6 +16,12 @@ test = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "hypothesis>=6.177.1",
+    # The CLI's contract test double reads contracts/openapi.yaml and checks its fake server's replies against the
+    # schemas, so the client suites need both on the floor too.
+    "pyyaml>=6.0.3",
+    "jsonschema>=4.26.0",
+    # The SDK's contract tests regenerate the models and format them as the repository does.
+    "ruff>=0.17.8",
 ]
 dev = [
     # Every workspace package, so that `uv sync` installs the whole workspace into one environment.
@@ -26,7 +32,6 @@ dev = [
     "firefly-baton-cli[watch]",
     "firefly-baton-devkit-import",
     { include-group = "test" },
-    "ruff>=0.17.8",
     "pyright[nodejs]>=1.1.414",
     "import-linter>=2.18",
     { include-group = "contracts" },
