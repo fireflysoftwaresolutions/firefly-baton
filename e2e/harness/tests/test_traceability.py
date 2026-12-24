@@ -22,6 +22,8 @@ _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
 _REFERENCE = re.compile(r"`(e2e/[^`:]+\.py)::(\w+)`")
 # Any test the sign-in map names: a file, with ``::name`` for a Python test function.
 _ANY_TEST = re.compile(r"`((?:packages|console|e2e)/[^`:]+)(?:::(\w+))?`")
+# A console spec file the lower-level map names, with the quoted titles of its tests after it: `file` ("a"; "b").
+_SPEC_TITLES = re.compile(r"`(console/[^`]+\.spec\.ts)` \(((?:\"[^\"]+\"(?:; )?)+)\)")
 
 
 def mapped(document: Path = STRATEGY) -> dict[str, list[tuple[str, str]]]:
@@ -92,7 +94,7 @@ def test_the_map_lists_as_many_end_to_end_criteria_as_it_says() -> None:
 
 
 def lower_level_rows() -> list[str]:
-    """The rows of the strategy's section for AC-452 to AC-464, up to the next section."""
+    """The rows of the strategy's section for AC-452 to AC-468, up to the next section."""
     text = STRATEGY.read_text(encoding="utf-8")
     assert LOWER_LEVEL_SECTION in text
     section = text.split(LOWER_LEVEL_SECTION, 1)[1].split("\n## ", 1)[0]
@@ -115,6 +117,32 @@ def test_every_test_the_lower_level_map_names_exists() -> None:
             if not path.is_file() or (name and not re.search(rf"\bdef {name}\(", path.read_text(encoding="utf-8"))):
                 missing.append(f"{file}::{name}" if name else file)
     assert missing == []
+
+
+def spec_titles(row: str) -> list[tuple[str, str]]:
+    """Each console spec file a row names, with each quoted test title after it."""
+    return [(file, title) for file, titles in _SPEC_TITLES.findall(row) for title in re.findall(r'"([^"]+)"', titles)]
+
+
+def test_every_test_title_the_lower_level_map_quotes_is_in_its_spec() -> None:
+    """A renamed it(...) leaves its file in place: the map's quoted title must still be one of the file's tests."""
+    quoted = [pair for line in lower_level_rows() for pair in spec_titles(line)]
+    assert quoted, "the map quotes no console test title"
+    missing = [
+        f"{file}: {title}"
+        for file, title in quoted
+        if not (REPO_ROOT / file).is_file()
+        or not re.search(rf"\b(?:it|test)\(\s*['\"`]{re.escape(title)}['\"`]", (REPO_ROOT / file).read_text("utf-8"))
+    ]
+    assert missing == []
+
+
+def test_each_quoted_title_after_a_spec_file_is_read() -> None:
+    row = '| AC-0 | R0 | `console/e2e/claims-map.spec.ts` ("a title no test has"; "another") | unit | proved | |'
+    assert spec_titles(row) == [
+        ("console/e2e/claims-map.spec.ts", "a title no test has"),
+        ("console/e2e/claims-map.spec.ts", "another"),
+    ]
 
 
 def test_the_sign_in_map_has_one_row_per_criterion_from_373_to_411() -> None:
