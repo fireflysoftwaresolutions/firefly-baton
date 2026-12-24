@@ -11,7 +11,8 @@ deactivation and demotion, a later watermark of Ana's connector client, and one 
 held (a token, a device, a delegation and two members created after it, and Fay with a watermark). It also journals the
 sign-in changes (an organization has one provider at a time): Ana's company sign-in provider turned off, Kim's
 organization's provider turned off and removed, Lee's turned off and on again, Bob's identity link revoked, a verified
-domain removed, the cleaner service account disabled, a legal hold set on Ana's organization and released on Zed's, and
+domain removed, the cleaner service account disabled, the porter service account disabled and then enabled again, a
+legal hold set on Ana's organization and released on Zed's, and
 Zed's provider turned off, which his organization still requires in the backup; and one sign-in change of each kind
 for what the backup never held.
 ``deploy/postgres/revocations.sql`` lists them from the restored moment on, and the command applies them to the
@@ -84,6 +85,7 @@ class Ids:
     domain: uuid.UUID
     cleaner: uuid.UUID
     cleaner_token: uuid.UUID
+    porter: uuid.UUID
     zed_org: Any
     kim_org: Any
     lee_org: Any
@@ -274,6 +276,13 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any, kim_org: Any, l
             cleaner,
             org.member_id,
         )
+        porter = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.service_accounts (org_id, id, name, created_by) VALUES ($1, $2, 'porter', $3)",
+            org.id,
+            porter,
+            org.member_id,
+        )
         cleaner_token = uuid.uuid4()
         await connection.execute(
             "INSERT INTO baton.tokens (org_id, id, kind, token_hash, subject_service_account_id, scopes, family_id, "
@@ -327,6 +336,7 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any, kim_org: Any, l
         domain,
         cleaner,
         cleaner_token,
+        porter,
         zed_org,
         kim_org,
         lee_org,
@@ -359,6 +369,7 @@ async def after_the_backup(source: Any, org: Any, ids: Ids) -> tuple[dt.datetime
         await journal(connection, org, "identity_link.revoked", "identity_link", ids.link, {"member": str(ids.bob)})
         await journal(connection, org, "domain.removed", "domain", ids.domain, {"domain": f"{org.slug}.test"})
         await journal(connection, org, "service_account.disabled", "service_account", ids.cleaner, {})
+        await journal(connection, org, "service_account.disabled", "service_account", ids.porter, {})
         await journal(connection, org, "org.legal_hold_set", "org", org.id, {})
         await journal(connection, org, "identity_provider.disabled", "identity_provider", later["provider"], {})
         await journal(connection, org, "identity_link.revoked", "identity_link", later["link"], {})
@@ -375,6 +386,8 @@ async def after_the_backup(source: Any, org: Any, ids: Ids) -> tuple[dt.datetime
                 CLIENT,
                 watermark,
             )
+    async with source.transaction("baton_app", org.id) as connection:
+        await journal(connection, org, "service_account.enabled", "service_account", ids.porter, {})
     for kind in ("identity_provider.disabled", "identity_provider.removed"):
         async with source.transaction("baton_app", ids.kim_org.id) as connection:
             await journal(connection, ids.kim_org, kind, "identity_provider", ids.providers["old"], {})
@@ -573,6 +586,7 @@ def test_each_kind_the_backup_holds_is_revoked_again_and_each_it_never_held_is_a
         lines["later account"]: "absent",
     }
     assert encode("idp", restored.ids.providers["again"]) not in restored.first.stdout, "turned on again: no line"
+    assert str(restored.ids.porter) not in restored.listing, "enabled again after its disable: not listed"
     assert re.search(
         r"^30 revocations: 13 revoked again, 1 revoked again with no successor, 2 applied again, 1 already revoked, "
         r"10 absent, 1 still required, 2 last admin; 1 console session ended$",
@@ -763,6 +777,9 @@ def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything
                         ids.cleaner,
                     )
                 ),
+                "porter": await connection.fetchval(
+                    "SELECT status FROM baton.service_accounts WHERE org_id = $1 AND id = $2", org.id, ids.porter
+                ),
                 "holds": dict(
                     await connection.fetch(
                         "SELECT id, legal_hold FROM baton.organizations WHERE id = ANY($1::uuid[])",
@@ -802,6 +819,7 @@ def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything
     assert found["link"] == "revoked"
     assert found["domain"] == (True, False)
     assert found["cleaner"] == ("disabled", "admin")
+    assert found["porter"] == "active", "an account enabled again after its last disable stays as the backup holds it"
     assert found["holds"] == {org.id: True, zed_org.id: False}
     told = (zed_org.member_id, "identity_provider", encode("idp", ids.providers["zed"]))
     assert found["zed told"] == [told], "a second run tells no admin again while their first notice is open"

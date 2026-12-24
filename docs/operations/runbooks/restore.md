@@ -73,10 +73,9 @@ Use this runbook when the database host or its data is lost, or the data must go
       legal hold, with `released: every admin was told` after a release applied again. It applies, as `system`,
       sign-in providers turned off or removed, identity links revoked, verified domains removed, service accounts
       disabled, project grants removed or lowered and team members removed or lowered, and it never turns anything
-      on, grants anything or raises a role: a provider turned on again after the restored moment has no line, a grant
-      or team role raised after it stays as the restored database holds it (`already revoked`), and a service account
-      enabled again after its disable comes back disabled (enabling one is not journaled), so its admin enables it
-      again. A grant or team change that takes the member's right to work hands their open work in those projects to
+      on, grants anything or raises a role: a provider or a service account turned on again after the restored moment
+      has no line, and a grant or team role raised after it stays as the restored database holds it
+      (`already revoked`). A grant or team change that takes the member's right to work hands their open work in those projects to
       the person who took it the first time, when the restored database holds them as an active person who may work
       there; otherwise it says `revoked again with no successor`, nothing moves, and every admin has an inbox notice to
       hand the work over. Then it ends every console session, since sign-outs are not journaled: everyone signs in to

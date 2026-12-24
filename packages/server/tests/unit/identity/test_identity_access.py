@@ -324,6 +324,25 @@ async def test_disabling_a_service_account_revokes_its_tokens() -> None:
     assert issued.token.id in world.state.notified
 
 
+async def test_enabling_a_disabled_service_account_journals_it_once_with_the_admins_reason() -> None:
+    world = Directory()
+    account = ServiceAccount(ORG, uuid.uuid4(), "forge", False, ANA, START)
+    world.state.service_accounts[account.id] = account
+
+    admin = world.fresh_admin()
+    await world.accounts.update(admin, account.id, based_on=1, active=True, reason="forge runs the audit")
+    await world.accounts.update(admin, account.id, based_on=2, active=True, reason="it still runs the audit")
+
+    journaled = [
+        (entry.type, entry.subject_id, [(text.field, text.body, text.author_member_id) for text in entry.texts])
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type.startswith("service_account.")
+    ]
+    assert journaled == [("service_account.enabled", str(account.id), [("reason", "forge runs the audit", ANA)])]
+    assert world.state.service_accounts[account.id].active
+
+
 # -- delegations ------------------------------------------------------------------------------------------------------
 
 

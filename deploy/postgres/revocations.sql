@@ -25,8 +25,8 @@
 --               "removed" true for a removal (the command never turns a provider on)
 --   identity_link  identity_link.revoked
 --   domain      domain.removed
---   service_account  each service account's last service_account.disabled (enabling one again is not journaled, so
---               an account enabled again after it comes back disabled: an admin enables it again)
+--   service_account  each service account's last service_account.disabled that no service_account.enabled follows
+--               (an account enabled again after it stays as the restored database holds it)
 --   legal_hold  each organization's last org.legal_hold_set or org.legal_hold_released, "legal_hold" true for a hold
 --               set; the subject is the organization (the command applies it first, before the erasures of the
 --               restore runbook's next step look at the hold)
@@ -55,7 +55,7 @@ WITH bound AS (
                                          'member.deactivated', 'member.reactivated', 'member.role_changed',
                                          'identity_provider.enabled', 'identity_provider.disabled',
                                          'identity_provider.removed', 'identity_link.revoked', 'domain.removed',
-                                         'service_account.disabled', 'org.legal_hold_set',
+                                         'service_account.disabled', 'service_account.enabled', 'org.legal_hold_set',
                                          'org.legal_hold_released', 'project.grant_set', 'project.grant_removed',
                                          'team.member_added', 'team.role_changed', 'team.member_removed')
                           AND e.recorded_at >= b.since) x
@@ -75,9 +75,9 @@ WITH bound AS (
    WHERE type IN ('identity_provider.enabled', 'identity_provider.disabled', 'identity_provider.removed')
    ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
 ), last_account AS (
-  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, subject_id
+  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, type, subject_id
     FROM later
-   WHERE type = 'service_account.disabled'
+   WHERE type IN ('service_account.disabled', 'service_account.enabled')
    ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
 ), last_hold AS (
   SELECT DISTINCT ON (org_id) org_id, seq, recorded_at, type, subject_id
@@ -144,6 +144,7 @@ WITH bound AS (
          json_build_object('kind', 'service_account', 'org', org_id, 'id', subject_id, 'seq', seq,
                            'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
     FROM last_account
+   WHERE type = 'service_account.disabled'
   UNION ALL
   SELECT org_id, seq,
          json_build_object('kind', 'legal_hold', 'org', org_id, 'id', subject_id, 'seq', seq,

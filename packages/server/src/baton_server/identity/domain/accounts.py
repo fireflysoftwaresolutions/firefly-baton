@@ -52,15 +52,16 @@ class ServiceAccount(AggregateRoot[uuid.UUID]):
         return account, EntryDraft("service_account.created", "service_account", account_id, {})
 
     def set_active(self, active: bool, reason: TextField | None) -> list[EntryDraft]:
-        """Disabling journals ``service_account.disabled``, with the admin's reason (none when a restore applies it
-        again); the caller revokes its tokens in the same unit."""
+        """Disabling journals ``service_account.disabled`` and enabling a disabled account ``service_account.enabled``,
+        each with the admin's reason (none when a restore disables it again); the caller revokes the tokens of a
+        disabled one in the same unit. A status the account has already journals nothing, so a restore can tell an
+        account enabled again after its last disable."""
         if active == self.active:
             return []
         self.active = active
         self.version += 1
-        if active:
-            return []
-        return [EntryDraft("service_account.disabled", "service_account", self.id, {}, (reason,) if reason else ())]
+        kind = "service_account.enabled" if active else "service_account.disabled"
+        return [EntryDraft(kind, "service_account", self.id, {}, (reason,) if reason else ())]
 
 
 @dataclass(slots=True, eq=False)
