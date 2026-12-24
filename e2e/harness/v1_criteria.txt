@@ -353,7 +353,7 @@ AC-354	open	All projects lists Live and History, and My agents offers two equal 
 AC-355	open	The inbox lists first what waits on you
 AC-356	named	A teammate's reason reaches the agent as their own text
 AC-357	named	A viewer reads and never writes
-AC-358	open	Revoking a grant hands the work over
+AC-358	named	Revoking a grant hands the work over
 AC-359	open	A chat saves a new plan, and chat hosts list the core set
 AC-360	open	A member is found by email, and an import that maps others needs the admin token
 AC-361	open	An import with a broken audit chain says so and exits 3
