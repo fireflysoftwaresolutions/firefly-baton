@@ -357,6 +357,81 @@ def test_the_sweep_never_enters_a_junction(folder: WatchedFolder, tmp_path: Path
     assert _recorded(observer, junction) == []
 
 
+def _windows_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Windows look on macOS and Linux too: a symbolic link stands in for the junction, and the system's own calls
+    for the handle Windows opens on the file itself and for that handle's final path."""
+    if sys.platform == "win32":
+        return
+    monkeypatch.setattr(observe, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    monkeypatch.setattr(observe, "open_attributes", lambda path: os.open(path, flags), raising=False)
+    monkeypatch.setattr(observe, "final_path", _descriptor_path, raising=False)
+
+
+def _descriptor_path(descriptor: int) -> str:
+    if sys.platform == "darwin":
+        import fcntl
+
+        return fcntl.fcntl(descriptor, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0").decode()
+    return os.readlink(f"/proc/self/fd/{descriptor}")
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        "after the folder check",
+        pytest.param(
+            "after the handle's check",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows renames no folder a handle holds open"),
+        ),
+    ],
+)
+def test_on_windows_a_folder_swapped_for_a_junction_before_a_files_look_gives_nothing_from_outside(
+    folder: WatchedFolder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """Windows has no openat: the file's parent is checked, then the file is looked at by path, and a file under 64
+    bytes is never opened to be hashed. A junction swapped in between must give neither its size nor its times: the
+    look opens the file itself, checks that handle's final path, and keeps lstat's facts only for that same file."""
+    _windows_look(monkeypatch)
+    plans = Path(folder.root) / "plans"
+    plans.mkdir()
+    (plans / "a.md").write_bytes(b"i" * 40)
+    outside = tmp_path / "private" / "plans"
+    outside.mkdir(parents=True)
+    (outside / "a.md").write_bytes(b"o" * 50)
+    swapped: list[bool] = []
+
+    def swap() -> None:
+        if not swapped:
+            swapped.append(True)
+            plans.rename(Path(folder.root) / "plans-before")
+            _link_folder(plans, outside)
+
+    if moment == "after the folder check":
+        checked = observe.Observer._confined
+
+        def confined(observer: Observer, absolute: str) -> bool:
+            inside = checked(observer, absolute)
+            swap()
+            return inside
+
+        monkeypatch.setattr(observe.Observer, "_confined", confined)
+    else:
+        resolved = cast(Any, observe).final_path
+
+        def final(descriptor: int) -> str:
+            path = cast(str, resolved(descriptor))
+            swap()
+            return path
+
+        monkeypatch.setattr(observe, "final_path", final, raising=False)
+
+    found = _recorded(_observer(folder, tmp_path / "data", Clock()), plans / "a.md")
+
+    assert swapped == [True]
+    assert found == []
+
+
 def test_on_windows_a_folder_that_becomes_a_junction_during_a_sweep_never_gives_an_outside_files_size(
     folder: WatchedFolder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -364,8 +439,7 @@ def test_on_windows_a_folder_that_becomes_a_junction_during_a_sweep_never_gives_
     A folder can become a junction between two of its files, and a file under 64 bytes is never opened, so only the
     check of each file's own parent keeps an outside file's size and modification time out. On macOS and Linux the
     Windows look runs here, with a symbolic link in place of the junction."""
-    if sys.platform != "win32":
-        monkeypatch.setattr(observe, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+    _windows_look(monkeypatch)
     plans = Path(folder.root) / "plans"
     plans.mkdir()
     outside = tmp_path / "private" / "plans"

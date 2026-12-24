@@ -561,8 +561,31 @@ class Observer:
     def _look(self, absolute: str, holder: int | None) -> os.stat_result:
         """``lstat`` of ``absolute`` in the folder :meth:`_reach` gave."""
         if holder is None:
+            if sys.platform == "win32":
+                return self._windows_look(absolute)
             return os.lstat(absolute)
         return os.stat(self._names(absolute)[-1], dir_fd=holder, follow_symlinks=False)
+
+    def _windows_look(self, absolute: str) -> os.stat_result:
+        """``lstat`` of ``absolute`` that is the folder's own file (Windows has no ``openat``): a handle opened on the
+        path itself, a reparse point not followed and only its attributes read, so a cloud file is never recalled;
+        the handle's final path must be in the folder, and ``lstat``'s facts count only when they are that same file
+        (volume and file id). A junction swapped in after the parent's check, or after the handle's, gives nothing."""
+        if sys.platform != "win32":
+            raise OSError(errno.ENOSYS, "the Windows look runs on Windows", absolute)
+        descriptor = open_attributes(absolute)
+        try:
+            if not self._inside(dos_path(final_path(descriptor))):
+                raise OSError(errno.ELOOP, LEADS_OUT, absolute)
+            facts = os.lstat(absolute)
+            held = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
+        if facts.st_ino == 0:  # lstat could not open the file and read its id: what it found cannot be told apart
+            raise OSError(errno.EBUSY, "the file could not be looked at by its id", absolute)
+        if (facts.st_dev, facts.st_ino) != (held.st_dev, held.st_ino):
+            raise OSError(errno.ELOOP, LEADS_OUT, absolute)
+        return facts
 
     def _open(self, absolute: str) -> int:
         """A descriptor to read the file at ``absolute``, which is still in the folder; ``OSError`` otherwise.
@@ -686,6 +709,36 @@ if sys.platform == "win32":
     import functools
     import msvcrt
     from ctypes import wintypes
+
+    _FILE_READ_ATTRIBUTES = 0x80
+    _SHARE_ALL = 0x1 | 0x2 | 0x4  # FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_SHARE_DELETE
+    _OPEN_EXISTING = 3
+    _OPEN_ITSELF = 0x00200000 | 0x02000000  # FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS (a folder too)
+
+    @functools.cache
+    def _create_file_function() -> Any:
+        function = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+        function.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        function.restype = wintypes.HANDLE
+        return function
+
+    def open_attributes(path: str) -> int:
+        """A descriptor on ``path`` itself that reads only its attributes: a reparse point is opened, never what it
+        names, and a cloud file is not recalled. ``OSError`` with the system's error when it cannot be opened."""
+        handle = _create_file_function()(
+            path, _FILE_READ_ATTRIBUTES, _SHARE_ALL, None, _OPEN_EXISTING, _OPEN_ITSELF, None
+        )
+        if handle is None or handle == wintypes.HANDLE(-1).value:  # INVALID_HANDLE_VALUE
+            raise ctypes.WinError(ctypes.get_last_error())
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY)
 
     @functools.cache
     def _final_path_function() -> Any:
