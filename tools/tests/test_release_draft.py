@@ -13,8 +13,10 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "ci" / "release_draft.sh"
@@ -202,3 +204,55 @@ def test_a_wrong_call_stops_with_exit_2_and_asks_github_nothing(release: Release
     assert result.returncode == 2, result.stdout + result.stderr
     assert "usage: release_draft.sh" in result.stderr
     assert release.calls() == []
+
+
+# --- the read-only check before the image is pushed ------------------------------------------------------------------
+
+
+def _check(release: Release) -> subprocess.CompletedProcess[str]:
+    return _run(release, "check", REPOSITORY, TAG)
+
+
+def test_check_stops_a_rerun_of_a_published_release(release: Release) -> None:
+    _given(release, "published", held=BUILT)
+
+    result = _check(release)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"::error::{TAG} is already published: a re-run of its release pushes, signs and attests nothing" in (
+        result.stdout
+    )
+    assert [call.split(" ", 2)[:2] for call in release.calls()] == [["release", "view"]]
+
+
+@pytest.mark.parametrize("state", ["none", "draft"])
+def test_check_passes_a_tag_without_a_published_release_and_changes_nothing(release: Release, state: str) -> None:
+    _given(release, state)
+
+    result = _check(release)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{TAG} has no published release" in result.stdout
+    assert [call.split(" ", 2)[:2] for call in release.calls()] == [["release", "view"]]
+    assert (release.gh / "state").read_text(encoding="utf-8").strip() == state
+
+
+def test_check_stops_on_an_error_of_the_api(release: Release) -> None:
+    _given(release, "error")
+
+    result = _check(release)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"::error::gh release view {TAG} failed, so the state of its release is unknown: HTTP 502" in result.stdout
+
+
+def test_the_image_is_pushed_only_after_a_read_only_job_found_no_published_release() -> None:
+    workflow = cast("dict[str, Any]", yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text()))
+    jobs = cast("dict[str, dict[str, Any]]", workflow["jobs"])
+    state = jobs["release-state"]
+
+    assert state["permissions"] == {"contents": "read"}
+    assert [step["run"] for step in state["steps"] if "run" in step] == [
+        'bash source/tools/ci/release_draft.sh check "${GITHUB_REPOSITORY}" "${TAG}"'
+    ]
+    assert "release-state" in jobs["ghcr"]["needs"]

@@ -14,6 +14,7 @@
 #                   check, a start on PostgreSQL, a vulnerability scan, an SBOM with the console's npm packages
 #   integrations    the integrations people install from a file, as zips, the cloud setups stamped with the SHA-256
 #                   of the release's install.sh, and the release notes
+#   release-state   read-only: the tag's release is not published yet, so a re-run of a published release stops here
 #   ghcr            the image on ghcr.io, signed with cosign (keyless) and its SBOM attested     [environment release]
 #   github-release  the release as a draft, every file uploaded with its build provenance attestation, SHA256SUMS
 #                   of every file signed, then published                                     [environment release]
@@ -304,9 +305,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  release-state:
+    # A re-run of a published release's workflow must push, sign and attest nothing: this job, which can only read,
+    # stops it before the ghcr job writes a package. github-release checks the state again before its upload.
+    name: the tag's release is not published yet
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') # with the verify job's gate, the release stays out of `dev ci --run`
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # read the tag's release
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          sparse-checkout: tools/ci
+      - name: The tag's release is a draft or does not exist (tools/ci/release_draft.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash source/tools/ci/release_draft.sh check "${GITHUB_REPOSITORY}" "${TAG}"
+
   ghcr:
     name: publish the image to ghcr.io (cosign signature, SBOM attestation)
-    needs: [verify, python, installers, image, integrations]
+    needs: [verify, python, installers, image, integrations, release-state]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:

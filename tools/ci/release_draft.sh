@@ -2,10 +2,14 @@
 # The GitHub release of a tag, as the release workflow fills it: a draft, never a published release, that ends up
 # holding exactly the files the run built.
 #
-# The release workflow's github-release job calls this file instead of holding its body, so that its refusals have
-# tests: tools/tests/test_release_draft.py runs it against a stand-in gh.
+# The release workflow's release-state and github-release jobs call this file instead of holding its body, so that its
+# refusals have tests: tools/tests/test_release_draft.py runs it against a stand-in gh.
 #
 # Usage:
+#   tools/ci/release_draft.sh check REPOSITORY TAG
+#     Read-only, before the image is pushed: stops when the tag's release is already published, so that a re-run of
+#     a published release pushes, signs and attests nothing. A token that cannot see drafts reads a draft as no
+#     release, which passes too.
 #   tools/ci/release_draft.sh fill REPOSITORY TAG ASSETS NOTES
 #     Creates the tag's release as a draft with the notes file NOTES when the tag has none. Stops before any upload
 #     when the release is already published (a published release takes no file) or when the draft holds a file that
@@ -19,7 +23,7 @@
 set -euo pipefail
 
 usage() {
-    printf 'usage: release_draft.sh fill REPOSITORY TAG ASSETS NOTES\n%s\n' "$1" >&2
+    printf 'usage: release_draft.sh check REPOSITORY TAG | fill REPOSITORY TAG ASSETS NOTES\n%s\n' "$1" >&2
     exit 2
 }
 
@@ -45,6 +49,14 @@ read_state() { # <repository> <tag>
         return 0
     fi
     refuse "gh release view $2 failed, so the state of its release is unknown: ${message}"
+}
+
+check() { # <repository> <tag>
+    read_state "$1" "$2"
+    if [ "$STATE" = published ]; then
+        refuse "$2 is already published: a re-run of its release pushes, signs and attests nothing; release a new patch version"
+    fi
+    echo "$2 has no published release (${STATE}): the image may be pushed"
 }
 
 fill() { # <repository> <tag> <assets> <notes>
@@ -79,9 +91,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 case "${1:-}" in
+    check)
+        [ "$#" -eq 3 ] || usage "check takes REPOSITORY TAG"
+        check "$2" "$3"
+        ;;
     fill)
         [ "$#" -eq 5 ] || usage "fill takes REPOSITORY TAG ASSETS NOTES"
         fill "$2" "$3" "$4" "$5"
         ;;
-    *) usage "the first argument is fill" ;;
+    *) usage "the first argument is check or fill" ;;
 esac
