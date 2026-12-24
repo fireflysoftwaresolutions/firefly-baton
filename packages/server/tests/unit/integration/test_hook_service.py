@@ -931,6 +931,29 @@ async def test_every_call_of_a_split_replay_of_a_session_born_offline_counts_the
     assert conflict.payload["outage_from"] == format_time(born)  # type: ignore[attr-defined]
 
 
+async def test_a_later_call_of_a_split_replay_finds_its_session_without_renewing_or_resuming_it() -> None:
+    """A replay never extends a session's lease (P15): the calls after the first bring no start and no server
+    session, and they find the session the first call created as it is, with no ``session.resumed``."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    born = world.clock.advance(minutes=2)  # a session starts on Ana's laptop, offline
+    edited = world.clock.advance(minutes=2)
+    world.clock.advance(minutes=6)  # baton answers again
+    first = offline_batch(offline_session_edit("docs/a.md", 2, edited), start=born_offline_start(born))
+    created = (await world.hooks.replay(device_principal("ana"), first)).wire()["sessions"]
+    session = world.state.sessions[decode(created[0]["session"], "ses")]
+    lease_end = session.lease_end
+    world.clock.advance(minutes=4)
+
+    second = (
+        await world.hooks.replay(device_principal("ana"), offline_batch(offline_session_edit("src/a.py", 4, edited)))
+    ).wire()
+
+    assert second["sessions"] == created
+    assert world.state.sessions[session.id].lease_end == lease_end
+    assert world.entries("session.resumed") == []
+
+
 @pytest.mark.parametrize(
     "written",
     [

@@ -715,8 +715,9 @@ class HookService:
         )
 
     async def _replay_session(self, principal: Principal, entry: Mapping[str, Any]) -> tuple[Session, dt.datetime]:
-        """The session a buffered local session's events belong to: the named one when it is the device's, else the
-        one its start creates or resumes now; and the time the outage started for it. A session the start creates is
+        """The session a buffered local session's events belong to: the named one when it is the device's; for a call
+        that brings no start, the live session its host session has, as it is; else the one its start creates or
+        resumes now; and the time the outage started for it. A session the start creates is
         born offline and keeps the start its device buffered, between the outage buffer's 7 days before it and its own
         start (``Session.start``), so the later calls of a replay split over several calls, which bring no start,
         count from it too (D456)."""
@@ -727,10 +728,15 @@ class HookService:
             except (InvalidTypeIdError, NotFound):
                 raise NotFound("session") from None
             return session, await self._last_contact(session, entry.get("events") or [])
-        start = entry.get("start") or next(iter(entry.get("events") or []), None)
+        buffered = entry.get("start")
+        start = buffered or next(iter(entry.get("events") or []), None)
         if start is None:
             raise ValidationFailed("A local session replays its start or its events.", errors=[("/sessions", "empty")])
         request = replace(start_request({**start, "event": "session.start"}), outage_from=client_info(start).time)
+        if not buffered:  # a later call of a split replay: the session its first call started, never renewed
+            live = await self._sessions.live_host_session(principal, request)
+            if live is not None:
+                return live, await self._last_contact(live, entry.get("events") or [])
         started = await self._sessions.start(principal, request)
         return started.session, await self._last_contact(started.session, entry.get("events") or [])
 

@@ -297,6 +297,17 @@ class SessionService(ConsoleSessionStarter):
         token = await self._issue(principal, session)
         return StartedSession(session, token, False, project, adoption)
 
+    async def live_host_session(self, principal: Principal, request: SessionStartRequest) -> Session | None:
+        """The live session ``request``'s host session already has on the caller's device, as it is: what a later
+        call of a split replay acts in, since a replay never resumes a session or extends its lease (P15). None when
+        the start names no host session or the device has none live."""
+        if request.host_session_id is None or principal.device_id is None:
+            return None
+        found = await self._sessions.find_live(
+            principal.org_id, principal.device_id, request.host_kind, request.host_session_id
+        )
+        return found if found is not None and found.member_id == principal.member_id else None
+
     async def _named(self, principal: Principal, project_id: uuid.UUID, found: SessionProject | None) -> SessionProject:
         """The project a start names: unknown and invisible projects answer the same 404 (R1.5); a repository remote
         the start also sends must be a source of it."""

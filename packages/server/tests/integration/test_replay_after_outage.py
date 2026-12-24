@@ -351,6 +351,41 @@ async def test_a_split_replay_of_a_session_born_offline_finds_in_its_second_call
     assert kept == born
 
 
+async def test_the_second_call_of_a_split_replay_leaves_the_sessions_lease_as_the_first_call_set_it(
+    context: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """A replay never extends a session's lease (P15): the CLI's second call, with no start and no server session,
+    acts in the session its first call created as it is, journaling no ``session.resumed``."""
+    world = await baton_for(baton, organization)
+    device = principal_of(organization, organization.member_id)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now = await connection.fetchval("SELECT now()")
+    born = now - dt.timedelta(minutes=10)
+    start = born_offline_start(born, remote=f"github.com/{organization.slug}/repo")
+    first = offline_batch(offline_session_edit("docs/a.md", 2, born), start=start, install=INSTALL)
+    created = (await world.unit(lambda: world.hooks.replay(device, first))).wire()["sessions"]
+    session_id = decode(created[0]["session"], "ses")
+
+    async def lease_and_resumes() -> tuple[dt.datetime, int]:
+        async with baton.transaction("baton_app", organization.id) as connection:
+            lease = await connection.fetchval(
+                "SELECT lease_end FROM baton.sessions WHERE org_id = $1 AND id = $2", organization.id, session_id
+            )
+            resumes = await connection.fetchval(
+                "SELECT count(*) FROM journal_entries WHERE org_id = $1 AND type = 'session.resumed'", organization.id
+            )
+        return lease, resumes
+
+    before = await lease_and_resumes()
+    second = offline_batch(offline_session_edit("src/a.py", 4, born), install=INSTALL)
+
+    result = (await world.unit(lambda: world.hooks.replay(device, second))).wire()
+
+    assert result["sessions"] == created
+    assert await lease_and_resumes() == before
+    assert before[1] == 0
+
+
 async def test_a_session_born_offline_whose_start_time_is_in_whole_seconds_finds_the_claim_granted_meanwhile(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
