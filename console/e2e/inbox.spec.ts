@@ -227,8 +227,8 @@ test.describe('Inbox', () => {
     // The sheet slides in: measure both chips in one frame once it has stopped, or the move between two reads shows.
     await page.locator('dialog.sheet').evaluate((sheet) => Promise.all(sheet.getAnimations({subtree: true}).map((one) => one.finished)));
     const [passed, observed] = await chips.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
-    // The design system's gap between chips (--space-2), on one line or when they wrap.
-    if (observed.y === passed.y) expect(observed.x - (passed.x + passed.width)).toBeGreaterThanOrEqual(8);
+    // The design system's gap between chips (--space-2), on one line (tops within a pixel) or when they wrap.
+    if (Math.abs(observed.y - passed.y) < 1) expect(observed.x - (passed.x + passed.width)).toBeGreaterThanOrEqual(8);
     else expect(observed.y - (passed.y + passed.height)).toBeGreaterThanOrEqual(8);
   });
 
