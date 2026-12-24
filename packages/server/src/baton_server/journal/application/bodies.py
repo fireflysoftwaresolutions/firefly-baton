@@ -76,9 +76,7 @@ def verification_body(chain_id: uuid.UUID, result: VerificationResult, verified_
     }
 
 
-def _text_body(
-    field: str, text_id: uuid.UUID, commitment: str, view: TextView | None, book: ReferenceBook
-) -> dict[str, Any]:
+def _text_body(field: str, commitment: str, view: TextView | None, book: ReferenceBook) -> dict[str, Any]:
     gone = view is None or view.erased or view.body is None
     text: dict[str, Any] | None = None
     if view is not None and view.body is not None and not view.erased:
@@ -101,8 +99,7 @@ def entry_body(entry: Entry, book: ReferenceBook, texts: Mapping[uuid.UUID, Text
         "attribution": book.attribution(entry.attribution, entry.recorded_at),
         "payload": dict(entry.payload),
         "texts": [
-            _text_body(field, text_id, commitment, texts.get(text_id), book)
-            for field, text_id, commitment in entry.text_refs
+            _text_body(field, commitment, texts.get(text_id), book) for field, text_id, commitment in entry.text_refs
         ],
         "client": {
             "seq": entry.client.seq,

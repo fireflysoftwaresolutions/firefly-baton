@@ -435,7 +435,7 @@ def decide(actor: Actor, unit: Unit, change: Change) -> Assignment:
         informed_added=result.informed_added,
         informed_removed=result.informed_removed,
         reason=reason,
-        release_lock=_releases_lock(actor, unit, result),
+        release_lock=_releases_lock(unit, result),
         warnings=_warnings(change, result),
     )
 
@@ -782,7 +782,7 @@ def require_may_work(pointer: str, candidate: Candidate) -> None:
     raise error
 
 
-def _releases_lock(actor: Actor, unit: Unit, result: Assignment) -> bool:
+def _releases_lock(unit: Unit, result: Assignment) -> bool:
     """An item's lock goes when its work changes hands: the holder hands it on or back, or a maintainer delegates
     it (R24.5, R54.7); moving it between the holder and the holder's own agents keeps it."""
     if unit.kind is not UnitKind.ITEM or unit.lock_holder is None or not result.responsible_changed:

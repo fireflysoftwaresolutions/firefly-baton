@@ -228,7 +228,7 @@ def _pattern_rows(claim: Claim, start: int) -> list[dict[str, Any]]:
     ]
 
 
-def _effective_end(decided: ColumnElement[Any] | None = None) -> ColumnElement[Any]:
+def _effective_end() -> ColumnElement[Any]:
     """claims.md "Leases and effective expiry", in SQL (the claim joined to its session and carrying handoff), as
     ``Claim.effective_end`` decides it: a connector claim ends by its own lease, not its session's (ADR 0040);
     ``least`` skips a null, as the domain skips a missing end."""
