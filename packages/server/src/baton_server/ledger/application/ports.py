@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.domain.accounting import ActiveInterval
 from baton_server.ledger.domain.approvals import Approval, TargetKind
 from baton_server.ledger.domain.checks import Check
@@ -51,7 +52,9 @@ class ResultQuery:
 
 
 class ResultRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Result | None: ...
+    """With ``moment``, a read answers the results as they stood at that past moment (ADR 0036)."""
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: AsOf | None = None) -> Result | None: ...
     async def get_live(self, org_id: uuid.UUID, natural_key: str) -> Result | None:
         """The result of this natural key that is not superseded (``results_natural_uq``)."""
         ...
@@ -61,9 +64,15 @@ class ResultRepository(Protocol):
         ...
 
     async def save(self, result: Result, *, based_on: int) -> None: ...
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]: ...
-    async def list(self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest) -> Page[Result]: ...
-    async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Result]: ...
+    async def list(
+        self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Result]: ...
+    async def by_nodes(
+        self, org_id: uuid.UUID, refs: Collection[NodeRef], *, moment: AsOf | None = None
+    ) -> Mapping[NodeRef, Result]:
         """The live result each node names: ``commit:<sha>`` and ``file:<blob hash>`` by their details (the newest
         when several repositories hold one), the others by id."""
         ...
@@ -83,7 +92,7 @@ class ResultRepository(Protocol):
         ...
 
     async def newest_dataset_versions(
-        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef], *, moment: AsOf | None = None
     ) -> Mapping[DatasetRef, Result]:
         """The newest live ``dataset_version`` result of each dataset (``details.dataset`` equal: namespace, name and
         partition), newest by ``(recorded_at, id)``; datasets without one are absent (R44.5)."""
@@ -93,9 +102,9 @@ class ResultRepository(Protocol):
 class CheckRepository(Protocol):
     async def add(self, check: Check) -> None: ...
     async def for_results(
-        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, list[Check]]:
-        """Each result's checks, newest first (``checks_result_ix``)."""
+        """Each result's checks, newest first (``checks_result_ix``); as of ``moment``, those recorded by then."""
         ...
 
     async def many(self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Check]: ...
@@ -136,12 +145,17 @@ class FindingRepository(Protocol):
         """The ``findings`` row and one ``citations`` row per citation; texts as their text ids."""
         ...
 
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
-        """With its citations in ordinal order; an erased text reads as None."""
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: AsOf | None = None) -> Finding | None:
+        """With its citations in ordinal order; an erased text reads as None; as of ``moment``, the finding and its
+        citations as they stood then."""
         ...
 
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]: ...
-    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]: ...
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Finding]: ...
+    async def list(
+        self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Finding]: ...
     async def citations(self, org_id: uuid.UUID, citation_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Citation]:
         """Citations by id, with the finding they belong to (``finding_result_id``)."""
         ...
@@ -158,9 +172,14 @@ class FindingRepository(Protocol):
 class ApprovalRepository(Protocol):
     async def add(self, approval: Approval) -> None: ...
     async def for_targets(
-        self, org_id: uuid.UUID, target_kind: TargetKind, target_ids: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        target_kind: TargetKind,
+        target_ids: Collection[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
     ) -> Mapping[uuid.UUID, list[Approval]]:
-        """Each target's approvals, newest first (``approvals_target_ix``)."""
+        """Each target's approvals, newest first (``approvals_target_ix``); as of ``moment``, as they stood then."""
         ...
 
     async def many(self, org_id: uuid.UUID, approval_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Approval]: ...
@@ -201,10 +220,12 @@ class TraceGraph(Protocol):
         """Insert the edges; one already there (``trace_edges_uq``) is kept as it is."""
         ...
 
-    async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
+    async def walk(
+        self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[WalkStep]:
         """ADR 0012's recursive walk: up follows edges from a node, down edges to it, both either way; at most
         ``hops`` deep; each edge once, at its smallest depth; paged by ``(depth, created_at, id)``; an edge that a
-        ``baton:retracts`` edge names is not followed."""
+        ``baton:retracts`` edge names is not followed. As of ``moment``, only the edges written by then."""
         ...
 
 

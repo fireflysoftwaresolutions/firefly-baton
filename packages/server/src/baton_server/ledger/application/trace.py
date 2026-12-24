@@ -275,7 +275,10 @@ class TraceService:
             raise NotFound("node")
         visible = frozenset(await self._access.roles(principal))
         page = await self._graph.walk(
-            principal.org_id, WalkQuery(starts, direction, query.hops, relations, visible), query.page
+            principal.org_id,
+            WalkQuery(starts, direction, query.hops, relations, visible),
+            query.page,
+            moment=query.moment,
         )
         reached = {ref for step in page.items for ref in (step.edge.from_ref, step.edge.to_ref)} - set(starts)
         described = await self.describe(principal, reached)

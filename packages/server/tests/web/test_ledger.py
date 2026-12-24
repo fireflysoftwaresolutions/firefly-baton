@@ -12,6 +12,7 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import encode
+from baton_server.journal.application.api import Journal
 from baton_server.ledger.adapters.web.controller import LedgerController
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.bodies import LedgerBodies
@@ -37,6 +38,8 @@ from baton_server.ledger.application.trace import TraceService
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.ledger.test_ledger_services import (
     ANA,
     ANAS_SESSION,
@@ -102,6 +105,7 @@ async def web() -> AsyncIterator[Web]:
         AccountingService: harness.accounting,
         FindingService: harness.finding_service,
         References: references,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)

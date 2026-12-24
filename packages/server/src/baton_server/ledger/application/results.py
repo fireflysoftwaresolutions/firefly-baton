@@ -22,7 +22,7 @@ from pyfly.container import Provider, service
 
 from baton_protocol.ids import decode, encode, is_typeid
 from baton_protocol.problems import ProblemType
-from baton_server.journal.application.api import Entry, Journal
+from baton_server.journal.application.api import AsOf, Entry, Journal
 from baton_server.ledger.application.access import LedgerAccess, require_scope
 from baton_server.ledger.application.commands import (
     ApproveResult,
@@ -207,23 +207,33 @@ class ResultService:
             edges.append(TraceEdge(uuid7(), org_id, from_ref, relation, to_ref, entry_id, now, project_id))
         await self._graph.add(edges)
 
-    async def _result(self, principal: Principal, result_id: uuid.UUID) -> Result:
-        result = await self._results.get(principal.org_id, result_id)
+    async def _result(self, principal: Principal, result_id: uuid.UUID, moment: AsOf | None = None) -> Result:
+        """The result the caller may see; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when it was
+        recorded later and the caller sees it now)."""
+        result = await self._results.get(principal.org_id, result_id, moment=moment)
         if result is None:
+            if moment is not None:
+                present = await self._results.get(principal.org_id, result_id)
+                if present is not None:
+                    await self._access.require_visible(principal, present.project_id, "result")
+                    raise NotFound.did_not_exist("result", moment.committed_at)
             raise NotFound("result")
         await self._access.require_visible(principal, result.project_id, "result")
         return result
 
-    async def views(self, principal: Principal, results: Sequence[Result]) -> list[ResultView]:
-        """Results with their checks, approvals and item ids, in one query per kind of record."""
+    async def views(
+        self, principal: Principal, results: Sequence[Result], *, moment: AsOf | None = None
+    ) -> list[ResultView]:
+        """Results with their checks, approvals and item ids, in one query per kind of record; as of ``moment``,
+        the checks, approvals and marks as they stood then."""
         if not results:
             return []
         org_id = principal.org_id
         ids = [result.id for result in results]
-        checks = await self._checks.for_results(org_id, ids)
-        approvals = await self._approvals.for_targets(org_id, TargetKind.RESULT, ids)
+        checks = await self._checks.for_results(org_id, ids, moment=moment)
+        approvals = await self._approvals.for_targets(org_id, TargetKind.RESULT, ids, moment=moment)
         items = await self._items.item_summaries(org_id, {r.item_id for r in results if r.item_id is not None})
-        marks = await self._marks.marks(org_id, results, frozenset(await self._access.roles(principal)))
+        marks = await self._marks.marks(org_id, results, frozenset(await self._access.roles(principal)), moment=moment)
         return [
             ResultView(
                 result,
@@ -397,8 +407,8 @@ class ResultService:
 
     async def get(self, query: GetResult) -> ResultView:
         require_scope(query.principal, Scope.READ)
-        result = await self._result(query.principal, query.result_id)
-        return (await self.views(query.principal, [result]))[0]
+        result = await self._result(query.principal, query.result_id, query.moment)
+        return (await self.views(query.principal, [result], moment=query.moment))[0]
 
     async def list_results(self, query: ListResults) -> Page[ResultView]:
         principal = query.principal
@@ -426,8 +436,9 @@ class ResultService:
                 sha=query.sha,
             ),
             query.page,
+            moment=query.moment,
         )
-        return Page(await self.views(principal, list(page.items)), page.next_cursor)
+        return Page(await self.views(principal, list(page.items), moment=query.moment), page.next_cursor)
 
     # -- checks --------------------------------------------------------------------------------------------------
 

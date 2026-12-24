@@ -27,7 +27,6 @@ WAITING: frozenset[str] = frozenset(
         "getDecision",
         "getDeliveryPolicy",
         "getDevice",
-        "getFinding",
         "getImport",
         "getInitiative",
         "getInitiativeDeliveryPolicy",
@@ -37,7 +36,6 @@ WAITING: frozenset[str] = frozenset(
         "getPolicyDefaults",
         "getPresence",
         "getProjectPolicy",
-        "getResult",
         "getRun",
         "listActivities",
         "listAgents",
@@ -50,7 +48,6 @@ WAITING: frozenset[str] = frozenset(
         "listDependencies",
         "listDevices",
         "listDocumentAliases",
-        "listFindings",
         "listImports",
         "listInbox",
         "listInitiatives",
@@ -65,7 +62,6 @@ WAITING: frozenset[str] = frozenset(
         "listPolicyVersions",
         "listProjectGrants",
         "listProjects",
-        "listResults",
         "listRunMessages",
         "listRuns",
         "listServiceAccounts",
@@ -77,7 +73,6 @@ WAITING: frozenset[str] = frozenset(
         "reportProject",
         "reportStandup",
         "resolveProject",
-        "walkTrace",
     }
 )
 """The contract's reads that take ``AsOf`` and refuse it until their contexts read their tables as of a moment."""

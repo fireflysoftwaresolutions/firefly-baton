@@ -2,10 +2,13 @@
 its command or query on pyfly's buses, the mutating ones through the command gateway (one unit with the idempotency
 key). Authorization follows each operation's ``x-baton-authorization``; who may approve, and what a reader may see, is
 the handler's. Result and check kinds, and a check's evidence, are validated by the registry version they name.
+The reads of results, findings and the trace run in ``StateReads``: they answer ``Baton-Journal-Position`` and, with
+``as_of``, the ledger as it stood at that moment with ``Baton-As-Of`` (ADR 0036).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from pyfly.container import rest_controller
@@ -13,7 +16,7 @@ from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from baton_server.ledger.adapters.web.models import (
     ApprovalCreate,
@@ -46,6 +49,8 @@ from baton_server.ledger.domain.results import DatasetRef, HeldClaim, ResultDeta
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.versions import etag
+from baton_server.shared.web.as_of import ReadAt, StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import (
@@ -182,9 +187,16 @@ def _created(body: dict[str, Any]) -> Answer:
 @rest_controller
 @request_mapping("/v1")
 class LedgerController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
+
+    async def _read(self, principal: Principal, as_of: str | None, query: Any) -> tuple[Any, ReadAt]:
+        """``query`` in ``StateReads``, as of the moment ``as_of`` names (the present without one)."""
+        return await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(replace(query, moment=moment))
+        )
 
     # -- results -------------------------------------------------------------------------------------------------
 
@@ -201,9 +213,11 @@ class LedgerController:
         sha: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListResults(
-            current_principal(),
+            principal,
             PageRequest.of(limit, cursor),
             project_id=query_id(project, "prj", "project"),
             item=item,
@@ -213,7 +227,8 @@ class LedgerController:
             unattributed=query_bool(unattributed, "unattributed"),
             sha=sha,
         )
-        return json_answer(await self._queries.query(query))
+        found, at = await self._read(principal, as_of, query)
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/results")
     @pre_authorize(LEDGER)
@@ -222,9 +237,10 @@ class LedgerController:
 
     @get_mapping("/results/{result_id}")
     @pre_authorize(READ)
-    async def get_result(self, result_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetResult(current_principal(), path_id(result_id, "res", "result")))
-        return json_answer(body, version=body["version"])
+    async def get_result(self, result_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        body, at = await self._read(principal, as_of, GetResult(principal, path_id(result_id, "res", "result")))
+        return JSONResponse(body, headers={"ETag": etag(body["version"]), **at.headers()})
 
     @post_mapping("/results/{result_id}/checks")
     @pre_authorize(LEDGER)
@@ -276,9 +292,11 @@ class LedgerController:
         mark: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListFindings(
-            current_principal(),
+            principal,
             PageRequest.of(limit, cursor),
             project_id=query_id(project, "prj", "/query/project"),
             item=item,
@@ -287,7 +305,8 @@ class LedgerController:
             cites=cites,
             mark=mark,
         )
-        return json_answer(await self._queries.query(query))
+        found, at = await self._read(principal, as_of, query)
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/findings")
     @pre_authorize(LEDGER)
@@ -296,9 +315,10 @@ class LedgerController:
 
     @get_mapping("/findings/{result_id}")
     @pre_authorize(READ)
-    async def get_finding(self, result_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetFinding(current_principal(), path_id(result_id, "res", "finding")))
-        return json_answer(body, version=body["result"]["version"])
+    async def get_finding(self, result_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        body, at = await self._read(principal, as_of, GetFinding(principal, path_id(result_id, "res", "finding")))
+        return JSONResponse(body, headers={"ETag": etag(body["result"]["version"]), **at.headers()})
 
     # -- trace ---------------------------------------------------------------------------------------------------
 
@@ -312,16 +332,19 @@ class LedgerController:
         hops: QueryParam[int | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = WalkTrace(
-            current_principal(),
+            principal,
             node,
             PageRequest.of(limit, cursor),
             direction=direction or "both",
             hops=hops if hops is not None else 1,
             relations=tuple(request.query_params.getlist("relation")),
         )
-        return json_answer(await self._queries.query(query))
+        found, at = await self._read(principal, as_of, query)
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/trace/links")
     @pre_authorize(LEDGER)

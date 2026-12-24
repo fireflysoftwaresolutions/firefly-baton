@@ -14,6 +14,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.bodies import Body
 from baton_server.ledger.domain.findings import NewCitation
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
@@ -79,6 +80,8 @@ class RecordFinding(Command[Body]):
 class GetFinding(Query[Body]):
     principal: Principal
     result_id: uuid.UUID
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,8 @@ class ListFindings(Query[Body]):
     cites: str | None = None
     """A source URI, a DOI or a result's ``res_`` TypeID."""
     mark: str | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +132,8 @@ class CreateTraceLink(Command[Body]):
 class GetResult(Query[Body]):
     principal: Principal
     result_id: uuid.UUID
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +147,8 @@ class ListResults(Query[Body]):
     state: str | None = None
     unattributed: bool | None = None
     sha: str | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -150,6 +159,8 @@ class WalkTrace(Query[Body]):
     direction: str = "both"
     hops: int = 1
     relations: tuple[str, ...] = field(default_factory=tuple[str, ...])
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)

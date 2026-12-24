@@ -17,7 +17,7 @@ from typing import Any
 from pyfly.container import Provider, service
 
 from baton_protocol.ids import decode, is_typeid
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.ledger.application.access import LedgerAccess, require_scope
 from baton_server.ledger.application.commands import GetFinding, ListFindings, RecordFinding
 from baton_server.ledger.application.ports import (
@@ -204,31 +204,46 @@ class FindingService:
         view = (await self._results.views(principal, [stored]))[0]
         return FindingView(view, finding, ())
 
-    async def _used_by(self, principal: Principal, finding: Finding) -> list[uuid.UUID]:
-        """Results derived from the finding (``wasDerivedFrom`` to it), the ones the reader may see, by id."""
+    async def _used_by(self, principal: Principal, finding: Finding, moment: AsOf | None) -> list[uuid.UUID]:
+        """Results derived from the finding (``wasDerivedFrom`` to it), the ones the reader may see, by id; as of
+        ``moment``, those derived by then."""
         roles = frozenset(await self._access.roles(principal))
         query = WalkQuery((finding.node,), Direction.DOWN, 1, frozenset({Relation.WAS_DERIVED_FROM}), roles)
-        page = await self._graph.walk(principal.org_id, query, PageRequest.of(USED_BY_LIMIT, None))
-        derived = await self._rows.by_nodes(principal.org_id, {step.edge.from_ref for step in page.items})
+        page = await self._graph.walk(principal.org_id, query, PageRequest.of(USED_BY_LIMIT, None), moment=moment)
+        derived = await self._rows.by_nodes(
+            principal.org_id, {step.edge.from_ref for step in page.items}, moment=moment
+        )
         return sorted({result.id for result in derived.values()}, key=str)
 
-    async def _views(self, principal: Principal, findings: Sequence[Finding]) -> list[FindingView]:
-        rows = await self._rows.many(principal.org_id, [f.id for f in findings])
-        results = await self._results.views(principal, [rows[f.id] for f in findings if f.id in rows])
+    async def _views(
+        self, principal: Principal, findings: Sequence[Finding], moment: AsOf | None = None
+    ) -> list[FindingView]:
+        rows = await self._rows.many(principal.org_id, [f.id for f in findings], moment=moment)
+        results = await self._results.views(principal, [rows[f.id] for f in findings if f.id in rows], moment=moment)
         by_id = {view.result.id: view for view in results}
-        return [FindingView(by_id[f.id], f, await self._used_by(principal, f)) for f in findings if f.id in by_id]
+        return [
+            FindingView(by_id[f.id], f, await self._used_by(principal, f, moment)) for f in findings if f.id in by_id
+        ]
 
     async def get_finding(self, query: GetFinding) -> FindingView:
+        """``getFinding``; as of ``query.moment``, the finding with its citations, checks and marks as they stood
+        then (404 ``did_not_exist_as_of`` when it was recorded later and the caller sees it now)."""
         principal = query.principal
         require_scope(principal, Scope.READ)
-        result = await self._rows.get(principal.org_id, query.result_id)
+        moment = query.moment
+        result = await self._rows.get(principal.org_id, query.result_id, moment=moment)
+        if result is None and moment is not None:
+            present = await self._rows.get(principal.org_id, query.result_id)
+            if present is not None and present.kind is ResultKind.FINDING:
+                await self._access.require_visible(principal, present.project_id, "finding")
+                raise NotFound.did_not_exist("finding", moment.committed_at)
         if result is None or result.kind is not ResultKind.FINDING:
             raise NotFound("finding")
         await self._access.require_visible(principal, result.project_id, "finding")
-        finding = await self._findings.get().get(principal.org_id, result.id)
+        finding = await self._findings.get().get(principal.org_id, result.id, moment=moment)
         if finding is None:
             raise NotFound("finding")
-        return (await self._views(principal, [finding]))[0]
+        return (await self._views(principal, [finding], moment))[0]
 
     async def list_findings(self, query: ListFindings) -> Page[FindingView]:
         principal = query.principal
@@ -255,8 +270,9 @@ class FindingService:
                 mark=parse_enum(FindingMark, query.mark, "/query/mark") if query.mark is not None else None,
             ),
             query.page,
+            moment=query.moment,
         )
-        return Page(await self._views(principal, list(page.items)), page.next_cursor)
+        return Page(await self._views(principal, list(page.items), query.moment), page.next_cursor)
 
     async def findings_of(self, principal: Principal, result_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
         return await self._findings.get().many(principal.org_id, result_ids)

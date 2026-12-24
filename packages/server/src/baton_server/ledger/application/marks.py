@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 
 from pyfly.container import Provider, service
 
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.ports import FindingRepository, ResultRepository, TraceGraph, WalkQuery
 from baton_server.ledger.domain.marks import Mark, citation_marks, input_marks, merged
 from baton_server.ledger.domain.refs import Direction, NodeRef, Relation
@@ -34,14 +35,14 @@ class MarkReader:
         self._graph = graph
 
     async def _ancestors(
-        self, org_id: uuid.UUID, starts: Sequence[NodeRef], visible: frozenset[uuid.UUID]
+        self, org_id: uuid.UUID, starts: Sequence[NodeRef], visible: frozenset[uuid.UUID], moment: AsOf | None
     ) -> Mapping[NodeRef, set[NodeRef]]:
         """For each start, the results it was derived from, through ``wasDerivedFrom`` up to five hops."""
         parents: dict[NodeRef, set[NodeRef]] = defaultdict(set)
         query = WalkQuery(tuple(starts), Direction.UP, DERIVED_HOPS, frozenset({Relation.WAS_DERIVED_FROM}), visible)
         cursor: str | None = None
         for _ in range(WALK_PAGES):
-            page = await self._graph.walk(org_id, query, PageRequest.of(WALK_PAGE, cursor))
+            page = await self._graph.walk(org_id, query, PageRequest.of(WALK_PAGE, cursor), moment=moment)
             for step in page.items:
                 parents[step.edge.from_ref].add(step.edge.to_ref)
             if page.next_cursor is None:
@@ -59,22 +60,25 @@ class MarkReader:
             found[start] = seen
         return found
 
-    async def own_marks(self, org_id: uuid.UUID, results: Sequence[Result]) -> dict[uuid.UUID, list[Mark]]:
-        """Each finding's and analysis's own marks."""
+    async def own_marks(
+        self, org_id: uuid.UUID, results: Sequence[Result], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, list[Mark]]:
+        """Each finding's and analysis's own marks; as of ``moment``, from the citations and dataset versions as they
+        stood then."""
         marks: dict[uuid.UUID, list[Mark]] = {}
         finding_ids = [r.id for r in results if r.kind is ResultKind.FINDING]
         if finding_ids:
-            for result_id, finding in (await self._findings.get().many(org_id, finding_ids)).items():
+            for result_id, finding in (await self._findings.get().many(org_id, finding_ids, moment=moment)).items():
                 marks[result_id] = citation_marks(finding.citations)
         analyses = [r for r in results if r.kind is ResultKind.ANALYSIS and r.details.inputs]
         if analyses:
-            inputs = await self._results.many(org_id, {i for r in analyses for i in r.details.inputs})
+            inputs = await self._results.many(org_id, {i for r in analyses for i in r.details.inputs}, moment=moment)
             datasets = {
                 r.details.dataset
                 for r in inputs.values()
                 if r.kind is ResultKind.DATASET_VERSION and r.details.dataset is not None
             }
-            newest = await self._results.newest_dataset_versions(org_id, datasets) if datasets else {}
+            newest = await self._results.newest_dataset_versions(org_id, datasets, moment=moment) if datasets else {}
             latest = {dataset: (row.id, row.recorded_at) for dataset, row in newest.items()}
             for analysis in analyses:
                 used: list[tuple[uuid.UUID, DatasetRef, dt.datetime]] = []
@@ -86,16 +90,22 @@ class MarkReader:
         return marks
 
     async def marks(
-        self, org_id: uuid.UUID, results: Sequence[Result], visible: frozenset[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        results: Sequence[Result],
+        visible: frozenset[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
     ) -> dict[uuid.UUID, list[Mark]]:
-        """Each result's marks: its own and those of every result it was derived from, each once."""
+        """Each result's marks: its own and those of every result it was derived from, each once; as of ``moment``,
+        as they stood then."""
         if not results:
             return {}
-        ancestors = await self._ancestors(org_id, [r.node for r in results], visible)
+        ancestors = await self._ancestors(org_id, [r.node for r in results], visible, moment)
         nodes = {node for found in ancestors.values() for node in found}
-        derived = await self._results.by_nodes(org_id, nodes) if nodes else {}
+        derived = await self._results.by_nodes(org_id, nodes, moment=moment) if nodes else {}
         everyone = {r.id: r for r in [*results, *derived.values()]}
-        own = await self.own_marks(org_id, list(everyone.values()))
+        own = await self.own_marks(org_id, list(everyone.values()), moment=moment)
         return {
             r.id: merged(own.get(r.id, ()), *(own.get(derived[n].id, ()) for n in ancestors[r.node] if n in derived))
             for r in results

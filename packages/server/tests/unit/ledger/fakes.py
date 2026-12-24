@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_protocol.ids import decode
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.ports import (
     FindingMark,
     FindingQuery,
@@ -35,6 +36,12 @@ from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, pag
 from baton_server.shared.kernel.principal import Principal
 
 
+def _present(moment: AsOf | None) -> None:
+    """These fakes keep no versions: a past read runs on PostgreSQL (the integration suite)."""
+    if moment is not None:
+        raise RuntimeError("the in-memory ledger keeps no versions; read the past on PostgreSQL")
+
+
 def _after[T](rows: list[T], page: PageRequest, key: str = "id") -> list[T]:
     if page.after is None:
         return rows
@@ -46,7 +53,8 @@ class MemoryResults:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Result] = {}
 
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Result | None:
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: AsOf | None = None) -> Result | None:
+        _present(moment)
         row = self.rows.get(result_id)
         return copy.deepcopy(row) if row is not None and row.org_id == org_id else None
 
@@ -80,10 +88,17 @@ class MemoryResults:
         ]
         return [r.details.sha or "" for r in sorted(commits, key=lambda r: (r.recorded_at, r.id))][:limit]
 
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]:
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Result]:
+        _present(moment)
         return {i: copy.deepcopy(self.rows[i]) for i in result_ids if i in self.rows}
 
-    async def list(self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest) -> Page[Result]:
+    async def list(
+        self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Result]:
+        _present(moment)
+
         def keep(r: Result) -> bool:
             visible = r.project_id in query.visible_projects if r.project_id is not None else query.projectless
             return (
@@ -108,8 +123,9 @@ class MemoryResults:
         return page_of(rows[: page.limit + 1], page, lambda r: Cursor((r.recorded_at.isoformat(),), r.id))
 
     async def newest_dataset_versions(
-        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef], *, moment: AsOf | None = None
     ) -> Mapping[DatasetRef, Result]:
+        _present(moment)
         newest: dict[DatasetRef, Result] = {}
         versions = [
             r
@@ -122,9 +138,12 @@ class MemoryResults:
                 newest[dataset] = copy.deepcopy(row)
         return newest
 
-    async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+    async def by_nodes(
+        self, org_id: uuid.UUID, refs: Collection[NodeRef], *, moment: AsOf | None = None
+    ) -> Mapping[NodeRef, Result]:
         """As the repository answers: a commit or file node by its result's node, any other result node by the id
         it names (``result:res_x`` and ``finding:res_x`` both name result ``x``)."""
+        _present(moment)
         live = [r for r in self.rows.values() if r.org_id == org_id and r.state is not ResultState.SUPERSEDED]
         found = {r.node: copy.deepcopy(r) for r in sorted(live, key=lambda r: r.recorded_at) if r.node in refs}
         for ref in refs:
@@ -167,14 +186,22 @@ class MemoryFindings:
             raise ValueError("findings_pkey")
         self.rows[finding.id] = copy.deepcopy(finding)
 
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: AsOf | None = None) -> Finding | None:
+        _present(moment)
         row = self.rows.get(result_id)
         return copy.deepcopy(row) if row is not None and row.org_id == org_id else None
 
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Finding]:
+        _present(moment)
         return {i: copy.deepcopy(f) for i, f in self.rows.items() if i in result_ids and f.org_id == org_id}
 
-    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]:
+    async def list(
+        self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Finding]:
+        _present(moment)
+
         def marked(finding: Finding) -> bool:
             outcomes = {c.latest_outcome for c in finding.citations}
             match query.mark:
@@ -240,8 +267,9 @@ class MemoryChecks:
         self.rows[check.id] = copy.deepcopy(check)
 
     async def for_results(
-        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, list[Check]]:
+        _present(moment)
         out: dict[uuid.UUID, list[Check]] = {}
         for check in sorted(self.rows.values(), key=lambda c: (c.ran_at, c.id), reverse=True):
             if check.result_id in result_ids:
@@ -260,8 +288,14 @@ class MemoryApprovals:
         self.rows[approval.id] = copy.deepcopy(approval)
 
     async def for_targets(
-        self, org_id: uuid.UUID, target_kind: TargetKind, target_ids: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        target_kind: TargetKind,
+        target_ids: Collection[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
     ) -> Mapping[uuid.UUID, list[Approval]]:
+        _present(moment)
         out: dict[uuid.UUID, list[Approval]] = {}
         for approval in sorted(self.rows.values(), key=lambda a: (a.created_at, a.id), reverse=True):
             if approval.target_kind is target_kind and approval.target_id in target_ids:
@@ -282,7 +316,10 @@ class MemoryGraph:
             if all((e.from_ref, e.relation, e.to_ref) != key for e in self.edges):
                 self.edges.append(edge)
 
-    async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
+    async def walk(
+        self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[WalkStep]:
+        _present(moment)
         seen_edges: set[uuid.UUID] = set()
         frontier = set(query.start)
         reached = set(query.start)

@@ -8,13 +8,18 @@ reason a dataset version stores its dataset's canonical text (``dataset_key``, r
 result. The walk is the data model's hot query form: a recursive CTE whose every step is a ``LATERAL`` union of the
 edge's from side and its to side, so each side reads its own index. Findings keep their citations in their own
 rows; their statement and quotes are texts, and an erased one reads as None.
+
+The reads of results, checks, approvals, findings and the walk take a past ``moment`` (ADR 0036): they read the
+tables with their history through ``AsOfReader``, with the present's filters, order and cursor, so a result answers
+the state, checks and approvals it had then, a finding the citations and outcomes it had then, and a walk follows only
+the edges written by then (``trace_edges`` and ``checks`` are insert-only: their rows written later are left out).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import repository
@@ -95,6 +100,7 @@ from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import (
     required_text_id,
     text_fields,
@@ -200,7 +206,25 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             statement = statement.limit(limit)
         return [_result(row) for row in await self._require_session().scalars(statement)]
 
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Result | None:
+    async def _then(
+        self,
+        moment: Moment,
+        where: Callable[[Any], ColumnElement[bool]],
+        *,
+        order: Callable[[Any], Sequence[Any]] = lambda c: (),
+        first_of: Callable[[Any], Sequence[Any]] | None = None,
+        limit: int | None = None,
+    ) -> list[Result]:
+        """The results ``where`` names as they stood at ``moment``, in ``order`` then id."""
+        rows = await AsOfReader(self._require_session()).models(
+            ResultModel, moment, where, order_by=lambda c: [*order(c), c.id], first_of=first_of, limit=limit
+        )
+        return [_result(row) for row in rows]
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: Moment | None = None) -> Result | None:
+        if moment is not None:
+            past = await self._then(moment, lambda t: and_(t.c.org_id == org_id, t.c.id == result_id))
+            return past[0] if past else None
         found = await self._where(ResultModel.org_id == org_id, ResultModel.id == result_id)
         return found[0] if found else None
 
@@ -228,21 +252,29 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             based_on=based_on,
         )
 
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]:
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> Mapping[uuid.UUID, Result]:
         if not result_ids:
             return {}
-        return {r.id: r for r in await self._where(ResultModel.org_id == org_id, ResultModel.id.in_(list(result_ids)))}
+        wanted = list(result_ids)
+        if moment is not None:
+            past = await self._then(moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted)))
+            return {r.id: r for r in past}
+        return {r.id: r for r in await self._where(ResultModel.org_id == org_id, ResultModel.id.in_(wanted))}
 
-    async def list(self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest) -> Page[Result]:
+    async def list(
+        self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Result]:
         """``listResults``: ``recorded_at`` descending, then id; rows of the visible projects, and rows without a
-        project when ``projectless`` (``results_project_ix``)."""
+        project when ``projectless`` (``results_project_ix``); as of ``moment``, the results as they stood then."""
         projects = list(query.visible_projects)
         if not projects and not query.projectless:
             return Page([], None)
         order = sort("recorded_at")
         after = position(page, ResultModel, org_id=org_id, sort_property="recorded_at")
 
-        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+        def criteria_of(root: Any) -> list[Any]:
             visible: list[Any] = []
             if projects:
                 visible.append(root.project_id.in_(projects))
@@ -274,15 +306,44 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
                 )
             if query.since is not None:
                 criteria.append(root.recorded_at >= query.since)
-            return statement.where(*criteria)
+            return criteria
+
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                ResultModel,
+                moment,
+                lambda t: and_(*criteria_of(t.c)),
+                page,
+                org_id=org_id,
+                sort_property="recorded_at",
+                item=_result,
+                descending=True,
+            )
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            return statement.where(*criteria_of(root))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, _result, sort_property="recorded_at")
 
-    async def _newest_live(self, org_id: uuid.UUID, key: Any, values_: Collection[str]) -> dict[str, Result]:
-        """The newest live result per value of ``key`` (several repositories may hold one git object)."""
+    async def _newest_live(
+        self, org_id: uuid.UUID, key: Any, values_: Collection[str], moment: Moment | None = None
+    ) -> dict[str, Result]:
+        """The newest live result per value of ``key`` (several repositories may hold one git object); as of
+        ``moment``, the newest live then."""
         if not values_:
             return {}
+        if moment is not None:
+            name = key.key
+            rows = await AsOfReader(self._require_session()).models(
+                ResultModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c[name].in_(sorted(values_)), t.c.state != SUPERSEDED),
+                order_by=lambda c: [c[name], c.recorded_at.desc(), c.id],
+                first_of=lambda c: [c[name]],
+            )
+            return {getattr(row, name): _result(row) for row in rows}
         statement = (
             select(ResultModel)
             .where(ResultModel.org_id == org_id, key.in_(sorted(values_)), _live())
@@ -293,9 +354,12 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
         rows = list(await self._require_session().scalars(statement))
         return {getattr(row, key.key): _result(row) for row in rows}
 
-    async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+    async def by_nodes(
+        self, org_id: uuid.UUID, refs: Collection[NodeRef], *, moment: Moment | None = None
+    ) -> Mapping[NodeRef, Result]:
         """The live result of each ``commit:`` and ``file:`` node by its git object id (the newest when several
-        repositories hold one), and the result each other result node names by its id."""
+        repositories hold one), and the result each other result node names by its id; as of ``moment``, as they
+        stood then."""
         commits = {ref.id for ref in refs if ref.type is NodeType.COMMIT}
         files = {ref.id for ref in refs if ref.type is NodeType.FILE}
         by_id: dict[uuid.UUID, list[NodeRef]] = {}
@@ -303,11 +367,11 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             if ref.is_result and ref.type not in (NodeType.COMMIT, NodeType.FILE):
                 by_id.setdefault(decode(ref.id, RESULT_TYPEID), []).append(ref)  # result:res_x and finding:res_x
         found: dict[NodeRef, Result] = {}
-        for sha, result in (await self._newest_live(org_id, ResultModel.commit_sha, commits)).items():
+        for sha, result in (await self._newest_live(org_id, ResultModel.commit_sha, commits, moment)).items():
             found[NodeRef(NodeType.COMMIT, sha)] = result
-        for content_hash, result in (await self._newest_live(org_id, ResultModel.file_hash, files)).items():
+        for content_hash, result in (await self._newest_live(org_id, ResultModel.file_hash, files, moment)).items():
             found[NodeRef(NodeType.FILE, content_hash)] = result
-        for result_id, result in (await self.many(org_id, list(by_id))).items():
+        for result_id, result in (await self.many(org_id, list(by_id), moment=moment)).items():
             found.update(dict.fromkeys(by_id[result_id], result))
         return found
 
@@ -338,13 +402,23 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
         return await self._where(*criteria, order=[ResultModel.recorded_at.desc()], limit=limit)
 
     async def newest_dataset_versions(
-        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef], *, moment: Moment | None = None
     ) -> Mapping[DatasetRef, Result]:
         """The newest live ``dataset_version`` of each dataset by ``(recorded_at, id)``: one probe of
-        ``results_dataset_ix`` per dataset (R44.5); datasets without one are absent."""
+        ``results_dataset_ix`` per dataset (R44.5); datasets without one are absent. As of ``moment``, the newest
+        live then."""
         wanted = list(dict.fromkeys(datasets))
         if not wanted:
             return {}
+        if moment is not None:
+            keys = [_dataset_key(d) for d in wanted]
+            past = await self._then(
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.dataset_key.in_(keys), t.c.state != SUPERSEDED),
+                order=lambda c: [c.dataset_key, c.recorded_at.desc()],
+                first_of=lambda c: [c.dataset_key],
+            )
+            return {r.details.dataset: r for r in past if r.details.dataset is not None}
         key = ResultModel.dataset_key
         statement = (
             select(ResultModel)
@@ -424,18 +498,28 @@ class SqlChecks(Repository[CheckModel, tuple[uuid.UUID, uuid.UUID]], CheckReposi
         )
 
     async def for_results(
-        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> Mapping[uuid.UUID, list[Check]]:
-        """Each result's checks, newest first (``checks_result_ix``); results without one are left out."""
+        """Each result's checks, newest first (``checks_result_ix``); results without one are left out. As of
+        ``moment``, the checks recorded by then."""
         if not result_ids:
             return {}
-        rows = list(
-            await self._require_session().scalars(
-                select(CheckModel)
-                .where(CheckModel.org_id == org_id, CheckModel.result_id.in_(list(result_ids)))
-                .order_by(CheckModel.result_id, CheckModel.ran_at.desc(), CheckModel.id)
+        wanted = list(result_ids)
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                CheckModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.result_id.in_(wanted)),
+                order_by=lambda c: [c.result_id, c.ran_at.desc(), c.id],
             )
-        )
+        else:
+            rows = list(
+                await self._require_session().scalars(
+                    select(CheckModel)
+                    .where(CheckModel.org_id == org_id, CheckModel.result_id.in_(wanted))
+                    .order_by(CheckModel.result_id, CheckModel.ran_at.desc(), CheckModel.id)
+                )
+            )
         found: dict[uuid.UUID, list[Check]] = {}
         for check in await self._checks(org_id, rows):
             found.setdefault(check.result_id, []).append(check)
@@ -500,22 +584,37 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
         )
 
     async def for_targets(
-        self, org_id: uuid.UUID, target_kind: TargetKind, target_ids: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        target_kind: TargetKind,
+        target_ids: Collection[uuid.UUID],
+        *,
+        moment: Moment | None = None,
     ) -> Mapping[uuid.UUID, list[Approval]]:
-        """Each target's approvals, newest first (``approvals_target_ix``); targets without one are left out."""
+        """Each target's approvals, newest first (``approvals_target_ix``); targets without one are left out. As of
+        ``moment``, the approvals as they stood then."""
         if not target_ids:
             return {}
-        rows = list(
-            await self._require_session().scalars(
-                select(ApprovalModel)
-                .where(
-                    ApprovalModel.org_id == org_id,
-                    ApprovalModel.target_kind == target_kind.value,
-                    ApprovalModel.target_id.in_(list(target_ids)),
-                )
-                .order_by(ApprovalModel.target_id, ApprovalModel.created_at.desc(), ApprovalModel.id)
+        wanted = list(target_ids)
+
+        def criteria(c: Any) -> ColumnElement[bool]:
+            return and_(c.org_id == org_id, c.target_kind == target_kind.value, c.target_id.in_(wanted))
+
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                ApprovalModel,
+                moment,
+                lambda t: criteria(t.c),
+                order_by=lambda c: [c.target_id, c.created_at.desc(), c.id],
             )
-        )
+        else:
+            rows = list(
+                await self._require_session().scalars(
+                    select(ApprovalModel)
+                    .where(criteria(ApprovalModel))
+                    .order_by(ApprovalModel.target_id, ApprovalModel.created_at.desc(), ApprovalModel.id)
+                )
+            )
         found: dict[uuid.UUID, list[Approval]] = {}
         for approval in await self._approvals(org_id, rows):
             found.setdefault(approval.target_id, []).append(approval)
@@ -601,6 +700,29 @@ def _cited(where: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
+def _outcomes_then(reader: AsOfReader, moment: Moment, org_id: uuid.UUID) -> tuple[Any, Any]:
+    """The citation outcomes and the independent checks recorded by ``moment`` (both insert-only)."""
+    outcomes = reader.union(CheckCitationOutcomeModel, moment, lambda t: t.c.org_id == org_id).subquery("outcomes_then")
+    checks = reader.union(CheckModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.independent.is_(True))).subquery(
+        "checks_then"
+    )
+    return outcomes, checks
+
+
+def _latest_then(reader: AsOfReader, moment: Moment, org_id: uuid.UUID, citation_id: Any) -> Any:
+    """A citation's latest outcome as of ``moment``: that of the newest independent fact check recorded by then
+    that covered it (``citations.latest_outcome`` keeps no versions: it is derived from these insert-only rows)."""
+    outcomes, checks = _outcomes_then(reader, moment, org_id)
+    return (
+        select(outcomes.c.outcome)
+        .join(checks, checks.c.id == outcomes.c.check_id)
+        .where(outcomes.c.citation_id == citation_id)
+        .order_by(checks.c.ran_at.desc(), checks.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
 @repository
 class SqlFindings(Repository[FindingModel, tuple[uuid.UUID, uuid.UUID]], FindingRepository):
     """Findings and their citations (R44.1, ADR 0032); a finding's result row is ``SqlResults``', written first in
@@ -624,20 +746,32 @@ class SqlFindings(Repository[FindingModel, tuple[uuid.UUID, uuid.UUID]], Finding
                 insert(CitationModel).values([_citation_values(finding.org_id, c) for c in finding.citations])
             )
 
-    async def _findings(self, org_id: uuid.UUID, rows: Sequence[FindingModel]) -> list[Finding]:
+    async def _findings(
+        self, org_id: uuid.UUID, rows: Sequence[FindingModel], moment: Moment | None = None
+    ) -> list[Finding]:
+        """The findings of ``rows`` with their citations, as of ``moment`` when given (a citation's latest outcome
+        as the fact checks by then left it)."""
         if not rows:
             return []
         session = self._require_session()
-        citation_rows = list(
-            await session.scalars(
-                select(CitationModel)
-                .where(
-                    CitationModel.org_id == org_id,
-                    CitationModel.finding_result_id.in_([row.result_id for row in rows]),
-                )
-                .order_by(CitationModel.finding_result_id, CitationModel.ordinal)
+        ids = [row.result_id for row in rows]
+        if moment is not None:
+            reader = AsOfReader(session)
+            citation_rows = await reader.models(
+                CitationModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.finding_result_id.in_(ids)),
+                order_by=lambda c: [c.finding_result_id, c.ordinal],
             )
-        )
+            await self._latest_as_of(reader, moment, org_id, citation_rows)
+        else:
+            citation_rows = list(
+                await session.scalars(
+                    select(CitationModel)
+                    .where(CitationModel.org_id == org_id, CitationModel.finding_result_id.in_(ids))
+                    .order_by(CitationModel.finding_result_id, CitationModel.ordinal)
+                )
+            )
         texts = await unerased_text_fields(
             session,
             org_id,
@@ -660,78 +794,144 @@ class SqlFindings(Repository[FindingModel, tuple[uuid.UUID, uuid.UUID]], Finding
             for row in rows
         ]
 
-    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
-        found = await self.many(org_id, [result_id])
+    async def _latest_as_of(
+        self, reader: AsOfReader, moment: Moment, org_id: uuid.UUID, rows: Sequence[CitationModel]
+    ) -> None:
+        """Each past citation row's latest outcome, check and time as the independent fact checks by ``moment`` left
+        them (none before the first)."""
+        for row in rows:
+            row.latest_outcome, row.latest_check_id, row.latest_checked_at = None, None, None
+        if not rows:
+            return
+        outcomes, checks = _outcomes_then(reader, moment, org_id)
+        latest = await self._require_session().execute(
+            select(outcomes.c.citation_id, outcomes.c.outcome, checks.c.id, checks.c.ran_at)
+            .join(checks, checks.c.id == outcomes.c.check_id)
+            .where(outcomes.c.citation_id.in_([row.id for row in rows]))
+            .ext(distinct_on(outcomes.c.citation_id))
+            .order_by(outcomes.c.citation_id, checks.c.ran_at.desc(), checks.c.id.desc())
+        )
+        by_citation = {citation_id: (outcome, check_id, at) for citation_id, outcome, check_id, at in latest}
+        for row in rows:
+            if row.id in by_citation:
+                row.latest_outcome, row.latest_check_id, row.latest_checked_at = by_citation[row.id]
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID, *, moment: Moment | None = None) -> Finding | None:
+        found = await self.many(org_id, [result_id], moment=moment)
         return found.get(result_id)
 
-    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
+    async def many(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> Mapping[uuid.UUID, Finding]:
         if not result_ids:
             return {}
-        rows = list(
-            await self._require_session().scalars(
-                select(FindingModel).where(FindingModel.org_id == org_id, FindingModel.result_id.in_(list(result_ids)))
+        wanted = list(result_ids)
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                FindingModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.result_id.in_(wanted))
             )
-        )
-        return {finding.id: finding for finding in await self._findings(org_id, rows)}
+        else:
+            rows = list(
+                await self._require_session().scalars(
+                    select(FindingModel).where(FindingModel.org_id == org_id, FindingModel.result_id.in_(wanted))
+                )
+            )
+        return {finding.id: finding for finding in await self._findings(org_id, rows, moment)}
 
-    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]:
+    async def list(
+        self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Finding]:
         """``listFindings``: the result's ``recorded_at`` descending, then id, in pages; findings of the visible
-        projects, and those without a project when ``projectless``."""
+        projects, and those without a project when ``projectless``. As of ``moment``, the findings and citations as
+        they stood then (a result's time, item and step never change, so the present row orders and filters them)."""
         projects = list(query.visible_projects)
         if not projects and not query.projectless:
             return Page([], None)
         after = position(page, ResultModel, org_id=org_id, sort_property="recorded_at")
-        visible: list[ColumnElement[bool]] = []
-        if projects:
-            visible.append(FindingModel.project_id.in_(projects))
-        if query.projectless:
-            visible.append(FindingModel.project_id.is_(None))
-        criteria: list[ColumnElement[bool]] = [FindingModel.org_id == org_id, or_(*visible)]
-        if query.project_id is not None:
-            criteria.append(FindingModel.project_id == query.project_id)
-        if query.topic is not None:
-            criteria.append(FindingModel.topic == query.topic)
+        reader = AsOfReader(self._require_session())
+
+        def own(f: Any) -> list[ColumnElement[bool]]:
+            visible: list[ColumnElement[bool]] = []
+            if projects:
+                visible.append(f.project_id.in_(projects))
+            if query.projectless:
+                visible.append(f.project_id.is_(None))
+            found: list[ColumnElement[bool]] = [f.org_id == org_id, or_(*visible)]
+            if query.project_id is not None:
+                found.append(f.project_id == query.project_id)
+            if query.topic is not None:
+                found.append(f.topic == query.topic)
+            return found
+
+        findings: Any = FindingModel
+        if moment is not None:
+            findings = reader.union(FindingModel, moment, lambda t: and_(*own(t.c))).subquery("findings_then")
+            source: Any = findings.c
+
+            def cited(where: Callable[[Any], ColumnElement[bool]]) -> ColumnElement[bool]:
+                return reader.exists(
+                    CitationModel,
+                    moment,
+                    lambda t: and_(t.c.org_id == source.org_id, t.c.finding_result_id == source.result_id, where(t.c)),
+                    alias="cited",
+                )
+
+            criteria: list[ColumnElement[bool]] = []
+        else:
+            source = FindingModel
+
+            def cited(where: Callable[[Any], ColumnElement[bool]]) -> ColumnElement[bool]:
+                return _cited(where(CitationModel))
+
+            criteria = own(FindingModel)
         if query.item_id is not None:
             criteria.append(ResultModel.item_id == query.item_id)
         if query.step_id is not None:
             criteria.append(ResultModel.step_id == query.step_id)
         if query.cites is not None:
-            criteria.append(_cited(CitationModel.target_key == query.cites))
+            cites = query.cites
+            criteria.append(cited(lambda c: c.target_key == cites))
+
+        def latest(c: Any) -> Any:
+            return c.latest_outcome if moment is None else _latest_then(reader, moment, org_id, c.id)
+
         if query.mark is FindingMark.SOURCE_CHANGED:
-            criteria.append(_cited(CitationModel.latest_outcome == CitationOutcome.CHANGED.value))
+            criteria.append(cited(lambda c: latest(c) == CitationOutcome.CHANGED.value))
         elif query.mark is FindingMark.SOURCE_MISSING:
-            criteria.append(_cited(CitationModel.latest_outcome.in_(_MISSING)))
+            criteria.append(cited(lambda c: latest(c).in_(_MISSING)))
         elif query.mark is FindingMark.UNCHECKED:
-            criteria.append(~_cited(CitationModel.latest_outcome.is_not(None)))
+            criteria.append(~cited(lambda c: latest(c).is_not(None)))
         if after is not None:
             last_at, last_id = after.keys["recorded_at"], after.keys["id"]
             criteria.append(ResultModel.recorded_at <= last_at)  # starts the index range at the cursor
             criteria.append(
                 or_(
                     ResultModel.recorded_at < last_at,
-                    and_(ResultModel.recorded_at == last_at, FindingModel.result_id > last_id),
+                    and_(ResultModel.recorded_at == last_at, source.result_id > last_id),
                 )
             )
         rows = list(
             (
                 await self._require_session().execute(
-                    select(FindingModel, ResultModel.recorded_at)
-                    .join(
-                        ResultModel,
-                        and_(ResultModel.org_id == FindingModel.org_id, ResultModel.id == FindingModel.result_id),
-                    )
+                    select(findings, ResultModel.recorded_at.label("result_recorded_at"))
+                    .join(ResultModel, and_(ResultModel.org_id == source.org_id, ResultModel.id == source.result_id))
                     .where(*criteria)
-                    .order_by(ResultModel.recorded_at.desc(), FindingModel.result_id)
+                    .order_by(ResultModel.recorded_at.desc(), source.result_id)
                     .limit(page.limit + 1)
                 )
             ).all()
         )
         kept = rows[: page.limit]
-        items = await self._findings(org_id, [row[0] for row in kept])
+        if moment is not None:
+            names = [c.name for c in FindingModel.__table__.columns]
+            models = [FindingModel(**{name: row._mapping[name] for name in names}) for row in kept]
+        else:
+            models = [row[0] for row in kept]
+        items = await self._findings(org_id, models, moment)
         if len(rows) <= page.limit:
             return Page(items, None)
-        last_row, last_at = kept[-1]
-        return Page(items, Cursor((last_at.isoformat(),), last_row.result_id).encode())
+        last_at = kept[-1].result_recorded_at
+        return Page(items, Cursor((last_at.isoformat(),), models[-1].result_id).encode())
 
     async def citations(self, org_id: uuid.UUID, citation_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Citation]:
         if not citation_ids:
@@ -825,10 +1025,13 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
                 key=("org_id", "from_type", "from_id", "relation", "to_type", "to_id"),
             )
 
-    async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
+    async def walk(
+        self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[WalkStep]:
         """ADR 0012's walk: up follows edges from a node, down edges to it, both either way; at most ``hops`` deep;
         each edge once, at its smallest depth; paged by ``(depth, created_at, id)``. Retractions, retracted edges
-        and edges of projects the reader may not see are never followed.
+        and edges of projects the reader may not see are never followed. As of ``moment``, only the edges and
+        retractions written by then.
 
         Breadth first, one statement per depth over the nodes first reached at the depth before, so each node is
         expanded once however many edges reach it: agents, people and devices meet thousands of edges, and a walk
@@ -859,7 +1062,9 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
             if after is None or depth >= after[0]:
                 at_cursor = after[1:] if after is not None and depth == after[0] else None
                 bound = 2 * (want + len(seen)) + 1
-                limited = list(await session.execute(self._walk_step(org_id, query, frontier, at_cursor, bound)))
+                limited = list(
+                    await session.execute(self._walk_step(org_id, query, frontier, at_cursor, bound, moment=moment))
+                )
                 filled = len(limited) >= bound
                 if filled or depth == query.hops or at_cursor is not None:
                     past = self._new_edges(depth, limited, seen)
@@ -870,7 +1075,7 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
                 else:
                     rows = limited  # fewer than the bound: every edge of the depth
             if rows is None:
-                rows = list(await session.execute(self._walk_step(org_id, query, frontier)))
+                rows = list(await session.execute(self._walk_step(org_id, query, frontier, moment=moment)))
             new = self._new_edges(depth, rows, seen)
             if after is None or depth != after[0]:
                 found.extend(new)  # at the cursor's depth, the edges read whole here lie at or before it
@@ -904,20 +1109,31 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
         seen.update(new)
         return [(depth, created_at, edge_id) for edge_id, created_at in new.items()]
 
-    @staticmethod
     def _walk_step(
+        self,
         org_id: uuid.UUID,
         query: WalkQuery,
         frontier: Sequence[tuple[str, str]],
         after: tuple[dt.datetime, uuid.UUID] | None = None,
         limit: int | None = None,
+        *,
+        moment: Moment | None = None,
     ) -> Any:
         """The edges of one depth: those at the near side of a frontier node, with the node at their far side;
         with ``after``, only those past that ``(created_at, id)``, and with ``limit``, the first that many in that
-        order. The frontier arrives as two arrays (a hub's thousands of nodes, never one parameter each)."""
-        edges = _table(TraceEdgeModel)
-        retracted = select(edges.c.to_id).where(
-            edges.c.org_id == org_id, edges.c.relation == RETRACTS, edges.c.to_type == literal(EDGE)
+        order; as of ``moment``, only the edges and retractions written by then (a plain subquery of the rows that
+        began by then, which PostgreSQL pulls up into the step). The frontier arrives as two arrays (a hub's
+        thousands of nodes, never one parameter each)."""
+        edges: Any = _table(TraceEdgeModel)
+        retractions: Any = edges
+        if moment is not None:
+            reader = AsOfReader(self._require_session())
+            edges = reader.union(TraceEdgeModel, moment, lambda t: t.c.org_id == org_id).subquery("edges_then")
+            retractions = reader.union(TraceEdgeModel, moment, lambda t: t.c.org_id == org_id).subquery(
+                "retractions_then"
+            )
+        retracted = select(retractions.c.to_id).where(
+            retractions.c.org_id == org_id, retractions.c.relation == RETRACTS, retractions.c.to_type == literal(EDGE)
         )
         nodes = (
             func.unnest(
