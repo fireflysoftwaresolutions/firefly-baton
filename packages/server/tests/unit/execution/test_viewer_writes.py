@@ -283,6 +283,19 @@ async def test_a_viewer_assigns_no_step() -> None:
     await refused_to(world, caller, world.runs.assign_step(caller, run.id, step.id, change, base_version=None))
 
 
+async def test_a_viewer_reassigns_no_step() -> None:
+    world = World()
+    principal, run = await run_of_ana(world)
+    step = run.steps[0]
+    world.projects.viewers.add(ANA)
+    caller = writing(principal, "POST", f"/v1/runs/{run.id}/steps/{step.id}:reassign")
+    to = AssigneeSpec(member_id=BEN)
+    reason = "Ben knows the Nordic sources"
+    await refused_to(world, caller, world.playbooks.reassign(caller, run.id, step.id, to=to, reason=reason))
+    kept = world.state.runs[run.id].step(step.id)
+    assert (kept.assignee_member_id, kept.version) == (step.assignee_member_id, step.version)
+
+
 async def test_a_viewer_takes_no_step() -> None:
     world = World()
     _, run = await run_of_ana(world)
