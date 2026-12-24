@@ -706,9 +706,9 @@ async def test_a_replay_of_five_files_inside_one_claim_journals_each_and_tells_i
     ana = await world.session_of("ana")
     assert ana.session_id is not None
     world.clock.advance(minutes=5)
-    lea = await world.session_of("ben")
+    bens = await world.session_of("ben")
     held = await world.coordination.claims.request(
-        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+        bens, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
     )
     files = ["interviews/de-01.md", "interviews/de-02.md", "interviews/fr-01.md", "interviews/it-01.md"]
     files.append("interviews/es-01.md")
@@ -723,7 +723,7 @@ async def test_a_replay_of_five_files_inside_one_claim_journals_each_and_tells_i
         "claim while it was offline"
     )
     assert world.inbox.told == [(member("ben"), held.claim.id, PROJECT, summary)]
-    assert world.claims_store.rows[held.claim.id].state.value == "granted"  # Lea still holds it
+    assert world.claims_store.rows[held.claim.id].state.value == "granted"  # Ben still holds it
 
 
 async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_that_calls_files() -> None:
@@ -733,9 +733,9 @@ async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_tha
     ana = await world.session_of("ana")
     assert ana.session_id is not None
     world.clock.advance(minutes=5)
-    lea = await world.session_of("ben")
+    bens = await world.session_of("ben")
     held = await world.coordination.claims.request(
-        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+        bens, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
     )
     calls = [
         [f"interviews/de-0{n}.md" for n in range(1, 6)],
@@ -838,15 +838,15 @@ async def test_the_holders_session_hears_once_per_claim_however_many_replayed_pa
 
 
 async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_the_files_that_call_carried() -> None:
-    """AC-406: Lea holds interviews/** while Ana's laptop is offline; the CLI replays in three calls, each with edits
-    under it, and Lea's inbox gets one notice per call, naming that call's files, the first three then "and N more"."""
+    """AC-406: Ben holds interviews/** while Ana's laptop is offline; the CLI replays in three calls, each with edits
+    under it, and Ben's inbox gets one notice per call, naming that call's files, the first three then "and N more"."""
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None
     world.clock.advance(minutes=1)
-    lea = await world.session_of("ben")
+    bens = await world.session_of("ben")
     held = await world.coordination.claims.request(
-        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+        bens, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
     )
     calls = [
         [*offline_edit("interviews/fr-01.md", 9), *offline_edit("interviews/fr-02.md", 11)],
@@ -863,7 +863,7 @@ async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_the
     assert "interviews/de-01.md" not in told[0][1]
     assert "and 2 more" in told[1][1]
     assert "interviews/it-01.md" in told[2][1]
-    assert world.claims_store.rows[held.claim.id].state is ClaimState.GRANTED, "she still holds it"
+    assert world.claims_store.rows[held.claim.id].state is ClaimState.GRANTED, "he still holds it"
 
 
 async def test_the_holders_session_hears_once_for_each_of_its_claims_the_replay_edited_inside() -> None:

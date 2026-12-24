@@ -308,7 +308,7 @@ AC-469 to AC-514 (requirements v51, D783) give a criterion to each v1 rule that 
 
 AC-515 to AC-521 (requirements v56, D867) cover a decision's deadline, which is shown and never enforced, and an
 open import's identity map (`updateImport`). None carries `[e2e]`: the requirements name the server tests that prove
-each (D883), and `e2e/harness/tests/test_traceability.py` keeps this table true as it does the two before it.
+each (D867), and `e2e/harness/tests/test_traceability.py` keeps this table true as it does the two before it.
 
 | Criterion | Requirements | Tests | Level | State | Gap |
 | --- | --- | --- | --- | --- | --- |
