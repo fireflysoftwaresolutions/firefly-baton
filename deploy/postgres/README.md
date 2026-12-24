@@ -12,6 +12,7 @@ behind every line is in [the data model](../../docs/architecture/data-model.md).
 | `verify.sql` | The deployment check: one row per failed check, empty when the deployment passes |
 | `revocations.sql` | After a restore: the revocations, sign-in changes, legal hold changes, and project grant and team membership changes a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server revocations reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
 | `erasures.sql` | After a restore: the member erasures a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server erasures reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
+| `data-requests.sql` | After a restore and its erasures: the data requests a database's journal holds open, asked from an hour before the restored moment, after a head line with its newest entry, one JSON line each, for `baton-server data-requests reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
 
 ## Install a database
 

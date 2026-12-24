@@ -149,30 +149,33 @@ Use this runbook when the database host or its data is lost, or the data must go
       safe.
    6. Once the command exits with code `0`, `held` lines included, delete the list from the server host:
       `rm erasures.jsonl`.
-   7. Data requests asked after the restored moment are lost with it: the members' exports and erasures are not in
-      the restored database. List them, ids only, from the same database as in step 5.1, and send each organization's
-      admins the lines of their organization:
+   7. Create again the data requests asked after the restored moment that were still open, so each member's export
+      or erasure comes back with its first deadline, before writes open. On the server host, list them from the same
+      database as in step 5.1, with the same `since` and `umask 077`, or pipe the list into
+      `baton-server data-requests reapply -`:
 
       ```bash
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
-        -v ON_ERROR_STOP=1 -v since="$since" > data-requests.txt) <<'SQL'
-      SELECT e.org_id, e.subject_id, e.payload ->> 'kind', e.payload ->> 'member', e.recorded_at,
-             e.recorded_at + CASE WHEN e.payload ->> 'kind' = 'erasure' THEN interval '30 days'
-                                  ELSE interval '1 hour' END
-        FROM baton.organizations o
-       CROSS JOIN LATERAL (SELECT x.org_id, x.subject_id, x.payload, x.recorded_at FROM baton.journal_entries x
-                            WHERE x.org_id = o.id AND x.type = 'data_request.created'
-                              AND x.recorded_at >= (:'since')::timestamptz - interval '1 hour') e
-       ORDER BY e.org_id, e.recorded_at;
-      SQL
+        -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/data-requests.sql > data-requests.jsonl)
+      baton-server data-requests reapply data-requests.jsonl
       ```
 
-      Each line is the organization, the request, its kind, the member, when it was asked and its deadline. A request
-      the restored database holds already (`SELECT id FROM baton.data_requests WHERE id = '<request>'` answers a row)
-      needs nothing. For each other one, an admin of the organization asks again for the member, in the console, and
-      keeps the original deadline: the new request shows a later one, and the member's 30 days run from the first
-      time they asked. A request whose member was erased in step 6 is done. Delete the file once the admins have the
-      lines: `rm data-requests.txt`.
+      The list's first line is that database's newest journal entry, then one line per open request, ids only, but it
+      still says who asked for an export or an erasure: keep it on the server host only. The command prints one line
+      per request: `re-created` (back with its id, kind, member and first asked time, so its deadline stays,
+      journaled as `system` citing the replaced database's entry, and every admin of the organization has an inbox
+      notice that refers to it), `present` (the restored database holds it), `erased` (the member was erased in step
+      6), `open already` (the member has another open request of that kind, which the admins answer) or `absent` (the
+      restored database holds neither the organization nor the member as a person). It never approves: an erasure an
+      admin had approved before the restore comes back requested, its notice says so, and an admin approves it again
+      in the console. An export runs at once, and only its member downloads it.
+   8. Exit code `1` lists the ones that wait, and writes stay closed while any does: `out of window`, an asked time
+      after the list's head or the database's now, or over an hour before the restored organization's last entry,
+      which a list written as above never holds, so write it again from the right database with this restore's
+      `since`; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is safe: every
+      request it created answers `present`. Once it exits with code `0`, delete the list: `rm data-requests.jsonl`.
+      When no database holds the later journal (step 5.5), nothing lists the requests: tell each organization's
+      admins that a member who asked for an export or an erasure after the restored moment asks again.
 7. Start one replica and verify each project's journal with `baton journal verify --project <key>`.
 8. Verify the state against the journal as an admin or auditor: `baton verify state` exits with code 0 when every
    state table agrees with its journal's fold, and 3 with the first difference and its position. One call walks for
@@ -188,14 +191,14 @@ Use this runbook when the database host or its data is lost, or the data must go
    `200` on every replica.
 2. `baton-server revocations reapply revocations.jsonl` exits with code `0`, or `--all-tokens` did when no database
    held the later journal and each organization's admins were told to check their sign-in settings and legal hold;
-   the admins of an organization with a `still required` line were told before writes opened; the list is deleted
-   from the server host.
+   the admins of an organization with a `still required` or a `last lead` line were told before writes opened; the
+   list is deleted from the server host.
 3. `baton-server erasures reapply erasures.jsonl` exits with code `0`: every erasure recorded after the restored
    moment is applied again, or waits for a legal hold with its request approved (`held`), and the list is deleted
    from the server host.
-4. Each organization's admins have the data requests asked after the restored moment, with their deadlines, and the
-   admins of an organization with a `last lead` line were told before writes opened; `data-requests.txt` is deleted
-   from the server host.
+4. `baton-server data-requests reapply data-requests.jsonl` exits with code `0`: every open data request asked after
+   the restored moment is back with its first deadline, or needed nothing, and the list is deleted from the server
+   host; or, when no database held the later journal, each organization's admins were told their members ask again.
 5. You recorded the recovery point (the last commit restored) and the time the restore took.
 6. Practice it before each release with the restore drill, `uv run python tools/restore_drill.py`, which measures
    both against the targets and runs the state verification on the restored database.

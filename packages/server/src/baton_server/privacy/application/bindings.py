@@ -50,6 +50,21 @@ class InboxNotices(Notices):
             reason_author_member_id=reason_author_member_id,
         )
 
+    async def tell_admins_of_request(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], request_id: uuid.UUID, summary: str
+    ) -> None:
+        if not admin_ids:
+            return
+        await self._inbox.notify(
+            org_id,
+            member_ids=list(admin_ids),
+            kind=InboxKind.NOTICE.value,
+            ref_type=REF_TYPE,
+            ref_id=encode("dsr", request_id),
+            summary=summary,
+            project_id=None,
+        )
+
     async def tell_admins(
         self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str
     ) -> None:

@@ -29,10 +29,13 @@ restore are people's time and are not in it). The drill also extrapolates RTO to
 rates it measured. It fails above either target, measured or extrapolated, and when the state disagrees with the
 journal or cannot be verified within the budget even one project at a time.
 
-Not covered: applying again the erasures a restore lost (``baton-server erasures reapply``), which a restore to the
-end of the archive never needs; ``packages/server/tests/integration/test_erasure_reapply_after_restore.py`` restores a
-backup taken before erasures and applies them. The NFR-6 data set's journal carries placeholder hashes, so the drill
-checks the links, heads and equality with the source, not baton's hash recompute (``baton journal verify``).
+Not covered: applying again the erasures, revocations and data requests a restore lost (``baton-server erasures
+reapply``, ``revocations reapply`` and ``data-requests reapply``), which a restore to the end of the archive never
+needs; ``packages/server/tests/integration/test_erasure_reapply_after_restore.py``,
+``test_revocations_reapply_after_restore.py``, ``test_access_reapply_after_restore.py`` and
+``test_data_requests_reapply.py`` restore a backup taken before them and apply them. The NFR-6 data set's journal
+carries placeholder hashes, so the drill checks the links, heads and equality with the source, not baton's hash
+recompute (``baton journal verify``).
 
 Usage: uv run python tools/restore_drill.py [--scale 0.1] [--write-seconds 90] [--evidence drill.json] [--keep]
 

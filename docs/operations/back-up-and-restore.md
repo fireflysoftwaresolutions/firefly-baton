@@ -34,9 +34,11 @@ The [restore runbook](runbooks/restore.md) has every step. In short:
    It exits with `0` once none waits. A `held` line, whose member is under a legal hold, does not wait: the member is
    deactivated already, and the erasure runs once the hold ends. Delete `erasures.jsonl` once the command exits with
    `0`.
-4. Send each organization's admins, ids only, the data requests asked after the restored moment, with their
-   deadlines (`data-requests.txt`), listed from the same database. The restore lost them: the admins ask again for
-   each data request in the console, keeping its original deadline. Delete the file once the admins have the lines.
+4. Create again the data requests asked after the restored moment that were still open: list them with
+   `deploy/postgres/data-requests.sql` from the same database, then run
+   `baton-server data-requests reapply data-requests.jsonl`. Each comes back with its first asked time, so the
+   member's deadline stays, and every admin of its organization is told; it is never approved, so an admin approves
+   an erasure again. Delete `data-requests.jsonl` once the command exits with `0`.
 5. Verify the journal and the state before anyone writes:
 
    ```bash

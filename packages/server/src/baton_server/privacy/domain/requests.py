@@ -126,6 +126,27 @@ class DataRequest(AggregateRoot[uuid.UUID]):
         )
         return request, request._entry("data_request.created", texts=(reason,) if reason is not None else ())
 
+    @classmethod
+    def recreate_after_restore(
+        cls,
+        *,
+        id: uuid.UUID,
+        org_id: uuid.UUID,
+        kind: RequestKind,
+        member_id: uuid.UUID,
+        asked_at: dt.datetime,
+        reason: TextField,
+    ) -> tuple[DataRequest, EntryDraft]:
+        """A request a restore lost, created again by the system (``baton-server data-requests reapply``, D814): the
+        same id, kind and member, ``created_at`` the time it was first asked, so ``due_at`` keeps the first deadline;
+        its entry says when (``asked_at``) and ``reason`` cites the replaced database's entry. It is never approved:
+        an erasure waits for an admin again."""
+        request, _ = cls.ask(
+            id=id, org_id=org_id, kind=kind, member_id=member_id, requested_by_member_id=member_id, now=asked_at
+        )
+        payload: dict[str, Any] = {"kind": kind.value, "member": member_id, "asked_at": asked_at}
+        return request, EntryDraft("data_request.created", "data_request", id, payload, (reason,))
+
     # -- an admin's answer to an erasure -------------------------------------------------------------------------
 
     def require_answerable(self, *, approve: bool) -> None:

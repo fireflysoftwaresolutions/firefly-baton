@@ -140,6 +140,7 @@ class Organization:
 @dataclass
 class MemberRow:
     status: str = "active"
+    kind: str = "person"
 
 
 @dataclass
@@ -192,6 +193,10 @@ class FakePeople:
     async def active_admin_ids(self, org_id: uuid.UUID) -> list[uuid.UUID]:
         return list(self.admins)
 
+    async def is_person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        found = self.people.get(member_id)
+        return found is not None and found.kind == "person"
+
     async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Erased:
         """As identity does: the member's texts go with it (through the journal's retention gateway)."""
         self.erased.append(member_id)
@@ -214,6 +219,13 @@ class MemoryNotices:
         self.sent: list[Notice] = []
         self.to_admins: list[tuple[tuple[uuid.UUID, ...], uuid.UUID, str]] = []
         """Each notice about a member to the admins: whom, the member, the summary."""
+        self.of_requests: list[tuple[tuple[uuid.UUID, ...], uuid.UUID, str]] = []
+        """Each notice about a data request to the admins: whom, the request, the summary."""
+
+    async def tell_admins_of_request(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], request_id: uuid.UUID, summary: str
+    ) -> None:
+        self.of_requests.append((tuple(admin_ids), request_id, summary))
 
     async def tell_admins(
         self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str

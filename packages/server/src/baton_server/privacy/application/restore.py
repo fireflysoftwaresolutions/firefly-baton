@@ -15,6 +15,18 @@ and ``baton-server erasures reapply <file>`` (``privacy/adapters/restore_command
 system attribution: ``DataRequestWork.reapply`` decides what the member needs. One that fails is logged, by its error's
 class and SQLSTATE only, and the next one goes on. Running it twice is safe: an erasure applied already answers
 ``already erased``.
+
+The data requests asked after the restored moment and still open in the replaced database come back after the
+erasures (ADR 0037 decision 11, D814): ``deploy/postgres/data-requests.sql`` lists, as ids only, first that database's
+newest journal entry, then each open request's creation::
+
+    {"kind": "head", "seq": 98211, "recorded_at": "2026-12-22T09:14:00.000000Z"}
+    {"kind": "data_request", "org": "…", "id": "…", "seq": 1042, "recorded_at": "…", "request_kind": "erasure",
+     "member": "…", "approved": true}
+
+and ``baton-server data-requests reapply <file>`` (``privacy/adapters/data_requests_command.py``) hands them to
+``DataRequestReapplication``, which creates each again in a unit of its own as the system
+(``DataRequestWork.recreate_after_restore``). Any malformed line refuses the whole list.
 """
 
 from __future__ import annotations
@@ -29,11 +41,13 @@ from pyfly.container import service
 from pyfly.data import Isolation, transactional
 from pyfly.logging import get_logger
 
-from baton_server.privacy.application.work import DataRequestWork, ErasedEntry, Reapplied
+from baton_server.privacy.application.work import AskedEntry, DataRequestWork, ErasedEntry, Reapplied, Recreated
+from baton_server.privacy.domain.requests import RequestKind
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.retryable import retry_transient, sqlstate
 
 REQUEST_ID = "erasure-reapply"
+RECREATE_REQUEST_ID = "data-request-reapply"
 _log = get_logger(__name__)
 
 
@@ -125,3 +139,142 @@ class ErasureReapplication:
     async def _one(self, erasure: ListedErasure) -> Reapplied:
         entry = ErasedEntry(erasure.seq, erasure.recorded_at)
         return await self._work.reapply(erasure.org_id, erasure.member_id, erasure.successor_id, entry)
+
+
+@dataclass(frozen=True, slots=True)
+class ListedHead:
+    """The replaced database's newest journal entry: no request it lost was asked after it."""
+
+    seq: int
+    recorded_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class ListedDataRequest:
+    """One request the replaced database holds open: its organization, the place of its ``data_request.created``
+    entry in the organization's chain, its id, when it was asked, its kind and member, and whether an admin had
+    approved it."""
+
+    org_id: uuid.UUID
+    seq: int
+    id: uuid.UUID
+    recorded_at: dt.datetime
+    kind: RequestKind
+    member_id: uuid.UUID
+    approved: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DataRequestList:
+    head: ListedHead
+    requests: list[ListedDataRequest]
+
+
+class DataRequestListError(ValueError):
+    """A list ``data-requests.sql`` did not write: the message names the line, or says the head line is missing."""
+
+
+def parse_data_requests(lines: Iterable[str]) -> DataRequestList:
+    """The head and the requests of a list ``data-requests.sql`` wrote, the requests in each organization's journal
+    order; blank lines are skipped and the same request listed twice counts once. Raises ``DataRequestListError`` for
+    the first line that is not an object of kind ``head`` (a sequence number of at least 1 and an ISO 8601 time with a
+    zone) or ``data_request`` (UUIDs for the organization, the request and the member, a sequence number of at least 1,
+    an ISO 8601 time with a zone, ``request_kind`` ``export`` or ``erasure`` and ``approved`` true or false), and for
+    a list with no head line or more than one."""
+    heads: list[ListedHead] = []
+    found: set[ListedDataRequest] = set()
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+            if not isinstance(value, dict):
+                raise TypeError("not an object")
+            fields: dict[str, object] = value
+            kind = fields["kind"]
+            if kind == "head":
+                heads.append(ListedHead(_seq(fields), _zoned(fields["recorded_at"])))
+                continue
+            if kind != "data_request":
+                raise ValueError("kind is not head or data_request")
+            approved = fields["approved"]
+            if not isinstance(approved, bool):
+                raise ValueError("approved is not true or false")
+            found.add(
+                ListedDataRequest(
+                    uuid.UUID(str(fields["org"])),
+                    _seq(fields),
+                    uuid.UUID(str(fields["id"])),
+                    _zoned(fields["recorded_at"]),
+                    RequestKind(str(fields["request_kind"])),
+                    uuid.UUID(str(fields["member"])),
+                    approved,
+                )
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise DataRequestListError(f"line {number} is not a data request ({error})") from None
+    if len(heads) != 1:
+        raise DataRequestListError(f"the list has {len(heads)} head lines, not one")
+    return DataRequestList(heads[0], sorted(found))
+
+
+def _seq(fields: dict[str, object]) -> int:
+    seq = fields["seq"]
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise ValueError("seq is not a positive integer")
+    return seq
+
+
+def _zoned(value: object) -> dt.datetime:
+    moment = dt.datetime.fromisoformat(str(value))
+    if moment.tzinfo is None:
+        raise ValueError("the time has no time zone")
+    return moment
+
+
+@dataclass(frozen=True, slots=True)
+class RecreatedRequest:
+    request: ListedDataRequest
+    outcome: Recreated
+
+
+@service
+class DataRequestReapplication:
+    def __init__(self, work: DataRequestWork) -> None:
+        self._work = work
+
+    async def reapply(self, listing: DataRequestList) -> list[RecreatedRequest]:
+        """Each listed request created again, in the order given, each in a unit of its own as the system; one that
+        fails is logged, by its kind, organization and id and its error's class and SQLSTATE only (D816), and the next
+        goes on."""
+        done: list[RecreatedRequest] = []
+        for request in listing.requests:
+            with bind_transaction_settings(TransactionSettings.system(request.org_id, RECREATE_REQUEST_ID)):
+                try:
+                    outcome = await self._one(request, listing.head)
+                except Exception as error:
+                    _log.error(
+                        "data request re-creation failed",
+                        request_kind=request.kind.value,
+                        org_id=str(request.org_id),
+                        request_id=str(request.id),
+                        error=type(error).__name__,
+                        sqlstate=sqlstate(error),
+                    )
+                    outcome = Recreated.FAILED
+            done.append(RecreatedRequest(request, outcome))
+        return done
+
+    @retry_transient
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def _one(self, request: ListedDataRequest, head: ListedHead) -> Recreated:
+        asked = AskedEntry(request.seq, request.recorded_at)
+        return await self._work.recreate_after_restore(
+            request.org_id,
+            request.id,
+            request.kind,
+            request.member_id,
+            asked,
+            approved=request.approved,
+            head_at=head.recorded_at,
+        )

@@ -46,6 +46,7 @@ from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.history import HistoryOperation, HistoryRead
 from baton_server.identity.domain.organization import (
     SURFACE_ADMINS,
+    MemberKind,
     MemberStatus,
     Organization,
     SurfaceContact,
@@ -228,6 +229,11 @@ class IdentityApi:
         if member is None:
             return None
         return MemberSummary(member.id, member.display_name, handle_of(member.display_name), member.status)
+
+    async def is_person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """Whether the member is a person of the organization, whatever their status: a placeholder is not."""
+        member = await self._members.get(org_id, member_id)
+        return member is not None and member.kind is MemberKind.PERSON
 
     async def member_of_email_sha256(self, org_id: uuid.UUID, digest: str) -> uuid.UUID | None:
         """The member a commit's ``author_email_sha256`` names (hooks.md, G-3), or None; a value that is not 64 hex

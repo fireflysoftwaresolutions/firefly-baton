@@ -19,7 +19,7 @@ reads and writes PostgreSQL.
 | Create the organization and its first admin | [Create the organization](#create-the-organization), below |
 | Run a scheduled job now, such as the hourly sign-in notices, or list them | [Run a scheduled job now](#run-a-scheduled-job-now), below |
 | Keep its data safe, and prove a restore before each release | [Back up and restore](operations/back-up-and-restore.md) |
-| After a restore, apply again the erasures and revocations it lost (`baton-server erasures reapply`, `baton-server revocations reapply`), and replace an erased only admin (`baton-server admins add`) | [Restore runbook](operations/runbooks/restore.md) |
+| After a restore, apply again the erasures and revocations it lost (`baton-server erasures reapply`, `baton-server revocations reapply`), create again the open data requests it lost (`baton-server data-requests reapply`), and replace an erased only admin (`baton-server admins add`) | [Restore runbook](operations/runbooks/restore.md) |
 | Move to a newer release | [Upgrade a deployment](operations/upgrade.md) |
 | Watch its health, metrics, and alerts | [Monitor a deployment](operations/monitor.md) |
 | Replace tokens, keys, and passwords | [Rotate keys and tokens](operations/rotate-keys-and-tokens.md) |

@@ -20,6 +20,9 @@
   The completion is journaled with the member's id only. During a legal hold the erasure waits for a later pass.
 - **An export whose window ended** without a download loses its reference and its artifact, journaled
   ``data_request.expired``.
+- **A request a restore lost** (``recreate_after_restore``, which ``baton-server data-requests reapply`` runs after
+  the erasures, one unit per request, D814) is created again with its id, kind, member and first asked time, so its
+  deadline stays, and every active admin is told; it is never approved, under a legal hold too.
 - **An erasure a restore lost** (``reapply``, which ``baton-server erasures reapply`` runs after a restore, one unit
   per erasure) runs the same steps for a member whose ``member.erased`` entry the replaced database held, after
   identity deactivates again a member the restored database holds active (to the successor the original deactivation
@@ -47,7 +50,7 @@ from pyfly.logging import get_logger
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import EntryQuery, Journal
 from baton_server.privacy.application.ports import (
     DataRequestRepository,
     ErasureSweep,
@@ -62,6 +65,7 @@ from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import PageRequest
 
 EXPORT_FORMAT = "baton-member-export"
 READY = "Your copy of your data is ready: download it from Your data within 24 hours."
@@ -70,6 +74,16 @@ APPROVED_BEFORE_THE_RESTORE = "approved before the restore"
 HELD_REASON = "approved before the restore; waits for the legal hold"
 """Why the system approved a held member's erasure request after a restore: the approval was made in the replaced
 database, and the job erases the member once the hold ends."""
+
+RECREATED_NOTICE = (
+    "A restore lost {kind} request {request} of member {member}, asked {asked}: it is created again with its first "
+    "deadline, {due}."
+)
+"""What every active admin reads of a request created again after a restore: ids and times only."""
+APPROVED_BEFORE = " It was approved before the restore: approve it again for it to run."
+WINDOW_SLACK = dt.timedelta(hours=1)
+"""An entry's time is its transaction's start: one the replaced database committed after the restored moment can carry
+a time up to this much earlier than the restored chain's last entry."""
 
 _log = get_logger(__name__)
 
@@ -96,6 +110,38 @@ class ErasedEntry:
             f"erased after the restored moment: journal entry {self.seq} of the replaced database, recorded "
             f"{format_time(self.recorded_at)}"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class AskedEntry:
+    """The replaced database's ``data_request.created`` entry a request created again cites: its place in the
+    organization's chain and when it was recorded, the time the request was first asked."""
+
+    seq: int
+    recorded_at: dt.datetime
+
+    def cited(self) -> str:
+        return (
+            f"asked before the restore: journal entry {self.seq} of the replaced database, recorded "
+            f"{format_time(self.recorded_at)}"
+        )
+
+
+class Recreated(StrEnum):
+    """What creating again, after a restore, a data request the restore lost did."""
+
+    RECREATED = "re-created"
+    PRESENT = "present"
+    """The restored database holds the request: a second run answers this for every request the first created."""
+    ERASED = "erased"
+    OPEN_ALREADY = "open already"
+    """The member holds another open request of that kind, which the admins answer."""
+    ABSENT = "absent"
+    """The restored database holds neither the organization nor the member as a person."""
+    OUT_OF_WINDOW = "out of window"
+    """Asked after the head of the replaced database or the database's now, or over an hour before the restored
+    chain's last entry: the line cannot be one the restore lost."""
+    FAILED = "failed"
 
 
 class Outcome(StrEnum):
@@ -329,6 +375,68 @@ class DataRequestWork:
         if outcome is Reapplied.NO_SUCCESSOR:
             await self._tell_admins(org_id, member_id, no_successor_notice(pseudonym_no))
         return outcome
+
+    async def recreate_after_restore(
+        self,
+        org_id: uuid.UUID,
+        request_id: uuid.UUID,
+        kind: RequestKind,
+        member_id: uuid.UUID,
+        asked: AskedEntry,
+        *,
+        approved: bool,
+        head_at: dt.datetime,
+    ) -> Recreated:
+        """Create again a request the restore lost, as the system (ADR 0037 decision 11, D814): asked in the
+        replaced database at ``asked`` and still open there (``approved`` when an admin had approved it), whose newest
+        entry was recorded at ``head_at``. Nothing changes for an organization the restored database does not hold, a
+        request it holds (``PRESENT``), an asked time outside the window (after ``head_at`` or the database's now, or
+        more than ``WINDOW_SLACK`` before the restored organization's last entry), a member that is not a person
+        there, an erased member, or a member with another open request of that kind. Otherwise the request comes back
+        with its id, kind, member and first asked time, so its deadline stays (``DataRequest.recreate_after_restore``),
+        journaled with the citation of ``asked``, and every active admin is told; it is never approved, under a legal
+        hold too, so an edited list erases nobody by itself. An export is due for the job at once."""
+        if org_id not in await self._people.organization_ids():
+            return Recreated.ABSENT
+        if await self._requests.get(org_id, request_id) is not None:
+            return Recreated.PRESENT
+        if not await self._in_window(org_id, asked.recorded_at, head_at):
+            return Recreated.OUT_OF_WINDOW
+        found = await self._people.lock_member(org_id, member_id)
+        if found is None or not await self._people.is_person(org_id, member_id):
+            return Recreated.ABSENT
+        if found.status == "erased":
+            return Recreated.ERASED
+        if await self._requests.open_of(org_id, member_id, kind) is not None:
+            return Recreated.OPEN_ALREADY
+        request, created = DataRequest.recreate_after_restore(
+            id=request_id,
+            org_id=org_id,
+            kind=kind,
+            member_id=member_id,
+            asked_at=asked.recorded_at,
+            reason=TextField("reason", asked.cited()),
+        )
+        await self._requests.add(request)
+        await self._record(org_id, [created])
+        summary = RECREATED_NOTICE.format(
+            kind=kind.value,
+            request=encode("dsr", request_id),
+            member=encode("mbr", member_id),
+            asked=format_time(asked.recorded_at),
+            due=format_time(request.due_at),
+        )
+        admins = sorted(await self._people.active_admin_ids(org_id), key=str)
+        await self._notices.tell_admins_of_request(
+            org_id, admins, request_id, summary + APPROVED_BEFORE if approved else summary
+        )
+        return Recreated.RECREATED
+
+    async def _in_window(self, org_id: uuid.UUID, asked_at: dt.datetime, head_at: dt.datetime) -> bool:
+        if asked_at > head_at or asked_at > await self._clock.now():
+            return False
+        newest = (await self._journal.entries(org_id, EntryQuery(), PageRequest(limit=1))).items
+        return not newest or asked_at >= newest[0].recorded_at - WINDOW_SLACK
 
     async def _tell_admins(self, org_id: uuid.UUID, member_id: uuid.UUID, summary: str) -> None:
         admins = [admin for admin in await self._people.active_admin_ids(org_id) if admin != member_id]

@@ -12,7 +12,9 @@ restore, the member erasures the restore lost (:mod:`baton_server.privacy.adapte
 admins add <organization> <member> --reason <why>`` makes another active person an admin first when the only active
 admin is one of those members (:mod:`baton_server.identity.adapters.admin_command`); ``baton-server revocations reapply
 <file>`` applies again the revocations a restore lost, or ``--all-tokens`` revokes every token when nothing lists them
-(:mod:`baton_server.identity.adapters.revocations_command`).
+(:mod:`baton_server.identity.adapters.revocations_command`); ``baton-server data-requests reapply <file>`` creates
+again, after the erasures, the open data requests the restore lost
+(:mod:`baton_server.privacy.adapters.data_requests_command`).
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from uvicorn.lifespan.on import LifespanOn
 
 from baton_server.app import BatonApplication, configuration_path, create_application
 from baton_server.identity.adapters import admin_command, revocations_command
-from baton_server.privacy.adapters import restore_command
+from baton_server.privacy.adapters import data_requests_command, restore_command
 from baton_server.shared import jobs_command
 
 APP = "baton_server.main:app"
@@ -192,6 +194,9 @@ def parser() -> argparse.ArgumentParser:
     revocations_command.add_arguments(
         commands.add_parser("revocations", help="after a restore, apply again the revocations the restore lost")
     )
+    data_requests_command.add_arguments(
+        commands.add_parser("data-requests", help="after a restore, create again the open data requests it lost")
+    )
     return root
 
 
@@ -250,6 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return admin_command.command(arguments)
     if arguments.command == "revocations":
         return revocations_command.command(arguments)
+    if arguments.command == "data-requests":
+        return data_requests_command.command(arguments)
     return serve()
 
 

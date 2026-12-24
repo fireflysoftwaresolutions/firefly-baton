@@ -155,6 +155,10 @@ class People(Protocol):
         ...
 
     async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def is_person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """Whether the member is a person of the organization (a placeholder is not, nor an agent or a service
+        account, which are no members), whatever their status."""
+        ...
 
 
 class Notices(Protocol):
@@ -175,6 +179,12 @@ class Notices(Protocol):
         self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str
     ) -> None:
         """One inbox notice about a member for each of ``admin_ids``."""
+        ...
+
+    async def tell_admins_of_request(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], request_id: uuid.UUID, summary: str
+    ) -> None:
+        """One inbox notice about a data request for each of ``admin_ids``."""
         ...
 
 
