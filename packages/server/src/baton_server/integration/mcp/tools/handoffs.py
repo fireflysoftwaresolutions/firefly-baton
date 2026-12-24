@@ -107,11 +107,14 @@ class HandoffTools(ToolSet):
         await self._kit.optional_session(call)
         handoff_id = call.required_id("handoff", "hof")
         action = str(call.get("action"))
+        park = call.get("park") is True
+        if park and action != "accept":
+            raise ValidationFailed("park is for accepting a handoff only.", errors=[("/park", "accept only")])
         command: Any
         if action == "acknowledge":
             command = AcknowledgeHandoff(call.principal, handoff_id)
-        elif action == "accept":
-            command = AcceptHandoff(call.principal, handoff_id, call.id("claims_session", "ses"))
+        elif action == "accept":  # with park, every claim waits for the receiver's next session (ADR 0046)
+            command = AcceptHandoff(call.principal, handoff_id, call.id("claims_session", "ses"), park=park)
         elif action == "decline":
             reason = call.text("reason")
             if reason is None:

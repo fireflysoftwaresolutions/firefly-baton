@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import MODERN, VERSIONS, connected, path_claim, problem, text_of
@@ -105,3 +105,82 @@ async def test_a_claim_a_pending_handoff_carries_is_refused_as_waiting_in_that_h
     assert "your other session" not in text
     assert "baton_request_handoff" not in text
     assert f"waits in handoff {handoff} to Ben Okafor, until " in problem(refused)["detail"]
+
+
+async def handed_to_ana(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> tuple[str, str]:
+    """Ben's handoff of the study's pricing sections to Ana, proposed from his session: Ana's token and the id."""
+    ana = await issue(organization)
+    ben_member = await add_member(baton, organization, "Ben")
+    ben = await issue(organization, member=ben_member)
+    ben_session = encode("ses", await start_session(ben, organization))
+    async with connected(application.url, ben, MODERN) as client:
+        held = await client.call_tool(
+            "baton_claim", {**path_claim(organization, "study/pricing/**"), "session": ben_session}
+        )
+        claim = (held.structured_content or {})["claim"]
+        handed = await client.call_tool(
+            "baton_handoff",
+            {
+                "session": ben_session,
+                "receiver": {"kind": "member", "member": encode("mbr", organization.member_id)},
+                "claims": [{"claim": claim["id"], "fencing_token": claim["fencing_token"]}],
+                "context": {"current_state": "Drafted the pricing.", "next_steps": "Check the 2025 survey figures."},
+            },
+        )
+    return ana, (handed.structured_content or {})["id"]
+
+
+async def test_accepting_with_park_reserves_every_claim_for_the_receivers_next_session(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """HandoffAccept.park at /mcp (ADR 0046): Ana accepts with park while a session of hers is live in the project,
+    and the claims still park for her next session instead of going to that one."""
+    ana, handoff = await handed_to_ana(application, organization, issue, start_session, baton)
+    project = encode("prj", organization.project_id)
+    async with connected(application.url, ana, MODERN) as client:
+        await client.call_tool("baton_session", {"project": project})
+        accepted = await client.call_tool(
+            "baton_handoff_respond", {"handoff": handoff, "action": "accept", "park": True}
+        )
+    assert not accepted.is_error, text_of(accepted)
+    body = accepted.structured_content or {}
+    assert body["state"] == "accepted"
+    assert body["claims_parked_until"] is not None
+    assert body["accepting_session"] is None, "the claims did not go to her live session"
+    assert "Its claims are parked for your next session in the project, until " in text_of(accepted)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"action": "decline", "reason": "Not mine to finish this week"}, {"action": "accept", "claims_session": "ses_x"}],
+    ids=["with-another-action", "with-claims-session"],
+)
+async def test_park_with_another_action_or_a_claims_session_answers_422_and_changes_nothing(
+    arguments: dict[str, Any],
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    ana, handoff = await handed_to_ana(application, organization, issue, start_session, baton)
+    if "claims_session" in arguments:
+        arguments = {**arguments, "claims_session": encode("ses", await start_session(ana, organization))}
+    async with connected(application.url, ana, MODERN) as client:
+        refused = await client.call_tool("baton_handoff_respond", {"handoff": handoff, "park": True, **arguments})
+    assert (problem(refused)["status"], problem(refused)["slug"]) == (422, "validation")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        state = await connection.fetchval(
+            "SELECT state FROM handoffs WHERE org_id = $1 AND id = $2", organization.id, decode(handoff, "hof")
+        )
+    assert state == "proposed"
