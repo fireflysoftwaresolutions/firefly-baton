@@ -81,10 +81,10 @@ PYFLY_BATON_MCP_OAUTH_ENABLED=true uv run baton-server
 Keycloak calls the broker's token and key endpoints (`/auth/broker/token`, `/auth/broker/jwks`) itself, from its
 container, at `BATON_BACK_CHANNEL_URL` (`http://host.docker.internal:8000`); the browser uses
 `http://127.0.0.1:8000`. Colima and Docker Desktop forward `host.docker.internal` to your computer's `127.0.0.1`.
-On Linux it is the gateway of the stack's Docker network, so start the server with `PYFLY_SERVER_HOST` set to that
-address (`docker network inspect firefly-baton_default` shows it) instead of `127.0.0.1`. The setup tools suggest
-`PYFLY_SERVER_HOST=0.0.0.0` there, which also works but listens on every network interface: if you use it, keep
-port 8000 closed to other machines with a host firewall.
+On Linux it is Docker's host gateway, which a server bound to `127.0.0.1` cannot answer, and a server bound to that
+gateway no longer answers `http://127.0.0.1:8000`, the address the browser, `baton login` and the realm's redirects
+use. On Linux, start the server with `PYFLY_SERVER_HOST=0.0.0.0`, as the setup tools suggest, and keep port 8000
+closed to other machines with a host firewall: it then listens on every network interface.
 
 ## Database
 
