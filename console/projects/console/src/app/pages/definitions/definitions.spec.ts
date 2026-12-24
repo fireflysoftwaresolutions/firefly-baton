@@ -131,7 +131,17 @@ describe('Acting on Work types (AC-271)', () => {
     expect(TestBed.inject(Router).url).toBe('/org/work-types/new?name=Field%20study&key=field-study&prefix=FS');
   });
 
-  it('offers an admin Publish a new version of a type, and a member nothing', async () => {
+  it('offers a member no publishing on a type’s page', async () => {
+    await signIn('member');
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'type');
+    fixture.componentRef.setInput('key', 'research');
+    await serve(fixture, {'/v1/item-types/research': research, '/v1/playbooks/baton/single-step': {summary: summary('single-step', 'baton', 1, 'One step'), digest: 'd', document: {}}});
+    expect(visibleText((fixture.nativeElement as HTMLElement).querySelector('h1'))).toBe('Research');
+    expect(actions(fixture.nativeElement as HTMLElement)).toEqual([]);
+  });
+
+  it('offers an admin Publish a new version of a type', async () => {
     const typePage = {
       '/v1/item-types/research': research,
       '/v1/schemas/item-type/research/versions': {items: [version('baton:item-type/research@1', 1, {namespace: 'baton', published_by: null})], next_cursor: null},
@@ -574,8 +584,13 @@ describe('Withdraw a version (AC-274)', () => {
     '/v1/items': {items: [{id: 'MB-5'}, {id: 'MB-6'}], next_cursor: null, total: 2},
   };
 
-  async function openBrief(role: 'admin' | 'member'): Promise<ComponentFixture<DefinitionPage>> {
-    await signIn(role);
+  /** An admin signed in at 09:02 (40 minutes ago), or within 15 minutes; or a member. */
+  async function openBrief(who: 'admin' | 'old-admin' | 'member'): Promise<ComponentFixture<DefinitionPage>> {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const signedIn = TestBed.inject(ConsoleSession).load();
+    const base = me(who === 'member' ? 'member' : 'admin');
+    answer('/v1/me', who === 'admin' ? {...base, principal: {...base.principal, admin_until: '2026-12-21T09:55:00Z'}} : {...base, principal: {...base.principal, signed_in_at: '2026-12-21T09:02:00Z'}});
+    await signedIn;
     const fixture = TestBed.createComponent(DefinitionPage);
     fixture.componentRef.setInput('kind', 'type');
     fixture.componentRef.setInput('key', 'market-brief');
@@ -613,6 +628,21 @@ describe('Withdraw a version (AC-274)', () => {
     post.flush(version('org:item-type/market-brief@2', 2, {kind: 'item-type', withdrawn_at: '2026-12-21T09:42:05Z', withdrawn_by: 'org:item-type/market-brief@3'}));
     await serve(fixture, briefPage);
     expect(TestBed.inject(Toasts).message()?.text).toBe('Withdrew version 2 of Market brief. Writes are sent to version 3.');
+  });
+
+  it('asks an admin with an old sign-in to sign in again before withdrawing, keeping his reason (AC-273)', async () => {
+    const fixture = await openBrief('old-admin');
+    const element = fixture.nativeElement as HTMLElement;
+    (element.querySelectorAll('.versions .row-item')[1].querySelector('button') as HTMLButtonElement).click();
+    await serve(fixture, briefPage);
+    const dialog = element.querySelector('bt-reason-dialog dialog') as HTMLDialogElement;
+    typeInto(dialog.querySelector('textarea'), 'Version 2 named the field regoin by mistake.');
+    await fixture.whenStable();
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('.step-up'))).toContain('baton asks for this before changes to Acme’s definitions, which every new item and run follows.');
+    expect(visibleText(dialog.querySelector('.step-up'))).toContain('Your reason is kept, and you come back here.');
+    expect(http().match((request) => request.url.endsWith(':withdraw'))).toEqual([]);
   });
 
   it('offers a member no withdrawal', async () => {

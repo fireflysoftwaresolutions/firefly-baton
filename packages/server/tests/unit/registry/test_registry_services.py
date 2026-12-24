@@ -259,6 +259,7 @@ async def test_publishing_on_an_older_version_is_stale(harness: Harness) -> None
     assert raised.value.slug is ProblemType.STALE_VERSION
 
 
+# AC-273: the second tab's publication is refused as stale and names the newest version to compare with.
 @pytest.mark.parametrize("names", [{"version": 1}, {"ref": "org:result-kind/memo@1"}])
 async def test_a_publication_naming_a_published_version_is_stale_and_names_the_newest(
     harness: Harness, names: dict[str, Any]
@@ -290,6 +291,7 @@ async def test_an_organization_definition_needs_an_admin_with_a_fresh_sign_in(ha
     assert raised.value.slug is ProblemType.FORBIDDEN
 
 
+# AC-273: a maintainer's project playbook needs her fresh sign-in too (D128).
 async def test_a_maintainer_publishes_a_project_playbook_with_a_fresh_sign_in(harness: Harness) -> None:
     published = await harness.service.publish(
         harness.person(MAY),

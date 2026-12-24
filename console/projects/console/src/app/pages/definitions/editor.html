@@ -8,6 +8,14 @@
 } @else if (!base()) {
   <section class="card editor-doc" btSkeleton><p>{{ '{' }} "title": "A kind of work", "fields": [] {{ '}' }}</p></section>
 } @else {
+  @if (stale(); as stale) {
+    <bt-banner class="stale region" tone="warning" live="alert" heading="A newer version was published">
+      {{ stale.words }}
+      @if (stale.ref) {
+        <button actions type="button" class="btn" (click)="compare()">Compare with version {{ stale.version }}</button>
+      }
+    </bt-banner>
+  }
   @if (isNew()) {
     <div class="toolbar">
       <label class="field start-from" for="start-from">Start from
@@ -90,6 +98,13 @@
     busyLabel="Publishing…"
     [busy]="publishing()"
     [error]="publishError()"
+    [notice]="notice()"
+    [needsStepUp]="needsStepUp()"
+    [lastSignIn]="lastSignIn()"
+    [provider]="provider()"
+    [stepUpWhy]="stepUpWhy()"
+    stepUpKept="Your document and reason are kept"
+    (stepUp)="signInAgain()"
     (confirmed)="publish($event.reason)"
   >
     <ul class="consequences">

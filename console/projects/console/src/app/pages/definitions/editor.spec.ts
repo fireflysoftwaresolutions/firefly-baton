@@ -5,6 +5,7 @@ import {Toasts, type ItemType, type Me} from 'baton-ui';
 import {visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
+import {OPEN_STEP_UP_WINDOW, STEP_UP_CHANNEL} from '../../core/step-up';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {editableText} from './editor-model';
 import {DefinitionEditor} from './editor';
@@ -60,9 +61,13 @@ async function serve(fixture: ComponentFixture<unknown>, replies: Record<string,
   }
 }
 
+/** The sign-in windows the page opened. */
+let opened: string[] = [];
+
 async function signIn(who: Me): Promise<void> {
-  // Any address the page goes to after publishing.
-  TestBed.configureTestingModule({providers: consoleProviders([{path: '**', children: []}])});
+  opened = [];
+  // Any address the page goes to after publishing; the sign-in window as a test double.
+  TestBed.configureTestingModule({providers: [...consoleProviders([{path: '**', children: []}]), {provide: OPEN_STEP_UP_WINDOW, useValue: (url: string) => (opened.push(url), {} as Window)}]});
   const signedIn = TestBed.inject(ConsoleSession).load();
   answer('/v1/me', who);
   await signedIn;
@@ -267,5 +272,115 @@ describe('The checked editor (AC-272)', () => {
     publish.click();
     const [post] = http().match((request) => request.method === 'POST' && request.url === '/v1/schemas/playbook/vendor-due-diligence/versions');
     expect(post.request.body).toEqual({document: JSON.parse(documentField(fixture).value), project: 'prj_market', reason: 'Our studies check each vendor before a contract.'});
+  });
+});
+
+/** Omar signed in at 09:02, 40 minutes ago: his admin actions need a fresh sign-in. */
+const old = (role: 'admin' | 'member' = 'admin'): Me => ({...me(role), principal: {...me(role).principal, signed_in_at: '2026-12-21T09:02:00Z'}});
+
+/** The sign-in window comes back: the console reads who the reader is again, now signed in at 09:43. */
+async function signedInAgain(fixture: ComponentFixture<unknown>, role: 'admin' | 'member' = 'admin'): Promise<void> {
+  const channel = new BroadcastChannel(STEP_UP_CHANNEL);
+  channel.postMessage('done');
+  channel.close();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  answer('/v1/me', {...me(role), principal: {...me(role).principal, signed_in_at: '2026-12-21T09:43:00Z', admin_until: '2026-12-21T09:58:00Z', recent_sign_in_until: '2026-12-21T09:58:00Z'}});
+  await fixture.whenStable();
+  await new Promise((resolve) => setTimeout(resolve));
+  await fixture.whenStable();
+}
+
+describe('Publishing needs a fresh sign-in (AC-273)', () => {
+  it('asks an admin to sign in again, keeps his document and reason, checks it again and publishes only when he confirms', async () => {
+    const fixture = await openResearch(old());
+    await typeAndCheck(fixture, edited('choice'), valid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Leads asked to see the countries a study covers.')).click();
+    await fixture.whenStable();
+    const dialog = dialogOf(fixture);
+    const panel = dialog.querySelector('.step-up') as HTMLElement;
+    expect(visibleText(panel.querySelector('h2'))).toBe('Sign in again to confirm it is you');
+    expect(visibleText(panel)).toContain('baton asks for this before changes to Acme’s definitions, which every new item and run follows.');
+    expect(visibleText(panel)).toContain('Your document and reason are kept, and you come back here.');
+    expect(http().match((request) => request.method === 'PATCH')).toEqual([]);
+    (panel.querySelector('button.primary') as HTMLButtonElement).click();
+    expect(opened).toEqual(['/auth/login?step_up=true&return_to=%2Fstep-up-done']);
+    await signedInAgain(fixture);
+    // The check runs again on the kept document before he can publish.
+    const [again] = validations();
+    expect(again.request.body.instance.fields).toEqual([researchDoc.fields[0], countries]);
+    again.flush(valid);
+    await fixture.whenStable();
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector('.step-up')).toBeNull();
+    expect(visibleText(dialog.querySelector('.notice'))).toMatch(/^Signed in again at .+\. Your document and reason are kept; check them and publish when ready\.$/);
+    expect((dialog.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Leads asked to see the countries a study covers.');
+    expect(documentField(fixture).value).toBe(edited('choice'));
+    expect(http().match((request) => request.method === 'PATCH')).toEqual([]);
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    expect(http().match((request) => request.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('shows the same panel when baton refuses an old sign-in, and publishes nothing', async () => {
+    const fixture = await openResearch();
+    await typeAndCheck(fixture, edited('choice'), valid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Leads asked to see the countries a study covers.')).click();
+    const [patch] = http().match((request) => request.method === 'PATCH');
+    patch.flush({type: 'https://baton.firefly.dev/problems/recent-sign-in-required', title: 'recent sign-in required', status: 403, slug: 'recent-sign-in-required'}, {status: 403, statusText: 'Forbidden'});
+    await fixture.whenStable();
+    expect(visibleText(dialogOf(fixture).querySelector('.step-up h2'))).toBe('Sign in again to confirm it is you');
+    expect(TestBed.inject(Toasts).message()).toBeNull();
+  });
+
+  it('asks a maintainer to sign in again before she publishes her project’s playbook', async () => {
+    await signIn(old('member'));
+    const loaded = TestBed.inject(Projects).load();
+    answer('/v1/projects', {items: [project('acme/market-study-eu', 'Market study', {id: 'prj_market'})], next_cursor: null});
+    await loaded;
+    const fixture = open({kind: 'new-playbook', project: 'prj_market'});
+    await serve(fixture, {
+      '/v1/playbooks': {items: [{ref: vendorDoc.ref, namespace: 'org', name: 'vendor-due-diligence', version: 2, title: 'Vendor due diligence', item_type: 'research', steps: 1}], next_cursor: null},
+      '/v1/playbooks/org/vendor-due-diligence': {summary: {ref: vendorDoc.ref}, digest: 'd', document: vendorDoc},
+      '/v1/schemas:validate': {...valid, schema: 'baton:meta/playbook@1'},
+    });
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Our studies check each vendor before a contract.')).click();
+    await fixture.whenStable();
+    expect(visibleText(dialogOf(fixture).querySelector('.step-up'))).toContain('baton asks for this before changes to market-study-eu’s playbooks, which every new run in it follows.');
+    expect(http().match((request) => request.method === 'POST' && request.url.endsWith('/versions'))).toEqual([]);
+  });
+});
+
+describe('Someone published meanwhile (AC-273)', () => {
+  it('keeps the edits, names the version to compare with, and publishes them as the next one', async () => {
+    const fixture = await openResearch();
+    await typeAndCheck(fixture, edited('choice'), valid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Leads asked to see the countries a study covers.')).click();
+    const [patch] = http().match((request) => request.method === 'PATCH');
+    patch.flush({type: 'https://baton.firefly.dev/problems/stale-version', title: 'stale version', status: 409, slug: 'stale-version'}, {status: 409, statusText: 'Conflict'});
+    const second = {ref: 'org:item-type/research@2', namespace: 'org', kind: 'item-type', name: 'research', version: 2, title: 'Research', digest: 'd', published_at: '2026-12-21T09:31:00Z', published_by: {id: 'mbr_omar', display_name: 'Omar Haddad'}};
+    const secondDoc = {...researchDoc, ref: second.ref, version: 2, built_in: false, done_when: [...researchDoc.done_when, 'Every source is dated.']};
+    await serve(fixture, {'/v1/schemas/item-type/research/versions': {items: [second, {...second, ref: researchDoc.ref, namespace: 'baton', version: 1}], next_cursor: null}});
+    const element = fixture.nativeElement as HTMLElement;
+    expect(dialogOf(fixture).open).toBe(false);
+    expect(visibleText(element.querySelector('bt-banner.stale'))).toMatch(/Omar Haddad published version 2 at .+ while you were editing\. Your edits are kept below; check them against version 2, then publish them as version 3\./);
+    expect(documentField(fixture).value).toBe(edited('choice'));
+    expect(reviewButton(fixture).disabled).toBe(true);
+    (element.querySelector('bt-banner.stale button') as HTMLButtonElement).click();
+    await serve(fixture, {'/v1/schemas/item-type/research/versions/2': {...second, document: secondDoc, meta: 'baton:meta/item-type@1'}, '/v1/schemas:validate': valid, '/v1/items': {items: [], next_cursor: null, total: 0}});
+    expect(visibleText(element.querySelector('h1'))).toBe('Publish version 3 of Research');
+    expect([...element.querySelectorAll('#changes li')].map((one) => visibleText(one))).toEqual(['Adds the field Countries (choice of 5, required).', 'Removes the done-when criterion “Every source is dated.”.', 'Done also needs 1 approval by a maintainer.']);
+    expect(element.querySelector('bt-banner.stale')).toBeNull();
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Leads asked to see the countries a study covers.')).click();
+    const [again] = http().match((request) => request.method === 'PATCH');
+    expect(again.request.body.base_version).toBe(2);
   });
 });

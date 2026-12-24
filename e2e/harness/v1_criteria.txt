@@ -269,7 +269,7 @@ AC-269	open	Each surface has a page for an individual account
 AC-270	named	[e2e] A chat keeps a section claim while its member drafts
 AC-271	named	Everyone reads Work types; only admins and maintainers act
 AC-272	named	A template is checked as it is typed and says what changes before it publishes
-AC-273	open	Organization definitions and project playbooks both need a fresh sign-in
+AC-273	named	Organization definitions and project playbooks both need a fresh sign-in
 AC-274	named	A version is withdrawn only by a newer one that fixes it
 AC-275	open	A playbook that drops its type's requirement is not published
 AC-276	open	[e2e] The approver approves a step from the console inbox against its evidence

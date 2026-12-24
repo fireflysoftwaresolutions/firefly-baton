@@ -136,6 +136,7 @@ def test_an_admin_publishes_then_withdraws_a_version_in_favor_of_its_fix(web: We
     assert [item["version"] for item in versions["items"]] == [2, 1]
 
 
+# AC-273: publishing an organization definition with an old sign-in is refused until the console's fresh sign-in.
 def test_publishing_without_a_fresh_sign_in_answers_403_recent_sign_in_required(web: Web) -> None:
     stale = publish(web, "ada-stale", "result-kind", "memo", document=memo(), reason=REASON)
     assert answer(stale, "publishSchemaVersion", 403)["slug"] == "recent-sign-in-required"

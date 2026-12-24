@@ -1,10 +1,11 @@
 import {Component, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, StateChip, Tip, Toasts, problemSentence, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
+import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, StateChip, Tip, Toasts, absoluteTime, possessive, problemSentence, problemSlug, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
+import {StepUp} from '../../core/step-up';
 import {templateWords, type TemplateWords} from '../../ui/add-item/add-item-model';
 import {DefinitionTabs} from './definition-tabs';
 import {playbookSteps, refParts, typeFacts, versionRows, type StepRow} from './definitions-model';
@@ -130,6 +131,12 @@ type Shown =
       busyLabel="Withdrawing…"
       [busy]="withdrawBusy()"
       [error]="withdrawError()"
+      [notice]="withdrawNotice()"
+      [needsStepUp]="withdrawNeedsStepUp()"
+      [lastSignIn]="lastSignIn()"
+      [provider]="session.meta()?.auth?.identity_provider_name ?? null"
+      [stepUpWhy]="withdrawWhy()"
+      (stepUp)="signInAgain()"
       (confirmed)="withdraw($event.reason)"
     >
       <div class="field">
@@ -159,7 +166,7 @@ export class DefinitionPage {
   readonly name = input<string | undefined>(undefined);
 
   private readonly api = inject(BatonApi);
-  private readonly session = inject(ConsoleSession);
+  protected readonly session = inject(ConsoleSession);
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
@@ -206,6 +213,23 @@ export class DefinitionPage {
   protected readonly withdrawError = signal<string | null>(null);
   private readonly withdrawDialog = viewChild(ReasonDialog);
   private withdrawKey = '';
+  private readonly stepUp = inject(StepUp);
+  protected readonly withdrawNotice = signal<string | null>(null);
+  /** Withdrawing needs a sign-in under 15 minutes old (D116, D128): the admin's for the organization's documents, a maintainer's for her project's playbook. */
+  private readonly projectKey = computed(() => {
+    const id = this.asPlaybook()?.playbook.summary.project;
+    const key = id ? this.projects.all().find((one) => one.id === id)?.key : null;
+    return key ? (key.split('/').pop() ?? key) : null;
+  });
+  protected readonly withdrawNeedsStepUp = computed(() => (this.projectKey() ? !this.session.freshSignIn() : !this.session.freshForAdmin()));
+  protected readonly withdrawWhy = computed(() => {
+    const project = this.projectKey();
+    return project ? `changes to ${possessive(project)} playbooks, which every new run in it follows` : `changes to ${possessive(this.organization())} definitions, which every new item and run follows`;
+  });
+  protected readonly lastSignIn = computed(() => {
+    const at = this.session.signedInAt();
+    return at ? absoluteTime(at, this.clock.now(), this.zone) : null;
+  });
   protected readonly withdrawLines = computed(() => {
     const version = this.withdrawing();
     const fixed = this.fixedBy();
@@ -282,6 +306,7 @@ export class DefinitionPage {
     this.fixedBy.set(this.fixesFor(version)[0] ?? null);
     this.staying.set(null);
     this.withdrawError.set(null);
+    this.withdrawNotice.set(null);
     this.withdrawKey = crypto.randomUUID();
     this.withdrawDialog()?.open();
     try {
@@ -311,6 +336,10 @@ export class DefinitionPage {
       );
     } catch (error) {
       const failure = toApiError(error);
+      if (failure.problem && problemSlug(failure.problem) === 'recent-sign-in-required') {
+        this.withdrawDialog()?.showStepUp();
+        return;
+      }
       this.withdrawError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not withdraw it. Your reason is kept; try again in a moment.');
       return;
     } finally {
@@ -324,6 +353,18 @@ export class DefinitionPage {
         : `Withdrew version ${version} of ${this.heading()}. Writes are sent to version ${fixed}.`,
     );
     await this.load(this.kind(), this.key(), this.namespace(), this.name());
+  }
+
+  /** The sign-in window: the reason stays in the dialog; the withdrawal runs only when the reader presses it again. */
+  protected async signInAgain(): Promise<void> {
+    const outcome = await this.stepUp.start();
+    if (outcome === 'blocked') {
+      this.withdrawError.set('Your browser blocked the sign-in window. Allow pop-ups for baton, then press the button again.');
+      return;
+    }
+    const at = this.lastSignIn();
+    this.withdrawNotice.set(`Signed in again${at ? ` at ${at}` : ''}. Your reason is kept; check it and withdraw when ready.`);
+    this.withdrawDialog()?.hideStepUp();
   }
 
   /** Copies a registry reference: agents and the CLI name versions that way. */

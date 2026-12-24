@@ -1,10 +1,11 @@
 import {Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, ReasonDialog, Skeleton, Toasts, count, problemSentence, type Trail} from 'baton-ui';
+import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, Toasts, absoluteTime, count, possessive, problemSentence, problemSlug, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
+import {StepUp} from '../../core/step-up';
 import {playbooksInOrder, refParts, typesInOrder} from './definitions-model';
 import {changesOf, checkProblems, editableText, itemsStay, readDocument, runsStay, type DefinitionKind, type EditorProblem} from './editor-model';
 
@@ -38,7 +39,10 @@ type Route = 'type' | 'playbook' | 'new-type' | 'new-playbook';
  * type's template or a playbook, prefilled from the version it starts from, or for a new type or a project's new
  * playbook from the one the reader picks under Start from. The check runs validateAgainstSchema 600 ms after the last
  * key and names each problem by line and place; What changes and Who it affects say, in words, what publishing does,
- * and the review dialog publishes only with a reason (AC-272).
+ * and the review dialog publishes only with a reason (AC-272). Publishing needs a sign-in under 15 minutes old (D116,
+ * D128): the dialog asks for it at the moment of the action and keeps the document and reason in this page's memory
+ * while the sign-in window runs, never in browser storage (C-FE-06). Someone else's version published meanwhile
+ * (stale-version) keeps the edits and names the version to compare them with (AC-273).
  */
 @Component({
   selector: 'bt-definition-editor',
@@ -84,6 +88,24 @@ export class DefinitionEditor {
   private checkRequest = 0;
   /** One idempotency key a review, so a retried publication is not published twice. */
   private publishKey = '';
+  private readonly stepUp = inject(StepUp);
+  private readonly clock = inject(Clock);
+  private readonly zone = inject(READER_TIME_ZONE);
+  /** A line above the dialog's actions after a fresh sign-in. */
+  protected readonly notice = signal<string | null>(null);
+  /** The version someone else published while the reader edited: who, when, and its reference. */
+  protected readonly stale = signal<{readonly version: number; readonly ref: string; readonly words: string} | null>(null);
+  /** A project playbook is a maintainer's: her fresh sign-in suffices; everything else is the organization's (admin). */
+  private readonly forProject = computed(() => this.base()?.kind === 'playbook' && !!this.base()?.project);
+  protected readonly needsStepUp = computed(() => (this.forProject() ? !this.session.freshSignIn() : !this.session.freshForAdmin()));
+  protected readonly stepUpWhy = computed(() =>
+    this.forProject() ? `changes to ${possessive(this.projectKey())} playbooks, which every new run in it follows` : `changes to ${possessive(this.organization())} definitions, which every new item and run follows`,
+  );
+  protected readonly lastSignIn = computed(() => {
+    const at = this.session.signedInAt();
+    return at ? absoluteTime(at, this.clock.now(), this.zone) : null;
+  });
+  protected readonly provider = computed(() => this.session.meta()?.auth.identity_provider_name ?? null);
 
   protected readonly read = computed(() => readDocument(this.text()));
   protected readonly document = computed(() => {
@@ -113,11 +135,13 @@ export class DefinitionEditor {
   });
   /** Why Review is not offered, under it. */
   protected readonly blocked = computed(() => {
+    const stale = this.stale();
+    if (stale) return `Compare your edits with version ${stale.version} first.`;
     if (this.checkState() === 'invalid') return `Fix ${count(this.problems().length, 'problem')} to publish.`;
     if (this.checkState() === 'checking' || this.checkState() === 'idle') return 'Checking the document…';
     return null;
   });
-  protected readonly canReview = computed(() => (this.checkState() === 'valid' || this.checkState() === 'failed') && !!this.document() && !this.unchanged());
+  protected readonly canReview = computed(() => (this.checkState() === 'valid' || this.checkState() === 'failed') && !!this.document() && !this.unchanged() && !this.stale());
   protected readonly lowerTitle = computed(() => (this.base()?.title ?? '').toLowerCase());
   protected readonly affects = computed(() => {
     const base = this.base();
@@ -220,6 +244,7 @@ export class DefinitionEditor {
   protected review(): void {
     if (!this.canReview()) return;
     this.publishError.set(null);
+    this.notice.set(null);
     this.publishKey = crypto.randomUUID();
     this.reviewDialog()?.open();
   }
@@ -244,7 +269,16 @@ export class DefinitionEditor {
       }
     } catch (error) {
       const failure = toApiError(error);
-      this.publishError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not publish it. Your document is kept; try again in a moment.');
+      const slug = failure.problem ? problemSlug(failure.problem) : null;
+      if (slug === 'recent-sign-in-required') {
+        // The 15 minutes passed while the dialog was open: nothing was published.
+        this.reviewDialog()?.showStepUp();
+      } else if (slug === 'stale-version') {
+        this.reviewDialog()?.close();
+        void this.newerVersion();
+      } else {
+        this.publishError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not publish it. Your document is kept; try again in a moment.');
+      }
       return;
     } finally {
       this.publishing.set(false);
@@ -265,6 +299,58 @@ export class DefinitionEditor {
         return `Published version ${this.next()} of ${base.title}. New ${this.lowerTitle()} items use it.`;
       default:
         return `Published version ${this.next()} of ${base.title}. New runs start on it.`;
+    }
+  }
+
+  /** The sign-in window: the document and reason stay where they are; the check runs again before the reader publishes. */
+  protected async signInAgain(): Promise<void> {
+    const outcome = await this.stepUp.start();
+    if (outcome === 'blocked') {
+      this.publishError.set('Your browser blocked the sign-in window. Allow pop-ups for baton, then press the button again.');
+      return;
+    }
+    this.publishError.set(null);
+    const at = this.lastSignIn();
+    this.notice.set(`Signed in again${at ? ` at ${at}` : ''}. Your document and reason are kept; check them and publish when ready.`);
+    this.reviewDialog()?.hideStepUp();
+    await this.check();
+  }
+
+  /** After stale-version: the newest version, who published it and when, read from its versions (newest first). */
+  private async newerVersion(): Promise<void> {
+    const base = this.base();
+    if (!base) return;
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/schemas/{kind}/{name}/versions', {path: {kind: base.kind, name: base.name}, query: {limit: 1}}));
+      const newest = page.items[0];
+      if (!newest) throw new Error('no newer version');
+      const who = newest.published_by?.display_name ?? 'Someone';
+      const when = absoluteTime(new Date(newest.published_at), this.clock.now(), this.zone);
+      this.stale.set({
+        version: newest.version,
+        ref: newest.ref,
+        words: `${who} published version ${newest.version} at ${when} while you were editing. Your edits are kept below; check them against version ${newest.version}, then publish them as version ${newest.version + 1}.`,
+      });
+    } catch {
+      this.stale.set({version: this.next(), ref: '', words: `Someone published version ${this.next()} while you were editing. Your edits are kept below; reload the page to compare them with it.`});
+    }
+  }
+
+  /** Compare with the newer version: it becomes what the edits start from, so What changes and the next version follow it. */
+  protected async compare(): Promise<void> {
+    const base = this.base();
+    const stale = this.stale();
+    if (!base || !stale?.ref) return;
+    try {
+      const parts = refParts(stale.ref);
+      const version = await firstValueFrom(
+        this.api.get('/v1/schemas/{kind}/{name}/versions/{version}', {path: {kind: base.kind, name: base.name, version: stale.version}, query: {namespace: parts?.namespace ?? 'org'}}),
+      );
+      this.stale.set(null);
+      this.started({...base, version: stale.version, ref: stale.ref, document: (version.document ?? {}) as Record<string, unknown>});
+    } catch (error) {
+      this.publishError.set(null);
+      this.failure.set(toApiError(error));
     }
   }
 
