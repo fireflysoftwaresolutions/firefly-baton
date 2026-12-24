@@ -201,7 +201,7 @@ class ReportService:
         return {m.id: Person(m.id, m.display_name, m.former) for m in found.values()}
 
     async def _scope(
-        self, principal: Principal, project_id: uuid.UUID | None, moment: AsOf | None = None
+        self, principal: Principal, project_id: uuid.UUID | None, *, moment: AsOf | None
     ) -> list[uuid.UUID]:
         """The projects a report reads: every project the reader may see, or the one it names (404 when hidden). As
         of ``moment``, a named project created after it answers 404 ``did_not_exist_as_of``, as the note and the
@@ -232,7 +232,7 @@ class ReportService:
         ``moment`` (ADR 0036), the sessions live then with the claims they held then, generated at its commit time;
         who may see them, and the team's members, are read as they are now."""
         require_scope(principal, Scope.READ)
-        projects = await self._scope(principal, project_id, moment)
+        projects = await self._scope(principal, project_id, moment=moment)
         members = list(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
         if claims_per_session is None:
             rows = await self._sources.who(principal, projects, members, moment=moment)
@@ -284,7 +284,7 @@ class ReportService:
         require_scope(principal, Scope.READ)
         if since.tzinfo is None:
             raise ValidationFailed("since carries a time zone.", errors=[("/since", "no time zone")])
-        projects = await self._scope(principal, project_id, moment)
+        projects = await self._scope(principal, project_id, moment=moment)
         entries: dict[tuple[uuid.UUID | None, uuid.UUID | None], StandupEntry] = {}
 
         def entry(member: uuid.UUID | None, project: uuid.UUID | None) -> StandupEntry:
@@ -346,7 +346,7 @@ class ReportService:
             projects = sorted(p for p in members if p in visible)
             risks = list(found)
         else:
-            projects = await self._scope(principal, project_id, moment)
+            projects = await self._scope(principal, project_id, moment=moment)
         now = moment.committed_at if moment is not None else await self._clock.now()
         since = now - dt.timedelta(days=days)
         transitions = await self._transitions(principal, projects, since, None, moment)
