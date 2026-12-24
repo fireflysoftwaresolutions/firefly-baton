@@ -41,6 +41,9 @@ NO_MCP_SERVER = (
 )
 """Codex's helper without ``--url`` would follow the default login to another server after a logout or a login."""
 REFUSED_SESSION_TOKEN = frozenset({"session-ended", "token-expired", "token-revoked"})
+NO_MCP_SESSION_FROM_ENVIRONMENT = (
+    "baton: mcp-headers prints no token while BATON_TOKEN is set; unset it where the agent host runs"
+)
 MCP_SESSIONS_LOCK = "mcp-sessions.lock"
 HOST_SESSION_WAIT = 10.0
 """How long a header helper run waits for another run's start of a host session: the client's own read timeout."""
@@ -398,6 +401,9 @@ def mcp_headers(context: Context, host: str | None = None, url: str | None = Non
         context, origin = _mcp_server(context, url)
     except CommandError as error:
         return _no_token(context, str(error))
+    if context.environment.get("BATON_TOKEN", "").strip():
+        # Nothing stores a session token for BATON_TOKEN: a session started here would stay unused for its 12 hours.
+        return _no_token(context, NO_MCP_SESSION_FROM_ENVIRONMENT)
     claude_code = context.environment.get("CLAUDE_CODE_MCP_SERVER_URL")
     passed = claude_code or context.environment.get("BATON_MCP_URL")  # BATON_MCP_URL is a URL check, not a host
     if passed and mcp_origin(passed) != origin:

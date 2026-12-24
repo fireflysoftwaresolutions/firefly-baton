@@ -1273,6 +1273,27 @@ def test_a_codex_helper_names_baton_token_before_a_missing_login(
     [({}, ["--host", "codex", "--url", "{origin}/mcp"]), ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, [])],
     ids=["codex", "claude code"],
 )
+def test_mcp_headers_with_baton_token_set_starts_no_session(
+    baton: Run, server: FakeServer, variables: dict[str, str], arguments: list[str]
+) -> None:
+    """Nothing stores a session token for BATON_TOKEN, so a session the helper started would only stay unused for its
+    12 hours: it refuses before any request, with one line."""
+    baton.environment.update({"BATON_TOKEN": "btn_svc_ci", "BATON_URL": server.origin})
+    baton.environment.update({name: value.format(origin=server.origin) for name, value in variables.items()})
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_unstored")
+
+    code, out, err = baton("mcp-headers", *(argument.format(origin=server.origin) for argument in arguments))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == "baton: mcp-headers prints no token while BATON_TOKEN is set; unset it where the agent host runs\n"
+    assert server.requests == []
+
+
+@pytest.mark.parametrize(
+    ("variables", "arguments"),
+    [({}, ["--host", "codex", "--url", "{origin}/mcp"]), ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, [])],
+    ids=["codex", "claude code"],
+)
 def test_mcp_headers_without_the_device_token_prints_nothing_and_exits_0(
     baton: Run, server: FakeServer, variables: dict[str, str], arguments: list[str]
 ) -> None:
