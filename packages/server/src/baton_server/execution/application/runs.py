@@ -361,7 +361,7 @@ class RunService:
 
     async def _owned_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
         run = await self.writable_run(principal, run_id)
-        if run.owner_member_id != principal.member_id and principal.session_id != run.session_id:
+        if run.owner_member_id != principal.member_id and not in_runs_session(principal, run):
             raise Forbidden("Only the run's owner changes it.")
         return run
 
@@ -657,13 +657,9 @@ class RunService:
         step = run.step(step_id)
         assignee = principal.member_id is not None and step.assignee_member_id == principal.member_id
         lane = principal.lane_id is not None and step.assignee_lane_id == principal.lane_id
-        if (
-            not (assignee or lane)
-            and run.owner_member_id != principal.member_id
-            and principal.session_id != run.session_id
-        ):
+        own_run = in_runs_session(principal, run)
+        if not (assignee or lane) and run.owner_member_id != principal.member_id and not own_run:
             raise Forbidden("Only the step's assignee or the run's owner moves the step.")
-        own_run = principal.session_id is not None and principal.session_id == run.session_id
         if not own_run and not may_work_on(Actor.of(principal), step.responsible):
             raise PersonRequired(
                 "An agent moves the steps of its own run and of its person's work; your person moves this one.",
@@ -948,7 +944,7 @@ class RunService:
         run = await self.writable_run(principal, run_id)
         if run.owner_member_id != principal.member_id:
             raise Forbidden("Only the run's owner carries it.")
-        if principal.service_account_id is not None and run.state is not RunState.ORPHANED:
+        if principal.service_account_id is not None and run.state is not RunState.ORPHANED and run.session_id:
             await self._sessions.member_scoped(principal, run.session_id)
         target = await self._sessions.member_scoped(principal, to_session)
         if not target.live:
@@ -964,6 +960,8 @@ class RunService:
         """A progress note of the run's session or lanes (journal ``run.note_posted``, the text in ``texts``)."""
         run = await self.writable_run(principal, run_id)
         try:
+            if run.session_id is None:
+                raise NotFound("session")
             await self._sessions.acting(principal, run.session_id)
         except NotFound:
             raise Forbidden("Notes come from the run's session or its lanes.") from None
@@ -1177,7 +1175,7 @@ class RunService:
         )
         await self._messages.add(message)
         await self._record(principal, run.project_id, [event])
-        if run.session_id != principal.session_id:
+        if run.session_id is not None and run.session_id != principal.session_id:
             await self._sessions.add_notice(
                 principal.org_id,
                 run.session_id,
@@ -1221,6 +1219,11 @@ class RunService:
         await self._messages.save(message)
         await self._record(principal, run.project_id, events)
         return message
+
+
+def in_runs_session(principal: Principal, run: ProgressRun) -> bool:
+    """Whether the caller acts in the run's session: never for a run whose session the journal's retention removed."""
+    return principal.session_id is not None and principal.session_id == run.session_id
 
 
 def _assignee(holder: Holder | None) -> AssigneeSpec | None:

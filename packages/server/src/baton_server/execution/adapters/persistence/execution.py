@@ -1518,7 +1518,7 @@ class SqlRuns(
                 moment,
                 lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(wanted), t.c.state.in_(LIVE_RUN)),
             )
-            return {run.session_id: run for run in await self._runs(org_id, past, moment)}
+            return {run.session_id: run for run in await self._runs(org_id, past, moment) if run.session_id is not None}
         models = list(
             await self._require_session().scalars(
                 select(ProgressRunModel).where(
@@ -1528,7 +1528,7 @@ class SqlRuns(
                 )
             )
         )
-        return {run.session_id: run for run in await self._runs(org_id, models)}
+        return {run.session_id: run for run in await self._runs(org_id, models) if run.session_id is not None}
 
     async def running_steps_of(
         self, org_id: uuid.UUID, *, member_ids: Collection[uuid.UUID], agent_ids: Collection[uuid.UUID]

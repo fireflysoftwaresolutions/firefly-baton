@@ -906,7 +906,7 @@ def run_body(
     steps = detail.steps if detail is not None else {}
     return {
         "id": encode("run", run.id),
-        "session": encode("ses", run.session_id),
+        "session": _id("ses", run.session_id),
         "owner": names.member(run.owner_member_id),
         "project": _id("prj", run.project_id),
         "goal": names.text(run.goal),

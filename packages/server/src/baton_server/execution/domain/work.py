@@ -426,7 +426,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
 
     org_id: uuid.UUID
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
-    session_id: uuid.UUID
+    session_id: uuid.UUID | None
+    """The session the run lives in, or lived in last; None once that session ended and the journal's retention
+    removed it (D573): the run is then finished or orphaned, and a session of its owner may carry an orphaned one."""
     owner_member_id: uuid.UUID
     goal: TextField
     started_at: dt.datetime

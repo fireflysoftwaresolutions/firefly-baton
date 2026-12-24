@@ -151,7 +151,7 @@ class StepAssignments:
         running = None
         if step.state is StepState.RUNNING:
             runner = step.session_id or run.session_id
-            session = (await self._sessions.many(org_id, [runner])).get(runner)
+            session = (await self._sessions.many(org_id, [runner])).get(runner) if runner is not None else None
             if session is not None and session.live:
                 running = session
         return Unit(

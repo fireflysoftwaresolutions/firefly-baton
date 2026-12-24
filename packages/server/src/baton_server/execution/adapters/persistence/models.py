@@ -155,7 +155,7 @@ class ProgressRunModel(Base):
 
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
-    session_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     owner_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     goal_text_id: Mapped[uuid.UUID] = mapped_column(Uuid)

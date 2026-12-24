@@ -442,6 +442,37 @@ async def test_a_run_reads_back_with_its_steps_dependencies_and_texts(execution:
     assert live == run
 
 
+async def test_a_run_whose_session_retention_released_reads_back_with_none(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """D573: the sessions retention sets an unchanged run's ended session to null (revision 0071); the run reads back
+    whole with no session, and no session's live run is it."""
+    session = session_of(organization)
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE baton.progress_runs SET session_id = NULL WHERE org_id = $1 AND id = $2", organization.id, run.id
+        )
+
+    got, live = await in_unit(
+        settings(organization),
+        lambda: _read_run_and_live(organization.id, run.id, session.id),
+    )
+    assert got == dataclasses.replace(run, session_id=None)
+    assert live == {}
+
+
+async def _read_run_and_live(org_id: uuid.UUID, run_id: uuid.UUID, session_id: uuid.UUID) -> tuple[Any, Any]:
+    return await runs.get(org_id, run_id), await runs.live_of_sessions(org_id, [session_id])
+
+
 async def test_each_run_names_its_project_or_none_in_one_read_and_unknown_runs_are_absent(
     execution: Any, organization: Any
 ) -> None:
