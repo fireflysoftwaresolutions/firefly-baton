@@ -269,6 +269,11 @@ refer to [controls.md](controls.md).
 | D | The rotated-out copy of a device token, presented again and again, revokes nothing more but tells its member each time ("a copied token was used") before any rate limit: an inbox flood | `revoke_family` journals, ends the device's sessions and publishes `DeviceCompromised` only when it revoked a token, so the member is told once (C-BE-11, AB-13) | Security engineer | added |
 | D | A replay of 10,000 events every minute | 500 events per call; at most 10,000 events per device per day; replay rate limited (C-BE-20) | Backend | added |
 | T | A client that lies about `client.seq` in a replay widens or narrows the `conflict.after_outage` window (the outage starts at the receipt time of its latest event below the first buffered sequence) | The client gains nothing it could not get by not replaying at all: the window only decides which replayed edits are reported as made during the outage, never grants a claim back in time (R8.12), and every replayed edit inside a foreign claim still notifies the holder's member (D331) | Backend | accepted residual risk (low) |
+| S, T, I | A git event's session hint names a live session of the member on this device in another repository (`BATON_SESSION`, or the host session's cached baton session, which an agent carries when it commits in a second checkout): the event is `named` to that session and runs in the session's repository, not the commit's. In a coordinated repository the commit is recorded under the other repository and the pre-commit claim check runs against the other repository's claims, so an exclusive claim in enforce is not checked; in a repository baton does not coordinate, the commit and its path names are journaled in the work project (TM-38) | A hint counts only for a session whose source is the commit's remote's source; any other hint is no usable hint, and a remote baton does not coordinate records nothing whatever the hint (C-AI-13, AB-99). The contract's `named` row needs the same condition | Software architect, AI | open (reviewed 2026-12-24) |
+| S, R | A reporter writes `session_resolution` or `session_candidates` into a commit it records through `recordResult` or `baton_result_record`, to call its commit `named` or to frame other sessions as candidates | Both refuse either key with 422 `validation-failed` at `/details/<field>` (C-AI-11, AB-97) | AI | added: `ResultDetailsBody` (`extra="forbid"`) has neither field; web and MCP tests |
+| I | An ambiguous commit's `session_candidates` show readers of the project bare session ids of the committer | Candidates are the committing member's live sessions on the calling device on the commit's source and branch, at most the 20 started last (C-AI-12, AB-98). Each id is a UUIDv7, so a reader also learns how many sessions the member ran on one device and when each started; no name, device or host. An attributed commit shows one such id to the same readers | AI | accepted residual risk (low) |
+| R | An ambiguous commit is credited to one of its candidates, or claimed later by a session that reports the same commit | It keeps no session and stays unattributed (R13.7); a later `recordResult` with the same repository and SHA answers the live result, and only the producing session or baton supersedes a result, so a session-less one is superseded by baton only | AI | added: `test_ambiguous_commit_result.py`; `Result.supersede` |
+| D | A member's device starts many sessions in one checkout to grow every commit's candidate list | At most 20 candidates are stored and journaled; the read of the member's live sessions predates this change and sessions lapse with their lease | AI | added: `CANDIDATE_LIMIT` |
 
 ### E7 Device authorization grant (TB2, TB3)
 
@@ -612,6 +617,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 35 | TM-35 | `baton watch` reports or shows what it should not: files outside the folder through a link, contents, a downloaded placeholder, a notification that carries a script or markup, forged observations (ADR 0039) | Medium | Low | C-DX-17 to C-DX-22, C-MG-05 to C-MG-07 | DevEx, Migration engineer | AB-71 to AB-74 |
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 | 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, identity providers turned off or removed, revoked identity links, removed domains, service accounts turned off, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
+| 38 | TM-38 | A git event runs in the session its hint names even when that session works in another repository: a commit recorded under the wrong repository, an enforce claim check run against the wrong repository's claims, and a commit of a repository baton does not coordinate journaled with its path names in a work project | High | Low | C-AI-13 (open), C-AI-11, C-AI-12 | Software architect, AI | AB-97 to AB-99 |
 
 ## Analyses by topic
 
@@ -1301,7 +1307,7 @@ The decision record's threat table holds, with these checks:
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
 | 1 | Medium | The erasure gap the Software architect found is wider than `chain_breaks[].file`: the stored report also holds `user@machine` inside `problems[].message` (the audit actor line, `integration/devkit/service.py:930` to `:941`) and in the private `_state` (`chains`, `seeded` and `other_actors`, keyed by `<user>@<machine>/<YYYY-MM>`, `service.py:158` to `:165` and `:913`), which `replaced` (`privacy/adapters/persistence/sweep.py:114`) cannot match. AB-63 erases Ana and then searches for her `user@machine`: it would find these | D915 (A), widened: rewrite the identity wherever the report holds it as an `audit/<identity>/` segment or a `<identity>/` chain prefix, across the whole report JSON with `_state`; a PostgreSQL test that an erased member's `user@machine` appears nowhere in `imports.report` (AB-96). Sent to the tech lead for the erasure-chain-breaks lane | DevEx engineer |
-| 2 | Low | `found_by: server` needs words where the report is read. The contract describes it; no client says it yet | The CLI's import summary and the console's import report say, for each `server` entry, that the secret reached baton and its owner should replace it, naming the file; a CLI golden test | DevEx engineer, Frontend engineer |
+| 2 | Low | `found_by: server` needs words where the report is read. The contract describes it; no client says it yet | Closed (reviewed 2026-12-24): `baton import devkit` names each entry's kind, file and record and, for a `server` entry, says "baton found it and stored it redacted, but it left this machine: replace it" (`packages/cli/src/baton_cli/migrate.py`, `_secret_lines`); `test_the_report_names_the_note_and_the_kind_of_each_secret_and_where_it_was_redacted` asserts both wordings, and `tools/prove_in_copy.py` caught 2 of 2 mutants (the `server` branch removed, the words changed). The console has no import report screen, so no other client shows the report | DevEx engineer |
 | 3 | Info | Any text of the form `[redacted:<x>]` in a note counts as an importer marker, so a member's own words such as `[redacted:ana-garcia]` become a `kind` in the report | Accepted: the text is the member's note, stored anyway; the pattern bounds it to 40 characters of `a-z0-9-` | Software architect |
 | 4 | Info | The server's `Redactor.value` redacts values, keys aside (`integration/devkit/secrets.py`), so a secret in a JSON key of a payload is stored | Accepted: the importer builds every payload's keys from fixed field names; a section title becomes a value | DevEx engineer |
 
@@ -1347,6 +1353,38 @@ Findings:
 | --- | --- | --- | --- |
 | Low | The marker vouches for a folder by its presence alone: a `.baton-install`, or a symbolic link of that name to any file, in a folder that also holds other files makes it baton's, and so does any symbolic link at `cli/current` on macOS and Linux; the uninstall then removes that folder's `cli`, `uv` and `python` | Accepted: only someone who can already write that folder can put either there, and no release ever wrote a marker into a shared folder (the repository has no tag yet), so no machine holds one from the bug | Security engineer |
 | Low | On macOS and Linux a folder the person can write and enter but not list (mode `0300`) reads as empty, so the install takes it and writes the marker | Accepted: the person must set that mode on their own folder. A `[ -r "$root" ]` check with exit 2 would close it, in a later change of the Release engineer's if wanted; `install.ps1` already stops on the listing error | Release engineer |
+
+### Ambiguous commits (reviewed 2026-12-24)
+
+The Software architect's decision record on ambiguous commits (an unnamed commit with two live sessions), its contract b5ee22d9 (`ResultDetails.session_resolution` and `session_candidates`, contracts/hooks.md "Git hooks")
+and the AI engineer's build f2a619cc (`integration/hooks/{service,ports,gateways}.py`, `ledger/domain/results.py`).
+Entry points: `POST /v1/git-events` (E6), `recordResult`, `baton_result_record`, and the reads of a result
+(`getResult`, `listResults`, MCP reads, `result.recorded` live events). Controls C-AI-11 to C-AI-13; abuse cases
+AB-97 to AB-99; risk TM-38.
+
+**The contract and the build hold for what they change; one older gap in the same resolution is open (High).**
+The decision record's threat table holds, with these checks on the build:
+
+- Only baton sets the two keys. `recordResult` and `baton_result_record` both parse `details` through
+  `ResultDetailsBody` (`extra="forbid"`), which has neither field, so both answer 422 at `/details/<field>`. The
+  refusal rests on that absence: anyone who adds the fields to the request model, to match `ResultDetails` in
+  openapi.yaml, opens it. The web and MCP tests fail then (a mutant that adds both fields was caught).
+- A candidate is a live session of the committing member that `SessionService.binds` allows on this device, on the
+  commit's source and branch. A session token binds only its own session, so it never sees two candidates; a
+  deviceless caller gets `none`. `tools/prove_in_copy.py` over the build's tests caught 3 of 3 mutants: the source
+  filter dropped, the cap dropped, and the refusal removed.
+- An ambiguous commit keeps no session. `recordResult` with the same repository and SHA answers the live result,
+  and `Result.supersede` lets only the producing session or baton replace a result, so no session can claim an
+  ambiguous commit afterwards.
+- Candidate ids are UUIDv7: a reader learns how many sessions the member ran on one device and when each started.
+  That is a little more than the decision record says ("no more than `attribution.session` shows"); accepted as
+  low.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | High | A hint is honored without looking at the commit's repository. `_git_session` returns `named` for any live session the caller binds, and `git_event` then takes the project and source from that session instead of the commit's remote. The CLI's hint is `BATON_SESSION` or, failing that, the cached baton session of the host's own session id, so an agent session started in one checkout that commits in another names its first session with nobody setting anything. Probes on the build (the unit world of `test_hook_service.py`): a commit in `payments` whose hint names Ana's session in another repository was recorded `named` under the other repository; the same `commit.intent` in enforce was denied with the right hint ("docs/a.md is held by Ben") and allowed with the other; a commit in a repository baton does not coordinate was not recorded without a hint and was recorded with its path `therapy/2026-12-notes.md` in the payments ledger with one. Older than AC-46: the earlier code chose the project the same way | The contract's `named` row requires the hinted session's source to be the commit's source and states that a remote baton does not coordinate records nothing whatever the hint; `git_event` resolves the remote first and honors a hint only when the hinted session's source is the resolved source, otherwise it resolves as with no hint (C-AI-13). Tests first: the three probes as unit tests, then AB-99 | Software architect (contract), AI engineer (build) |
+| 2 | Low | The refusal of the two keys holds by the fields' absence from `ResultDetailsBody`, not by a rule that names them | Accepted with the web and MCP tests as its guard; a comment on `ResultDetailsBody` saying the two fields stay out would help the next reader | AI engineer |
+| 3 | Info | A reported commit's `author` is any member id the reporter sends: `ResultDetailsBody.author` is checked for shape only, while the hook maps the author from a verified email. Older than AC-46, and the same class of threat the contract closed for the two new keys | For the Software architect: refuse `author` on `recordResult` as for the two keys, or document that a reported commit's author is the reporter's claim (its `source` is `reported`) | Software architect |
 
 ### Cross-tenant access
 
@@ -1641,6 +1679,10 @@ The Software architect owns the contracts; these need a change there (sent to th
     2026-12-24); `baton doctor`
     reports each of the four distributions installed beside the CLI, not only the CLI (E22, C-CI-13, C-CI-14,
     C-DX-24).
+16. hooks.md, "Git hooks" and its session resolution table: `named` needs a hinted session whose source is the
+    commit's source; a hint naming a session in another repository is no usable hint; a remote baton does not
+    coordinate records nothing and checks nothing, whatever the hint. The `session_resolution` description in
+    openapi.yaml and mcp-tools.json says the same (TM-38, C-AI-13).
 
 ## Scans
 
