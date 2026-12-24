@@ -5,6 +5,9 @@
 #                 integrations, the tests of the tools and of the packaging
 #   contracts     the OpenAPI lint, the MCP tool schemas and the registry documents
 #   security      secrets, vulnerable dependencies, configuration, static analysis and the workflows themselves
+#   installers    the release's install scripts, written for a local copy of a release built from this commit,
+#                 install, run, upgrade, refuse and uninstall the CLI on Linux, macOS and Windows, so a release is
+#                 never their first run
 #   unit          the client suites and the server's unit, web and property suites on Linux, macOS and Windows
 #   floor         the client suites on Python 3.11, their floor
 #   integration   the server against PostgreSQL 17 (Testcontainers)
@@ -78,8 +81,12 @@ jobs:
         run: uv run --frozen python tools/check_runbooks.py
       - name: The agent host integrations match contracts/packaging.md (tools/check_integrations.py)
         run: uv run --frozen python tools/check_integrations.py
-      - name: Tests of the repository tools, the packaging and the dependency rules
-        run: uv run --frozen pytest tools packaging --junitxml=reports/junit-tools.xml
+      - name: The install and cloud setup scripts (shellcheck)
+        run: shellcheck --shell=sh packaging/installers/install.sh.in && shellcheck integrations/*/setup.sh
+      - name: Tests of the repository tools, the packaging and the dependency rules (the installers job runs the installers')
+        run: >-
+          uv run --frozen pytest tools packaging --ignore tools/tests/test_release_installers.py
+          --junitxml=reports/junit-tools.xml
       - name: Failed tests and the command that re-runs only them
         if: failure()
         run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
@@ -169,6 +176,53 @@ jobs:
           --exclude __pycache__ --project-root packages/server/migrations/versions packages/server/migrations/versions
       - name: Workflow security (zizmor)
         run: uvx zizmor==1.32.0 --offline .github
+
+  installers:
+    name: install scripts (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false # each system tells something different
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: install.ps1 parses in Windows PowerShell 5.1, which runs irm | iex on Windows 11
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\packaging\installers\install.ps1.in", [ref] $tokens, [ref] $errors) | Out-Null
+          $errors | ForEach-Object { Write-Output "::error file=packaging/installers/install.ps1.in,line=$($_.Extent.StartLineNumber)::$($_.Message)" }
+          if ($errors.Count -ne 0) { exit 1 }
+      - name: >-
+          The install scripts install, run, upgrade, refuse and uninstall the CLI from a local copy of a release built
+          from this commit (tools/tests/test_release_installers.py)
+        run: >-
+          uv run --frozen pytest tools/tests/test_release_installers.py
+          --junitxml=reports/junit-installers-${{ matrix.os }}.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        shell: bash
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-installers-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
   unit:
     name: unit suites (${{ matrix.os }})
@@ -519,14 +573,14 @@ jobs:
     # The one check to require on main: it fails when any job above failed, was cancelled or was skipped.
     # A job added to `needs` goes into RESULTS too.
     if: always() && github.event.pull_request.draft == false
-    needs: [lint, contracts, security, unit, floor, integration, mcp, oauth, e2e, console, brand, image]
+    needs: [lint, contracts, security, installers, unit, floor, integration, mcp, oauth, e2e, console, brand, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every job passed
         env:
-          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.unit.result }} ${{ needs.floor.result }} ${{ needs.integration.result }} ${{ needs.mcp.result }} ${{ needs.oauth.result }} ${{ needs.e2e.result }} ${{ needs.console.result }} ${{ needs.brand.result }} ${{ needs.image.result }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.installers.result }} ${{ needs.unit.result }} ${{ needs.floor.result }} ${{ needs.integration.result }} ${{ needs.mcp.result }} ${{ needs.oauth.result }} ${{ needs.e2e.result }} ${{ needs.console.result }} ${{ needs.brand.result }} ${{ needs.image.result }}
         run: |
           echo "job results: ${RESULTS}"
           for result in ${RESULTS}; do
