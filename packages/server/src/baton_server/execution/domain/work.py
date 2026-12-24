@@ -887,8 +887,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
     def name_parts(self, step_id: uuid.UUID, parts: Sequence[TextField]) -> list[EntryDraft]:
         """A step of instances many names the parts of the work it covers as it starts, in the start's unit (D761,
         ADR 0034): it is the first instance and works on the first part; one pending step for each other part is
-        added after the run's steps, with the same playbook step, name, dependencies, assignee and accountable,
-        numbered by instance in the parts' order, each journaled ``step.added`` with its part in ``texts``. 422 at
+        added after the run's steps, with the same playbook step, name, dependencies, estimate, scope, responsible,
+        accountable, consulted and informed, numbered by instance in the parts' order, each journaled ``step.added``
+        with its part in ``texts``. 422 at
         ``/parts`` for a step of instances one, one that has other instances, one that is not pending, and parts
         that are not 1 to 100 different names."""
         self._require_live("start")
@@ -918,8 +919,12 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                 number=0,
                 name=step.name,
                 kind_of_work=step.kind_of_work,
+                estimate_minutes=step.estimate_minutes,
                 depends_on=step.depends_on,
                 accountable_member_id=step.accountable_member_id,
+                consulted=step.consulted,
+                informed=step.informed,
+                scope_patterns=step.scope_patterns,
                 definition_key=step.definition_key,
                 instance=instance,
                 performer=step.performer,

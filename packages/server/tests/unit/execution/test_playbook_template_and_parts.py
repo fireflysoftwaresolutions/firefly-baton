@@ -310,6 +310,20 @@ def test_parts_name_only_a_running_many_step_that_has_no_other_instance_yet() ->
     assert again.value.extensions["errors"] == [{"pointer": "/parts", "message": "the step has other instances"}]
 
 
+def test_the_added_instances_keep_who_is_consulted_and_informed_the_parts_scope_and_the_estimate() -> None:
+    run = run_of(chapters())
+    outline, first = run.steps
+    run.transition_step(outline.id, "start", now=START, session_id=SESSION)
+    run.transition_step(outline.id, "close", now=START, glyph="✓", text=TextField("evidence", "Outline agreed"))
+    reviewer, team = Holder.person(uuid.uuid4()), Holder.team(uuid.uuid4())
+    first.consulted, first.informed = frozenset({reviewer}), frozenset({team})
+    first.scope_patterns, first.estimate_minutes = ("reports/payments/**",), 90
+    run.name_parts(first.id, [part("Market size"), part("Pricing"), part("Risks")])
+    added = run.steps[2:]
+    assert [(s.consulted, s.informed) for s in added] == [(frozenset({reviewer}), frozenset({team}))] * 2
+    assert [(s.scope_patterns, s.estimate_minutes) for s in added] == [(("reports/payments/**",), 90)] * 2
+
+
 def test_a_many_step_moves_on_once_every_instance_closed_on_the_outcome_they_all_chose() -> None:
     found = chapters()
     definition = found.step("chapters")
