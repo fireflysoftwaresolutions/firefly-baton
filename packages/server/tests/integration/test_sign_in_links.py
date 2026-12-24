@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from baton_server.identity.adapters.persistence.identity import (
+    SqlConsoleSessions,
     SqlLoginAttempts,
     SqlMembers,
     SqlOrganizations,
@@ -180,7 +181,16 @@ async def test_a_link_is_made_once_per_member_and_revoked_once(
 
 
 async def _follow(
-    baton: Any, world: World, org: Any, service: IdentityLinkService, principal: Any, link_id: uuid.UUID, **claims: Any
+    baton: Any,
+    world: World,
+    org: Any,
+    service: IdentityLinkService,
+    principal: Any,
+    link_id: uuid.UUID,
+    *,
+    replaces: uuid.UUID | None = None,
+    sessions: WorkSessions | None = None,
+    **claims: Any,
 ) -> Any:
     """Start the link as its member and bring the provider sign-in back to the link's callback."""
     prepared = await in_unit(unit(org), lambda: service.prepare_start(principal, link_id), read_only=True)
@@ -189,13 +199,13 @@ async def _follow(
         TransactionSettings.resolver("sign-in"), lambda: SqlLoginAttempts().take(started.location.split("state=")[1])
     )
     assert attempt is not None
-    notices, sessions = Notices(), WorkSessions()
+    notices, sessions = Notices(), sessions or WorkSessions()
     await work_session(baton, org, sessions)
     signing = linking(world, notices, sessions)
     issuer = f"https://login.{org.slug}.test"
     found = await claims_for(org, attempt, issuer, **claims)
     under_way = await in_unit(unit(org), lambda: signing.under_way(attempt), read_only=True)
-    return await in_unit(unit(org), lambda: signing.complete_link(under_way, found, replaces=None))
+    return await in_unit(unit(org), lambda: signing.complete_link(under_way, found, replaces=replaces))
 
 
 async def test_following_a_link_records_the_identity_on_its_member_once(
@@ -235,6 +245,41 @@ async def test_following_a_link_records_the_identity_on_its_member_once(
     assert signed.session.identity_id == identity["id"]
     kinds = [kind for kind, _ in await journaled(baton, organization)]
     assert kinds[-2:] == ["member.identity_linked", "identity_link.used"]
+
+
+async def test_following_a_link_from_a_live_console_session_replaces_it_and_its_work_session(
+    baton: Any, context: Any, world: World, organization: Any
+) -> None:
+    """D828, through a link's callback: the member's live console session ends, and so does the work session its
+    sign-in opened, as replaced."""
+    principal, _ = await on_provider(baton, world, organization)
+    service = links_of(world)
+    made = await in_unit(
+        unit(organization),
+        lambda: service.create(principal, members=[organization.member_id], all_unlinked=False, reason=REASON),
+    )
+    console_session = principal.console_session_id
+    assert console_session is not None
+    replaced = await in_unit(unit(organization), lambda: SqlConsoleSessions().get(organization.id, console_session))
+    assert replaced is not None
+    sessions = WorkSessions()
+
+    await _follow(
+        baton,
+        world,
+        organization,
+        service,
+        principal,
+        made.links[0].link.id,
+        replaces=replaced.id,
+        sessions=sessions,
+        sub="ana-at-acme",
+    )
+
+    ended = await in_unit(unit(organization), lambda: SqlConsoleSessions().get(organization.id, replaced.id))
+    assert ended is not None
+    assert ended.ended_at is not None
+    assert sessions.ended == [(replaced.baton_session_id, True)]
 
 
 async def test_an_identity_linked_to_another_member_is_refused_and_the_link_stays_open(

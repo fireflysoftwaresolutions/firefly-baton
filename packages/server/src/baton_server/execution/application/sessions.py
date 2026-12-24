@@ -467,13 +467,15 @@ class SessionService(ConsoleSessionStarter):
         await self._record(session, events, self.attribution_of(session))
         return session.id
 
-    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, replaced: bool = False) -> None:
         """Sign-out ends the execution session behind the console sign-in, end reason ``console_logout``, in the open
-        unit, attributed to the sign-in's member in it; a session that ended already, or is gone, is left as it is."""
+        unit, attributed to the sign-in's member in it; a step-up sign-in that replaces the console session
+        (``replaced``) ends it ``console_replaced``. A session that ended already, or is gone, is left as it is."""
         session = await self._sessions.get(org_id, session_id)
         if session is None or not session.live:
             return
-        await self.end_session(session, reason=EndReason.CONSOLE_LOGOUT, attribution=self.attribution_of(session))
+        reason = EndReason.CONSOLE_REPLACED if replaced else EndReason.CONSOLE_LOGOUT
+        await self.end_session(session, reason=reason, attribution=self.attribution_of(session))
 
     # -- the caller's own session and visibility --------------------------------------------------------------------
 

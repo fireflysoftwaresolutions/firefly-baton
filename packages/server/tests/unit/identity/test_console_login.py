@@ -111,7 +111,7 @@ class ConsoleStarter:
     async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
         return uuid.uuid4()
 
-    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, replaced: bool = False) -> None:
         return None
 
 

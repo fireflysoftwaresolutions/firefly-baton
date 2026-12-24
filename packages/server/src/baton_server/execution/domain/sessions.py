@@ -56,6 +56,7 @@ class EndReason(StrEnum):
     DEVICE_LOST = "device_lost"
     MEMBER_REMOVED = "member_removed"
     CONSOLE_LOGOUT = "console_logout"
+    CONSOLE_REPLACED = "console_replaced"
 
 
 class PartKind(StrEnum):

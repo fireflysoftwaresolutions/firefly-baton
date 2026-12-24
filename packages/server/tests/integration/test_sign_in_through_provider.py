@@ -79,12 +79,14 @@ class WorkSessions:
 
     def __init__(self) -> None:
         self.ready: list[uuid.UUID] = []
+        self.ended: list[tuple[uuid.UUID, bool]] = []
+        """Each work session a sign-in ended, and whether a step-up replaced its sign-in."""
 
     async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
         return self.ready.pop(0)
 
-    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
-        return None
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID, *, replaced: bool = False) -> None:
+        self.ended.append((session_id, replaced))
 
 
 def signs(world: World, notices: Notices, sessions: WorkSessions) -> ProviderSignIn:
@@ -203,6 +205,34 @@ async def test_a_new_identity_with_a_mapped_group_joins_and_signs_in_through_the
     assert (team["role"], team["source"]) == ("member", "mapping")
     kinds = [kind for kind, _ in await journaled(baton, organization)]
     assert kinds[-3:] == ["member.joined", "member.identity_linked", "team.member_added"]
+
+
+async def test_a_step_up_through_the_provider_ends_the_replaced_console_session_and_its_work_session(
+    baton: Any, context: Any, world: World, organization: Any
+) -> None:
+    """D828: a step-up sign-in from a live console session of the same member ends that console session and asks
+    execution to end the work session its sign-in opened as replaced, before it opens the new ones."""
+    principal, provider_id = await on_provider(baton, world, organization)
+    await linked(baton, organization, provider_id, organization.member_id, "ana-at-acme")
+    console_session = principal.console_session_id
+    assert console_session is not None
+    replaced = await in_unit(unit(organization), lambda: SqlConsoleSessions().get(organization.id, console_session))
+    assert replaced is not None
+    notices, sessions = Notices(), WorkSessions()
+    await work_session(baton, organization, sessions)
+    service = signs(world, notices, sessions)
+    attempt = attempt_for(organization, provider_id, await now(organization))
+    issuer = f"https://login.{organization.slug}.test"
+    found = await claims_for(organization, attempt, issuer, sub="ana-at-acme")
+    under_way = await in_unit(unit(organization), lambda: service.under_way(attempt), read_only=True)
+
+    signed = await in_unit(unit(organization), lambda: service.complete(under_way, found, replaces=replaced.id))
+
+    ended = await in_unit(unit(organization), lambda: SqlConsoleSessions().get(organization.id, replaced.id))
+    assert ended is not None
+    assert ended.ended_at is not None
+    assert sessions.ended == [(replaced.baton_session_id, True)]
+    assert signed.session.member_id == organization.member_id
 
 
 async def test_an_identity_with_a_members_verified_email_joins_nobody_and_names_that_member(

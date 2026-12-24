@@ -284,6 +284,7 @@ class ConsoleLoginService:
             if previous is not None and previous.member_id == member.id and previous.ended_at is None:
                 previous.end(now)
                 await self._sessions.save(previous)
+                await self._sessions_starter.end_console_session(org_id, previous.baton_session_id, replaced=True)
         baton_session_id = await self._sessions_starter.start_console_session(org_id, member.id)
         session, cookie, csrf = ConsoleSession.open(
             org_id=org_id,
