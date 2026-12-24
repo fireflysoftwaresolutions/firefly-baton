@@ -118,7 +118,8 @@ describe('DevicesPage', () => {
     expect(visibleText(foot.querySelector('h2'))).toBe('Surfaces in Acme');
     expect(visibleText(foot.querySelector('blockquote'))).toBe('Ask an admin of Acme; the console lists them.');
     expect(visibleText(foot.querySelector('.admins-line'))).toBe('Acme’s admins are Lea Park and Omar Haddad.');
-    expect(visibleText(foot.querySelector('.only-admins'))).toBe('Only an admin of Acme changes this.');
+    // The lead says the admins switch them; no second line repeats it.
+    expect(foot.querySelector('.only-admins')).toBeNull();
     // It comes after the reader's agents.
     expect(off.querySelector('.agents-by-place')!.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     TestBed.resetTestingModule();

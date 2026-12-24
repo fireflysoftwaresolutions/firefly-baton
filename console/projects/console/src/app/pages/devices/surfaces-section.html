@@ -11,8 +11,8 @@
       </bt-banner>
     }
 
-    <fieldset class="choice whom">
-      <legend><span class="legend-title">Whom to ask</span></legend>
+    <h3 id="whom-title" class="whom-title">Whom to ask</h3>
+    <fieldset class="choice whom" aria-labelledby="whom-title">
       <p class="explain-lead">When a surface is off, baton refuses a member’s agent there, and the agent passes on whom to ask.</p>
       @for (card of cards(); track card.setting) {
         <!-- A card holds its radio's label, so the contact field below it is a field of its own, never inside a label. -->
@@ -128,10 +128,9 @@
         }
       </p>
     }
+    <!-- The lead already says the admins switch them: no second line saying so. -->
     @if (session.isAdmin()) {
       <p class="change"><a routerLink="/org/devices" fragment="surfaces">Change whom to ask</a></p>
-    } @else {
-      <p class="only-admins">Only an admin of {{ orgName() }} changes this.</p>
     }
   </section>
 }

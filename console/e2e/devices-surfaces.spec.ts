@@ -55,7 +55,7 @@ test.describe('Surfaces, and whom to ask', () => {
     await expect(foot.locator('blockquote')).toHaveText('Ask an admin of Acme; the console lists them.');
     await expect(foot.locator('.admins-line')).toHaveText('Acme’s admins are Lea Park and Omar Haddad.');
     await expect(foot.getByRole('link', {name: 'See them in People'})).toHaveAttribute('href', '/org/people?role=admin');
-    await expect(foot.locator('.only-admins')).toHaveText('Only an admin of Acme changes this.');
+    await expect(foot.locator('.only-admins')).toHaveCount(0);
     // No control that changes the setting.
     await expect(foot.locator('input, button, .savebar')).toHaveCount(0);
     await expectAccessible(page);

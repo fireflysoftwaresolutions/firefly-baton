@@ -1,5 +1,5 @@
 import {TestBed} from '@angular/core/testing';
-import {userEvent} from 'vitest/browser';
+import {page, userEvent} from 'vitest/browser';
 import {Toasts, type Me, type Member, type Organization, type SurfaceContact} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
@@ -61,6 +61,15 @@ function patched(status = 200, body: unknown = null) {
 }
 
 describe('SurfacesSection, an admin’s Whom to ask', () => {
+  it('titles Whom to ask as a heading of the section, which names its choices', async () => {
+    const {element} = await render('manage');
+    const heading = [...element.querySelectorAll('h3')].find((one) => visibleText(one) === 'Whom to ask')!;
+    expect(heading).toBeDefined();
+    const group = element.querySelector('fieldset.whom')!;
+    expect(group.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(group.querySelector('legend')).toBeNull();
+  });
+
   it('lists the three surfaces with their state in words, and the commands that switch one from a terminal', async () => {
     const {element} = await render('manage');
     const rows = [...element.querySelectorAll('.surface-row')];
@@ -271,6 +280,27 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
 });
 
 describe('SurfacesSection, Surfaces in Acme for every member', () => {
+  it('says once that the admins switch the surfaces, in the lead, never again under the list', async () => {
+    const {element} = await render('read', {role: 'member'});
+    expect(visibleText(element.querySelector('.lead'))).toBe('Which agent apps may reach baton. Acme’s admins switch them.');
+    expect(element.querySelector('.only-admins')).toBeNull();
+    expect(element.textContent).not.toContain('Only an admin of Acme changes this.');
+  });
+
+  it('puts each surface’s state at the row’s end on a phone, never leaving its right half empty', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {element} = await render('read', {role: 'member'});
+      for (const row of element.querySelectorAll('.surface-row')) {
+        const chip = row.querySelector('.chip')!.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        expect(box.right - chip.right).toBeLessThanOrEqual(parseFloat(getComputedStyle(row).paddingRight) + 1);
+      }
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
   it('shows a member the surfaces, the sentence their agent gives, Acme’s admins and that only an admin changes it (AC-448)', async () => {
     const {element} = await render('read', {role: 'member'});
     expect(visibleText(element.querySelector('h2'))).toBe('Surfaces in Acme');
@@ -283,7 +313,6 @@ describe('SurfacesSection, Surfaces in Acme for every member', () => {
     expect(visibleText(element.querySelector('.admins-line'))).toBe('Acme’s admins are Lea Park and Omar Haddad.');
     // The link lands on the admins, not everyone (People's ?role=admin).
     expect(element.querySelector('.admins a')?.getAttribute('href')).toBe('/org/people?role=admin');
-    expect(visibleText(element.querySelector('.only-admins'))).toBe('Only an admin of Acme changes this.');
     // No control that changes the setting.
     expect(element.querySelector('input, .savebar, button')).toBeNull();
     await expectNoAxeViolations(element);
