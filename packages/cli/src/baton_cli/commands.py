@@ -386,7 +386,7 @@ def trace(context: Context, node: str, *, direction: str | None, hops: int | Non
         node = "path:" + key
     with context.client() as client:
         page = client.walk_trace(node=node, direction=direction, hops=hops)
-    lines = [json.dumps(edge, ensure_ascii=False, sort_keys=True) for edge in page.get("items", [])]
+    lines = [json.dumps(edge, ensure_ascii=False, sort_keys=True) for edge in page.get("edges", [])]
     context.emit(page, "\n".join(lines) or f"No trace links from {node}.")
     return DONE
 

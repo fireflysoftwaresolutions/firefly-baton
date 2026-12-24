@@ -256,3 +256,22 @@ def test_schema_validate_exits_2_and_lists_the_errors_of_an_invalid_document(
         "instance": {"title": "EU heat pumps"},
     }
     assert out == "item.json is NOT valid against org:item-type/research@2:\n  /fields/region: is required\n"
+
+
+def test_trace_prints_one_line_per_edge_of_the_page(baton: Baton, api: ApiServer) -> None:
+    edge = {
+        "id": "tre_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        "from": "item:T-ihu5cyodam75",
+        "relation": "baton:implements",
+        "to": "plan:P-ii8hy6i0cnzb#R4.3",
+        "plan": None,
+        "depth": 1,
+        "created_at": "2026-12-24T08:00:00Z",
+    }
+    api.answer("walkTrace", {"edges": [edge], "nodes": [], "next_cursor": None})
+
+    code, out, err = baton("trace", "item:T-ihu5cyodam75")
+
+    assert (code, err) == (0, "")
+    assert [json.loads(line) for line in out.splitlines()] == [edge]
+    assert api.violations == []
