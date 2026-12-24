@@ -19,21 +19,27 @@ own, so a replica needs no backup.
 
 The [restore runbook](runbooks/restore.md) has every step. In short:
 
-1. Restore the base backup and replay the archived write-ahead log up to the moment you choose.
-2. Apply again every member erasure recorded after the moment you restored, so erased data does not come back: list
-   them with `deploy/postgres/erasures.sql` from a database that still holds the later journal, then run
-   `baton-server erasures reapply erasures.jsonl` on the restored one. It exits with `0` once none waits. Writes
-   stay closed while a line says `last admin` or `failed`: for `last admin`, make another active person that
-   organization's admin with `baton-server admins add <org_ id> <mbr_ id> --reason "…"`, then run `erasures reapply`
-   again. Only a `held` line may wait: its member, under a legal hold, is deactivated already, and the erasure runs
-   when you run the command again after the hold ends. Delete `erasures.jsonl` from the server host once the command
-   exits with `0`.
-3. Apply again every revocation recorded after that moment, so revoked tokens, devices, and delegations,
-   deactivations, and lowered roles do not come back: list them with `deploy/postgres/revocations.sql` from the same
-   database, then run `baton-server revocations reapply revocations.jsonl`. When no database holds the journal after
-   the restored moment, run `baton-server revocations reapply --all-tokens` instead, which revokes every token and
-   connector sign-in. Either way it ends every console session. Delete `revocations.jsonl` once it exits with `0`.
-4. Verify the journal and the state before anyone writes:
+1. Keep the replicas stopped, restore the base backup, and replay the archived write-ahead log up to the moment you
+   choose.
+2. Apply again every revocation, sign-in change, and legal hold change recorded after the moment you restored, so
+   revoked tokens, devices, and delegations, deactivations, lowered roles, sign-in changes, and disabled service
+   accounts do not come back, and the erasures of step 3 see each legal hold as it was last set: list them with
+   `deploy/postgres/revocations.sql` from a database that still holds the later journal, then run
+   `baton-server revocations reapply revocations.jsonl` on the restored one. When no database holds the journal
+   after the restored moment, run `baton-server revocations reapply --all-tokens` instead, which revokes every token
+   and connector sign-in, and tell each organization's admins to check their sign-in settings and legal hold. Either
+   way it ends every console session. Delete `revocations.jsonl` once it exits with `0`.
+3. Apply again every member erasure recorded after that moment, so erased data does not come back: list them with
+   `deploy/postgres/erasures.sql` from the same database, then run `baton-server erasures reapply erasures.jsonl`.
+   It exits with `0` once none waits. A `held` line, whose member is under a legal hold, does not wait: the member is
+   deactivated already, and the erasure runs once the hold ends. Delete `erasures.jsonl` once the command exits with
+   `0`.
+4. Send each organization's admins, ids only, the data requests asked after the restored moment, with their
+   deadlines (`data-requests.txt`), and the project grant and team changes made after it (`access-changes.txt`),
+   both listed from the same database. The restore lost them: the admins ask again for each data request in the
+   console, keeping its original deadline, and make the grant and team changes again. Delete both files once the
+   admins have the lines.
+5. Verify the journal and the state before anyone writes:
 
    ```bash
    baton journal verify --project acme/eu-fee-launch
@@ -43,7 +49,14 @@ The [restore runbook](runbooks/restore.md) has every step. In short:
 
    The first exits with `0` when the chain verifies against the checkpoint sink; the others when the state agrees
    with the journal, and with `3` and the first difference otherwise.
-5. Open writes: start the replicas.
+6. Open writes: start the replicas.
+
+Write each list of steps 2 to 4 with `umask 077`, so only you can read it, or pipe `psql` straight into the command
+(`baton-server revocations reapply -`, `baton-server erasures reapply -`), and keep it on the server host only. The
+lists hold ids only, but they still say who was deactivated or erased. Writes stay closed while a line of steps 2 or 3
+says `last admin` or `failed`: for `last admin`, agree with the organization who takes the admin role, make that
+active person its admin with `baton-server admins add <org_ id> <mbr_ id> --ticket <ticket>`, then run the command
+again.
 
 ## Prove it before each release: the restore drill
 
