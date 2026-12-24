@@ -146,18 +146,7 @@ def cell(kind: BoardScope, key: str, state: str, *, deep: bool = False) -> Calla
     return build
 
 
-def counts(kind: BoardScope, key: str) -> Callable[[dict[str, Any]], Statement]:
-    return lambda values: board.counts_statement(
-        values["org"], scope(kind, key)(values), visible_projects=values["visible"], done_since=values["since"]
-    )
-
-
 HOT = [
-    Hot(
-        "project board counts",
-        counts(BoardScope.PROJECT, "project"),
-        frozenset({"work_items_board_project_ix", "work_items_project_ix"}),  # both lead with the project, then state
-    ),
     Hot("project board cell", cell(BoardScope.PROJECT, "project", "ready"), frozenset({"work_items_board_project_ix"})),
     Hot(
         "project board cell, a deep page",
@@ -169,7 +158,6 @@ HOT = [
         cell(BoardScope.PROJECT, "project", "done"),
         frozenset({"work_items_board_project_ix"}),
     ),
-    Hot("plan board counts", counts(BoardScope.PLAN, "plan"), frozenset({"work_items_board_plan_ix"})),
     Hot("plan board cell", cell(BoardScope.PLAN, "plan", "ready"), frozenset({"work_items_board_plan_ix"})),
     Hot(
         "a plan's work (Who does what)",
@@ -180,7 +168,6 @@ HOT = [
     ),
     Hot("team board cell", cell(BoardScope.TEAM, "team", "ready"), frozenset({"work_items_board_team_ix"})),
     Hot("my board cell", cell(BoardScope.MINE, "member", "in_progress"), frozenset({"work_items_board_member_ix"})),
-    Hot("my board counts", counts(BoardScope.MINE, "member"), frozenset({"work_items_board_member_ix"})),
     Hot(
         "load: open items of 20 people",
         lambda values: board.load_items_statement(values["org"], values["people"], seen=seen(values)),

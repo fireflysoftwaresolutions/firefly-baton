@@ -1,6 +1,6 @@
 """The work board's reads on PostgreSQL (ADR 0045; data-model.md, "Plans, assignment, the board, projects and
-teams"): a board's counts per column, one cell's cards in the shared rank, a plan's work, people's load, and the
-lock renewal cause of an item; and My work's page over items and steps together, its counts and the records of a page.
+teams"): one cell's cards in the shared rank, a plan's work, people's load, and the lock renewal cause of an item;
+and My work's page over items and steps together, its counts and the records of a page.
 
 A board has one scope: a project, a plan, a team (its responsible) or a person ("mine", their responsible work).
 Every read keeps only items of the projects the reader may see (``visible_projects``), so a count or a card never
@@ -199,30 +199,6 @@ def _card(item_id: uuid.UUID, state: str, rank: str | None) -> Card:
 
 def _visible(visible_projects: Collection[uuid.UUID]) -> ColumnElement[bool]:
     return WorkItemModel.project_id.in_(sorted(visible_projects)) if visible_projects else literal_column("false")
-
-
-def _shown(done_since: dt.datetime) -> ColumnElement[bool]:
-    """The states a board shows: open ones, and done since the window's start (canceled never)."""
-    return or_(
-        WorkItemModel.state.in_(OPEN_STATES),
-        and_(WorkItemModel.state == DONE, WorkItemModel.closed_at >= done_since),
-    )
-
-
-def counts_statement(
-    org_id: uuid.UUID, board: Board, *, visible_projects: Collection[uuid.UUID], done_since: dt.datetime
-) -> Select[str, int]:
-    """Each column's count of the board, from the scope's board index (``getBoard``'s counts)."""
-    return (
-        select(WorkItemModel.state, func.count())
-        .where(
-            WorkItemModel.org_id == org_id,
-            board.column() == board.id,
-            _visible(visible_projects),
-            _shown(done_since),
-        )
-        .group_by(WorkItemModel.state)
-    )
 
 
 def cell_statement(
@@ -569,15 +545,6 @@ def load_steps_statement(org_id: uuid.UUID, people: Sequence[uuid.UUID], *, seen
 
 @repository
 class SqlBoard(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkLoad, TakeRequesters):
-    async def column_counts(
-        self, org_id: uuid.UUID, board: Board, *, visible_projects: Collection[uuid.UUID], done_since: dt.datetime
-    ) -> Mapping[str, int]:
-        """Each column's count of the board; columns without an item are absent."""
-        rows = await self._require_session().execute(
-            counts_statement(org_id, board, visible_projects=visible_projects, done_since=done_since)
-        )
-        return {state: int(count) for state, count in rows}
-
     async def cell(
         self,
         org_id: uuid.UUID,

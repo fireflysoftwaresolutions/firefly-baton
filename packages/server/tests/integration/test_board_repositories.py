@@ -1,5 +1,5 @@
-"""The work board's reads on the real schema (ADR 0045): counts per column and cells in the shared rank for each board
-scope, only within the projects the reader may see; a plan's work; people's load over items and steps, their
+"""The work board's reads on the real schema (ADR 0045): cells in the shared rank for each board scope, only within
+the projects the reader may see; a plan's work; people's load over items and steps, their
 agents' included; the lock's renewal cause; and watchers kept as informed people.
 """
 
@@ -63,7 +63,7 @@ async def item_in(connection: Any, org: Any, project: uuid.UUID, state: str, **c
     return item
 
 
-async def test_a_project_board_counts_and_pages_its_columns_in_the_shared_rank_within_visible_projects(
+async def test_a_project_board_pages_its_columns_in_the_shared_rank_within_visible_projects(
     baton: Any, context: Any, organization: Any
 ) -> None:
     async with baton.transaction("baton_app", organization.id) as connection:
@@ -87,11 +87,6 @@ async def test_a_project_board_counts_and_pages_its_columns_in_the_shared_rank_w
     project = Board(BoardScope.PROJECT, organization.project_id)
     visible = {organization.project_id}
     since = dt.datetime.now(dt.UTC) - dt.timedelta(days=14)
-    counts = await in_unit(
-        settings(organization),
-        lambda: board.column_counts(organization.id, project, visible_projects=visible, done_since=since),
-    )
-    assert counts == {"ready": 3, "in_progress": 1, "done": 1}
 
     async def page(after: Any) -> list[Any]:
         return list(
@@ -107,19 +102,6 @@ async def test_a_project_board_counts_and_pages_its_columns_in_the_shared_rank_w
     second = await page((first[-1].rank, first[-1].item_id))
     assert [card.item_id for card in first + second] == [ready[2], ready[0], ready[1]]
     assert await page((second[-1].rank, second[-1].item_id)) == []
-    hidden_board = Board(BoardScope.PROJECT, hidden)
-    assert (
-        await in_unit(
-            settings(organization),
-            lambda: board.column_counts(organization.id, hidden_board, visible_projects=visible, done_since=since),
-        )
-        == {}
-    )
-    nothing = await in_unit(
-        settings(organization),
-        lambda: board.column_counts(organization.id, project, visible_projects=set(), done_since=since),
-    )
-    assert nothing == {}
 
 
 async def test_plan_team_and_my_boards_and_a_plans_work_read_their_own_scope(
