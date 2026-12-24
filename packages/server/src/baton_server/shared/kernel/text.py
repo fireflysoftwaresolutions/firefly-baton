@@ -90,8 +90,9 @@ def sanitize_inline(value: str, limit: int = NAME_LIMIT) -> str:
 
 
 def sanitize_slot(value: str, limit: int) -> str:
-    """``sanitize_inline`` for the one slot whose value its own rules bound past 80 characters where it is written
-    (the whom-to-ask text, 200): the same removals and escape, cut at ``limit``. Every other slot uses
+    """``sanitize_inline`` for the slots whose values their own rules bound past 80 characters where they are
+    written: the whom-to-ask text (``Organization``'s surface contact, 200) and a unit's title or name
+    (``work_units.unit_title``, 200). The same removals and escape, cut at ``limit``. Every other slot uses
     ``sanitize_inline``."""
     return _cut(_escape(_clean(value, keep_newlines=False)), limit)
 
