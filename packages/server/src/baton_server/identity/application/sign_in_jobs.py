@@ -253,6 +253,7 @@ class SecretEndingNotices:
             return 0
         organization = await self._organizations.get(org_id)
         if organization is None:
+            _log.warning("client secret notice skipped: no such organization", org_id=str(org_id))
             return 0
         provider = stored.provider
         await self._journal.record(

@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Collection, Mapping
 from typing import Any
 
+import structlog
+
 from baton_server.identity.application.ports import SignInPolicy, StoredProvider
 from baton_server.identity.application.sign_in_jobs import SecretEndingNotices
 from baton_server.identity.application.window_notices import WindowNotices
@@ -90,9 +92,14 @@ class Members:
 
 
 class Organizations:
-    """Acme, whose name the secret's notices say."""
+    """Acme, whose name the secret's notices say, until ``gone``."""
+
+    def __init__(self) -> None:
+        self.gone = False
 
     async def get(self, org_id: uuid.UUID, *, moment: Any = None) -> Organization | None:
+        if self.gone:
+            return None
         acme, _ = Organization.found(org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=TURNED_ON)
         return acme
 
@@ -124,8 +131,9 @@ class Jobs:
             journal,
             self.clock,
         )
+        self.organizations = Organizations()
         self.secrets = SecretEndingNotices(
-            Organizations(),  # type: ignore[arg-type]
+            self.organizations,  # type: ignore[arg-type]
             self.providers,  # type: ignore[arg-type]
             Members(),  # type: ignore[arg-type]
             self.told,
@@ -227,4 +235,18 @@ async def test_the_secret_notice_goes_out_30_days_before_the_end_and_on_it_only(
             "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new "
             "one.",
         ),
+    ]
+
+
+async def test_a_secret_notice_whose_organization_is_gone_is_a_warning_that_names_only_its_id() -> None:
+    jobs = Jobs(now=dt.datetime(2027, 1, 30, 6, 7, tzinfo=dt.UTC), last_sign_in=SIGNED_IN)
+    jobs.providers.provider = provider(dt.date(2027, 3, 1))
+    jobs.organizations.gone = True
+
+    with structlog.testing.capture_logs() as logs:
+        written = await jobs.secrets.today(ORG)
+
+    assert (written, jobs.journaled(), jobs.told.notices) == (0, [], [])
+    assert logs == [
+        {"event": "client secret notice skipped: no such organization", "log_level": "warning", "org_id": str(ORG)}
     ]
