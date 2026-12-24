@@ -61,17 +61,32 @@ def launcher() -> list[str]:
 
 
 def _stable(path: Path) -> Path:
-    """A file of a Homebrew keg, ``<prefix>/Cellar/<formula>/<version>/…``, through the keg's ``<prefix>/opt/<formula>``
-    link, which ``brew upgrade`` moves to the new version while it removes the old keg; any other path as it is. The
-    link is used only while it leads to this very file, so a hook never names another installation."""
-    parts = path.parts
+    """A file of an installation that an upgrade replaces, through the link the upgrade moves to the new version: a
+    Homebrew keg's ``<prefix>/Cellar/<formula>/<version>/…`` through ``<prefix>/opt/<formula>``, and the install
+    script's ``<root>/cli/<version>/…`` through ``<root>/cli/current`` (packaging.md, "The install scripts"); any other
+    path as it is. A link is used only while it leads to this very file, so a hook never names another installation."""
+    for linked in (_through_opt(path.parts), _through_current(path.parts)):
+        if linked is not None and linked.is_file() and linked.resolve() == path:
+            return linked
+    return path
+
+
+def _through_opt(parts: tuple[str, ...]) -> Path | None:
     if "Cellar" not in parts:
-        return path
+        return None
     cellar = len(parts) - 1 - parts[::-1].index("Cellar")
     if len(parts) <= cellar + 3:
-        return path
-    linked = Path(*parts[:cellar], "opt", parts[cellar + 1], *parts[cellar + 3 :])
-    return linked if linked.is_file() and linked.resolve() == path else path
+        return None
+    return Path(*parts[:cellar], "opt", parts[cellar + 1], *parts[cellar + 3 :])
+
+
+def _through_current(parts: tuple[str, ...]) -> Path | None:
+    if "cli" not in parts:
+        return None
+    cli = len(parts) - 1 - parts[::-1].index("cli")
+    if len(parts) <= cli + 2 or parts[cli + 1] == "current":
+        return None
+    return Path(*parts[: cli + 1], "current", *parts[cli + 2 :])
 
 
 def hooks(context: Context, *, install: bool, claude_code: bool, codex: bool, git: bool, scope: str, repo: bool) -> int:

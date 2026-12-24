@@ -456,6 +456,51 @@ def test_a_keg_whose_opt_link_names_another_version_keeps_its_own_path(
     assert launcher() == [str((old / "baton").resolve())]
 
 
+def _scripts(root: Path, version: str) -> Path:
+    """The install script's environment of one release, ``<root>/cli/<version>``, with its Python and launcher."""
+    folder = root / "cli" / version / ("Scripts" if os.name == "nt" else "bin")
+    folder.mkdir(parents=True)
+    for name in ("python", "baton"):
+        (folder / (f"{name}.exe" if os.name == "nt" else name)).write_text("#!/bin/sh\n", encoding="utf-8")
+    return folder
+
+
+def _point_current(root: Path, version: str) -> None:
+    """``<root>/cli/current`` at a version, as the install script points it: a junction on Windows, a link elsewhere."""
+    link, target = root / "cli" / "current", root / "cli" / version
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(version)
+
+
+def test_from_the_install_script_the_hooks_run_the_current_link_that_an_upgrade_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install script keeps two versions and points ``current`` at the newest: a hook that named a version folder
+    would stop running two upgrades later, and would run the old version until then."""
+    scripts = _scripts(tmp_path, "26.12.0")
+    _point_current(tmp_path, "26.12.0")
+    monkeypatch.setattr(sys, "executable", str(scripts / ("python.exe" if os.name == "nt" else "python")))
+
+    expected = tmp_path.resolve() / "cli" / "current" / scripts.name / ("baton.exe" if os.name == "nt" else "baton")
+    assert launcher() == [str(expected)]
+
+
+def test_an_install_whose_current_link_names_another_version_keeps_its_own_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``current`` names the newest version: the previous one, still running, must not point the hooks at it."""
+    old = _scripts(tmp_path, "26.12.0")
+    _scripts(tmp_path, "26.12.1")
+    _point_current(tmp_path, "26.12.1")
+    monkeypatch.setattr(sys, "executable", str(old / ("python.exe" if os.name == "nt" else "python")))
+
+    assert launcher() == [str((old / ("baton.exe" if os.name == "nt" else "baton")).resolve())]
+
+
 def test_the_codex_table_reads_back_any_launcher_path_exactly(tmp_path: Path) -> None:
     """TOML takes no raw DEL and no surrogate escapes, which a JSON encoder would write."""
     from baton_cli import codex
