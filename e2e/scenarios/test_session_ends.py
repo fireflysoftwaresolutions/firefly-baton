@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from e2e.harness.api import Api
+from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat, revoke, seat
 from e2e.scenarios.steps import start_session
 
@@ -124,3 +125,20 @@ def test_an_admins_forced_stop_is_taken_only_from_the_console(acme: Acme, ana: S
     assert state(ana, laptop) != "ended"
     acme.admin.api.call("endSession", path={"sessionId": laptop}, body=forced).expect(202)
     assert state(ana, laptop) == "ended"
+
+
+@pytest.mark.criteria("AC-457")
+@pytest.mark.xfail(strict=True, reason="B-iidvww8ad8ki: the forced stop sends the ended person no inbox notice yet")
+def test_the_person_an_admin_stops_hears_of_it_once_in_the_inbox(acme: Acme, ana: Seat) -> None:
+    laptop = start_session(ana, project=acme.project())
+    inbox = acme.members["ana"].api
+    before = {entry["id"] for entry in inbox.call("listInbox").expect(200).json()["items"]}
+    forced = {"reason": "admin", "admin_reason": "Ana's laptop was reported stolen this morning"}
+
+    acme.admin.api.call("endSession", path={"sessionId": laptop}, body=forced).expect(202)
+
+    def told() -> list[dict[str, object]] | None:
+        items = inbox.call("listInbox").expect(200).json()["items"]
+        return [entry for entry in items if entry["id"] not in before] or None
+
+    assert len(eventually(told, timeout=10, what="Ana's inbox notice of the forced stop")) == 1
