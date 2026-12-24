@@ -117,4 +117,12 @@ describe('GiveDialog', () => {
     expect(shown()).toEqual(['Cara Lind', 'Payments team']);
     expect(text(dialog.querySelector('[role="status"]'))).toBe('1 person and 1 team match');
   });
+
+  it('sets its legend on the options’ edge, with no padding of the browser’s', async () => {
+    const {dialog} = await open();
+    const legend = document.createRange();
+    legend.selectNodeContents(dialog.querySelector('legend')!);
+    const option = [...dialog.querySelectorAll<HTMLElement>('label.opt')].find((one) => !one.hidden)!;
+    expect(legend.getBoundingClientRect().left).toBeCloseTo(option.getBoundingClientRect().left, 1);
+  });
 });

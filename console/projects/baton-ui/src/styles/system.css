@@ -538,6 +538,8 @@ dialog.wide{max-width:min(760px,calc(100vw - 32px))}
 .stepup h2{display:flex;align-items:center;gap:var(--space-2);font:var(--type-title)}
 .restored{display:flex;align-items:flex-start;gap:var(--space-2);color:var(--success-ink)}
 .outcome{max-width:64ch}
+/* A legend sits on its fieldset's content edge, like every other label: none keeps the browser's 2 px inline padding. */
+legend{padding:0}
 .choice{display:grid;gap:var(--space-1);margin:0;padding:0;border:0}
 .choice legend{margin-bottom:var(--space-2);font:var(--type-label)}
 .choice .opt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-1) var(--space-3);align-items:start;padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer}
