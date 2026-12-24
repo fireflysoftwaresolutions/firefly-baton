@@ -69,3 +69,11 @@ def test_the_standup_reads_a_relative_since_in_the_readers_own_zone_and_sends_it
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(api.calls("reportStandup")[0].path).query)
     since = dt.datetime.fromisoformat(query["since"][0]).astimezone(MADRID)
     assert (since.strftime("%A %H:%M"), query["tz"]) == ("Friday 17:00", ["Europe/Madrid"])
+
+
+def test_a_zone_of_300_characters_is_refused_in_words(baton: Baton, api: ApiServer) -> None:
+    """A --tz of 256 characters or more names no zone: the command says so instead of failing with a traceback."""
+    code, _, err = baton("standup", "--since", "Friday 17:00", "--tz", "Europe/" + "x" * 300)
+
+    assert (code != 0, "--tz names an IANA time zone" in err, "Traceback" in err) == (True, True, False)
+    assert api.calls("reportStandup") == []

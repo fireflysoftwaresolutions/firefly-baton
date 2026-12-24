@@ -204,8 +204,10 @@ def reader_zone(name: str | None) -> ZoneInfo:
     reader names none."""
     try:
         return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError) as error:
-        raise ValidationFailed(f"{name} is not an IANA time zone.", errors=[("/tz", "unknown time zone")]) from error
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:  # OSError: a name too long for a file name
+        raise ValidationFailed(
+            f"{sanitize_inline(name or '', 80)} is not an IANA time zone.", errors=[("/tz", "unknown time zone")]
+        ) from error
 
 
 def _hours(since: dt.datetime, now: dt.datetime) -> int:

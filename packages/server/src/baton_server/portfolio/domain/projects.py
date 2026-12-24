@@ -78,7 +78,7 @@ def valid_time_zone(value: str | None, pointer: str = "/time_zone") -> str | Non
         return None
     try:
         ZoneInfo(value)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a name too long for a file name
         raise ValidationFailed("time_zone is an IANA time zone.", errors=[(pointer, "unknown time zone")]) from None
     if not 1 <= len(value) <= 60:
         raise ValidationFailed("time_zone is an IANA time zone.", errors=[(pointer, "length")])

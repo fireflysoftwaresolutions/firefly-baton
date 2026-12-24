@@ -449,8 +449,8 @@ def _since(text: str | None, zone: str | None) -> str:
         return (now - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         tz = ZoneInfo(zone or "UTC")
-    except (ZoneInfoNotFoundError, ValueError) as error:
-        raise CommandError(f"--tz names an IANA time zone, such as Europe/Madrid, not {zone}") from error
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:  # OSError: a name too long for a file name
+        raise CommandError(f"--tz names an IANA time zone, such as Europe/Madrid, not {(zone or '')[:80]}") from error
     return since_in_zone(text, tz, now)
 
 

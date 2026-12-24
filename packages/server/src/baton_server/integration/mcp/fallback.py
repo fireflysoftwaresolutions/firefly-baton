@@ -96,7 +96,7 @@ class BoardView:
 def zone_of(value: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(value or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a name too long for a file name
         return ZoneInfo("UTC")
 
 

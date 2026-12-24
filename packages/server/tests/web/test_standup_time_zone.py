@@ -24,3 +24,11 @@ def test_a_standup_in_a_zone_that_is_not_an_iana_zone_is_422(reports: Web) -> No
     )
 
     assert answer(refused, "reportStandup", 422)["slug"] == "validation"
+
+
+def test_a_standup_in_a_zone_of_300_characters_is_422(reports: Web) -> None:  # noqa: F811
+    """A name of 256 characters or more is no zone either: refused as unknown, not answered with a server error."""
+    long = "Europe/" + "x" * 300
+    refused = reports.client.get(f"/v1/reports/standup?since=2027-03-26T16:00:00Z&tz={long}", headers=bearer("ana"))
+
+    assert answer(refused, "reportStandup", 422)["slug"] == "validation"

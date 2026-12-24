@@ -261,7 +261,7 @@ def zone(name: str | None) -> ZoneInfo:
     """The reader's IANA time zone for day and week boundaries (EC-33); UTC when none is named."""
     try:
         return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError) as error:
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:  # OSError: a name too long for a file name
         raise ValidationFailed(f"{name} is not an IANA time zone.", errors=[("/tz", "unknown time zone")]) from error
 
 
