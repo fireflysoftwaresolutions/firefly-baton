@@ -159,7 +159,8 @@ class StepApprovalService:
             return StepApprovalOpening()
         by_role = await self.eligible(org_id, state)
         approvers = frozenset[uuid.UUID]().union(*by_role.values())
-        nobody = any(not members for members in by_role.values())
+        unasked = [role for role, members in by_role.items() if not members]
+        nobody = bool(unasked)
         label = sanitize_inline(state.label, 120)
         step_ref = encode("stp", step_id)
         if nobody:
@@ -168,7 +169,7 @@ class StepApprovalService:
                 state.owner_member_id,
                 f"no-approver:{step_ref}",
                 ("step", step_ref),
-                f"No member can approve step {label} now; a role holder of the project must approve it.",
+                f"No member can approve step {label} as {' or '.join(unasked)} now.",
                 state.project_id,
             )
         if not approvers:

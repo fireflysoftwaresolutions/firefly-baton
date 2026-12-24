@@ -180,6 +180,7 @@ async def test_a_role_nobody_may_give_tells_the_owner_once_and_the_other_roles_a
     assert [r.to.member_id for r in requests(harness)] == [CARL]
     notices = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
     assert [(n.member_id, n.ref_id) for n in notices] == [(BEN, encode("stp", STEP))]
+    assert notices[0].summary == "No member can approve step 6. Review and approve as maintainer now."
     assert await harness.api.step_approvers(principal(ANA).org_id, STEP) == {
         "requester": {CARL},
         "maintainer": frozenset(),
