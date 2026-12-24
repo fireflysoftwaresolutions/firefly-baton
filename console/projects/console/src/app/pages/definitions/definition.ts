@@ -3,6 +3,7 @@ import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, Skeleton, StateChip, Tip, Toasts, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
+import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {templateWords, type TemplateWords} from '../../ui/add-item/add-item-model';
 import {DefinitionTabs} from './definition-tabs';
@@ -76,7 +77,7 @@ type Shown =
                     </li>
                   }
                 </ol>
-                <footer><bt-command [command]="'baton playbook start ' + shown.playbook.summary.name" /></footer>
+                <footer><bt-command [command]="startCommand()" /></footer>
               </section>
             }
           }
@@ -121,6 +122,7 @@ export class DefinitionPage {
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
+  private readonly projects = inject(Projects);
   protected readonly shown = signal<Shown | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
 
@@ -132,6 +134,13 @@ export class DefinitionPage {
   protected readonly asPlaybook = computed(() => {
     const shown = this.shown();
     return shown?.kind === 'playbook' ? shown : null;
+  });
+  /** The command that starts the playbook, which needs a project: the playbook's own, else where the reader works. */
+  protected readonly startCommand = computed(() => {
+    const summary = this.asPlaybook()?.playbook.summary;
+    if (!summary) return '';
+    const own = summary.project ? this.projects.all().find((project) => project.id === summary.project)?.key : null;
+    return `baton playbook start ${summary.name} --project ${own ?? this.projects.lastProjectKey() ?? '<project>'}`;
   });
   protected readonly heading = computed(() => {
     const shown = this.shown();

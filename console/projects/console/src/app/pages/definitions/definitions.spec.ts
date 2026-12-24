@@ -2,8 +2,9 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {ItemType, Playbook, PlaybookSummary, SchemaVersion} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
-import {answer, consoleProviders, http, me} from '../../../testing/console-testing';
+import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {DefinitionPage} from './definition';
 import {DefinitionsPage} from './definitions';
 
@@ -131,6 +132,10 @@ describe('Types and playbooks', () => {
 
   it('lists a playbook’s steps with who does each and where each outcome leads, and a withdrawn version with its fix', async () => {
     await signIn('member');
+    // The reader works in Payments: the command to copy starts the playbook there.
+    const loaded = TestBed.inject(Projects).load();
+    answer('/v1/projects', {items: [project('acme/payments', 'Payments')], next_cursor: null});
+    await loaded;
     const fixture = TestBed.createComponent(DefinitionPage);
     fixture.componentRef.setInput('kind', 'playbook');
     fixture.componentRef.setInput('namespace', 'org');
@@ -153,9 +158,23 @@ describe('Types and playbooks', () => {
       ['1 Profile the vendor', 'Someone who does research', 'At least 1 finding', 'Done, then 2. Decide with the lead'],
       ['2 Decide with the lead', 'The requester, optional', '1 approval by a lead', 'Approved ends the run · Changes requested, back to 1. Profile the vendor'],
     ]);
-    expect(visibleText(element.querySelector('.card footer bt-command code'))).toBe('baton playbook start vendor-due-diligence');
+    expect(visibleText(element.querySelector('.card footer bt-command code'))).toBe('baton playbook start vendor-due-diligence --project acme/payments');
     const versions = [...element.querySelectorAll('.versions .row-item')].map((row) => visibleText(row));
     expect(versions).toEqual(['Version 2 Current Omar Haddad, Dec 20', 'Version 1 Withdrawn Fixed by version 2 on Dec 20: “Step 2 asked for a legal review.” Omar Haddad']);
+  });
+
+  it('starts a project’s own playbook in that project, wherever the reader works', async () => {
+    await signIn('member');
+    const loaded = TestBed.inject(Projects).load();
+    answer('/v1/projects', {items: [project('acme/payments', 'Payments'), project('acme/eu-fee-launch', 'Launch')], next_cursor: null});
+    await loaded;
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'playbook');
+    fixture.componentRef.setInput('namespace', 'org');
+    fixture.componentRef.setInput('name', 'vendor-due-diligence');
+    await serve(fixture, {'/v1/playbooks/org/vendor-due-diligence': {...vendor, summary: {...vendor.summary, project: 'prj_launch'}}, '/v1/item-types/research': research});
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('.card footer bt-command code'))).toBe('baton playbook start vendor-due-diligence --project acme/eu-fee-launch');
   });
 
   it('says there is no such type when the registry has none by that key', async () => {
