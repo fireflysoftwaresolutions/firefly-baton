@@ -55,9 +55,10 @@ three things.
    BATON_TOKEN=<your connector token>
    ```
 
-   To make the connector token, open **Devices and connectors** in the console, select **Connect Claude**, then
-   **Use a token instead**, as [Connect Claude](../../docs/connect-claude.md#if-signing-in-through-claude-fails)
-   says. It lasts 30 days.
+   To make the connector token, open **My agents** in the console, select **Connect in your chats**, then **Use a
+   token instead**, as [Connect Claude](../../docs/connect-claude.md#if-signing-in-through-claude-fails) says. It
+   lasts 30 days. **Copy** puts `Bearer` and the token on your clipboard: set `BATON_TOKEN` to the token alone,
+   without `Bearer` and the space.
 
 ## The connector token, not a runner identity
 
@@ -67,8 +68,8 @@ shows it as reported, and only advises in it: its hooks warn about a conflict bu
 hooks and the [pull request check](../github-action/README.md) are what enforce a claim.
 
 Anyone who uses an environment can read its variables. Keep `BATON_TOKEN` in an environment of your own, never in a
-shared environment and never in the repository, and revoke it in the console's **Devices and connectors** page when
-you stop.
+shared environment and never in the repository. When you stop, revoke it in the console, as
+[Connect Claude](../../docs/connect-claude.md#disconnect) says.
 
 ## If something fails
 

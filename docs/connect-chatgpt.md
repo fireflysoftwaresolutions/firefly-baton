@@ -138,8 +138,8 @@ your OpenAI account's terms. Never the contents of your documents, files, prompt
 
 ## Disconnect
 
-In the console, open **Devices and connectors**, select the connector or the device, and select **Revoke…**. Its
-tokens stop working within 5 seconds; your records in baton are kept.
+In the console, open **My agents**, select **Manage** on a row under the connector or the device, and select
+**Revoke this device…**. Its tokens stop working within 5 seconds; your records in baton are kept.
 
 ## See also
 

@@ -33,8 +33,10 @@ In the environment's settings:
    instead of `pypi.org` and `files.pythonhosted.org`; every file is still checked by hash.
 
 3. **Variables**: set `BATON_URL` to your baton's address, such as `https://baton.example.org`, and `BATON_TOKEN`
-   to your connector token from the console (**Devices and connectors**). Store the token as a network secret for
-   your baton's host where the environment offers one, so the task sees a placeholder and never the token itself.
+   to your connector token. Make it in the console: open **My agents**, select **Connect in your chats**, then **Use
+   a token instead**. **Copy** puts `Bearer` and the token on your clipboard: set `BATON_TOKEN` to the token alone,
+   without `Bearer` and the space. Store the token as a network secret for your baton's host where the environment
+   offers one, so the task sees a placeholder and never the token itself.
 
 To install another release than the one the script was built for, set `BATON_REF` to its tag, such as `v26.12.1`,
 and `BATON_INSTALL_SHA256` to the SHA-256 of `install.sh` in that release's `SHA256SUMS`. A branch or a commit is

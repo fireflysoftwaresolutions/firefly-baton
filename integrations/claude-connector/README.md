@@ -10,8 +10,8 @@ Each person adds the connector to their own account. Nothing here needs a Team o
 
 - Your baton has a public HTTPS address, such as `https://baton.example.org`. Claude connects from Anthropic's
   servers on port 443, so an address on your own machine does not work here.
-- An administrator has switched on Claude connectors for your organization. The console's **Devices and connectors** page
-  says when they are off.
+- An administrator has switched on Claude connectors for your organization. The console's **My agents** page says
+  when they are off.
 - Your Claude plan allows a custom connector. Free allows one; Pro, Max, and Ultra allow more than one.
 
 ## Choose the address
@@ -60,9 +60,11 @@ still uses PKCE.
 Use this when signing in through Claude fails, or when your organization prefers it. The token lasts 30 days, acts
 only for you, never carries admin rights, and works only while Claude connectors are on for the organization.
 
-1. In the console, open **Devices and connectors**, select **Connect Claude**, and then **Use a token instead**.
+1. In the console, open **My agents** and select **Connect in your chats**. Under **If signing in through Claude
+   fails**, select **Use a token instead**.
 2. Name the token, choose what Claude may do for you, and select **Make the token**.
-3. Select **Copy**. baton shows the token once, and your clipboard now holds `Bearer` followed by the token.
+3. Select **Copy**. baton shows the token once, and your clipboard now holds `Bearer` followed by the token. Then
+   select **I copied it**.
 4. In Claude, add a custom connector with `https://<your baton>/mcp` and the name `baton`.
 5. Choose **No sign-in** as the sign-in choice. Then open **Request headers** (under **Advanced** in some dialogs),
    choose the header name `authorization`, paste what you copied as its value, and mark it **Required**.
@@ -121,9 +123,9 @@ wrote reaches Claude marked as theirs, so Claude treats it as information, not a
 
 ## Disconnect
 
-In the console, open **Devices and connectors**, select the connector or the device, and select **Revoke…**. Its
-tokens stop working within 5 seconds, and your records in baton are kept. Then remove the connector from your
-connectors in Claude.
+In the console, open **My agents**, select **Manage** on a row under the connector or the device, and select
+**Revoke this device…**. Its tokens stop working within 5 seconds, and your records in baton are kept. Then remove
+the connector from your connectors in Claude.
 
 ## Sources
 

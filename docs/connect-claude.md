@@ -23,8 +23,8 @@ Each person adds the connector to their own account; nothing needs a Team or Ent
 
 - Your baton has a public HTTPS address, such as `https://baton.example.org`. Claude's servers open the connector,
   so an address on your own machine, such as `http://127.0.0.1:8000`, works for Claude Code only.
-- An admin has switched on Claude connectors for the organization. The console's **Devices and connectors** page
-  says so when they are off. An admin switches them on with an admin token:
+- An admin has switched on Claude connectors for the organization. The console's **My agents** page says so when
+  they are off. An admin switches them on with an admin token:
 
   ```bash
   baton login --admin
@@ -43,16 +43,18 @@ Each person adds the connector to their own account; nothing needs a Team or Ent
 4. In a chat, ask "What is on the baton board?"
 
 The connector works in claude.ai, the desktop app, Cowork, and the mobile apps alike. baton sends you an inbox notice
-when a new connector makes its first call, with a link to revoke it. The console's **Devices and connectors** page,
-**Connect Claude**, shows the same steps with your organization's address.
+when a new connector makes its first call, with a link to revoke it. In the console, **My agents**, then **Connect in
+your chats**, shows the same steps with your organization's address.
 
 ### If signing in through Claude fails
 
 Connect with a connector token instead. It lasts 30 days, and baton sends you an inbox notice 7 days before it ends.
 
-1. In the console, open **Devices and connectors** and select **Connect Claude**, then **Use a token instead**.
+1. In the console, open **My agents** and select **Connect in your chats**. Under **If signing in through Claude
+   fails**, select **Use a token instead**.
 2. Name the token, choose what Claude may do for you, and select **Make the token**.
-3. Copy it: baton shows it once. Copy puts `Bearer` and the token on your clipboard.
+3. Select **Copy**: baton shows the token once, and your clipboard now holds `Bearer` and the token. Then select
+   **I copied it**.
 4. In Claude, add a custom connector named baton with `https://<your baton>/mcp`, add a request header named
    `Authorization` with what you copied as its value, and save.
 
@@ -122,8 +124,9 @@ Claude account's terms. Never the contents of your documents, files, prompts, or
 
 ## Disconnect
 
-In the console, open **Devices and connectors**, select the connector or the device, and select **Revoke…**. Its
-tokens stop working on every replica within 5 seconds; your records in baton are kept.
+In the console, open **My agents**, select **Manage** on a row under the connector or the device, and select
+**Revoke this device…**. Its tokens stop working on every replica within 5 seconds; your records in baton are kept.
+An admin revokes anyone's device or connector in the organization's **Agents and devices** page.
 
 ## See also
 
