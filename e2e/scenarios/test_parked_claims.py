@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 
+from baton_protocol import ids
 from e2e.harness.api import Api
+from e2e.harness.postgres import BatonDatabase
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Project, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, kept_alive, only, start_session
@@ -111,6 +113,7 @@ def test_a_claim_parked_for_ben_waits_for_his_next_coding_session_and_cara_stays
 
 SHORTEST_MAX_HOLD = 15  # minutes: the policy's least maximum hold (ProjectPolicyDocument.max_hold_minutes)
 WARNING_MINUTES = 10  # the receiver hears 10 minutes before a parked claim's end (R35.15)
+WARNING_TICK_SECONDS = 60  # the warning job's period (coordination/application/jobs.py, WARNING_TICK)
 EXPIRY_SECONDS = 5  # a claim past its end is expired within 5 seconds (R4.4)
 
 
@@ -122,40 +125,49 @@ def inbox_entry(api: Api, words: str) -> dict[str, Any] | None:
 
 @pytest.mark.criteria("AC-194")
 def test_a_claim_parked_for_ben_that_no_session_takes_lapses_at_the_maximum_hold_and_cara_gets_it(
-    acme: Acme, ana: Seat, ben: Seat, cara: Seat, policy: Any
+    acme: Acme, ana: Seat, ben: Seat, cara: Seat, policy: Any, baton_database: BatonDatabase
 ) -> None:
-    """The criterion's 8 hours are the policy's least maximum hold, 15 minutes, here: the warning comes 10 minutes
-    before the end and the lapse at it, on the server's clock."""
+    """The criterion's 8 hours are the policy's least maximum hold, 15 minutes, here, and they pass by hand: the parked
+    claim's end, on the database's clock, is moved to just past 10 minutes away, where the warning job looks, then to a
+    moment away
+    (``change_by_hand``, as ``age_console_sign_in`` ages a sign-in), and the server's own jobs warn and lapse it."""
     policy(max_hold_minutes=SHORTEST_MAX_HOLD)
     project = acme.project()
     held = claim(ana.api, project, ["src/api/**"], session=start_session(ana, project=project))["claim"]
     handoff = handed_to(ana, ben, project, held)
     accepted = ben.api.call("acceptHandoff", path={"handoffId": handoff["id"]}, body={}).expect(200).json()
     parked = parked_for(ben.api, project, handoff["id"])
-    until = _time(accepted["claims_parked_until"])
-    assert (until - _time(accepted["decided_at"])).total_seconds() == SHORTEST_MAX_HOLD * 60
+    assert (_time(accepted["claims_parked_until"]) - _time(accepted["decided_at"])).total_seconds() == (
+        SHORTEST_MAX_HOLD * 60
+    )
     bens_inbox = acme.members["ben"].api
+    parked_id = ids.decode(parked["id"], "clm")
+
+    def ends_in(interval: timedelta) -> datetime:
+        baton_database.change_by_hand(
+            "UPDATE baton.claims SET lease_end = now() + $2 WHERE id = $1", parked_id, interval
+        )
+        return _time(get_claim(ben.api, parked["id"])["lease_end"]["at"])
 
     caras_session = start_session(cara, project=project)
     with kept_alive(cara, caras_session):
         waiting = claim(cara.api, project, ["src/api/users.py"], session=caras_session, wait=True)["claim"]
         assert waiting["state"] == "waiting"
-        left = (until - _time(ben.api.call("getMeta").expect(200).json()["time"])).total_seconds()
 
-        ends = (
-            f"The claim parked for you on src/api/** ends at {_clock(accepted['claims_parked_until'])}, in 10 minutes"
-        )
+        # The warning job runs each minute and warns the ends that fall in the minute 10 minutes ahead of it, so
+        # the end goes past the minute a run may already have looked at.
+        until = ends_in(timedelta(minutes=WARNING_MINUTES, seconds=WARNING_TICK_SECONDS + 30))
+        ends = f"The claim parked for you on src/api/** ends at {until.astimezone(UTC):%H:%M} UTC"
         warned = eventually(
-            lambda: inbox_entry(bens_inbox, ends),
-            timeout=left - WARNING_MINUTES * 60 + 30,
-            what="Ben's inbox warning of the parked claim's end",
+            lambda: inbox_entry(bens_inbox, ends), timeout=3 * WARNING_TICK_SECONDS, what="Ben's warning of the end"
         )
         assert (until - _time(warned["created_at"])).total_seconds() >= WARNING_MINUTES * 60 - 30
         assert get_claim(ben.api, parked["id"])["state"] == "granted", "the warning comes before the end"
 
+        until = ends_in(timedelta(seconds=2))
         granted = eventually(
             lambda: (lambda now: now if now["state"] == "granted" else None)(get_claim(cara.api, waiting["id"])),
-            timeout=WARNING_MINUTES * 60 + 60,
+            timeout=60,
             what="Cara's grant once the parked claim lapses",
         )
     lapsed = get_claim(ben.api, parked["id"])
