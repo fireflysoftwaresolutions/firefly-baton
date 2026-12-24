@@ -860,6 +860,18 @@ class ClaimService:
                     errors=[(f"/resource/patterns/{index}", "exempt")],
                 )
             patterns.append(ClaimPattern(pattern, exempt_exact=exempt_exact))
+        if len(spec.patterns) > 1:
+            # each pattern lies in its own project's binding (D949): a claim holds the paths of one project only, and
+            # the answer is the same whether or not the caller may see the other project
+            prefixes = [parse_pattern(text).prefix_key or "" for text in spec.patterns]
+            found = await self._projects.projects_of_paths(principal.org_id, spec.source_id, prefixes)
+            for index, prefix in enumerate(prefixes):
+                own = found.get(prefix)
+                if own is None or own.project_id != project.project_id:
+                    raise ValidationFailed(
+                        "Each pattern of a claim lies in the claim's project; claim another project's paths apart.",
+                        errors=[(f"/resource/patterns/{index}", "another project")],
+                    )
         folder = project.source_kind != "git"
         try:
             branch = parse_pattern(
@@ -2044,16 +2056,20 @@ class ClaimService:
     ) -> list[uuid.UUID]:
         """EC-7: a move inside the holder's own live claim adds the new path to that claim (same token)."""
         extended: list[uuid.UUID] = []
-        project = await self._projects.project_of_path(principal.org_id, source_id, moves[0][0]) if moves else None
-        if project is None:
+        paths = [path for move in moves for path in move]
+        projects = await self._projects.projects_of_paths(principal.org_id, source_id, paths) if paths else {}
+        if not projects:
             return extended
-        policy = project.policy
         scope = await self._open_one(principal.org_id, f"path:{source_id}")
         candidates = await scope.candidates()
         caller = holder_of(principal)
         work = _Work(principal.org_id)
         now = scope.decided_at
         for moved_from, moved_to in moves:
+            origin, destination = projects.get(moved_from), projects.get(moved_to)
+            if origin is None or destination is None:
+                continue  # no binding covers one of the two paths (D949)
+            policy = origin.policy
             from_key = path_key(moved_from, case_sensitive=policy.case_sensitive)
             owner = next(
                 (
@@ -2066,8 +2082,8 @@ class ClaimService:
                 ),
                 None,
             )
-            if owner is None:
-                continue
+            if owner is None or owner.project_id != destination.project_id:
+                continue  # a claim never reaches into another project (D949)
             pattern = ClaimPattern(parse_pattern(moved_to, case_sensitive=policy.case_sensitive))
             probe = Claim(
                 org_id=owner.org_id,

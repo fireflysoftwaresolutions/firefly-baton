@@ -692,6 +692,63 @@ async def test_a_conflict_in_an_advising_project_warns_though_another_paths_proj
     assert result.enforcement is Enforcement.ADVISE
 
 
+async def test_a_hidden_first_path_with_a_live_claim_tells_the_caller_nothing_of_that_claim() -> None:
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT})
+    held = await world.claim(ANA, "ledger/**")
+    world.store.hidden_projects.add(LEDGER_DOCS)
+
+    paths = ["ledger/q4.md", "services/payments/api.py"]
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=paths)
+
+    assert [(found.answer, found.claims) for found in result.paths] == [
+        (PathAnswer.NOT_COORDINATED, ()),
+        (PathAnswer.OK, ()),
+    ]
+    assert held.claim.id not in [claim.id for found in result.paths for claim in found.claims]
+
+
+async def test_conflicts_in_an_advising_and_an_enforcing_project_enforce() -> None:
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT}, advising=frozenset({LEDGER_DOCS}))
+    await world.claim(ANA, "ledger/**")
+    await world.claim(ANA, "services/payments/**")
+
+    paths = ["README.md", "ledger/q4.md", "services/payments/api.py"]
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=paths)
+
+    assert [found.answer for found in result.paths] == [
+        PathAnswer.NOT_COORDINATED,
+        PathAnswer.CONFLICT,
+        PathAnswer.CONFLICT,
+    ]
+    assert result.enforcement is Enforcement.ENFORCE
+
+
+async def test_a_claim_whose_patterns_lie_in_two_projects_is_refused_naming_the_other_projects_pattern() -> None:
+    """Ana claims a payments pattern and a ledger pattern at once: each pattern resolves to its own project, so the
+    claim is refused at the ledger pattern and nothing is held."""
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT})
+
+    with pytest.raises(ValidationFailed) as refused:
+        await world.claim(ANA, "services/payments/**", "ledger/**")
+
+    assert [error["pointer"] for error in refused.value.extensions["errors"]] == ["/resource/patterns/1"]
+    assert world.store.rows == {}
+
+
+async def test_a_move_into_another_project_does_not_extend_the_claim_there() -> None:
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT})
+    await world.claim(ANA, "services/payments/**")
+
+    moved = await world.service.extend_by_move(ANA, source_id=SOURCE, moves=[("services/payments/x.py", "ledger/x.py")])
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=["ledger/x.py"])
+
+    assert (moved, [found.answer for found in result.paths]) == ([], [PathAnswer.OK])
+
+
 async def test_a_first_path_in_a_project_the_caller_cannot_see_answers_not_coordinated_and_fails_nothing() -> None:
     world = World()
     bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT})
