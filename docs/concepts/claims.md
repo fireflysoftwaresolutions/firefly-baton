@@ -44,7 +44,7 @@ A project's claim rules decide whether a conflict is refused (`enforce`) or only
 A claim lasts while its session shows signs of life, and never longer than the project's maximum hold (8 hours by
 default):
 
-- **A Claude Code or Codex session** sends a heartbeat every 30 seconds. Its claims last the lease time after
+- **A Claude Code, Codex, or SDK session** sends a heartbeat every 30 seconds. Its claims last the lease time after
   the last one (10 minutes by default), so a crashed laptop frees its parts within minutes.
 - **A chat session** (Claude, Cowork, ChatGPT) has no heartbeat. Its claims on documents, datasets, and questions
   last 60 minutes by default after the last call, and each call renews them; ten minutes before the end, the next
