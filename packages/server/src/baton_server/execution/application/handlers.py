@@ -98,8 +98,8 @@ def page(items: list[Body], next_cursor: str | None) -> Body:
 
 @service
 class RunViews:
-    """A run's body needs its waiting decisions, the calibration of its kind of work and, for a playbook run, its
-    steps' details (what each still needs, its marks and last checkpoint)."""
+    """A run's body needs its waiting decisions, the calibration of its kind of work and its steps' details: each
+    step's last checkpoint and, for a playbook step, what it still needs and its marks."""
 
     def __init__(
         self,
@@ -121,8 +121,8 @@ class RunViews:
 
     async def bodies(self, principal: Principal, runs: list[ProgressRun], *, moment: AsOf | None = None) -> list[Body]:
         """Run bodies; as of ``moment``, at its commit time with the decisions waiting then and the pinned version's
-        withdrawal as it stood then. The calibration of a kind of work and a playbook step's details are read as they
-        are now."""
+        withdrawal as it stood then. The calibration of a kind of work and a step's details are read as they are
+        now."""
         org_id = principal.org_id
         waiting = {
             run.id: await self._decisions.waiting_of_run(org_id, run.id, moment=moment) for run in runs if run.live

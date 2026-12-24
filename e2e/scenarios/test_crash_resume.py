@@ -17,7 +17,6 @@ import pytest
 
 from baton_protocol import ids
 from e2e.harness.api import Api
-from e2e.harness.errors import FeatureMissingError
 from e2e.harness.postgres import BatonDatabase
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
@@ -49,7 +48,6 @@ def the_step(api: Api, run_id: str, step_id: str) -> dict[str, Any]:
 
 
 @pytest.mark.criteria("AC-237")
-@pytest.mark.waits_for("B-iiefvug95vga: getRun's last checkpoint of a step of a run without a playbook")
 def test_a_step_a_crash_interrupts_is_left_unverified_and_anas_next_session_resumes_it_from_its_checkpoint(
     acme: Acme, ana: Seat, ben: Seat, baton_database: BatonDatabase
 ) -> None:
@@ -153,7 +151,6 @@ def test_a_step_a_crash_interrupts_is_left_unverified_and_anas_next_session_resu
     owner.call("endRun", path={"runId": run["id"]}, body=ended).expect(200)
 
     # The step was unverified with its last checkpoint, and resumed from it.
-    if stopped["last_checkpoint"] is None or resumed["last_checkpoint"] is None:
-        raise FeatureMissingError("getRun names no last checkpoint for a step of a run without a playbook")
+    assert stopped["last_checkpoint"] is not None, stopped
     assert stopped["last_checkpoint"]["id"] == last["id"], (stopped["last_checkpoint"], kept)
     assert resumed["last_checkpoint"]["id"] == last["id"]

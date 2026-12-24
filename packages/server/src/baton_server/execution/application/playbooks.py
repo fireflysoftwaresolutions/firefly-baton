@@ -647,13 +647,11 @@ class PlaybookRuns:
     async def details(
         self, principal: Principal, runs: Sequence[ProgressRun], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, RunDetail]:
-        """Each run's item by human id, its playbook steps' details, with the ledger read only for the steps that
-        are current (running, blocked or unverified, and pending ones whose dependencies are closed), and the version
-        that fixes its pinned version once withdrawn: as of ``moment``, withdrawn by then (R49.2), in one registry
-        read for every version the runs pin."""
+        """Each run's item by human id, its steps' details (``step_details``) with every step's last checkpoint in
+        one read, and the version that fixes its pinned version once withdrawn: as of ``moment``, withdrawn by then
+        (R49.2), in one registry read for every version the runs pin."""
         items = await self._items.human_ids(principal.org_id, {run.item_id for run in runs if run.item_id})
-        step_ids = [step.id for run in runs for step in run.steps if step.definition_key is not None]
-        latest = await self.latest_checkpoints(principal.org_id, step_ids)
+        latest = await self.latest_checkpoints(principal.org_id, [step.id for run in runs for step in run.steps])
         pinned = {run.playbook_ref for run in runs if run.playbook_ref is not None}
         fixes = await self._registry.withdrawn_by(principal.org_id, pinned, moment=moment) if pinned else {}
         found: dict[uuid.UUID, RunDetail] = {}
@@ -671,14 +669,18 @@ class PlaybookRuns:
         *,
         latest: Mapping[uuid.UUID, StepCheckpoint] | None = None,
     ) -> dict[uuid.UUID, StepDetail]:
-        if run.playbook_ref is None:
-            return {}
+        """Every step's last checkpoint, which any step resumes from (R52.8), whether or not a playbook defines it; a
+        playbook step's outcomes, needs and transitions too, with the ledger read only for the steps that are current
+        (running, blocked or unverified, and pending ones whose dependencies are closed)."""
         if latest is None:
             latest = await self.latest_checkpoints(principal.org_id, [step.id for step in steps])
         by_number = {step.number: step for step in run.steps}
         procedure = await self._procedures.of(run)
         found: dict[uuid.UUID, StepDetail] = {}
         for step in steps:
+            if step.definition_key is None:
+                found[step.id] = StepDetail(last_checkpoint=latest.get(step.id))
+                continue
             definition = procedure.step(step.definition_key) if procedure is not None else None
             if definition is None or procedure is None:
                 continue

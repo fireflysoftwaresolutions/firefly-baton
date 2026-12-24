@@ -170,9 +170,9 @@ class Names:
 
 @dataclass(frozen=True, slots=True)
 class StepDetail:
-    """What a playbook step's body shows beside the row (R49.2, R49.3, R49.4, OQ-81, R52.7): the outcomes it may
-    close with and where each leads (``Step.transitions`` bodies), what it still needs, the marks of its results, its
-    last checkpoint and the results it recorded."""
+    """What a step's body shows beside the row: every step's last checkpoint (R52.7, R52.8); for a playbook step
+    (R49.2, R49.3, R49.4, OQ-81) the outcomes it may close with and where each leads (``Step.transitions`` bodies),
+    what it still needs, the marks of its results and the results it recorded."""
 
     outcomes: tuple[str, ...] = (DONE_OUTCOME,)
     needs: tuple[Mapping[str, str], ...] = ()

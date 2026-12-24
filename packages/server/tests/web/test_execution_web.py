@@ -383,6 +383,48 @@ def test_a_run_reads_with_its_etag_and_a_step_closes_only_with_evidence(client: 
     assert closed["evidence"]["text"]["text"] == "12 tests"
 
 
+def test_a_step_of_a_run_without_a_playbook_reads_with_its_last_checkpoint_now_and_as_of_a_moment(
+    client: PyFlyTestClient,
+) -> None:
+    """R52.8 resumes any step from its last checkpoint, so getRun answers it for a run started with its own steps as
+    it does for a playbook's: the newest one listStepCheckpoints lists, read now and as of a moment after it."""
+    run = run_of(client, session_of(client), {"name": "validate data"})
+    path = f"/v1/runs/{run['id']}/steps/{run['steps'][0]['id']}"
+    answer(client.post(f"{path}/transitions", json={"event": "start"}, headers=bearer("ana")), "transitionStep", 200)
+    noted = client.post(f"{path}/checkpoints", json={"note": "Validated 3 of 5 tables"}, headers=bearer("ana"))
+    checkpoint = answer(noted, "postCheckpoint", 201)
+    listed = answer(client.get(f"{path}/checkpoints", headers=bearer("ana")), "listStepCheckpoints", 200)["items"]
+    assert [found["id"] for found in listed] == [checkpoint["id"]]
+
+    read = client.get(f"/v1/runs/{run['id']}", headers=bearer("ana"))
+    past = client.get(f"/v1/runs/{run['id']}?as_of={read.headers['baton-journal-position']}", headers=bearer("ana"))
+
+    assert answer(read, "getRun", 200)["steps"][0]["last_checkpoint"] == listed[0]
+    assert answer(past, "getRun", 200)["steps"][0]["last_checkpoint"] == listed[0]
+
+
+def test_a_step_of_a_run_without_a_playbook_its_ended_session_left_unverified_resumes_from_its_last_checkpoint(
+    client: PyFlyTestClient,
+) -> None:
+    """AC-237 on a run started with its own steps: the end of the session records the step's last checkpoint, which
+    getRun shows the unverified step with and resumeStep answers the running step with."""
+    session = session_of(client)
+    run = run_of(client, session, {"name": "validate data", "assignee_member": encode("mbr", member("ana"))})
+    path = f"/v1/runs/{run['id']}/steps/{run['steps'][0]['id']}"
+    answer(client.post(f"{path}/transitions", json={"event": "start"}, headers=bearer("ana")), "transitionStep", 200)
+    answer(client.post(f"/v1/sessions/{session}:end", json={"reason": "cli"}, headers=bearer("ana")), "endSession", 202)
+    latest = answer(client.get(f"{path}/checkpoints", headers=bearer("ana")), "listStepCheckpoints", 200)["items"][0]
+
+    stopped = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)["steps"][0]
+    fresh = session_of(client, host="host-2")
+    answer(client.post(f"/v1/runs/{run['id']}:carry", json={"session": fresh}, headers=bearer("ana")), "carryRun", 200)
+    resumed = answer(client.post(f"{path}:resume", json={"session": fresh}, headers=bearer("ana")), "resumeStep", 200)
+
+    assert latest["cause"] == "session_ended"
+    assert (stopped["state"], stopped["last_checkpoint"]) == ("unverified", latest)
+    assert (resumed["state"], resumed["last_checkpoint"]) == ("running", latest)
+
+
 def test_updating_a_step_needs_its_version(client: PyFlyTestClient) -> None:
     session = session_of(client)
     run = run_of(client, session, {"name": "design"})
