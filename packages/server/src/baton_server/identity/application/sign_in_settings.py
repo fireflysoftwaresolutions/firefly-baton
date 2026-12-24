@@ -367,7 +367,9 @@ def sign_in_notices(
         if ends_on < provider.now.date():
             found.append(SignInNotice("secret_ended", words.ended(ends_on), _midnight(ends_on + dt.timedelta(days=1))))
         elif provider.ending(live.secret):
-            found.append(SignInNotice("secret_ending", words.ending(ends_on), _midnight(ends_on) - SECRET_NOTICE))
+            # On the end date the page says what the admins' inbox says that day (D905).
+            text = words.ends_today() if ends_on == provider.now.date() else words.ending(ends_on)
+            found.append(SignInNotice("secret_ending", text, _midnight(ends_on) - SECRET_NOTICE))
     for view in domains:
         domain = view.domain
         name = sanitize_inline(domain.domain)
