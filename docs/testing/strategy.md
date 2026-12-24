@@ -341,6 +341,7 @@ process step, named in the gap, not by a test.
 | AC-77 | R17.3 | `e2e/scenarios/test_token_storage.py::test_no_column_of_the_database_holds_a_device_or_session_tokens_secret` | e2e | proved | |
 | AC-97 | R25.1 | `packages/server/tests/unit/work/test_work_services.py::test_a_dependency_back_onto_its_blocker_is_refused_naming_both_items` | unit | proved | |
 | AC-98 | R25.2 | `packages/server/tests/unit/work/test_work_services.py::test_a_parent_with_an_open_child_is_refused_done_without_a_reason_naming_the_child` | unit | proved | |
+| AC-101 | R26.4, R26.2, R26.3 | `packages/server/tests/unit/work/test_plan_services.py::test_a_changed_approved_plan_goes_back_to_draft_and_its_revision_names_the_approval` | unit | in part | The changelog line's words: the console says "the approval of version N no longer holds", and approvePlan moving the plan to the next version makes the criterion's "approved at version 3 … covered v3" impossible as worded: B-iielzyb6fby8 |
 | AC-192 | R35.12 | `packages/server/tests/integration/test_handoff_accept_named_session.py::test_an_accept_naming_another_persons_an_ended_or_another_projects_session_changes_nothing` | integration | proved | |
 | AC-245 | R43.1, R43.4 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larger_token` | unit | proved | |
 

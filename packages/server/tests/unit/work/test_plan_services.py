@@ -154,7 +154,7 @@ async def test_a_mention_in_the_body_reaches_the_inbox(harness: Harness) -> None
 
 
 async def test_a_maintainer_approves_and_a_changed_body_returns_the_plan_to_draft(harness: Harness) -> None:
-    """AC-101 (in part: the stored SHA-256): A changed approved plan goes back to draft."""
+    """An approval covers the version it names; a changed body afterwards resets it."""
     human_id = await harness.spec()
     approved = await harness.service.approve_plan(principal(ANA), human_id, version=1, reason=None)
     assert (approved.plan.state, approved.plan.approved_version, approved.plan.version) == (PlanState.APPROVED, 1, 2)
@@ -164,6 +164,30 @@ async def test_a_maintainer_approves_and_a_changed_body_returns_the_plan_to_draf
     assert (revised.plan.state, revised.plan.version) == (PlanState.DRAFT, 3)
     (entry,) = harness.entries("plan.revised")
     assert (entry.payload["approval_reset_from"], entry.payload["anchors_added"]) == (1, ["R3"])
+
+
+async def test_a_changed_approved_plan_goes_back_to_draft_and_its_revision_names_the_approval(harness: Harness) -> None:
+    """AC-101 (in part: the changelog line's words): P-1 is approved at version 3; Ana revises its body with a
+    reason, so P-1 is draft at version 4, which stores the full body and its SHA-256, and its changelog line names the
+    version the approval covered (2: approvePlan moves the plan to the next version, so version 3 is the approval's)."""
+    human_id = await harness.spec()
+    currencies = SPEC + "- **R3** (v1) One file per currency.\n"
+    await harness.service.revise_plan(
+        principal(BEN), human_id, body=currencies, title=None, reason="currencies", based_on=1
+    )
+    approved = await harness.service.approve_plan(principal(ANA), human_id, version=2, reason=None)
+    assert (approved.plan.state, approved.plan.version) == (PlanState.APPROVED, 3)
+    changed = currencies + "- **R4** (v1) XLSX as well.\n"
+
+    revised = await harness.service.revise_plan(
+        principal(ANA), human_id, body=changed, title=None, reason="XLSX was asked for", based_on=3
+    )
+
+    assert (revised.plan.state, revised.plan.version) == (PlanState.DRAFT, 4)
+    stored = (await harness.service.plan(principal(CARL), human_id, version=4)).plan
+    assert (stored.body.text, stored.sha256) == (changed, body_sha256(changed))
+    latest = (await harness.service.revisions(principal(CARL), human_id, limit=1, cursor=None)).items[0].revision
+    assert (latest.version, latest.sha256, latest.approval_covered_version) == (4, body_sha256(changed), 2)
 
 
 async def test_the_body_author_cannot_approve_their_own_body(harness: Harness) -> None:
