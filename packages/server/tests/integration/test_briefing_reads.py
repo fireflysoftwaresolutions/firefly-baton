@@ -217,3 +217,33 @@ async def test_the_projects_other_live_sessions_come_newest_first_with_their_cou
     assert ([s.id for s in shown], total) == ([newest.id, bens.id, tied[0].id], 5)
     theirs, count = await read(org.member_id, 5)
     assert ([s.id for s in theirs], count) == ([newest.id, tied[0].id, tied[1].id, oldest.id], 4)
+
+
+async def test_the_briefing_counts_the_direct_sessions_apart_from_the_others(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """Past the sessions it reads, the briefing counts the other sessions in SQL and checks each live direct session
+    (host kind ``direct``, the person in a terminal) by presence's rule, so the read splits them by host kind."""
+    org = organization
+    own = session_of(org, started=T0)
+    agent = session_of(org, started=T0 + dt.timedelta(minutes=1))
+    terminal = dataclasses.replace(session_of(org, started=T0 + dt.timedelta(minutes=2)), host_kind="direct")
+
+    async def add() -> None:
+        for session in (own, agent, terminal):
+            await sessions.add(session)
+
+    await in_unit(settings(org), add)
+
+    def read(direct: bool | None) -> Any:
+        return in_unit(
+            settings(org),
+            lambda: sessions.others_live_in_project(
+                org.id, org.project_id, besides_session=own.id, member_id=None, limit=5, direct=direct
+            ),
+        )
+
+    every, only_direct, not_direct = await read(None), await read(True), await read(False)
+    assert ([s.id for s in every[0]], every[1]) == ([terminal.id, agent.id], 2)
+    assert ([s.id for s in only_direct[0]], only_direct[1]) == ([terminal.id], 1)
+    assert ([s.id for s in not_direct[0]], not_direct[1]) == ([agent.id], 1)

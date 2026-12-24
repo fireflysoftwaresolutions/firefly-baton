@@ -48,7 +48,7 @@ from baton_server.inbox.application.api import StepApprovalOpening
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
-from baton_server.shared.kernel.assignment import WorkLimits
+from baton_server.shared.kernel.assignment import DIRECT_HOST, WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -158,6 +158,7 @@ class Sessions:
         besides_session: uuid.UUID,
         member_id: uuid.UUID | None,
         limit: int,
+        direct: bool | None = None,
     ) -> tuple[list[Session], int]:
         found = sorted(
             (
@@ -167,6 +168,7 @@ class Sessions:
                 and s.live
                 and s.id != besides_session
                 and (member_id is None or s.member_id == member_id)
+                and (direct is None or (s.host_kind == DIRECT_HOST) is direct)
             ),
             key=lambda s: (-s.started_at.timestamp(), s.id),
         )

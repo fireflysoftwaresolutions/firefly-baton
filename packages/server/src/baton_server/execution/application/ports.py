@@ -105,9 +105,11 @@ class SessionRepository(Protocol):
         besides_session: uuid.UUID,
         member_id: uuid.UUID | None,
         limit: int,
+        direct: bool | None = None,
     ) -> tuple[list[Session], int]:
         """The newest ``limit`` live sessions of the project but ``besides_session`` (of ``member_id`` only, when
-        given), newest start first then by id, and how many there are."""
+        given; with ``direct``, only the direct sessions, or only the others), newest start first then by id, and
+        how many there are."""
         ...
 
 

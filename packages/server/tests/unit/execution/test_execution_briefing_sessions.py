@@ -11,6 +11,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.sessions import EndReason, Session
+from baton_server.execution.domain.work import RunMode
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.execution.world import (
@@ -70,3 +71,30 @@ async def test_a_reader_who_may_not_read_the_project_sees_only_their_own_session
     world.projects.outsiders.add(BEN)
     with pytest.raises(NotFound):
         await world.api.live_sessions(outsider, PROJECT.project_id, sessions[0].id, 5)
+
+
+async def test_idle_direct_sessions_past_the_sessions_read_are_not_counted_and_a_working_one_is() -> None:
+    """The briefing reads the newest sessions (``LIVE_READ``), yet counts as presence would: a direct session, the
+    person in a terminal, counts only while it holds a claim, runs a run or wrote lately, however old it is."""
+    world = World()
+    terminal = SessionStartRequest(host_kind="direct", remote="github.com/acme/payments", hooks_state="none")
+    direct = []
+    for _ in range(3):
+        world.clock.advance(minutes=1)
+        direct.append((await world.sessions.start(device_principal(device=uuid.uuid4()), terminal)).session)
+    await world.runs.start_run(
+        session_principal(direct[2].id),
+        goal="tabulate the survey",
+        mode=RunMode.AUTO,
+        kind_of_work=None,
+        estimate_minutes=None,
+        project_id=PROJECT.project_id,
+        session_id=None,
+    )
+    agents = await started(world, 51)
+    own = agents[-1]
+
+    bodies, total = await world.api.live_sessions(session_principal(own.id), PROJECT.project_id, own.id, 5)
+
+    assert [body["id"] for body in bodies] == [encode("ses", s.id) for s in agents[-2:-7:-1]]
+    assert total == 51, "50 agents' sessions and the direct session that runs a run"

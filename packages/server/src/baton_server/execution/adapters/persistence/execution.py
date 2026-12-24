@@ -117,7 +117,7 @@ from baton_server.execution.domain.work import (
     StepCheckpoint,
     StepState,
 )
-from baton_server.shared.kernel.assignment import Holder, HolderKind
+from baton_server.shared.kernel.assignment import DIRECT_HOST, Holder, HolderKind
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.events import TextField
@@ -537,10 +537,12 @@ class SqlSessions(
         besides_session: uuid.UUID,
         member_id: uuid.UUID | None,
         limit: int,
+        direct: bool | None = None,
     ) -> tuple[list[Session], int]:
         """The newest ``limit`` live sessions of the project but ``besides_session``, in ``list``'s order (newest
-        ``started_at`` first, then id), of ``member_id`` only when given, and how many there are: one read on
-        ``sessions_live_project_ix``, the count a window over the same rows (the briefing's other sessions, R29.4)."""
+        ``started_at`` first, then id), of ``member_id`` only when given, with ``direct`` only the direct sessions
+        (host kind ``direct``) or only the others, and how many there are: one read on ``sessions_live_project_ix``,
+        the count a window over the same rows (the briefing's other sessions, R29.4)."""
         criteria: list[Any] = [
             SessionModel.org_id == org_id,
             SessionModel.project_id == project_id,
@@ -549,6 +551,8 @@ class SqlSessions(
         ]
         if member_id is not None:
             criteria.append(SessionModel.member_id == member_id)
+        if direct is not None:
+            criteria.append(SessionModel.host_kind == DIRECT_HOST if direct else SessionModel.host_kind != DIRECT_HOST)
         rows = (
             await self._require_session().execute(
                 select(SessionModel, func.count().over().label("total"))
@@ -605,7 +609,7 @@ class SqlSessions(
             .with_for_update(skip_locked=True, key_share=True)
             .execution_options(populate_existing=True)
         )
-        return [_mapper.project(row, Session) for row in await self._require_session().scalars(statement)]
+        return [_mapper.project(row, Session) for row in (await self._require_session().execute(statement)).scalars()]
 
     async def live_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]

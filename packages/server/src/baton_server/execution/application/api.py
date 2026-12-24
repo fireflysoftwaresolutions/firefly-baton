@@ -172,6 +172,9 @@ _NOTICE_TEXT = {
 
 LIVE_READ = 50
 """Other live sessions the briefing reads before it leaves out the idle direct ones and keeps its first few."""
+DIRECT_COUNTED = 1000
+"""The live direct sessions of a project (people in a terminal) the briefing's count checks by getPresence's rule
+when more sessions are live than it reads."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1015,7 +1018,9 @@ class ExecutionApi:
         """Other live sessions of the project (the briefing's list, R29.4): up to ``limit`` bodies, newest first, and
         how many there are, the sessions presence would show the caller (404 for a project it may not see; an admin,
         an auditor and a reader of the project see every session, anyone else only their own): one read of the
-        sessions shown and the count, never every live session of the project."""
+        sessions shown and the count, never every live session of the project. When more are live than it reads,
+        the count is the other sessions' count and the direct sessions that presence lists, so an idle direct session
+        never counts, however old (D847)."""
         visible = await self.sessions.visible_projects(principal)
         if project_id not in visible:
             raise NotFound("project")
@@ -1034,7 +1039,24 @@ class ExecutionApi:
         # A direct session is listed only by getPresence's rule (D726): the idle ones neither show nor count.
         wrote = await self.sessions.direct_writers(principal.org_id, found, now)
         working = [body for session, body in zip(found, bodies, strict=True) if present(session, body, wrote)]
-        return working[:limit], total - (len(found) - len(working))
+        if total <= len(found):
+            return working[:limit], len(working)
+        member_id = None if every else principal.member_id
+        _, others = await self._session_rows.others_live_in_project(
+            principal.org_id, project_id, besides_session=exclude_session_id, member_id=member_id, limit=0, direct=False
+        )
+        terminals, _ = await self._session_rows.others_live_in_project(
+            principal.org_id,
+            project_id,
+            besides_session=exclude_session_id,
+            member_id=member_id,
+            limit=DIRECT_COUNTED,
+            direct=True,
+        )
+        shown = await self._views.sessions(principal.org_id, terminals, now)
+        wrote = await self.sessions.direct_writers(principal.org_id, terminals, now)
+        listed = sum(1 for session, body in zip(terminals, shown, strict=True) if present(session, body, wrote))
+        return working[:limit], others + listed
 
     async def recent_decisions(
         self, principal: Principal, project_id: uuid.UUID, since: dt.datetime, limit: int
