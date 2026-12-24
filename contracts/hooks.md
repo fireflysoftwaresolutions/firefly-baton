@@ -389,8 +389,9 @@ The server records how it resolved the session on the commit result of `commit.d
   branch is never a candidate.
 - An ambiguous commit belongs to none of its candidates: it is not one of their commits, and it counts in the
   coverage metric of commits without a session (R13.7). The candidates are bare ids, with no names or device.
-- Only baton sets `session_resolution` and `session_candidates`: `GitEvent` has no field for them, and
-  `recordResult` and `baton_result_record` refuse either one in `details` (422 `validation`).
+- Only baton sets a commit's `author`, `session_resolution` and `session_candidates`: `GitEvent` has no field for
+  them (`author` comes from `author_email_sha256` alone), and `recordResult` and `baton_result_record` refuse each
+  one in `details` (422 `validation`).
 - `commit.intent` and `push.intent` keep their answer line when no session resolves and two or more match ("set
   BATON_SESSION to say which one is committing"); `commit.done` answers no line.
 
@@ -606,6 +607,13 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: only baton names a commit's author
+
+- **Changed:** `recordResult` and `baton_result_record` refuse `details.author` (422 `validation`), as they refuse
+  `session_resolution` and `session_candidates`: a commit's author is the member whose verified email matches the
+  `author_email_sha256` of the `commit.done` the post-commit hook sends, or null. Before this, a caller reporting a
+  commit could name any member as its author.
 
 ### 2026-12-24: a session hint never moves a commit to another source
 

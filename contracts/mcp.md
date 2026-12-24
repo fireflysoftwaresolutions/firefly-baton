@@ -284,6 +284,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: only baton names a commit's author
+
+- **Changed:** `baton_result_record` refuses `details.author` (422 `validation`), as `recordResult` does: only the
+  post-commit hook sets a commit's author, from the member whose verified email matches the commit's author email
+  ([hooks.md](hooks.md#git-hooks)).
+
 ### 2026-12-24: authored text framed in structured content
 
 - **Changed:** every `AuthoredText` in a tool's `structuredContent`, an answer's or a refusal's `problem`, carries

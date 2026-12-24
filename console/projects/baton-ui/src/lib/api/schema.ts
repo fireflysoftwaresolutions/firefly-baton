@@ -9589,7 +9589,7 @@ export interface components {
             parents?: string[];
             paths_changed?: number;
             /**
-             * @description Commit only: the member whose verified email is the commit's author email, or null; no email and no hash of one is kept (G-3)
+             * @description Commit only, set by baton on a commit the post-commit hook records: the member whose verified email is the commit's author email, or null; no email and no hash of one is kept (G-3). recordResult and baton_result_record refuse it (422 validation), so no caller names another member as a commit's author
              * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             author?: string | null;
