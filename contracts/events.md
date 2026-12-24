@@ -379,7 +379,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
 | `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew\|handoff` (`handoff`: an accepted handoff, or a handover's reassignment of a step held in another person's run, D190), `distribution?: uuid`, `request?: uuid`, `handoff?: uuid` (with `via: handoff`), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest`, `acceptHandoff` and the handovers of `removeTeamMember`, `deactivateMember`, `updateProject`, `revokeProjectGrant` |
 | `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution`, `addPlanWork` and `supersedePlan` (a run that joins a plan hands each open step that answers to the run's owner to the plan's default accountable, one entry each, the move's reason in texts; ADR 0044 decision 3) |
-| `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `after` | `transitionStep`, `system` |
+| `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `part_text?: uuid` (only on the start of a step of instances many with `parts`: the part its first instance works on, in `texts`, never in the payload, D849), `after` | `transitionStep`, `system` |
 | `step.checkpointed` | step or activity | `cause: note\|result\|claim\|resume_note\|session_ended`, `results: [uuid]`, `claims: [uuid]` (the note in `texts`) | `postCheckpoint`, `postActivityCheckpoint`, `system` |
 | `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
 | `step.resumed` | step | `session: uuid`, `checkpoint: uuid`, `after` | `resumeStep` |
@@ -533,6 +533,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: the first instance's part
+
+- **Added:** `step.transitioned` carries the optional `part_text` when `transitionStep` starts a step of instances
+  many with `parts`: the part the first instance works on, whose `step.added` entries name only the instances after
+  it (D761), so every instance's part is in the journal (D849). An optional field added in place, so `type_version`
+  stays 1.
 
 ### 2026-12-24: sign-in, hold and data request changes applied again after a restore
 
