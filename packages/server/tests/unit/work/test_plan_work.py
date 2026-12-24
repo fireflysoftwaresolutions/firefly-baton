@@ -121,6 +121,7 @@ async def test_adding_an_item_of_another_plan_moves_it_and_names_where_it_came_f
 
 
 async def test_only_the_owner_a_maintainer_or_an_admin_changes_a_plans_work_and_with_a_reason(plans: Plans) -> None:
+    """AC-289 (in part: 403 names, approval kept, journal): Only the owner or a maintainer changes a plan's work."""
     plan = await plans.plan(by=ANA)
     item = await plans.harness.new(by=BEN)
     with pytest.raises(Forbidden):

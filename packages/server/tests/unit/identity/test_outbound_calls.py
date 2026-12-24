@@ -86,6 +86,7 @@ async def test_a_refusal_is_neither_retried_nor_counted() -> None:
 
 
 async def test_five_failures_open_the_breaker_which_then_answers_unavailable_without_calling() -> None:
+    """AC-239 (in part: console sign-in): An open circuit breaker fails at once."""
     gauge = Gauge()
     item = Outbound("keycloak-admin", gauge=gauge, max_retries=0, sleep=no_wait)
     calls: list[int] = []

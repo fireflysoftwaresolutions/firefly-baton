@@ -32,6 +32,7 @@ async def harness() -> Harness:
 
 
 async def test_a_viewer_sends_no_request_about_the_project_but_may_send_one_about_nothing(harness: Harness) -> None:
+    """AC-357 (in part: comment, claim, Members page): A viewer writes no request about the project."""
     with pytest.raises(Forbidden):
         await harness.service.create_request(
             principal(CARL), kind="question", to_member_id=ANA, project_id=harness.project, text="Which rounding?"

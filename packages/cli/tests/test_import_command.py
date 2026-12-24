@@ -193,6 +193,7 @@ def test_an_import_off_a_terminal_without_yes_writes_nothing(baton: Baton, api: 
 def test_an_import_whose_audit_chain_broke_completes_and_exits_3_with_the_break_named(
     baton: Baton, api: ApiServer, handoff: Path
 ) -> None:
+    """AC-361 (in part: kind edited, records cut at the line): A broken audit chain is named and exits 3."""
     _server(api, chain_breaks=[{"file": "audit/ben@m-e5f6g7h8/2026-11.jsonl", "first_bad_line": 2}])
 
     code, out, err = baton("import", "devkit", str(handoff), "--yes")
@@ -280,6 +281,8 @@ def _ben(api: ApiServer) -> None:
 def test_a_map_to_another_member_finds_them_by_email_on_the_device_and_imports_with_the_admin_token(
     baton: Baton, api: ApiServer, handoff: Path
 ) -> None:
+    """AC-360 (in part: email lookup by handoff, refusal without admin token): An import that maps others needs the
+    admin token."""
     shutil.rmtree(handoff / "audit" / "ben@m-e5f6g7h8")  # Ana's own copy: no other machine's trail
     _server(api)
     _ben(api)

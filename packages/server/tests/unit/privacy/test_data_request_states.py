@@ -195,6 +195,7 @@ def failed_tries(export: DataRequest, tries: int) -> list[object]:
 
 
 def test_an_export_ends_failed_at_its_fifth_failed_try_and_is_no_longer_open() -> None:
+    """AC-463: A data export that keeps failing ends failed, and the member is told."""
     export = asked(RequestKind.EXPORT)
     assert failed_tries(export, 4) == [None] * 4
     assert (export.state, export.attempts, export.state.open, export.lease_end) == (
@@ -221,7 +222,8 @@ def test_an_export_ends_failed_at_its_fifth_failed_try_and_is_no_longer_open() -
 
 
 def test_an_export_whose_fifth_try_died_during_its_read_ends_failed_at_the_next_take() -> None:
-    """The replica that took the fifth try died before it failed it: the lease lapses, and the next take ends it."""
+    """AC-463: The replica that took the fifth try died before it failed it: the lease lapses, and the next take
+    ends it."""
     export = asked(RequestKind.EXPORT)
     failed_tries(export, 4)
     lease_end = export.take_export(NOW)

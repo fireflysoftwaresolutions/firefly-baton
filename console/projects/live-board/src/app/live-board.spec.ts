@@ -299,6 +299,7 @@ describe('the live board in a chat', () => {
     expect(document.activeElement!.getAttribute('aria-expanded')).toBe('true');
   });
 
+  // AC-170 (in part: the agent's framing): the board shows another person's reason as literal text
   it('renders other people’s text as text, never as markup', async () => {
     const {root, text} = await open(payments);
     expect(text()).toContain('<img src=x onerror=alert(1)>refund');
@@ -320,6 +321,7 @@ describe('the live board in a chat', () => {
     expect(releases('ses_lea_cc')).toEqual([]);
   });
 
+  // AC-84 (in part: the standup across DST): times show in the reader's time zone
   it('shows every time in the reader’s time zone, whatever the host’s', async () => {
     const {text} = await open({...euLive, board: {...euLive.board, reader: {...euLive.board.reader, time_zone: 'America/New_York'}}});
     expect(text()).toContain('Updated 04:42:05');

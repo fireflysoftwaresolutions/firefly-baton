@@ -86,6 +86,7 @@ def test_a_loopback_provider_may_use_http_in_development() -> None:
 
 
 def test_the_authorization_request_carries_pkce_state_and_nonce() -> None:
+    """AC-76 (in part: Keycloak and firefly id console sessions): Sign-in uses the code flow with PKCE."""
     attempt = LoginAttempt.start(return_to="/board", now=START)
     url = authorization_url(_registration(), attempt, redirect_uri="https://baton/cb")
     assert url.startswith(DISCOVERY["authorization_endpoint"] + "?")

@@ -65,6 +65,7 @@ def test_outside_a_repository_there_is_no_repository(tmp_path: Path) -> None:
 
 
 def test_ignored_paths_are_the_ones_git_ignores(repository: Path) -> None:
+    """AC-39 (in part: the pre-edit hook sending nothing): Ignored paths are never sent."""
     keys = ["src/a.py", "build/out.js", "debug.log", "src/new file.py"]
 
     assert ignored_paths(str(repository), keys) == {"build/out.js", "debug.log"}
@@ -72,6 +73,7 @@ def test_ignored_paths_are_the_ones_git_ignores(repository: Path) -> None:
 
 
 def test_blob_hashes_match_what_git_stores_and_skip_missing_files(repository: Path) -> None:
+    """AC-175 (in part: one machine only): The same content has the same hash on every platform."""
     (repository / "src" / "b.txt").write_bytes(b"one\r\ntwo\r\n")
     _git(repository, "config", "core.autocrlf", "true")
     expected = _git(repository, "hash-object", "--path=src/b.txt", "src/b.txt").strip()

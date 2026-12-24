@@ -79,6 +79,7 @@ async def test_a_trace_from_a_commits_result_id_reaches_its_activity_and_check_l
     organization: Organization,  # noqa: F811
     issue: Callable[..., Any],  # noqa: F811
 ) -> None:
+    """AC-122 (in part: item, plan, decision, people, approval): A trace up from a commit reaches its activity."""
     token = await issue(organization)
     sha = secrets.token_hex(20)
     async with connected(application.url, token, "legacy") as client:

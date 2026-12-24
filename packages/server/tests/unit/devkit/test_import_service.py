@@ -147,6 +147,7 @@ async def test_a_newer_version_updates_and_an_older_one_is_skipped(world: World)
 
 
 async def test_a_dry_run_plans_every_record_and_writes_nothing_but_its_report(world: World) -> None:
+    """AC-119: A dry run writes nothing."""
     report = await world.run(fixture_records(), dry_run=True)
     assert sum(counts(report, "created").values()) == 32
     assert world.targets.calls == []
@@ -252,6 +253,7 @@ async def test_a_refused_record_rolls_back_only_itself(world: World) -> None:
 
 
 async def test_the_server_redacts_a_secret_the_importer_missed_and_counts_both(world: World) -> None:
+    """AC-503 (in part: report names no note or kind): An import stores a secret it finds redacted."""
     records = fixture_records()
     item = next(r for r in records if r["source_id"] == "item:T-iabc00aaaaaa")
     item["payload"]["body"] = "key " + "ghp_" + "Z" * 36 + " and an earlier [redacted:aws-access-token]"
@@ -262,6 +264,7 @@ async def test_the_server_redacts_a_secret_the_importer_missed_and_counts_both(w
 
 
 async def test_imported_history_older_than_retention_is_counted(world: World) -> None:
+    """AC-154 (in part: the retention run): The import counts history older than retention."""
     records = fixture_records()
     item = next(r for r in records if r["source_id"] == "item:T-iabc00aaaaaa")
     item["changelog"][0]["at"] = "2025-01-01T00:00:00Z"

@@ -20,6 +20,7 @@ async def harness() -> Harness:
 
 
 async def test_a_title_has_1_to_200_characters_and_an_id_is_never_given_again(harness: Harness) -> None:
+    """AC-491: A title has 1 to 200 characters, and an id is never reused."""
     for title in ("", "x" * 201):
         with pytest.raises(ValidationFailed):
             await harness.service.create_item(
@@ -36,6 +37,7 @@ async def test_a_title_has_1_to_200_characters_and_an_id_is_never_given_again(ha
 async def test_a_locked_item_refuses_a_change_naming_its_holder_and_takes_comments_links_and_watchers(
     harness: Harness,
 ) -> None:
+    """AC-492: A locked item refuses changes but takes comments, links and watchers."""
     human_id = await harness.new()
     await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
     with pytest.raises(Conflict) as refused:
@@ -59,6 +61,7 @@ async def test_a_locked_item_refuses_a_change_naming_its_holder_and_takes_commen
 
 
 async def test_an_item_shows_its_estimate_and_the_minutes_spent_on_it(harness: Harness) -> None:
+    """AC-493: An item shows its estimate and the time spent."""
     human_id = await harness.new(estimate_minutes=120)
     item = (await harness.service.item(principal(BEN), human_id)).item
     spent: dict[tuple[uuid.UUID, uuid.UUID | None], int | None] = {(item.id, BEN): 75}

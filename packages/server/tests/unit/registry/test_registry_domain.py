@@ -427,6 +427,8 @@ def test_a_template_reads_its_fields_sections_requirements_and_procedure() -> No
 
 
 def test_the_fields_schema_requires_the_required_fields_and_types_each_value() -> None:
+    """AC-199 (in part: 422 refusal and MB- id on create): An item of an organization's type needs its required
+    fields."""
     schema = ItemTemplate.of(BRIEF).fields_schema()
     assert schema["required"] == ["market"]
     assert schema["additionalProperties"] is False

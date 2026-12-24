@@ -116,6 +116,22 @@ async def test_a_replayed_request_answers_its_first_outcome_without_a_second_cla
     assert len(web.world.store.rows) == 1
 
 
+async def test_a_retried_claim_with_its_key_changes_nothing_and_the_key_with_another_path_is_refused(web: Web) -> None:
+    """AC-55: the same request with key K answers the first answer (its token) and journals nothing more; key K with
+    another path is refused with 422."""
+    headers = bearer("ben", **{"Idempotency-Key": "k-55"})
+    first = answer(web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=headers), "createClaim", 200)
+    entries = len(web.world.types())
+
+    again = answer(web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=headers), "createClaim", 200)
+    other = web.client.post("/v1/claims", json=path_claim("src/b.py"), headers=headers)
+
+    assert (again, again["claim"]["fencing_token"]) == (first, first["claim"]["fencing_token"])
+    assert len(web.world.types()) == entries
+    assert other.status_code == 422
+    assert len(web.world.store.rows) == 1
+
+
 async def test_a_stale_token_is_refused_and_the_current_one_releases_and_grants_the_waiter(web: Web) -> None:
     held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
     waiting = answer(
@@ -155,6 +171,7 @@ async def test_a_queue_lists_the_overlapping_waiters_in_order(web: Web) -> None:
 
 
 async def test_the_fifty_first_waiter_is_answered_409_queue_full_and_the_fifty_keep_their_places(web: Web) -> None:
+    """AC-475: The 51st waiter is denied."""
     answer(web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=bearer("ben")), "createClaim")
     for number in range(MAX_WAITERS):
         await web.world.claim(principal(f"waiter-{number}"), "src/a.py", wait=True)
@@ -204,6 +221,8 @@ async def test_a_break_needs_a_maintainer_and_its_refusal_is_recorded_after_the_
 
 
 async def test_parts_of_one_sheet_conflict_by_cells_and_other_schemes_are_listed_as_possible(web: Web) -> None:
+    """AC-207 (in part: the whole-sheet claim): Cell ranges overlap only when they share a cell."""
+
     def part(**selector: object) -> dict[str, object]:
         return {"resource": {"kind": "doc_part", "document": "gdrive:1AbCdEf", "part": selector}, "mode": "exclusive"}
 

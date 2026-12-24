@@ -69,6 +69,7 @@ async def test_the_server_serves_every_tool_of_the_contract_whose_handlers_exist
 async def test_a_chat_host_lists_the_core_set_reaches_every_tool_and_lists_all_on_the_full_sets_resource(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
+    """AC-359 (in part: tool counts, plan saved from chat): Chat hosts list the core set."""
     contract = [tool.name for tool in Catalog.load(application.bean(BatonProperties).contracts_dir).tools]
     served = [name for name in contract if name not in WAITING_FOR_HANDLERS]
     token = await issue(organization)

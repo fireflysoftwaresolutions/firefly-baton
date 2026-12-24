@@ -102,6 +102,7 @@ async def test_an_initiative_holds_at_most_thirty_sections_of_kind_other(harness
 
 
 async def test_only_a_contributor_of_a_member_project_with_the_work_scope_writes_a_section(harness: Harness) -> None:
+    """AC-88: Only members change an initiative."""
     initiative_id = await initiative(harness)
     write = harness.service.write_initiative_section
     with pytest.raises(Forbidden):

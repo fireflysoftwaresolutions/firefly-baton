@@ -135,6 +135,7 @@ def test_a_lesson_answers_201_with_its_anchors_and_its_framed_prevention(web: We
 
 
 def test_a_lesson_on_files_and_commands_is_stored_open_and_one_anchored_on_a_dataset_is_refused(web: Web) -> None:
+    """AC-499: A lesson anchored on a resource is refused in v1."""
     anchors = {"files": ["**/migrations/*.py"], "commands": ["alembic upgrade"]}
     created = answer(record(web, anchors=anchors), "createLesson", 201)
     assert (created["status"], created["occurrences"]) == ("open", 1)

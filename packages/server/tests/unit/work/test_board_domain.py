@@ -78,6 +78,7 @@ def test_an_empty_board_has_one_lane_with_empty_cells() -> None:
 
 
 def test_a_move_after_or_before_a_card_takes_its_neighbors_ranks() -> None:
+    """AC-315 (in part: shared readers, journal, version unchanged): A move in a column takes its neighbors' ranks."""
     column = [card(1, ItemState.READY, "a1"), card(2, ItemState.READY, "a2"), card(3, ItemState.READY, "a3")]
     moving = uuid.UUID(int=3)
     assert neighbors(column, moving, after=uuid.UUID(int=1), before=None) == ("a1", "a2")

@@ -268,6 +268,7 @@ def test_a_change_to_someone_elses_work_from_an_agent_session_names_what_the_per
 def test_assignments_and_moves_change_nothing_and_exit_5_while_baton_is_unreachable(
     sandbox: dict[str, str], tmp_path: Path, arguments: tuple[str, ...]
 ) -> None:
+    """AC-334: Nothing about who does what is buffered while baton is unreachable."""
     baton = signed_in(sandbox, "http://127.0.0.1:9", git_folder(tmp_path / "study"))
 
     code, out, err = baton(*arguments)

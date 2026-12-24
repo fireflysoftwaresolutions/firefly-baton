@@ -105,6 +105,7 @@ def test_the_quote_hash_keeps_the_case_of_the_passage() -> None:
 
 
 def test_a_finding_without_a_citation_is_refused_with_citation_required() -> None:
+    """AC-210 (in part: the stored citation): A finding needs a citation and keeps only the passage's hash."""
     with pytest.raises(ValidationFailed) as refused:
         Finding.record(
             result_id=FINDING,

@@ -220,6 +220,7 @@ async def test_a_viewer_reads_items_but_cannot_add_one(harness: Harness) -> None
 
 
 async def test_an_item_of_a_team_project_is_invisible_outside_the_team() -> None:
+    """AC-137 (in part: the who-holds 404): A team-visibility project is invisible outside the team."""
     harness = Harness()
     await harness.setup(visibility="team")
     human_id = await harness.new()
@@ -507,6 +508,7 @@ async def test_an_item_the_unit_journaled_with_the_lock_it_holds_gets_no_lock_ch
 
 
 async def test_a_dependency_that_closes_a_cycle_is_refused(harness: Harness) -> None:
+    """AC-97 (in part: the cycle named): A dependency cycle is refused."""
     a, b, c = await harness.new("a"), await harness.new("b"), await harness.new("c")
     await harness.service.add_dependency(principal(BEN), b, a)  # a blocks b
     await harness.service.add_dependency(principal(BEN), c, b)  # b blocks c
@@ -659,6 +661,7 @@ async def test_the_changelog_lists_each_change_newest_first_with_its_reason(harn
 
 
 async def test_a_reported_merge_closes_the_open_items_of_its_branch(harness: Harness) -> None:
+    """AC-96 (in part: the changelogs): A merge closes the branch's items."""
     first, second, other = await harness.new("a"), await harness.new("b"), await harness.new("c")
     for human_id, branch in ((first, "feat/x"), (second, "feat/x"), (other, "feat/y")):
         await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch=branch))
@@ -679,6 +682,7 @@ async def test_a_reported_merge_closes_the_open_items_of_its_branch(harness: Har
 
 
 async def test_reconcile_lists_and_fixes_items_in_progress_without_a_lock(harness: Harness) -> None:
+    """AC-95 (in part: the merged-branch item): Reconcile lists and repairs stale items."""
     human_id = await harness.new("Export invoices")
     duplicate = await harness.new("export  INVOICES")
     view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
@@ -717,6 +721,7 @@ async def test_reconcile_closes_items_linked_to_an_already_merged_branch(harness
 
 
 async def test_search_never_returns_a_document_of_an_invisible_project() -> None:
+    """AC-100: Search shows only what the reader may see."""
     harness = Harness()
     await harness.setup(visibility="team")
     await harness.new("Refund ledger export")

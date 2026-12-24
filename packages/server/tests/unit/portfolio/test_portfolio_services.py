@@ -135,6 +135,7 @@ def harness() -> Harness:
 
 
 async def test_a_lead_of_the_owning_team_registers_a_project_on_its_own_chain(harness: Harness) -> None:
+    """AC-319 (in part: member and other-team refusals, maintainer role): Team leads create projects for their teams."""
     project_id = await harness.register()
     (entry,) = harness.entries("project.registered")
     chain = harness.memory.chain_refs[entry.chain_id]
@@ -311,6 +312,7 @@ async def test_a_grant_gives_an_outsider_rights_on_one_project(harness: Harness)
 async def test_the_holders_of_a_project_role_are_its_teams_people_and_its_grants_at_least_that_role(
     harness: Harness,
 ) -> None:
+    """AC-138 (in part: the grant journaled): A grant gives a member a project role."""
     project_id = await harness.register(visibility="team")
     await harness.service.put_grant(principal(ANA), project_id, CARL, role="maintainer", reason=REASON)
     api = PortfolioApi(harness.service)
@@ -491,6 +493,7 @@ async def test_a_maintainer_overrides_the_policy_and_the_effective_policy_merges
 
 
 async def test_a_project_policy_needs_a_fresh_sign_in_and_never_an_agents_token(harness: Harness) -> None:
+    """AC-323 (in part: contributor 403, previous value journaled): Project policy needs a fresh sign-in."""
     project_id = await harness.register()
     for caller in (principal(ANA), dataclasses.replace(principal(ANA), trust=TrustLevel.DEVICE_HOOK)):
         with pytest.raises(Forbidden) as raised:
@@ -515,6 +518,7 @@ async def test_an_admin_changes_a_project_policy_with_the_admin_scope_and_a_fres
 
 
 async def test_a_contributor_cannot_change_the_policy(harness: Harness) -> None:
+    """AC-78 (in part: the policy unchanged): A contributor cannot change policy."""
     project_id = await harness.register()
     with pytest.raises(Forbidden):
         await harness.service.put_project_policy(

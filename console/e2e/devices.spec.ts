@@ -68,6 +68,23 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     await expectAccessible(page);
   });
 
+  test('keeps the last Copy of Connect in your chats clear of the sheet’s footer when Tab reaches it (WCAG 2.4.11)', async ({page, world, consoleErrors}) => {
+    await world('empty', 'ana');
+    await signIn(page, '/my-agents');
+    await page.locator('.page-head').getByRole('button', {name: 'Connect in your chats'}).click();
+    const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
+    await expect(sheet).toContainText('Connect Claude in your chats');
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
+    const copies = sheet.locator('.sheet-body').getByRole('button', {name: /^Copy/});
+    // From the Copy before it, which is in view and so is not scrolled to, as a keyboard reader goes down the steps.
+    await copies.nth(-2).focus();
+    await page.keyboard.press('Tab');
+    await expect(copies.last()).toBeFocused();
+    const [last, foot] = await Promise.all([copies.last().boundingBox(), sheet.locator('.sheet-foot:not(.off)').boundingBox()]);
+    expect(last!.y + last!.height).toBeLessThanOrEqual(foot!.y);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('makes a connector token, shows it once, and clears it', async ({page, world}) => {
     await world('empty', 'ana');
     await signIn(page, '/my-agents');

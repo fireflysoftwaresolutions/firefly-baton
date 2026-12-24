@@ -123,6 +123,7 @@ def test_file_anchors_are_claim_patterns() -> None:
 
 
 def test_a_repeat_increments_occurrences_and_moves_last_seen() -> None:
+    """AC-113: A repeat increments occurrences."""
     known = lesson()
     events = known.recur(
         text("CI failed again on the same step", "evidence"), session_id=None, today=dt.date(2026, 12, 23)
@@ -190,6 +191,7 @@ def test_an_import_takes_the_sources_state_and_journals_what_changed() -> None:
 
 
 def test_a_new_imported_lesson_keeps_its_devkit_id_state_and_dates_in_one_entry() -> None:
+    """AC-370 (in part: missing extra, report of what is not kept): The import keeps devkit's lesson prevention."""
     created, events = Lesson.import_new(
         id=uuid.uuid4(),
         org_id=ORG,

@@ -138,6 +138,7 @@ def _reported_compromised(web: Web, usable_from: str) -> Any:
 def test_a_compromised_tokens_usable_from_takes_any_rfc_3339_form_with_an_offset_and_journals_it_in_utc(
     web: Web, sent: str
 ) -> None:
+    """AC-63 (in part: session end and 5-second bound): A token reported compromised is revoked and annotated."""
     answer(_reported_compromised(web, sent), "revokeToken", 200)
     (reported,) = [
         entry
@@ -163,6 +164,7 @@ def test_the_idempotency_store_never_keeps_the_secret(web: Web) -> None:
 
 
 def test_a_connector_token_needs_its_surface(web: Web) -> None:
+    """AC-183 (in part: no token created): A connector token needs its surface."""
     organization = next(iter(web.world.state.organizations.values()))
     organization.surfaces[Surface.CLAUDE_CONNECTORS] = False
     response = _connector(web, "key-3")
@@ -171,6 +173,7 @@ def test_a_connector_token_needs_its_surface(web: Web) -> None:
 
 
 def test_a_connector_token_never_carries_admin_import_or_export(web: Web) -> None:
+    """AC-183 (in part: no token created): A connector token never carries admin."""
     response = web.client.post(
         "/v1/connector-tokens", headers=bearer("ana"), json={"name": "c", "scopes": ["read", "journal:export"]}
     )
@@ -346,6 +349,7 @@ def _invite(sign_in: SignIn, org_id: uuid.UUID, email: str = "ana@example.org") 
 
 
 def test_with_several_organizations_a_person_signs_in_to_the_one_that_admits_them(sign_in: SignIn) -> None:
+    """AC-364 (in part: chooser text, same 403 for both): A person in several organizations chooses one."""
     harbor = _second_organization(sign_in)
     sign_in.world.invitations.rows.clear()
     _invite(sign_in, harbor)

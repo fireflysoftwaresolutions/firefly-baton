@@ -178,6 +178,7 @@ async def test_a_chat_agent_naming_a_session_its_caller_does_not_hold_is_refused
     issue: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
+    """AC-192 (in part: ended and other-project sessions): an accept naming another's session changes nothing."""
     ana = await issue(organization)
     ana_session = await host_session(application, ana, organization, "claude-code")
     ben_member = await add_member(baton, organization, "Ben")
@@ -338,7 +339,8 @@ async def test_the_console_still_accepts_a_handoff_into_its_members_laptop_sessi
     issue: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
-    """D615: Ana in the console accepts the handoff naming her laptop session, which then holds the claim."""
+    """AC-147 (in part: preselection and journal attribution): D615: Ana in the console accepts the handoff naming her
+    laptop session, which then holds the claim."""
     laptop, _, claim, handoff = await handed_to_ana(application, organization, issue, baton)
     console = Principal(
         org_id=organization.id,

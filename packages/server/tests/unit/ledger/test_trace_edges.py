@@ -326,6 +326,8 @@ async def test_a_proposed_handoff_carries_its_claims_items_and_runs() -> None:
 async def test_a_member_handoff_across_projects_files_each_carried_edge_under_the_project_of_the_work_it_carries() -> (
     None
 ):
+    """AC-424 (in part: walks by Lea and Tom): A trace edge across projects belongs to the project of the work it
+    points to."""
     world = World()
     payload = {
         "claims": [CLAIM, FIELD_CLAIM, ORG_CLAIM, uuid.UUID(int=4242)],

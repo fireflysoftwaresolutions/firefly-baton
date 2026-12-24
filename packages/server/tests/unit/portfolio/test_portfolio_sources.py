@@ -346,6 +346,7 @@ async def test_a_dataset_whose_name_extends_a_bound_tables_name_is_not_under_tha
 
 
 async def test_a_corpus_moves_to_a_new_version_on_each_add_and_remove(harness: Harness) -> None:
+    """AC-244 (in part: the dataset source): A dataset is an address only, and a corpus is versioned."""
     sources = Sources(harness)
     project_id = await harness.register()
     corpus = await sources.corpus_source(project_id)

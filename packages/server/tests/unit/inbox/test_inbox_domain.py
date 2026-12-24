@@ -122,6 +122,7 @@ def test_an_approval_is_answered_only_as_the_person_though_the_caller_names_no_a
 
 
 def test_only_the_sender_withdraws_and_a_decline_needs_a_reason() -> None:
+    """AC-303 (in part: a take request, too short a reason): A decline needs a reason."""
     asked = request()
     with pytest.raises(Forbidden):
         asked.withdraw(by_member_id=BEN)
@@ -219,6 +220,7 @@ def test_inbox_items_offer_the_actions_of_their_kind() -> None:
 
 
 def test_taking_a_team_assignment_marks_who_took_it() -> None:
+    """AC-132 (in part: assignee): A team assignment waits in every member's inbox until taken."""
     item = InboxItem.new(
         org_id=ORG,
         member_id=BEN,

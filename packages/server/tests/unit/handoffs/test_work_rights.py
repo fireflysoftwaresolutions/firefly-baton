@@ -56,6 +56,7 @@ def lowered(*, reason_given: bool, projects: tuple[uuid.UUID, ...] = (PROJECT,))
 
 
 async def test_a_revoked_grant_hands_the_open_work_in_that_project_over_as_one_accepted_handoff(world: World) -> None:
+    """AC-358 (in part: delete answers 409, revoke preview): Revoking a grant hands the work over."""
     held = (await world.claim(BEN, "src/api/**")).claim
     here = world.items.add("DOC-ihu5cyodam75", PROJECT)
     elsewhere = world.items.add("DOC-ihu5cyodam76", OTHER)

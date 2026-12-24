@@ -92,6 +92,7 @@ async def test_the_sweeper_job_expires_what_is_due_and_grants_the_first_waiter()
 
 
 async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> None:
+    """AC-18 (in part: no hook answer text): The maximum hold ends a claim even with heartbeats."""
     world = World()
     held = await world.claim(BEN, "src/**")
     world.store.lease_ends[BEN.session_id] = START + dt.timedelta(hours=9)  # type: ignore[index]

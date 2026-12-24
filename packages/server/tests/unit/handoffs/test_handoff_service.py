@@ -123,7 +123,8 @@ async def test_carried_claims_survive_the_senders_session_end_until_the_window_e
 
 
 async def test_a_handoff_cannot_carry_someone_elses_claim() -> None:
-    """Another member's claim is unknown to the sender, as an id that names no claim is (404, D699)."""
+    """AC-506 (in part: refusal names no claim): Another member's claim is unknown to the sender, as an id that
+    names no claim is (404, D699)."""
     world = World()
     world.live(BEN, "claude-code")
     bens = await world.claim(BEN, "docs/**")
@@ -348,6 +349,7 @@ async def test_an_unanswered_handoff_expires_at_its_window_frees_its_claims_and_
 
 
 async def test_a_pending_handoff_reminds_its_receiver_every_four_hours() -> None:
+    """AC-127 (in part: briefing first line): A pending handoff reminds."""
     world = World()
     handoff = await world.hand(ANA, to=BEN)
     assert not await world.service.remind(handoff.org_id, handoff.id)
@@ -485,7 +487,8 @@ async def test_a_handoff_without_a_project_is_accepted_with_no_receiving_session
 
 
 async def test_a_receiver_who_parks_on_purpose_keeps_a_section_for_a_later_session_despite_a_live_chat() -> None:
-    """ADR 0046: without park, a non-file claim goes to the receiver's live chat; with park it waits for them."""
+    """AC-260 (in part: the default split): ADR 0046: without park, a non-file claim goes to the receiver's live chat;
+    with park it waits for them."""
     world = World()
     world.live(BEN, "mcp:claude-ai")
     section = ClaimSpec(kind=ResourceKind.NAMED, named_kind="section", named_name="market-sizing", project_id=PROJECT)

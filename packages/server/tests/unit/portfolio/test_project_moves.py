@@ -119,6 +119,7 @@ async def test_only_an_admin_or_a_lead_of_both_teams_previews_a_move(harness: Ha
 
 
 async def test_moving_a_project_hands_each_leaving_persons_work_to_work_to_as_one_handoff(harness: Harness) -> None:
+    """AC-363: A team move names every handoff it creates."""
     project = await harness.register()
     harness.directory.join(CARL, PAYMENTS_TEAM, "member")
     await harness.service.update_project(

@@ -85,6 +85,7 @@ describe('ConfirmPage', () => {
     expect(element.querySelector('.actions button')).toBeNull();
   });
 
+  // AC-341 (in part: late confirmation, CLI exits): declining says nothing changed
   it('declines in one click, without a reason, and says nothing changed', async () => {
     const posts: TestRequest[] = [];
     const reply = (request: TestRequest) => {

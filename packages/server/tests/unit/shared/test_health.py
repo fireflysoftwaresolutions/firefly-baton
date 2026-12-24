@@ -7,6 +7,7 @@ from baton_server.shared.web.health import ShutdownReadiness
 
 
 async def test_readiness_is_up_until_the_context_closes() -> None:
+    """AC-510 (in part: no two replicas): Readiness fails while PostgreSQL is unreachable."""
     context = ApplicationContext(Config({"pyfly": {"data": {"enabled": False}}}))
     context.register_bean(ShutdownReadiness)
     await context.start()

@@ -143,6 +143,42 @@ async def test_a_conflict_is_denied_and_journaled_with_the_conflicting_claim() -
     assert world.store.rows[result.claim.id].state is ClaimState.DENIED
 
 
+async def test_a_second_intent_claim_on_one_file_is_granted_and_its_answer_lists_the_first() -> None:
+    """AC-20 (in part: Ana's answer listing Ben's): Ana holds an intent claim on docs/guide.md; Ben's intent claim
+    on it is granted beside hers, and his answer lists her claim."""
+    world = World()
+    anas = await world.claim(ANA, "docs/guide.md", mode=Mode.INTENT)
+
+    bens = await world.claim(BEN, "docs/guide.md", mode=Mode.INTENT)
+
+    assert (anas.outcome, bens.outcome) == (Outcome.GRANT, Outcome.GRANT)
+    assert [claim.id for claim in bens.listed] == [anas.claim.id]
+    assert world.store.rows[anas.claim.id].state is ClaimState.GRANTED
+
+
+async def test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larger_token() -> None:
+    """AC-245: Ana holds question:eu-pricing-de exclusively; Ben's claim with wait is at position 1, and Ana's release
+    grants it with a token greater than hers."""
+    world = World()
+
+    def question(wait: bool) -> ClaimSpec:
+        return ClaimSpec(
+            kind=ResourceKind.NAMED, named_kind="question", named_name="eu-pricing-de", project_id=PROJECT, wait=wait
+        )
+
+    held = await world.service.request(ANA, question(False))
+    waiting = await world.service.request(BEN, question(True))
+    assert (held.outcome, waiting.outcome, waiting.position) == (Outcome.GRANT, Outcome.QUEUE, 1)
+    assert held.claim.fencing_token is not None
+
+    await world.service.release(ANA, held.claim.id, held.claim.fencing_token)
+
+    granted = world.store.rows[waiting.claim.id]
+    assert granted.state is ClaimState.GRANTED
+    assert granted.fencing_token is not None
+    assert granted.fencing_token > held.claim.fencing_token
+
+
 async def test_a_release_promotes_the_waiter_with_a_new_larger_token_and_a_notice() -> None:
     world = World()
     held = await world.claim(BEN, "src/**")
@@ -358,6 +394,7 @@ async def test_the_console_withdraws_a_waiting_claim_of_its_members_laptop_sessi
 
 
 async def test_breaking_needs_a_maintainer_and_a_refusal_is_journaled_apart() -> None:
+    """AC-31 (in part: Lea's 422 for a short reason): A break without the right is refused and recorded."""
     world = World()
     held = await world.claim(BEN, "src/**")
     with pytest.raises(Forbidden) as refused:
@@ -384,6 +421,7 @@ async def test_breaking_needs_a_maintainer_and_a_refusal_is_journaled_apart() ->
 
 
 async def test_a_break_reason_is_ten_to_five_hundred_characters() -> None:
+    """AC-31 (in part: the 403 and the answer's text): A break reason under 10 characters is refused."""
     world = World()
     held = await world.claim(BEN, "src/**")
     with pytest.raises(ValidationFailed):
@@ -472,6 +510,7 @@ async def test_renewing_a_transferred_claim_names_its_successor_by_its_claim_id(
 
 
 async def test_a_claim_carried_by_one_handoff_cannot_be_carried_by_another() -> None:
+    """AC-506 (in part: refusal names no claim): A handoff cannot carry another's claim or one already carried."""
     world = World()
     held = await world.claim(BEN, "src/**")
     await world.service.carry(BEN, [held.claim.id], uuid.uuid4(), START + dt.timedelta(hours=1))

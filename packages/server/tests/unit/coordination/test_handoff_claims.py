@@ -446,6 +446,7 @@ async def carried_by_an_ended_session(world: World, *patterns: str) -> uuid.UUID
 
 @pytest.mark.parametrize("lost", [False, True])
 async def test_revoking_a_device_releases_the_claims_its_ended_sessions_handoffs_carry(lost: bool) -> None:
+    """AC-389: Revoking a device releases the claims a pending handoff carries."""
     world = World()
     claim = await carried_by_an_ended_session(world, "src/api/**")
     handoff = world.store.rows[claim].carried_by_handoff_id
@@ -503,6 +504,7 @@ async def test_revoking_a_device_leaves_a_carried_item_lock_with_its_member() ->
 
 
 async def test_a_lost_device_releases_its_carried_claims_as_lost_by_baton_itself_and_counts_them() -> None:
+    """AC-389 (in part: Raj granted, handoff kept): A lost device releases carried claims."""
     world = World()
     claim = await carried_by_an_ended_session(world, "src/api/**")
     fact = DeviceRevoked(org_id=ORG, device_id=BENS_LAPTOP, lost=True)

@@ -795,6 +795,7 @@ def edge_of(
 async def test_the_walk_follows_each_edge_once_at_its_least_depth_within_hops_and_visible_projects(
     baton: Any, ledger: Any, organization: Any
 ) -> None:
+    """AC-504 (in part: no 5-hop paging or surfaces): The trace is walked one hop or up to 5 hops, paged."""
     hidden = uuid.uuid4()
     made = [
         edge_of(organization, 1, "a", Relation.PART_OF, "b", project=organization.project_id),

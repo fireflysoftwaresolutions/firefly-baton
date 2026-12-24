@@ -6,6 +6,7 @@ from packages.server.tests.unit.execution.world import ANA, DEVICE, ORG, PROJECT
 
 
 async def test_a_line_written_by_hand_names_the_member_her_device_and_the_direct_agent() -> None:
+    """AC-496: A member writes a session line by hand."""
     world = World()
     line = await world.sessions.write_log_line(
         device_principal(),

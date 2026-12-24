@@ -207,6 +207,7 @@ describe('LessonsPage', () => {
     expect(article('Cara Lind’s agent wrote · Dec 19')).toBeNull();
   });
 
+  // AC-185 (in part: auditor refusal, confirmer): the confirm dialog states the count before it runs
   it('confirms a filtered set with the count the server had, and recounts when lessons arrive', async () => {
     const world: World = {agents: [ben], imported: 3, posts: [], changedTo: 5};
     const {fixture, element} = await render(world, {view: 'imported'});

@@ -94,6 +94,7 @@ test('carries the licenses of the code, the icons and the font it inlines', () =
   expect(block).toContain('SIL Open Font License');
 });
 
+// AC-170 (in part: the agent's framing): the board shows another person's reason as literal text
 test('shows other people’s text as text', async ({page}) => {
   const {board} = await openBoard(page, 'pay');
   await expect(board.getByText('<img src=x onerror=alert(1)>refund', {exact: false})).toBeVisible();

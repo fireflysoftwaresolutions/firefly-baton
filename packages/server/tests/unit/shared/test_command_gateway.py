@@ -137,6 +137,7 @@ async def test_a_replay_returns_the_first_answer_without_running_the_handler_aga
 
 
 async def test_the_same_key_with_another_body_is_refused(manager: MemoryTransactionManager) -> None:
+    """AC-250 (in part: replay of the first answer): A retried command with another body is refused."""
     gateway = gateway_with(GrantHandler(), MemoryGate(manager))
     await gateway.send(request("k1", b'{"a": 1}'), Grant(WHO, "src/a.py"), created)
     with pytest.raises(ValidationFailed) as refused:
@@ -157,6 +158,7 @@ async def test_a_transient_failure_runs_the_whole_unit_again(manager: MemoryTran
 async def test_a_refusal_rolls_back_and_its_aftermath_commits_in_a_second_unit(
     manager: MemoryTransactionManager,
 ) -> None:
+    """AC-477: A state change and its journal entry commit together."""
     recorded: list[str] = []
 
     async def aftermath() -> None:

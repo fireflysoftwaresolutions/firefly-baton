@@ -87,6 +87,7 @@ async def test_the_runs_owner_reassigns_an_unverified_step_and_its_new_responsib
 
 
 async def test_a_step_a_live_session_runs_is_not_reassigned() -> None:
+    """AC-296 (in part: 409 naming the session, delegation): A step a live session runs is not reassigned."""
     world = World()
     _, run, step_id = await running(world)
     await refused(

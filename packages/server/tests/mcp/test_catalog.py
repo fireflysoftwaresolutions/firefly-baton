@@ -37,6 +37,7 @@ def _references(node: Any) -> set[str]:
 
 
 def test_it_holds_every_tool_of_the_contract_in_its_order(catalog: Catalog) -> None:
+    """AC-52 (in part: the briefing resource with ttlMs and cacheScope): The MCP server offers every tool."""
     assert [tool.name for tool in catalog.tools] == [tool["name"] for tool in _document()["tools"]]
 
 
@@ -90,6 +91,7 @@ def test_every_output_schema_is_an_object_at_its_top(catalog: Catalog) -> None:
 
 
 def test_every_tool_has_a_title_and_the_three_hints(catalog: Catalog) -> None:
+    """AC-142 (in part: the named read-only tools): Every tool is titled and annotated."""
     for tool in catalog.tools:
         listed = tool.listed()
         assert listed.title, tool.name

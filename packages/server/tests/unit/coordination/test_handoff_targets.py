@@ -55,6 +55,7 @@ def test_from_a_chat_git_paths_go_to_the_latest_coding_session_and_the_rest_to_t
 
 
 def test_without_a_coding_session_git_paths_park_and_other_claims_go_to_the_latest_chat() -> None:
+    """AC-196 (in part: the chat board and status): with no coding session, a git path parks by default."""
     assert resolve_targets([CHAT, CLI, STALE_CODE], calling=None, named=None) == Targets(None, CHAT.id)
 
 

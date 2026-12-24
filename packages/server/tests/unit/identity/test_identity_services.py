@@ -507,6 +507,7 @@ async def test_rotating_twice_from_one_token_revokes_the_family() -> None:
 
 
 async def test_revoking_a_device_token_as_compromised_revokes_its_family_and_ends_the_parents_grace() -> None:
+    """AC-63 (in part: session end and 5-second bound): A token reported compromised is revoked and annotated."""
     world = World()
     token = await world.login()
     principal = await world.authenticator.authenticate_bearer(token, "r1")

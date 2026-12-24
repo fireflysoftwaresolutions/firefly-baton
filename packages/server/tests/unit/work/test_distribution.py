@@ -97,6 +97,7 @@ async def test_by_load_each_unit_goes_to_the_most_free_capacity_and_adds_to_its_
 
 
 async def test_an_agent_counts_the_lower_of_its_own_and_its_persons_free_capacity(dist: Distribution) -> None:
+    """AC-346 (in part: the second step to Ben): An agent gets no more than its person has free."""
     dist.harness.directory.capacities[BEN] = 1
     plan, _ = await dist.plan_with("Map the competitors", capability="research")
     preview = await dist.service.preview(principal(ANA), plan, by=("capability", "load"), reassign_not_started=False)
@@ -109,6 +110,7 @@ async def test_an_agent_counts_the_lower_of_its_own_and_its_persons_free_capacit
 
 
 async def test_work_in_progress_and_assigned_work_are_left_alone_with_why(dist: Distribution) -> None:
+    """AC-300 (in part: apply assigns only the step): A distribution leaves work in progress alone."""
     plan, (started, assigned) = await dist.plan_with("Interview five distributors", "Draft the pricing section")
     await dist.harness.service.transition_item(principal(DANA), started, TransitionInput("start", branch="feat/x"))
     await dist.harness.service.update_item(
@@ -311,6 +313,7 @@ async def test_a_large_apply_lists_what_fits_in_one_inbox_entry_and_counts_the_r
 async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and_changes_nothing(
     dist: Distribution,
 ) -> None:
+    """AC-299 (in part: the capacity change named): A stale preview is refused and nothing applies."""
     plan, (first,) = await dist.plan_with("Interview five distributors")
     preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
     dist.harness.directory.capacities[BEN] = 1
@@ -377,6 +380,7 @@ def test_the_differences_of_two_reads_name_each_unit_in_fixed_words() -> None:
 
 
 async def test_an_agent_previews_but_never_applies_and_an_apply_needs_a_reason(dist: Distribution) -> None:
+    """AC-301 (in part: the confirmed chat apply): An agent previews and its person applies."""
     plan, (first,) = await dist.plan_with("Interview five distributors")
     agent = dataclasses.replace(principal(ANA), agent_id=BENS_AGENT, token_kind=AGENT_SESSION_KIND)
     preview = await dist.service.preview(agent, plan, by=("load",), reassign_not_started=False)

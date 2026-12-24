@@ -211,6 +211,7 @@ def test_a_repeat_of_a_lesson_counts_with_its_evidence(baton: Baton, api: ApiSer
 
 
 def test_the_standup_lists_each_persons_closed_started_and_session_lines(baton: Baton, api: ApiServer) -> None:
+    """AC-501 (in part: no json or markdown form): A view comes in four forms."""
     api.answer(
         "reportStandup",
         {
@@ -261,6 +262,7 @@ def test_a_report_in_markdown_is_batons_own_text(baton: Baton, api: ApiServer) -
 def test_a_session_line_written_by_hand_names_the_project_and_the_branch_when_it_is_code(
     baton: Baton, api: ApiServer
 ) -> None:
+    """AC-496: A member writes a session line by hand."""
     api.answer("writeSessionLogLine", {"outcome": {"text": "Interviewed 3 installers"}})
 
     code, out, _ = baton("log", "Interviewed 3 installers")

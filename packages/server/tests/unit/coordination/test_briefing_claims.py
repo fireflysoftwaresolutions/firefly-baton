@@ -61,6 +61,7 @@ async def test_the_briefing_shows_the_newest_claims_of_others_and_counts_them_al
 
 
 async def test_a_branch_sees_the_claims_on_every_branch_its_own_and_the_patterns_that_cover_it() -> None:
+    """AC-10 (in part: the check's conflict): The default branch scope covers every branch."""
     world = World()
     await _claim(world, BEN, "a/**")
     await _claim(world, CAI, "b/**", branch="feat/*")

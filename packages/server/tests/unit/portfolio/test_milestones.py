@@ -165,6 +165,7 @@ async def test_project_settings_keep_the_previous_values_and_need_a_person(
 
 
 def test_a_due_date_falls_due_at_midnight_of_the_next_day_in_the_projects_time_zone() -> None:
+    """AC-322 (in part: not overdue at 23:30 Madrid): A due date falls due in the project's time zone."""
     due = dt.date(2027, 1, 15)
     assert due_cutoff(due, "Europe/Madrid") == dt.datetime(2027, 1, 15, 23, 0, tzinfo=dt.UTC)
     late_utc = dt.datetime(2027, 1, 15, 23, 30, tzinfo=dt.UTC)
@@ -176,6 +177,7 @@ def test_a_due_date_falls_due_at_midnight_of_the_next_day_in_the_projects_time_z
 async def test_archiving_with_work_in_flight_answers_409_naming_it_and_changes_nothing(
     setup: tuple[Harness, MilestoneService, Progress, uuid.UUID],
 ) -> None:
+    """AC-320 (in part: take request withdrawn, read-only board): A project with work in flight is not archived."""
     harness, _, _, project = setup
     claim, run = uuid.uuid4(), uuid.uuid4()
 

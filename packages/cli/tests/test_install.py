@@ -45,6 +45,7 @@ def _settings(path: Path) -> dict[str, Any]:
 def test_claude_code_hooks_are_written_in_exec_form_with_the_absolute_launcher(
     sandbox: dict[str, str], repository: Path
 ) -> None:
+    """AC-481: A shell command that writes a file is caught at commit."""
     code, _ = _baton(sandbox, repository, "hooks", "install", "--claude-code")
 
     settings = _settings(Path(sandbox["CLAUDE_CONFIG_DIR"]) / "settings.json")

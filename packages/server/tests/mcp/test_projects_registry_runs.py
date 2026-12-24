@@ -105,6 +105,7 @@ async def test_the_note_resource_frames_each_section_and_the_policy_is_json(
 async def test_the_delivery_policy_is_read_by_the_project_key(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
+    """AC-136 (in part: the scheme and gates): Agents read the delivery policy."""
     token = await issue(organization)
     project = encode("prj", organization.project_id)
     document = {"review": "two readers sign off", "publication": "monthly report"}

@@ -20,6 +20,7 @@ from baton_protocol.canonical import (
 
 
 def test_keys_are_sorted_and_separators_are_compact() -> None:
+    """AC-509 (in part: 1.0 and 1 differ): Hashed JSON is canonical."""
     assert canonical_json({"b": 1, "a": [True, None, "x"]}) == b'{"a":[true,null,"x"],"b":1}'
 
 

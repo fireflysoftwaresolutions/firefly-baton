@@ -100,6 +100,7 @@ describe('My work rows', () => {
 });
 
 describe('My work agents', () => {
+  // AC-467 (in part: layout seen only visually): Who does it names the chat agent by its app
   it('names a chat agent labelled only by its product by its app, in the row and the context line (D284)', () => {
     const anaClaude: AssigneeRef = {kind: 'agent', member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, team: null, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}};
     const benchmarks = item('RS-ii8vx2k4m9pq', 'EU fee benchmarks', {responsible: anaClaude, item_type: {key: 'research', name: 'Research'}});

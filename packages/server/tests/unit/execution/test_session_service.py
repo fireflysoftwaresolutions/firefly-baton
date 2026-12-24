@@ -467,6 +467,7 @@ async def test_one_live_run_per_session_and_guided_decisions_wait() -> None:
 
 
 async def test_an_ended_session_leaves_one_log_line_with_its_done_line_and_its_commits() -> None:
+    """AC-105: Each session leaves a log line."""
     world = World()
     session = (await world.start()).session
     principal = session_principal(session.id)

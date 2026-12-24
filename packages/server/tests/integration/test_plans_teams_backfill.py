@@ -198,6 +198,7 @@ async def test_existing_items_are_ranked_in_the_order_the_list_had_and_keep_thei
 
 
 async def test_watchers_become_informed_people_with_the_watchers_version(upgraded: Any) -> None:
+    """AC-511 (in part: no responsible from assignee): Work from before version 11 keeps its assignee as responsible."""
     database, filled = upgraded
     for org, _, _ in filled:
         async with database.connect() as connection:

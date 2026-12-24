@@ -181,6 +181,7 @@ async def test_an_altered_payload_is_found_at_its_sequence() -> None:
 
 
 async def test_a_removed_entry_is_found_as_missing() -> None:
+    """AC-44: A deleted entry is detected."""
     harness = Harness()
     chain = await write_some(harness)
     del harness.memory.entries_by_chain[chain][1]
@@ -317,6 +318,7 @@ async def test_verification_names_the_anchoring_checkpoint() -> None:
 
 
 async def test_erasure_keeps_the_chain_verifying() -> None:
+    """AC-45 (in part: views and exports): Erasure keeps the journal verifiable."""
     harness = Harness()
     chain = await write_some(harness)
     assert await harness.service.erase_member_texts(ORG, ANA) == 3
@@ -327,6 +329,7 @@ async def test_erasure_keeps_the_chain_verifying() -> None:
 
 
 async def test_retention_keeps_the_chain_verifying_from_the_first_retained_entry() -> None:
+    """AC-49 (in part: the removal recorded): Retention removes old entries and the chain still verifies."""
     harness = Harness()
     await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(1), claim_event(2)], attribution())
     harness.clock.advance(days=400)

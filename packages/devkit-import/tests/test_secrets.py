@@ -37,6 +37,7 @@ def test_redacting_twice_changes_nothing() -> None:
 
 
 def test_a_seeded_secret_in_an_item_never_leaves_the_machine(handoff: Path) -> None:
+    """AC-503 (in part: report names no note or kind): An import stores a secret it finds redacted."""
     item = handoff / "items/globex/billing/T-iabc00aaaaaa.md"
     item.write_text(item.read_text().replace("POST /refunds answers 201", f"POST /refunds with {AWS}"))
     plan = plan_import(handoff)
@@ -47,6 +48,7 @@ def test_a_seeded_secret_in_an_item_never_leaves_the_machine(handoff: Path) -> N
 
 
 def test_a_secret_in_a_changelog_reason_is_redacted(handoff: Path) -> None:
+    """AC-503 (in part: report names no note or kind): An import stores a secret it finds redacted."""
     item = handoff / "items/globex/billing/T-iabc00aaaaaa.md"
     item.write_text(item.read_text().replace("why: picking it up", f"why: token {GITHUB}"))
     record = next(r for r in plan_import(handoff).records if r.source_id == "item:T-iabc00aaaaaa")

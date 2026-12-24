@@ -56,6 +56,7 @@ def journal(world: World, kind: str) -> list[dict[str, object]]:
 
 
 async def test_a_run_starts_in_its_sessions_project_with_the_calibration_of_its_kind_of_work() -> None:
+    """AC-109 (in part: the suggested estimate): A new run shows its calibration ratio."""
     world = World()
     people = [uuid.UUID(int=n) for n in (1, 2, 3)]
     world.state.calibration_rows = [(60, 84.0, people[0]), (60, 72.0, people[1]), (60, 96.0, people[2])]
@@ -260,6 +261,7 @@ async def test_a_note_comes_from_the_runs_session_with_its_text_kept_apart() -> 
 
 
 async def test_a_message_is_listed_until_its_receiver_acknowledges_it() -> None:
+    """AC-498: A run message stays shown until it is acknowledged."""
     world = World()
     principal, run_id = await started_run(world)
     message = await world.runs.send_message(principal, run_id, kind="question", text="which branch?", to_member_id=BEN)
@@ -371,6 +373,7 @@ async def test_the_ledger_sees_only_its_callers_own_session() -> None:
 
 
 async def test_presence_lists_each_devices_sessions_with_its_members_work_item_locks() -> None:
+    """AC-104 (in part: the per-session fields): Presence shows sessions and locks."""
     world = World()
     session = (await world.start()).session
     lock = {"id": "clm_lock", "resource_key": "item:T-1"}

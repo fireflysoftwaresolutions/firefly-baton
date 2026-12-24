@@ -159,6 +159,7 @@ async def test_a_claim_of_the_session_on_one_of_the_items_activities_renews_the_
 
 
 async def test_the_linked_branch_renews_only_code_locks_and_nothing_else_does() -> None:
+    """AC-93 (in part: expiry, ready state and changelog): The lock lives while someone works on its branch."""
     world = World()
     code = await locked(world, branch="feat/x")
     writing = await locked(world)
@@ -218,6 +219,7 @@ async def test_a_lock_whose_renewal_fails_leaves_the_next_lock_renewed_and_its_f
 
 
 async def test_the_holder_hears_once_an_hour_before_the_lock_runs_out() -> None:
+    """AC-344 (in part: console actions renew, the renewal): The holder hears an hour before the lock ends."""
     world = World()
     world.facts.subscribe(ItemLockExpiring, world._seen)
     item = await locked(world)

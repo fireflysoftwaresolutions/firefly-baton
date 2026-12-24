@@ -209,6 +209,7 @@ describe('InboxItem', () => {
     expect(visibleText(element.querySelector('.cell.end'))).toBe('10:10');
   });
 
+  // AC-356 (in part: agent's inbox, erasure hides it): a teammate's reason shows as their own words
   it('quotes a teammate’s reason as their words, with its author for screen readers (D258)', async () => {
     const fixture = TestBed.createComponent(Host);
     fixture.componentInstance.item.set({...handoff, kind: 'notice', summary: 'Ben handed back Fee elasticity notes', reason: {text: 'Out of scope for the Jan 15 proposal.', author: {id: 'mbr_ben', display_name: 'Ben Okafor'}} as never});

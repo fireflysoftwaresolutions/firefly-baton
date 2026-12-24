@@ -58,6 +58,7 @@ def _beats(server: FakeServer, *replies: Reply) -> list[Recorded]:
 def test_the_heartbeat_renews_with_the_session_token_and_reports_activity(
     live: SessionCache, server: FakeServer, sandbox: dict[str, str]
 ) -> None:
+    """AC-472 (in part: no 15-minute hold): A session keeps sending heartbeats while its agent thinks."""
     seen = _beats(server, Reply(204))
     sleeps: list[float] = []
 

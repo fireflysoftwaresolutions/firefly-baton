@@ -67,6 +67,7 @@ class FakeKeyctl:
 
 
 def test_a_secret_lives_in_the_persistent_keyring_with_its_permissions_and_expiry() -> None:
+    """AC-177 (in part: reboot): A headless Linux machine keeps its token in the kernel keyring."""
     api = FakeKeyctl()
     store = KernelKeyring(api)
 

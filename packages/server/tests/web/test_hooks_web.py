@@ -141,6 +141,7 @@ class FullBriefing(Briefings):
 
 
 async def test_a_full_briefing_keeps_the_session_handle_and_the_check_line_whole(world: Slice) -> None:
+    """AC-481: A shell command that writes a file is caught at commit."""
     full = FullBriefing()
     overrides = {**world.overrides(), KnowledgeGateway: full}
     async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=overrides) as client:
@@ -246,6 +247,7 @@ def test_a_free_path_is_claimed_automatically_and_the_event_counts_once(client: 
 def test_a_sub_agents_hook_calls_are_a_lane_of_its_host_session_and_start_no_session(
     client: PyFlyTestClient, world: Slice
 ) -> None:
+    """AC-469 (in part: Live lists no lane): A sub-agent's work is a lane of its host session."""
     ana = answer(start(client), "startSession", 201)["session"]["id"]
     sub_agent = fixture_event(
         "SubagentStart", client={"seq": 2, "time": "2026-12-21T10:00:00Z", "idempotency_key": "a"}
@@ -391,6 +393,7 @@ async def test_a_lost_devices_replay_is_refused_at_sign_in_and_journaled_with_it
 
 
 def test_the_heartbeat_answers_the_lease_and_the_waiting_notices(client: PyFlyTestClient, world: Slice) -> None:
+    """AC-11 (in part: no two-hour run or unchanged token): Heartbeats renew a lease without changing its token."""
     ana = answer(start(client), "startSession", 201)["session"]["id"]
     world.clock.advance(minutes=4)
     body = answer(

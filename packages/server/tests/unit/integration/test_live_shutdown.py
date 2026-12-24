@@ -53,6 +53,7 @@ async def status(readiness: ShutdownReadiness) -> str:
 
 
 async def test_sigterm_fails_readiness_at_once_and_stops_the_server_as_ctrl_c_after_the_drain() -> None:
+    """AC-238 (in part: 50 requests in flight): A replica shuts down without breaking requests."""
     shutdown, readiness, actions = stopping(0.2)
     server = Server()
     handler = shutdown._handler(server.handle_exit)  # the handler the chain installs
@@ -202,6 +203,7 @@ async def test_ctrl_break_stops_the_server_as_ctrl_c_and_a_second_one_forces_the
 async def test_the_listen_connection_fails_readiness_only_after_five_seconds_down(
     down: float | None, expected: str
 ) -> None:
+    """AC-510 (in part: no two replicas): Readiness fails while PostgreSQL is unreachable."""
     source = Source([])
     source.down = down
     found: Any = await ListenReadiness(source).health()

@@ -123,6 +123,7 @@ async def test_a_lane_of_a_session_in_the_runs_project_takes_its_step() -> None:
 
 
 async def test_a_session_of_another_project_cannot_start_the_step_even_as_its_responsible() -> None:
+    """AC-437: A session of another project cannot start the step."""
     world = two_projects()
     _, run, step = await run_with_a_step_for_ben(world)
     caller, _ = await session_in(world, BEN, BEN_DEVICE, FEE_PRICING, "ben-cowork")
@@ -142,6 +143,7 @@ async def test_a_session_of_another_project_cannot_start_the_step_even_as_its_re
 
 
 async def test_a_session_of_another_project_cannot_close_the_step_and_its_evidence_is_not_stored() -> None:
+    """AC-438: A session of another project cannot close the step."""
     world = two_projects()
     _, run, step = await run_with_a_step_for_ben(world)
     runner, here = await session_in(world, BEN, BEN_DEVICE, PROJECT.project_id, "ben-cowork-eu")
@@ -184,7 +186,8 @@ async def test_a_session_of_another_project_cannot_run_the_step_again_or_close_i
 
 
 async def test_a_session_starts_no_run_of_another_project_and_stores_nothing() -> None:
-    """D646: the fee pricing study's session asks for a run in Payments, which no step of could ever start from it."""
+    """AC-452: D646: the fee pricing study's session asks for a run in Payments, which no step of could ever start
+    from it."""
     world = two_projects()
     caller, elsewhere = await session_in(world, ANA, ANA_STUDIO, FEE_PRICING, "ana-fees")
     journaled, texts = types(world), dict(world.journal_store.texts)
@@ -225,6 +228,7 @@ async def test_the_console_starts_a_run_in_a_project_its_sign_in_is_not_in() -> 
 
 
 async def test_a_run_is_carried_only_into_a_session_of_its_own_project() -> None:
+    """AC-439: A run is carried only into its own project's session."""
     world = two_projects()
     owner, run, _ = await run_with_a_step_for_ben(world)
     assert owner.session_id is not None
@@ -274,6 +278,7 @@ async def test_a_step_is_resumed_only_in_a_session_of_its_runs_project() -> None
 
 
 async def test_an_approver_answers_a_step_approval_from_a_session_of_another_project() -> None:
+    """AC-440 (in part: Lea recorded as approver): An approver answers from any project."""
     world = two_projects()
     world.projects.maintainers.add(BEN)
     principal = session_principal((await world.start()).session.id)
@@ -383,7 +388,7 @@ def _market_research(project: uuid.UUID) -> PlaybookStart:
 
 
 async def test_a_session_starts_no_playbook_run_of_another_project_and_stores_nothing() -> None:
-    """D646: the fee pricing study's session asks for a market research run in Payments, which no step of could
+    """AC-452: D646: the fee pricing study's session asks for a market research run in Payments, which no step of could
     ever start from it; the goal and the inputs are not stored either."""
     world = two_projects()
     caller, elsewhere = await session_in(world, ANA, ANA_STUDIO, FEE_PRICING, "ana-fees")

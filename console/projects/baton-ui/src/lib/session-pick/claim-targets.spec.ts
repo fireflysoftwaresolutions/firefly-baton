@@ -123,6 +123,7 @@ describe('where accepted claims go', () => {
     expect(paths.preselected?.kind === 'session' && paths.preselected.session.id).toBe('ses_lea_cc');
   });
 
+  // AC-261 (in part: the accept and the session holding the section): the default target is the chat, never the console
   it('keeps R35.12’s default when no chat works in the claims’ source, or the claims span sources (D384)', () => {
     const pricing = {id: 'src_pricing', kind: 'documents' as const, name: 'Pricing'};
     const board = {id: 'src_board', kind: 'documents' as const, name: 'Board papers'};

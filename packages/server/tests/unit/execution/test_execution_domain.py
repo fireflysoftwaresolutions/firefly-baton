@@ -103,6 +103,7 @@ def test_a_session_born_offline_keeps_a_buffered_start_inside_the_buffers_seven_
 
 
 def test_a_heartbeat_pushes_the_lease_and_never_shortens_it() -> None:
+    """AC-472 (in part: no 15-minute hold): A session keeps sending heartbeats while its agent thinks."""
     live = session()
     live.heartbeat(now=at(minutes=5), activity=False, lease_time=dt.timedelta(minutes=10))
     assert live.lease_end == at(minutes=15)
@@ -311,6 +312,7 @@ def test_steps_are_numbered_and_depend_only_on_earlier_steps() -> None:
 
 
 def test_a_step_closes_only_with_evidence_and_after_its_dependencies() -> None:
+    """AC-106: A step closes only with evidence and after its dependencies."""
     run = run_with_steps()
     design, api, _ = run.steps
     with pytest.raises(Conflict):
@@ -345,6 +347,7 @@ def test_a_pending_step_waits_for_its_first_open_dependency_by_number_until_it_c
 
 
 def test_reopening_a_step_flags_its_closed_dependents() -> None:
+    """AC-110: Reopening a step flags its dependents."""
     run = run_with_steps()
     design, api, docs = run.steps
     for step in (design, api, docs):
@@ -648,6 +651,7 @@ def options() -> list[tuple[str, str]]:
 
 
 def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
+    """AC-108: An auto decision is taken at once and marked."""
     decision, events = Decision.open(
         org_id=ORG,
         decision_id=uuid.uuid4(),

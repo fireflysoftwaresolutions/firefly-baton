@@ -115,6 +115,7 @@ async def test_a_lead_sets_a_members_capacity_and_the_member_is_told_but_never_t
 
 
 async def test_nobody_else_sets_a_persons_capacity_and_no_agent_token_sets_its_own() -> None:
+    """AC-337 (in part: an agent's capacity, the lead's read): Nobody else sets a person's capacity."""
     world = Profiles()
 
     with pytest.raises(Forbidden):

@@ -144,6 +144,22 @@ test.describe('Inbox', () => {
     expect(cut, isMobile ? 'parts cut at 390 px' : 'parts cut at 1440 px').toEqual([]);
   });
 
+  test('keeps the last claim choice clear of the handoff’s action bar when the arrow keys reach it on a phone (WCAG 2.4.11)', async ({page, world}) => {
+    await page.setViewportSize({width: 390, height: 844});
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_handoff');
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeVisible();
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
+    const radios = sheet.getByRole('group', {name: 'Give the claims to'}).getByRole('radio');
+    const count = await radios.count();
+    await sheet.getByRole('group', {name: 'Give the claims to'}).getByRole('radio', {checked: true}).focus();
+    for (let step = 1; step < count; step++) await page.keyboard.press('ArrowDown');
+    await expect(radios.last()).toBeFocused();
+    const [last, bar] = await Promise.all([radios.last().boundingBox(), sheet.locator('.detail .actions').boundingBox()]);
+    expect(last!.y + last!.height).toBeLessThanOrEqual(bar!.y);
+  });
+
   test('casts the side sheet’s shadow to its left only, so a full-page capture shows one clean sheet column', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'A phone’s sheet covers the screen; it sits beside nothing.');
     await world('full', 'lea');

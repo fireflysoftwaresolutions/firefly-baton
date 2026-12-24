@@ -233,6 +233,7 @@ async def test_a_session_save_checks_its_version(execution: Any, organization: A
 
 
 async def test_a_heartbeat_and_a_lease_extension_never_shorten_the_lease(execution: Any, organization: Any) -> None:
+    """AC-472 (in part: no 15-minute hold): A session keeps sending heartbeats while its agent thinks."""
     session = session_of(organization)
     await in_unit(settings(organization), lambda: sessions.add(session))
     session.lease_end = T0 + dt.timedelta(minutes=2)  # earlier than stored

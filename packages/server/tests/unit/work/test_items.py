@@ -85,6 +85,7 @@ def started(**kwargs: object) -> WorkItem:
 
 
 def test_human_ids_are_devkit_ids_prefixed_by_type() -> None:
+    """AC-243 (in part: import keeps the ids and types): devkit items keep their types and prefixes."""
     at = dt.datetime.fromtimestamp(EPOCH + 30 * 86400, dt.UTC)
     assert new_human_id(ItemType.BUG, at, random_part="zzzzzz") == "B-i1jk00zzzzzz"
     assert new_human_id(ItemType.SPIKE, at)[0:2] == "S-"
@@ -217,6 +218,7 @@ def test_unblock_returns_to_in_progress_only_while_the_lock_is_held() -> None:
 
 
 def test_done_needs_every_criterion_checked_or_a_reason_naming_the_unchecked_ones() -> None:
+    """AC-90: Done checks the done-when criteria."""
     work = started(criteria=3)
     work.criteria[0] = Criterion(work.criteria[0].text, True)
     with pytest.raises(ValidationFailed) as raised:
@@ -235,6 +237,7 @@ def test_done_needs_every_criterion_checked_or_a_reason_naming_the_unchecked_one
 
 
 def test_a_parent_is_done_with_open_children_only_when_the_reason_names_them() -> None:
+    """AC-98 (in part: the refusal naming T-8): A parent with open children cannot be done."""
     work = started()
     with pytest.raises(Conflict) as raised:
         work.transition(
@@ -254,6 +257,7 @@ def test_a_parent_is_done_with_open_children_only_when_the_reason_names_them() -
 
 
 def test_a_closed_item_changes_only_through_reopen_by_its_closer_or_a_maintainer() -> None:
+    """AC-91 (in part: the answer naming reopen): A closed item keeps its state."""
     work = started()
     work.transition(ItemEvent.DONE, actor=contributor, lock_holder=ANA, based_on=2, now=NOW)
     with pytest.raises(TransitionNotAllowed):
@@ -302,6 +306,7 @@ def test_allowed_transitions_follow_the_state() -> None:
 
 
 def test_a_change_of_scope_needs_a_reason_of_ten_characters() -> None:
+    """AC-89 (in part: the changelog line): A change of scope needs a reason."""
     work = item()
     with pytest.raises(ValidationFailed) as raised:
         work.change(

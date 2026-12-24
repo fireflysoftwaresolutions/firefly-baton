@@ -535,6 +535,7 @@ def test_an_item_under_another_members_lock_answers_work_in_progress_naming_the_
 
 
 def test_a_maintainer_delegating_a_locked_item_releases_the_lock() -> None:
+    """AC-296 (in part: the step half, Ben told): Delegating a locked item releases the lock."""
     result = decide(
         as_person(ANA, maintainer=True),
         item(Holder.person(BEN), lock_holder=BEN),
@@ -587,6 +588,7 @@ def test_an_items_accountable_may_be_removed_with_a_reason() -> None:
 
 @pytest.mark.parametrize("holder", [Holder.team(RESEARCH), Holder.agent(ANA_AGENT, person=ANA)], ids=["team", "agent"])
 def test_the_accountable_is_one_person(holder: Holder) -> None:
+    """AC-292 (in part: Ben accepted and told): The accountable is one person."""
     error = refused(
         ProblemType.VALIDATION,
         lambda: decide(as_person(ANA, org_admin=True), item(None), Change(accountable=Candidate(holder))),
@@ -694,6 +696,7 @@ def test_a_viewer_is_never_named_accountable() -> None:
 
 
 def test_an_agent_without_the_units_capability_is_refused_but_a_person_is_not() -> None:
+    """AC-217: An agent without the capability cannot be assigned."""
     unit = item(None, capability="research")
     error = refused(
         ProblemType.CAPABILITY_MISSING,

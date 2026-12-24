@@ -106,6 +106,7 @@ def test_pre_commit_sends_staged_paths_with_both_sides_of_a_rename_and_deletions
 def test_a_foreign_exclusive_claim_stops_the_commit_in_enforce(
     server: FakeServer, repository: Path, signed_in: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """AC-481: A shell command that writes a file is caught at commit."""
     _events(server, _answer("deny", "baton: src/users.py is held by Ana; options: wait, request a handoff"))
     (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
     _git(repository, "add", "src/users.py")
@@ -224,6 +225,7 @@ def test_post_commit_without_an_author_email_leaves_the_hash_out(
 def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
     server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
 ) -> None:
+    """AC-484: pre-push checks only the commits the remote does not have."""
     remote = tmp_path / "remote.git"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
     _git(repository, "remote", "add", "upstream", str(remote))
@@ -250,6 +252,7 @@ def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
 def test_a_very_large_push_is_sent_in_batches(
     server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
 ) -> None:
+    """AC-60 (in part: the scale and budget): A very large push is checked in batches."""
     remote = tmp_path / "remote.git"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
     _git(repository, "remote", "add", "upstream", str(remote))

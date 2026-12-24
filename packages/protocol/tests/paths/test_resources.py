@@ -74,6 +74,7 @@ def test_malformed_keys_are_refused(text: str) -> None:
 
 
 def test_document_uris_are_normalized() -> None:
+    """AC-471: Document URIs are compared after normalization."""
     assert (
         normalize_document_uri("HTTPS://Acme.SharePoint.com:443/sites/Pay/%7euser/%2fx?q=1#frag")
         == "https://acme.sharepoint.com/sites/Pay/~user/%2Fx?q=1"

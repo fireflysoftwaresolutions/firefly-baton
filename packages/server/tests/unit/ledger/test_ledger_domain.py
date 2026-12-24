@@ -247,6 +247,7 @@ def test_only_a_passed_result_is_approved_and_the_refusal_lists_what_is_allowed(
 
 
 def test_an_approval_names_checks_of_this_result() -> None:
+    """AC-284 (in part: step approval without a check names V2): An approval names the results it covers."""
     result = commit()
     result.apply_check(uuid.UUID(int=1), CheckOutcome.PASSED)
     with pytest.raises(ValidationFailed) as refused:
@@ -302,6 +303,7 @@ def test_a_commit_is_its_sha_in_the_trace_graph_and_a_test_report_its_result_id(
 
 
 def test_a_commit_made_outside_any_session_is_unattributed() -> None:
+    """AC-124 (in part: the trace view): A commit with no session is unattributed."""
     assert commit(session=None).unattributed
     assert not commit().unattributed
 
@@ -543,12 +545,14 @@ def span(member: uuid.UUID, session: uuid.UUID, start: int, end: int) -> Span:
 
 
 def test_parallel_sessions_count_once_in_wall_time_and_each_in_agent_time() -> None:
+    """AC-85: Parallel sessions are not counted twice."""
     sessions = [uuid.UUID(int=n) for n in (1, 2, 3)]
     shown = figure([span(ANA, session, 0, 60) for session in sessions], ANA)
     assert (shown.wall_minutes, shown.agent_minutes, shown.contributors) == (60.0, 180.0, 1)
 
 
 def test_a_figure_over_fewer_than_three_people_shows_others_no_number_and_each_person_their_share() -> None:
+    """AC-157, AC-507 (in part: no run or item ratio): Estimates meet actuals per step, run, item and kind of work."""
     spans = [span(ANA, uuid.UUID(int=1), 0, 30), span(BEN, uuid.UUID(int=2), 10, 50)]
     lead = figure(spans, LEA)
     assert (lead.wall_minutes, lead.agent_minutes, lead.suppressed) == (None, None, "fewer than 3 people")

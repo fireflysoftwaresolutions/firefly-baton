@@ -126,6 +126,7 @@ describe('Project milestones', () => {
 });
 
 describe('Project sources', () => {
+  // AC-514 (in part: no policy editor): each kind of place gets a complete bind command
   it('shows a complete bind command for each kind of place, with the kind the CLI requires and an address it accepts', async () => {
     const {element, again} = await render(ProjectSourcesPage);
     [...element.querySelectorAll<HTMLButtonElement>('.page-head button')].find((button) => visibleText(button) === 'Add a source')!.click();

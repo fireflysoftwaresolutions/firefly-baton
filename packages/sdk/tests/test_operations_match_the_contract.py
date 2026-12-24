@@ -37,6 +37,7 @@ def _contract() -> dict[str, Any]:
 
 
 def test_the_committed_operations_are_what_the_contract_generates() -> None:
+    """AC-486: The SDK is typed and covers the contract."""
     generator = _generator()
 
     expected = generator.render_operations(ROOT / "contracts" / "openapi.yaml")
@@ -47,6 +48,7 @@ def test_the_committed_operations_are_what_the_contract_generates() -> None:
 
 
 def test_every_operation_of_the_contract_has_a_client_method() -> None:
+    """AC-486: The SDK is typed and covers the contract."""
     generator = _generator()
     operations = [
         op["operationId"]

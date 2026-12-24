@@ -96,6 +96,7 @@ describe('devices model', () => {
       expect(agentsContext(placed)).toBe('3 agents act for you: 1 in your chats, 1 on your computer and 1 with no known place; 2 are working now');
     });
 
+    // AC-464: an agent of an unlisted device is counted, never hidden
     it('counts an agent whose device the page does not list under Place not known yet: revoked, inactive or past the read (D616)', () => {
       const old = device({id: 'dev_old', name: 'old-mbp', status: 'revoked'});
       const onOld = agent('agt_old', 'claude_code', 'Claude Code', old);

@@ -252,6 +252,8 @@ def test_an_admin_login_keeps_the_device_token_and_stores_a_separate_admin_token
 
 
 def test_who_names_the_holder_with_exit_3_and_a_free_path_exits_0(baton: Run, server: FakeServer) -> None:
+    """AC-68: baton who answers in text and JSON with an exit code."""
+
     def check(request: Recorded) -> Reply:
         path = request.body["paths"][0]
         held = path == "src/api/users.py"
@@ -1552,6 +1554,7 @@ def test_claim_names_the_repositorys_source_found_from_the_current_folder(
 def test_a_named_source_is_sent_without_asking_baton_which_project_the_remote_is(
     baton: Run, server: FakeServer
 ) -> None:
+    """AC-369 (in part: the remote's git source): A named source is sent as given."""
     server.routes[("POST", "/v1/checks")] = Reply(
         200, {"results": [], "lost": [], "decision": "allow", "enforcement": "enforce", "text": ""}
     )
@@ -1584,6 +1587,7 @@ def test_a_project_whose_source_baton_cannot_tell_says_to_name_it(baton: Run, se
 
 
 def test_a_server_failure_names_its_request_id_and_exits_5(baton: Run, server: FakeServer) -> None:
+    """AC-362 (in part: a write's may-have-changed words): A server failure names its request id."""
     server.routes[("GET", "/v1/me")] = Reply(
         500,
         {

@@ -123,6 +123,7 @@ describe('ClaimBar', () => {
     expect(getComputedStyle(intent).backgroundColor).toBe('rgba(0, 0, 0, 0)');
   });
 
+  // AC-75 (in part: keyboard, People, In use): the claim bar passes the automated accessibility scan
   it('passes the automated accessibility checks', async () => {
     const {fixture} = await render(claim({holder: holder(ana)}));
     await expectNoAxeViolations(fixture.nativeElement);

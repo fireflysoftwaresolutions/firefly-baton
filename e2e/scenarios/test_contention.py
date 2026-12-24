@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from e2e.harness.errors import FeatureMissingError
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, names_the_holder, only, release, session_handle
@@ -123,3 +124,31 @@ def test_three_agents_queue_in_arrival_order_with_growing_tokens(acme: Acme, ana
 def claim_if(seat: Seat, claim_id: str, state: str) -> dict[str, Any] | None:
     current = get_claim(seat.api, claim_id)
     return current if current["state"] == state else None
+
+
+@pytest.mark.waits_for("B-iiejkez9rtin")
+def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder(
+    acme: Acme, ana: Seat, ben: Seat
+) -> None:
+    """AC-8: Ana's agent holds environment:staging exclusively; Ben's exclusive claim without waiting is denied, and
+    the answer names Ana, her agent, her device, her reason and the lease end."""
+    project = acme.project()
+    session = session_handle(ana.host("claude-code").start())
+    staging = {"kind": "named", "project": project.id, "named": "environment:staging"}
+    body = {"resource": staging, "mode": "exclusive", "session": session, "wait": False, "reason": "staging migration"}
+    held = ana.api.call("createClaim", body=body).expect(200).json()["claim"]
+    bens = session_handle(ben.host("codex").start())
+
+    refused = ben.api.call(
+        "createClaim", body={"resource": staging, "mode": "exclusive", "session": bens, "wait": False}
+    )
+
+    assert (refused.status, refused.problem) == (409, "claim-conflict")
+    text = refused.json()["detail"]
+    if "(claude-code on " in text:
+        raise FeatureMissingError("the conflict text names the holder's agent by its host code, not its name")
+    assert names_the_holder(text, display_name=ANA, host="Claude Code", device="ana-mbp"), text
+    assert "staging migration" in text, text
+    assert _time(held["lease_end"]["at"]).strftime("%H:%M") in text, text
+    (conflict,) = refused.json()["conflicts"]
+    assert (conflict["claim"], conflict["holder"]["member"]["display_name"]) == (held["id"], ANA)

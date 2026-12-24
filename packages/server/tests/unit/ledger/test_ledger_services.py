@@ -321,6 +321,7 @@ async def test_only_contributors_of_the_project_record_results(harness: Harness)
 
 
 async def test_a_newer_check_moves_the_result_and_both_checks_are_kept(harness: Harness) -> None:
+    """AC-121 (in part: the digest and times): A newer check changes the verification state."""
     result_id = await harness.commit()
     for outcome in ("failed", "passed"):
         await harness.service.record_check(
@@ -411,6 +412,7 @@ async def test_an_agents_session_token_approves_only_kinds_of_work_the_policy_li
 
 
 async def test_a_one_member_organization_labels_its_own_approval(harness: Harness) -> None:
+    """AC-156 (in part: the producing session): A one-member organization's agent approvals are labeled."""
     harness.members.members = 1
     result_id = await harness.commit()
     check = await harness.service.record_check(RecordCheck(principal(ANA), result_id, "pytest", "passed"))
@@ -567,6 +569,7 @@ async def test_a_walk_stops_at_a_hidden_record_so_nothing_reached_only_through_i
 
 
 async def test_a_walk_from_a_node_the_reader_cannot_see_is_not_found(harness: Harness) -> None:
+    """AC-504 (in part: no 5-hop paging or surfaces): The trace is walked one hop or up to 5 hops, paged."""
     await harness.commit()
     with pytest.raises(NotFound):
         await harness.trace.walk(WalkTrace(principal(OUTSIDER), f"commit:{SHA}", PageRequest.of(50, None)))
@@ -707,6 +710,7 @@ async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_the
 
 
 async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harness: Harness) -> None:
+    """AC-507 (in part: no run or item ratio): Estimates meet actuals per step, run, item and kind of work."""
     shared, solo = uuid.UUID(int=41), uuid.UUID(int=42)
     for n, member in enumerate((ANA, BEN, CARA)):
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=shared, project=harness.project))

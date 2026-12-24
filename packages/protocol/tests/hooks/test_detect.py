@@ -40,6 +40,7 @@ def test_a_codex_payload_is_detected_from_its_shape() -> None:
 
 
 def test_the_payload_wins_over_the_hook_that_ran() -> None:
+    """AC-145 (in part: no Copilot payload): The host is read from the payload."""
     assert detect_host(CODEX_PRE_TOOL, {}) == ("codex", "payload")
 
 

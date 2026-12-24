@@ -162,9 +162,9 @@ def test_the_briefing_answers_the_position_it_reflects_as_the_session_read_does(
 
 @pytest.mark.parametrize("as_of", ["4", "2026-12-21T10:04:00Z", "yesterday"])
 def test_the_briefing_refuses_a_past_moment_rather_than_answer_the_present(client: PyFlyTestClient, as_of: str) -> None:
-    """The briefing is a digest of the work now (Now items, live sessions, this hour's lessons), whose sources keep
-    no history to compose it as of a past moment: ``as_of`` answers 422 on ``/query/as_of``, as ``baton_briefing``
-    does at ``/mcp``, never the present under a past position."""
+    """AC-458: The briefing is a digest of the work now (Now items, live sessions, this hour's lessons), whose
+    sources keep no history to compose it as of a past moment: ``as_of`` answers 422 on ``/query/as_of``, as
+    ``baton_briefing`` does at ``/mcp``, never the present under a past position."""
     session = session_of(client)
     refused = client.get(f"/v1/sessions/{session}/briefing?as_of={as_of}", headers=bearer("ana"))
     problem = answer(refused, "getBriefing", 422)

@@ -21,6 +21,7 @@ def long_leases(world: World, *who: object) -> None:
 
 
 async def test_a_sole_shared_holder_is_upgraded_at_once_with_a_new_token() -> None:
+    """AC-473: A sole shared holder is upgraded at once; one beside another holder waits."""
     world = World()
     shared = await world.claim(ANA, "src/a.py", mode=Mode.SHARED)
     first_token = shared.claim.fencing_token
@@ -35,6 +36,7 @@ async def test_a_sole_shared_holder_is_upgraded_at_once_with_a_new_token() -> No
 
 
 async def test_an_upgrade_beside_another_shared_holder_waits_and_is_granted_exclusive_when_it_releases() -> None:
+    """AC-473: A sole shared holder is upgraded at once; one beside another holder waits."""
     world = World()
     bens = await world.claim(BEN, "src/b.py", mode=Mode.SHARED)
     caras = await world.claim(CAI, "src/b.py", mode=Mode.SHARED)
@@ -50,6 +52,7 @@ async def test_an_upgrade_beside_another_shared_holder_waits_and_is_granted_excl
 
 
 async def test_a_withdrawn_wait_is_released_and_an_unserved_one_expires_after_its_wait_time() -> None:
+    """AC-474: A wait ends expired after its wait time, and a waiter can withdraw."""
     world = World()
     long_leases(world, ANA, BEN, CAI)
     held = await world.claim(ANA, "src/a.py")
@@ -74,6 +77,7 @@ async def test_a_withdrawn_wait_is_released_and_an_unserved_one_expires_after_it
 
 
 async def test_the_fifty_first_waiter_is_denied_for_a_full_queue_and_the_fifty_keep_their_places() -> None:
+    """AC-475: The 51st waiter is denied."""
     world = World()
     await world.claim(BEN, "src/a.py")
     waiters = [await world.claim(principal(f"waiter-{n}"), "src/a.py", wait=True) for n in range(MAX_WAITERS)]
@@ -90,6 +94,7 @@ async def test_the_fifty_first_waiter_is_denied_for_a_full_queue_and_the_fifty_k
 
 
 async def test_a_wait_on_a_pattern_is_granted_once_and_whole_when_every_claim_under_it_ended() -> None:
+    """AC-476: A wait on a pattern is granted once, when every overlapping claim has ended."""
     world = World()
     users = await world.claim(BEN, "src/api/users.py")
     orders = await world.claim(CAI, "src/api/orders.py")

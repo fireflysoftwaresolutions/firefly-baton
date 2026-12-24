@@ -383,6 +383,7 @@ async def test_the_session_end_hook_ends_the_session() -> None:
 
 
 async def test_an_unknown_host_reports_its_key_names_never_their_values() -> None:
+    """AC-482: Adapters are tested on recorded payloads, and an unknown shape lets the action through."""
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None
@@ -395,6 +396,7 @@ async def test_an_unknown_host_reports_its_key_names_never_their_values() -> Non
 
 
 async def test_a_pre_commit_check_denies_paths_others_hold_in_enforce() -> None:
+    """AC-481: A shell command that writes a file is caught at commit."""
     world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
     ben = await world.session_of("ben")
     await world.coordination.claims.request(
@@ -417,6 +419,7 @@ async def test_a_pre_commit_check_denies_paths_others_hold_in_enforce() -> None:
 
 
 async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_when() -> None:
+    """AC-485 (in part: text names no path or time): pre-commit tells a session whose claim ended."""
     world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
     ana = await world.session_of("ana")
     held = await world.coordination.claims.request(
@@ -621,6 +624,7 @@ def replay_batch(session_id: uuid.UUID, *events: dict[str, object], install: str
 
 
 async def test_a_replay_never_claims_and_reports_edits_inside_claims_granted_during_the_outage() -> None:
+    """AC-390: A replay reports every claim granted during the outage, and one granted just before it."""
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None
@@ -765,6 +769,7 @@ async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_tha
 
 
 async def test_the_outage_starts_at_the_last_event_before_the_buffered_ones_whatever_reached_baton_since() -> None:
+    """AC-390: A replay reports every claim granted during the outage, and one granted just before it."""
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     ben = await world.session_of("ben")
@@ -939,6 +944,7 @@ async def test_a_replay_of_many_long_paths_names_three_shortened_and_counts_the_
 
 
 async def test_a_conflict_after_the_outage_names_its_path_so_the_journal_finds_it_by_path() -> None:
+    """AC-390 (in part: notices, outage start): A replay journals the conflict after the outage."""
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None

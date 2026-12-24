@@ -49,6 +49,7 @@ def test_a_parked_claim_lapses_at_its_lease_end_as_the_handoff_window() -> None:
 
 
 def test_adoption_keeps_the_hold_set_at_the_acceptance() -> None:
+    """AC-195 (in part: the warning): Adoption keeps the end set at the acceptance."""
     lapse = START + 8 * HOUR
     parked = parked_for(BEN, lapse)
     adopted = parked.successor_for(  # type: ignore[attr-defined]

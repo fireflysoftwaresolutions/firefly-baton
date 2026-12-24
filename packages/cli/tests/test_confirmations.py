@@ -61,6 +61,7 @@ def test_an_approved_confirmation_sends_the_same_request_again_with_its_key(bato
 
 
 def test_a_declined_confirmation_changes_nothing_and_exits_2(baton: Baton, api: ApiServer) -> None:
+    """AC-341 (in part: timeout and Ctrl-C): A declined confirmation changes nothing."""
     _confirmation_required(api)
     _states(api, "declined")
 

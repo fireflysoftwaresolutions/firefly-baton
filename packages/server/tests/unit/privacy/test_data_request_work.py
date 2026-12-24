@@ -131,6 +131,7 @@ async def failed_try(world: World, request_id: uuid.UUID) -> Outcome:
 
 
 async def test_an_export_whose_tries_fail_five_times_ends_failed_and_the_member_may_ask_again(world: World) -> None:
+    """AC-463: A failing export ends failed and the member is told."""
     request = await service(world).ask(ANA, RequestKind.EXPORT, None, None)
     outcomes = [await failed_try(world, request.id) for _ in range(5)]
 

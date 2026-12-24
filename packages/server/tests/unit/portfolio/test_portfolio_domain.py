@@ -125,6 +125,7 @@ def test_a_change_bumps_the_version_and_lists_only_what_changed() -> None:
 
 
 def test_a_change_against_an_old_version_is_refused_with_the_current_version() -> None:
+    """AC-67 (in part: a work item): A change against an old version is refused."""
     current = project()
     current.change(ProjectChanges(priority="low"), based_on=1)
     with pytest.raises(StaleVersion) as raised:
@@ -147,6 +148,7 @@ def test_clearing_the_milestone_is_a_change_while_leaving_it_out_is_not() -> Non
 
 
 def test_an_archived_project_accepts_no_change_except_unarchive() -> None:
+    """AC-87 (in part: the claim refused): An archived project accepts no change."""
     current = project()
     assert [event.type for event in current.archive(NOW)] == ["project.archived"]
     assert current.status is ProjectStatus.ARCHIVED
@@ -289,6 +291,7 @@ def test_a_prefix_is_stored_in_its_casefolded_key_form_without_slashes_around_it
     ],
 )
 def test_prefixes_overlap_by_whole_segments(a: str, b: str, overlap: bool) -> None:
+    """AC-470: A source is split between projects only by disjoint prefixes."""
     assert prefixes_overlap(a, b) is overlap
     assert prefixes_overlap(b, a) is overlap
 
@@ -370,6 +373,7 @@ def test_writing_a_missing_section_with_a_base_version_is_stale() -> None:
 
 
 def test_a_section_key_is_one_of_the_four_kinds_or_other_with_a_slug() -> None:
+    """AC-489 (in part: no count after a close): A note's generated part comes from the records."""
     assert section_key("decisions_gotchas") is SectionName.DECISIONS_GOTCHAS
     other = section_key("other-risks-and-open-questions")
     assert (isinstance(other, OtherSection), other.value) == (True, "other-risks-and-open-questions")
@@ -540,6 +544,7 @@ def test_a_delivery_policy_hash_ignores_key_order() -> None:
 
 
 def test_a_delivery_policy_is_revised_with_a_reason_and_keeps_its_hash() -> None:
+    """AC-153 (in part: invalid JSON 422): A delivery policy is a versioned document."""
     first, events = DeliveryPolicy.revise(
         None,
         org_id=ORG,

@@ -147,6 +147,7 @@ def test_a_template_check_on_a_kind_joins_the_steps_whose_results_include_that_k
 
 
 def test_extract_cannot_close_on_its_findings_until_a_fact_check_passed_on_them() -> None:
+    """AC-215 (in part: the refusal naming the finding): A step closes only with its required evidence."""
     found = procedure("market-research").joined(template("research"))
     run = run_of(found)
     extract = found.step("extract")

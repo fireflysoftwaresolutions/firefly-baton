@@ -58,6 +58,7 @@ def plan(kind: PlanKind = PlanKind.SPEC, text: str = SPEC) -> Plan:
 
 
 def test_anchors_are_requirement_ids_at_a_heading_or_a_bold_bullet_lead() -> None:
+    """AC-103 (in part: the link stored): Requirement ids in a plan are addressable."""
     anchors = parse_anchors(SPEC)
     assert list(anchors) == ["R1", "R1.2", "AC-3"]
     assert anchors["AC-3"] == "The file opens in a spreadsheet"
@@ -97,6 +98,22 @@ def test_a_doc_has_no_state_and_no_anchors() -> None:
     assert (doc.state, doc.anchors) == (None, {})
     with pytest.raises(TransitionNotAllowed):
         doc.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+
+
+def test_an_initiative_doc_takes_a_revision_with_its_hash_but_no_approval_and_no_anchor() -> None:
+    """AC-150 (in part: the changelog line and the item link's answer): a doc plan, as the import makes MIGRATION.md,
+    revises to version 2 with the hash of its new body; an approval is refused; its **R1** is no anchor to link."""
+    doc = plan(PlanKind.DOC)
+    revised = SPEC + "\n- **R1** (v1) Refunds move per currency.\n"
+
+    revision, _ = doc.revise(
+        body=body(revised), reason=reason("currencies"), title=None, based_on=1, member_id=ANA, now=NOW
+    )
+
+    assert (doc.version, revision.version, revision.sha256) == (2, 2, body_sha256(revised))
+    with pytest.raises(TransitionNotAllowed):
+        doc.approve(version=2, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+    assert "R1" not in doc.anchors
 
 
 def test_a_revision_needs_a_reason_and_the_version_it_revises() -> None:
@@ -152,6 +169,7 @@ def test_a_changed_body_returns_an_approved_plan_to_draft_and_names_the_approval
 
 
 def test_the_same_body_keeps_the_approval() -> None:
+    """AC-102: A revision with the same body keeps the approval."""
     spec = plan()
     spec.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
     _, events = spec.revise(
@@ -186,6 +204,7 @@ def test_a_plan_cannot_supersede_itself() -> None:
 
 
 def test_a_body_hash_check_reports_drift() -> None:
+    """AC-495: A body changed without a revision is reported."""
     spec = plan()
     assert spec.check_body(body_sha256(SPEC)) == []
     events = spec.check_body("0" * 64)

@@ -73,6 +73,7 @@ def test_an_unversioned_file_takes_the_time_of_its_last_commit_as_its_version(co
 
 
 def test_reading_the_same_repository_twice_gives_the_same_records(committed: Path) -> None:
+    """AC-116 (in part: no 0 new, 0 changed report): A second import changes nothing."""
     first = [r.wire() for r in plan_import(committed).records]
     second = [r.wire() for r in plan_import(committed).records]
     assert first == second

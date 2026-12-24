@@ -304,6 +304,7 @@ def test_a_warn_is_shown_again_after_the_edit_so_the_model_sees_it(
 def test_the_post_tool_record_carries_the_git_blob_hash_and_never_ignored_paths(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
+    """AC-57 (in part: the duration): Post-tool records hold metadata."""
     _start(server, repository, signed_in)
     sent = _route_event(server, _answer())
     expected = subprocess.run(
@@ -497,6 +498,7 @@ def test_a_repository_bound_to_no_project_makes_later_hooks_exit_at_once(
 def test_an_unknown_host_shape_is_reported_once_with_its_keys_then_left_alone(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
+    """AC-482: Adapters are tested on recorded payloads, and an unknown shape lets the action through."""
     _start(server, repository, signed_in)
     sent = _route_event(server, _answer("deny", "would deny"))
     payload = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)

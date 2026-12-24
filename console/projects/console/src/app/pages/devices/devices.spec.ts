@@ -164,6 +164,7 @@ describe('DevicesPage', () => {
     expect(visibleText(banner.querySelector('button'))).toBe('Retry');
   });
 
+  // AC-354 (in part: Live and History for an auditor): My agents offers two equal ways to connect and no primary action
   it('offers two equal choices, Connect in your chats first and Connect on a computer second, and no amber (D262)', async () => {
     const element = await render('member', true);
     expect(visibleText(element.querySelector('h1'))).toBe('My agents');
@@ -204,6 +205,7 @@ describe('DevicesPage', () => {
     expect(visibleText(sheet)).toContain('Open the link it prints, check that the code matches, and approve the computer.');
   });
 
+  // AC-262 (in part: Free plan sentence, no admin step): Connect Claude gives the connector steps and the URL to copy
   it('opens the Connect Claude steps from a link, with the full tool set’s address as the other choice', async () => {
     const element = await render('member', true, [], 'claude');
     const sheet = element.querySelector('bt-sheet')!;
@@ -349,6 +351,7 @@ describe('DevicesPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  // AC-464: My agents never hides an agent whose place is revoked
   it('lists the agents of a reader whose computer and connector are revoked under Place not known yet, never as no agent (D616)', async () => {
     // The page lists no device of the reader's, yet baton still lists the agents that ran on them.
     const element = await render('member', true, [{...mbp, status: 'revoked'}, {...claude, status: 'revoked'}], undefined, undefined, [code, cowork]);

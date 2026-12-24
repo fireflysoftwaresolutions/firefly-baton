@@ -146,6 +146,36 @@ def test_a_claim_that_waits_queues_behind_its_own_holders_earlier_waiter_which_n
     assert alone.outcome is Outcome.GRANT, "only the holder's own waiter is in the way"
 
 
+def test_a_shared_file_claim_makes_an_exclusive_directory_claim_wait_first_in_line_until_its_release() -> None:
+    """AC-17 (in part: the 1-second bound): Ben's shared claim on src/api/users.py puts Ana's exclusive request on
+    src/api/** at position 1, and his release grants it."""
+    shared = path_claim(BEN, "src/api/users.py", mode=Mode.SHARED)
+    decision = decide_request(request(ANA, "src/api/**"), [shared], now=START, policy=POLICY, wait=True)
+    assert (decision.outcome, decision.position, decision.blocked_by) == (Outcome.QUEUE, 1, (shared,))
+    waiting = path_claim(ANA, "src/api/**", state=ClaimState.WAITING)
+
+    shared.release(now=START)
+
+    assert promotions([shared, waiting], START) == [waiting]
+
+
+def test_a_shared_request_waits_behind_an_earlier_exclusive_waiter_and_is_served_after_it() -> None:
+    """AC-25: Ben shares docs/** and Ana waits for it exclusively; Cara's shared request on docs/guide.md, which
+    Ben's claim alone would let in, waits behind Ana, and Ben's release grants Ana and not Cara."""
+    shared = path_claim(BEN, "docs/**", mode=Mode.SHARED)
+    ana = path_claim(ANA, "docs/**", state=ClaimState.WAITING, at=START)
+    later = START + dt.timedelta(seconds=1)
+    decision = decide_request(
+        request(CAI, "docs/guide.md", mode=Mode.SHARED, at=later), [shared, ana], now=later, policy=POLICY, wait=True
+    )
+    assert (decision.outcome, decision.position) == (Outcome.QUEUE, 2)
+    cara = path_claim(CAI, "docs/guide.md", mode=Mode.SHARED, state=ClaimState.WAITING, at=later)
+
+    shared.release(now=later)
+
+    assert promotions([shared, ana, cara], later) == [ana]
+
+
 def test_an_earlier_conflicting_waiter_blocks_a_request_on_a_free_resource() -> None:
     earlier = path_claim(CAI, "src/a.py", state=ClaimState.WAITING)
     decision = decide_request(request(ANA, "src/a.py"), [earlier], now=START, policy=POLICY, wait=False)
@@ -161,7 +191,7 @@ def test_the_queue_of_a_resource_holds_fifty_waiters() -> None:
 
 
 def test_an_automatic_claim_in_an_advise_project_becomes_intent_with_a_warning() -> None:
-    """AC-34: Advise warns and lets the edit through."""
+    """AC-34 (in part: the intent claim held): Advise warns and lets the edit through."""
     held = path_claim(BEN, "src/**")
     decision = decide_request(request(ANA, "src/a.py", auto=True), [held], now=START, policy=POLICY, wait=False)
     assert decision.outcome is Outcome.WARN
@@ -198,6 +228,7 @@ def test_a_claim_whose_session_lease_ended_blocks_nobody() -> None:
 
 
 def test_the_maximum_hold_ends_a_claim_even_while_its_session_renews() -> None:
+    """AC-18 (in part: no warning text or new claim): The maximum hold ends a claim even with heartbeats."""
     held = path_claim(BEN, "src/**", lease=dt.timedelta(hours=9))
     assert due([held], START + dt.timedelta(hours=8)) == [(held, "max_hold")]
 

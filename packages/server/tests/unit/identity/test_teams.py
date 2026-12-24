@@ -123,6 +123,7 @@ async def test_an_agent_token_never_renames_or_archives_a_team() -> None:
 
 
 async def test_archiving_a_team_waits_until_none_of_its_projects_is_active_and_names_them() -> None:
+    """AC-338: A team that owns active work is not archived."""
     world, team = _world()
     active, done = uuid.uuid4(), uuid.uuid4()
     world.projects.owned[team.id] = [

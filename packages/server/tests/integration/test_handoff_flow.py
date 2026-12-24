@@ -269,6 +269,7 @@ async def journal_types(baton: Any, org: Any) -> list[str]:
 async def test_a_handoff_parks_its_claim_for_an_offline_receiver_whose_next_session_adopts_it(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
+    """AC-27 (in part: briefing order and T-1 assignee): A handoff to an offline member waits for them."""
     org = organization
     ben = await second_member(baton, org)
     flow = flow_for(org, ben)

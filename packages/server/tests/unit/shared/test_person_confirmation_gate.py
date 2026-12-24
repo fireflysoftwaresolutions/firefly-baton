@@ -241,6 +241,7 @@ async def test_a_console_session_and_an_admin_token_need_no_confirmation(
 
 
 def test_only_a_device_tokens_mutating_request_waits_for_a_confirmation() -> None:
+    """AC-342 (in part: confirmation bound to its one request): Agent and admin tokens never reach a confirmation."""
     assert needs_confirmation(marked_for_confirmation(DEVICE, "PATCH"))
     assert not needs_confirmation(marked_for_confirmation(DEVICE, "GET"))
     assert channel_of(marked_for_confirmation(DEVICE, "GET")) is Channel.PERSON  # reads keep the device as the person
@@ -269,6 +270,7 @@ def test_the_query_digest_is_the_same_for_the_same_parameters_and_differs_for_an
 
 
 def test_the_body_digest_is_of_the_rfc_8785_form_and_a_body_baton_cannot_bind_has_none() -> None:
+    """AC-509 (in part: 1.0 and 1 differ): Hashed JSON is canonical."""
     assert canonical_body(b'{"b": 1, "a": [true, null]}')[0] == canonical_body(b'{"a":[true,null],"b":1}')[0]
     assert canonical_body(b'{"a": 1}')[0] != canonical_body(b'{"a": 2}')[0]
     assert canonical_body(b'{"capacity": 1.5}') == (None, None)  # no floats in the canonical form

@@ -267,9 +267,10 @@ def test_the_page_says_the_secrets_end_in_the_words_of_r61_2() -> None:
     """From 30 days before its end date the page says R61.2's words, naming the organization and the provider as the
     Sign-in page does; after the date it says that sign-in through it has stopped."""
     stored = StoredProvider(provider(ProviderStatus.ON, turned_on_at=NOW), ADMIN, NOW, 1, settings=entra())
+    before = ProviderView(stored, None, "https://baton.example/auth/callback", NOW - dt.timedelta(days=10))
     after = ProviderView(stored, None, "https://baton.example/auth/callback", NOW + dt.timedelta(days=2))
 
-    ending = sign_in_notices(view(provider(ProviderStatus.ON, turned_on_at=NOW)), [], organization="Acme")
+    ending = sign_in_notices(before, [], organization="Acme")
     ended = sign_in_notices(after, [], organization="Acme")
 
     assert [(notice.kind, notice.text) for notice in ending + ended] == [
@@ -280,6 +281,15 @@ def test_the_page_says_the_secrets_end_in_the_words_of_r61_2() -> None:
             "one.",
         ),
     ]
+
+
+def test_on_the_secrets_end_date_the_page_says_it_ends_today_as_the_inbox_does() -> None:
+    (notice,) = sign_in_notices(view(provider(ProviderStatus.ON, turned_on_at=NOW)), [], organization="Acme")
+
+    assert (notice.kind, notice.text) == (
+        "secret_ending",
+        "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new one.",
+    )
 
 
 class PageReads:
@@ -317,7 +327,7 @@ async def test_the_sign_in_page_names_the_organization_in_the_secrets_notice() -
     page = await body(handler, GetSignInSettings(cast("Principal", SimpleNamespace(org_id=ORG))))
 
     assert [notice.text for notice in page.notices] == [
-        "Acme's Entra ID secret ends Dec 22, 2026. Sign-in through Entra ID stops then."
+        "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new one."
     ]
 
 

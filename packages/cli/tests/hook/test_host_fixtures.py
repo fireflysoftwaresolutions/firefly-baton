@@ -71,6 +71,7 @@ def _load(path: Path) -> Any:
 
 @pytest.mark.parametrize("path", PAYLOADS)
 def test_each_recorded_payload_parses_to_its_expected_event(path: Path) -> None:
+    """AC-481, AC-482: each recorded host payload parses to its recorded event."""
     context = _context(path.parent)
     payload = _load(path)
     expected = _load(path.with_name(path.stem + ".event.json"))
@@ -118,6 +119,7 @@ ANSWERS = [
 
 @pytest.mark.parametrize("path", ANSWERS)
 def test_each_answer_renders_to_its_recorded_stdout(path: Path) -> None:
+    """AC-482: Adapters are tested on recorded payloads, and an unknown shape lets the action through."""
     payload_name, decision = path.name.split(".answer.")
     decision = decision.removesuffix(".json")
     context = _context(path.parent)
@@ -263,6 +265,7 @@ def test_a_mapped_drive_in_lower_case_is_inside_its_root() -> None:
 
 
 def test_a_path_on_another_drive_is_counted_outside_and_not_sent() -> None:
+    """AC-174: A file on another drive is not checked."""
     directory = HOSTS / "claude-code-windows"
     payload = _load(directory / "PreToolUse.Edit.json")
     payload["tool_input"]["file_path"] = "D:\\other\\file.txt"

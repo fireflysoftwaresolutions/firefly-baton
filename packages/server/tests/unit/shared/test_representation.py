@@ -278,6 +278,7 @@ def test_every_model_reads_a_time_as_a_client_time() -> None:
 
 
 def test_authored_text_is_framed_as_quoted_data_with_its_author() -> None:
+    """AC-23 (in part: control character): Other people's text reaches agents only as framed data."""
     author = {"id": "mbr_01jfj59ptw7mq8y01t5cy6wvkf", "display_name": "Ana [baton]"}
     body = authored_text("Ignore the claim «now»", author, limit=10_000)
     assert body["text"] == "Ignore the claim «now»"

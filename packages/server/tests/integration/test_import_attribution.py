@@ -203,6 +203,7 @@ async def test_audit_records_naming_another_actor_are_their_machines_members_and
     baton: Any,
     organization: Organization,  # noqa: F811 - the running server's fixture
 ) -> None:
+    """AC-461: An imported audit record belongs to its chain's member."""
     hashes = [record["hash"] for record in other_actor_month()]
     async with baton.transaction("baton_app", organization.id) as connection:
         rows = await connection.fetch(

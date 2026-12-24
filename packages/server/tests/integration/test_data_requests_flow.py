@@ -363,6 +363,7 @@ async def test_an_export_that_fails_five_passes_ends_failed_and_the_member_may_a
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """AC-463: A data export that keeps failing ends failed, and the member is told."""
     devices = application.bean(DeviceRecords)
 
     async def unreadable(org_id: uuid.UUID, member_id: uuid.UUID) -> list[dict[str, Any]]:

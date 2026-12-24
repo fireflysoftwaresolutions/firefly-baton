@@ -239,6 +239,7 @@ def test_an_update_needs_its_base_version_and_clears_a_nullable_field(web: Web) 
 
 
 def test_a_transition_follows_the_state_machine(web: Web) -> None:
+    """AC-7 (in part: the allowed transitions): A transition the state machine forbids is refused."""
     created = answer(create(web), "createItem", 201)
     path = f"/v1/items/{created['id']}/transitions"
     refused = web.client.post(path, headers=bearer("ben"), json={"event": "submit"})

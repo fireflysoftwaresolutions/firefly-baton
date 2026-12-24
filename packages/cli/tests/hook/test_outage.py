@@ -130,6 +130,7 @@ POLICY = {
 
 
 def test_fail_closed_denies_edits_of_paths_that_need_claims() -> None:
+    """AC-38 (in part: the 1.5-second bound): Fail closed pauses covered edits only."""
     decision, text = offline_answer(_event(1, "uv.lock", "src/a.py"), POLICY, project="acme/payments", warn=False)
 
     assert decision == "deny"
@@ -140,6 +141,7 @@ def test_fail_closed_denies_edits_of_paths_that_need_claims() -> None:
 
 @pytest.mark.parametrize("paths", [("uv.lock",), ("web/node_modules/x/index.js",), ("UV.LOCK",)])
 def test_fail_closed_allows_exempt_paths(paths: tuple[str, ...]) -> None:
+    """AC-38 (in part: the 1.5-second bound): Fail closed pauses covered edits only."""
     assert offline_answer(_event(1, *paths), POLICY, project="acme/payments", warn=False)[0] == "allow"
 
 

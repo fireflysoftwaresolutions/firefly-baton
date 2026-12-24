@@ -23,6 +23,7 @@ def moment(month: int, day: int, hour: int = 0, minute: int = 0, year: int = 202
 
 
 def test_a_session_token_is_refused_past_twelve_hours_after_its_issue() -> None:
+    """AC-488: Each token kind has its lifetime."""
     token = new_token(
         org_id=ORG,
         token_id=uuid.uuid4(),
@@ -38,6 +39,7 @@ def test_a_session_token_is_refused_past_twelve_hours_after_its_issue() -> None:
 
 
 def test_a_device_tokens_end_moves_to_ninety_days_after_the_use_that_rotates_it() -> None:
+    """AC-488: Each token kind has its lifetime."""
     issued = new_token(
         org_id=ORG,
         token_id=uuid.uuid4(),
@@ -53,6 +55,7 @@ def test_a_device_tokens_end_moves_to_ninety_days_after_the_use_that_rotates_it(
 
 
 def test_a_service_account_token_of_365_days_ends_365_days_after_its_issue() -> None:
+    """AC-488: Each token kind has its lifetime."""
     issued = moment(12, 24, 9)
     token = new_token(
         org_id=ORG,
@@ -67,6 +70,7 @@ def test_a_service_account_token_of_365_days_ends_365_days_after_its_issue() -> 
 
 
 def test_a_service_account_token_of_400_days_is_refused_at_its_field() -> None:
+    """AC-488: Each token kind has its lifetime."""
     with pytest.raises(ValidationError) as refused:
         ServiceTokenCreateBody.model_validate({"scopes": ["read"], "expires_in_days": 400})
     assert [error["loc"] for error in refused.value.errors()] == [("expires_in_days",)]

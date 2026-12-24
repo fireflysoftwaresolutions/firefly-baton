@@ -15,6 +15,7 @@ from packages.server.tests.unit.execution.world import PROJECT
 
 
 async def test_a_lane_records_its_sub_agent_step_scope_start_end_and_outcome() -> None:
+    """AC-497: A lane records its sub-agent, step, scope and outcome."""
     world = two_projects()
     _, _, step = await run_with_a_step_for_ben(world)
     caller, here = await session_in(world, BEN, BEN_DEVICE, PROJECT.project_id, "ben-code")

@@ -374,6 +374,7 @@ def organization() -> Organization:
 
 
 def test_every_switchable_surface_is_off_by_default_and_refused() -> None:
+    """AC-169 (in part: the turned-off message): A surface that is off is refused."""
     org = organization()
     assert org.surface_enabled(Surface.LOCAL)
     assert org.surface_enabled(Surface.CONSOLE)

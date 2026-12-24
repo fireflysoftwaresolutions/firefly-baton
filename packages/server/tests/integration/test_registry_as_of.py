@@ -102,6 +102,8 @@ async def test_schema_versions_read_as_published_and_not_yet_withdrawn_at_a_past
     organization: Organization,  # noqa: F811
     issue: Callable[..., Any],  # noqa: F811
 ) -> None:
+    """AC-226 (in part: write naming withdrawn version refused, old items validate): A wrong published version is
+    withdrawn by a fixed one."""
     admin = await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN_SCOPES)
     versions = f"{application.url}/v1/schemas/result-kind/memo/versions"
     async with http(admin) as rest:

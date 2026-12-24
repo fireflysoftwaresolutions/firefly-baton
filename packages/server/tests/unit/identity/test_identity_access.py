@@ -551,6 +551,8 @@ async def test_deactivation_ends_tokens_and_names_the_successor() -> None:
 
 
 async def test_a_placeholder_merges_into_an_active_person_once() -> None:
+    """AC-189 (in part: dialog wording, lessons stay unconfirmed, journal reason): A placeholder is merged into a
+    member, with its counts and no way back."""
     world = Directory()
     placeholder = Member(
         ORG,
@@ -877,7 +879,8 @@ async def test_a_non_admin_learns_nothing_about_open_invitations() -> None:
 
 
 async def test_withdrawing_an_invitation_journals_its_role_and_never_its_email() -> None:
-    """D455: deleteInvitation leaves member.invitation_withdrawn, subject the invitation."""
+    """AC-428 (in part: first sign-in joins nothing): D455: deleteInvitation leaves member.invitation_withdrawn,
+    subject the invitation."""
     world = Directory()
     invitation = await world.invitation_service.create(
         world.as_member(ANA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1)),

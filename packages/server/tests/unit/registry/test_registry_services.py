@@ -428,6 +428,7 @@ async def test_a_fix_that_does_not_exist_is_an_unknown_version(harness: Harness)
 async def test_a_playbook_without_a_version_is_the_newest_and_a_withdrawn_pinned_version_stays_readable(
     harness: Harness,
 ) -> None:
+    """AC-216 (in part: running runs keep their steps): A new playbook version leaves running runs on theirs."""
     first, second = [
         await harness.service.publish(
             harness.admin(), SchemaKind.PLAYBOOK, "vendor-review", vendor_review(), reason=REASON
@@ -445,6 +446,8 @@ async def test_a_playbook_without_a_version_is_the_newest_and_a_withdrawn_pinned
 
 
 async def test_an_instance_validates_against_the_exact_version_and_pointer(harness: Harness) -> None:
+    """AC-223 (in part: unknown and missing version refusals): A write is validated against the exact schema version
+    it names."""
     ref = SchemaRef.parse("baton:result-kind/finding@1")
     bad = await harness.service.validate(harness.admin(), ref, "/details_schema", {"statement": ""})
     assert [pointer for pointer, _ in bad.errors] == ["/citations", "/statement"]

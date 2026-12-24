@@ -68,6 +68,7 @@ class Erasing(Directory):
 
 
 async def test_erasure_pseudonymizes_the_member_and_their_devices_and_deletes_their_personal_rows() -> None:
+    """AC-45 (in part: journal verification): Erasure keeps the journal verifiable."""
     world = Erasing()
     for created in (START, START + dt.timedelta(days=1)):
         device = Device(ORG, uuid.uuid4(), DeviceKind.LOCAL, "Bea's laptop", created, member_id=BEA)

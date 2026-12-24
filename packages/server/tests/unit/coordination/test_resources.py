@@ -54,6 +54,7 @@ def test_a_part_without_the_fields_of_its_scheme_is_refused(
 
 
 def test_ranges_of_one_sheet_overlap_when_they_share_a_cell() -> None:
+    """AC-207 (in part: the whole-sheet claim): Cell ranges overlap only when they share a cell."""
     first = parse_part("range", sheet="Summary", range="B2:D40")
     assert parts_overlap(first, parse_part("range", sheet="Summary", range="D40:E50")) is Overlap.CERTAIN
     assert parts_overlap(first, parse_part("range", sheet="Summary", range="E1:F2")) is Overlap.NONE
@@ -88,6 +89,7 @@ def test_the_whole_document_overlaps_every_part_and_page_ranges_intersect() -> N
 
 
 def test_partitions_overlap_when_they_agree_on_every_shared_key() -> None:
+    """AC-208 (in part: the claims' conflict and grant): Partitions cover partitions that add keys."""
     eu = parse_dataset("postgres://db:5432", "sales.public.orders", [{"key": "region", "value": "eu"}])
     eu_day = parse_dataset(
         "postgres://db:5432",
@@ -114,6 +116,7 @@ def test_an_object_storage_prefix_overlaps_the_names_under_it_in_its_namespace()
 
 
 def test_a_dataset_address_with_credentials_or_a_repeated_key_is_refused() -> None:
+    """AC-205 (in part: no log or journal check): A source address with credentials is refused."""
     with pytest.raises(InvalidResourceError) as credentials:
         parse_dataset("postgres://ana:secret@db:5432", "orders", [])
     assert credentials.value.reason == "credentials-in-address"

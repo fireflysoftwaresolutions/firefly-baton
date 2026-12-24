@@ -110,6 +110,7 @@ async def test_the_member_who_started_the_run_approves_a_requester_step_even_as_
 
 
 async def test_when_nobody_may_approve_no_request_opens_and_the_owner_is_told_once(harness: Harness) -> None:
+    """AC-288 (in part: Run view text, API self-approval): A step nobody may approve opens no request."""
     harness.facts.steps[STEP] = state(harness, roles=needing("maintainer"))
     harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
     first = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
@@ -389,6 +390,7 @@ async def test_an_answer_the_playbook_runs_would_not_count_is_refused_before_any
 async def test_the_last_approval_withdraws_the_steps_other_requests_and_an_answer_to_one_changes_nothing(
     harness: Harness,
 ) -> None:
+    """AC-285 (in part: request leaves the open inbox): One approval withdraws the step's other requests."""
     harness.ledger.producers[STEP] = set()
     harness.facts.after[STEP] = state(harness, roles=needing("contributor", missing=0), given_by=frozenset({ANA}))
     await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
@@ -469,6 +471,7 @@ async def test_an_answer_from_the_approvers_chat_session_records_that_session_on
 
 
 async def test_a_producer_answers_self_approval_and_the_request_stays_open(harness: Harness) -> None:
+    """AC-283 (in part: only Lea gets a request), AC-80 (in part: the agent session's 403): Self-approval is refused."""
     harness.ledger.producers[STEP] = set()
     await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
     harness.ledger.producers[STEP] = {BEN}  # Ben recorded a result in the step meanwhile

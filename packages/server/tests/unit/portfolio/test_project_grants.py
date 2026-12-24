@@ -205,6 +205,7 @@ async def test_an_agent_never_raises_a_grant(harness: Harness, caller: Callable[
 
 
 async def test_revoking_a_grant_removes_it_and_hands_the_open_work_over_with_the_reason(harness: Harness) -> None:
+    """AC-358 (in part: delete answers 409, revoke preview): Revoking a grant hands the work over."""
     project = await granted(harness)
     await harness.service.revoke_grant(principal(ANA), project, CARL, reason=WHY, work_to=BEN, keep_viewer=False)
     [lost] = facts(harness).lost()

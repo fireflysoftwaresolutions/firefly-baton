@@ -143,6 +143,7 @@ def test_a_file_over_2_gib_records_its_size_without_reading_it(folder: WatchedFo
     ],
 )
 def test_editor_temporary_and_lock_files_are_not_recorded(folder: WatchedFolder, tmp_path: Path, name: str) -> None:
+    """AC-222 (in part: the claim on the original): temporary and lock files are ignored."""
     target = Path(folder.root) / name
     target.write_bytes(b"lock file of the editor, long enough to be hashed if it were recorded......\n")
 
@@ -150,6 +151,7 @@ def test_editor_temporary_and_lock_files_are_not_recorded(folder: WatchedFolder,
 
 
 def test_a_sync_clients_conflicted_copy_is_recorded_as_a_new_file(folder: WatchedFolder, tmp_path: Path) -> None:
+    """AC-222 (in part: the claim on the original): a conflicted copy is a new file."""
     target = Path(folder.root) / "eu-study (Ben's conflicted copy).docx"
     target.write_bytes(EU_STUDY)
 

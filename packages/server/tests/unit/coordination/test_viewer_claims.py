@@ -38,6 +38,7 @@ def _views(world: World) -> ClaimViews:
 
 
 async def test_a_viewer_of_the_project_never_claims_in_it() -> None:
+    """AC-357 (in part: board read, session, Members page): A viewer never claims."""
     world = World()
     _viewer(world)
 

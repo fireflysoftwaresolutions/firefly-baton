@@ -9,6 +9,7 @@ const milestone = (name: string, due: string | null, extra: Partial<Milestone> =
   ({id: `mst_${name}`, project: {id: 'prj', key: 'acme/eu'}, name, due_date: due, state: 'open', items_done: 6, items_total: 11, open_by_state: {}, overdue_items: 1, created_at: '2026-12-02T09:00:00Z', version: 1, ...extra}) as Milestone;
 
 describe('dates in the project’s time zone', () => {
+  // AC-322 (in part: overdue moments): a reader elsewhere sees the due date in the project's zone
   it('says how far a due date is, or names the project’s zone to a reader elsewhere', () => {
     expect(zoneWord('Europe/Madrid')).toBe('Madrid');
     expect(zoneWord('America/New_York')).toBe('New York');

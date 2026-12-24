@@ -391,6 +391,7 @@ async def test_due_requests_are_swept_once_by_concurrent_sweepers(
 async def test_inbox_items_list_newest_first_group_and_count_what_is_open(
     baton: Any, inbox_context: Any, organization: Any
 ) -> None:
+    """AC-135 (in part: decision options and answer): One inbox across projects."""
     hidden = uuid.uuid4()
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute(

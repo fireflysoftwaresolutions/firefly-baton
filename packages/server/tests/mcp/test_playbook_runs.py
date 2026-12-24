@@ -277,7 +277,8 @@ async def test_a_start_with_a_title_in_a_plan_creates_the_study_in_the_plan_and_
 async def test_the_steps_of_a_run_started_in_a_plan_answer_to_the_plans_default_accountable(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
-    """ADR 0044 decision 3: Ana's plan names Ben its default accountable, so every step of the market study she
+    """AC-332 (in part: run owner fallback): ADR 0044 decision 3: Ana's plan names Ben its default accountable, so
+    every step of the market study she
     starts in it answers to Ben, not to her as the run's owner."""
     await join_team(baton, organization)
     ben = await add_member(baton, organization, "Ben")

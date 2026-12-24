@@ -161,6 +161,7 @@ def test_the_windows_backend_persists_on_the_local_machine_only() -> None:
     reason="writes to the real OS credential store: GitHub's throwaway runners only",
 )
 def test_the_native_reader_finds_what_keyring_wrote_in_the_os_store() -> None:
+    """AC-176 (in part: each platform store and no file): Tokens go to the platform's keychain."""
     environment = {key: value for key, value in os.environ.items() if key != "PYTHON_KEYRING_BACKEND"}
     item = session_item(ORIGIN, f"ses_test_{uuid.uuid4().hex}")
     store = CredentialStore(environment)

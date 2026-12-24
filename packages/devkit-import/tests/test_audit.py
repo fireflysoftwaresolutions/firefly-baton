@@ -58,6 +58,7 @@ def test_the_day_after_a_held_day_links_to_the_head_the_held_record_names(handof
 
 
 def test_an_edited_record_breaks_the_chain_and_nothing_after_it_is_imported(handoff: Path) -> None:
+    """AC-118: The devkit audit chain is checked on import."""
     unit = units(handoff)["ben@m-e5f6g7h8/2026-11"]
     assert unit.first_break == audit.ChainBreak(
         "audit/ben@m-e5f6g7h8/2026-11.jsonl", 2, "edited", "the record does not match its hash"

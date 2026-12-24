@@ -327,6 +327,7 @@ test.describe('Live', () => {
     await expectPlace('Project EU fee launch');
   });
 
+  // AC-235 (in part: journal position, sessions and claims): the past moment shows its banner and no action that waits on you
   test('shows a past moment with the time control, and nothing can be changed', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

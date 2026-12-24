@@ -286,6 +286,7 @@ async def test_others_do_not_read_a_request(harness: Harness) -> None:
 
 
 async def test_the_sweeper_expires_due_requests_and_tells_the_sender(harness: Harness) -> None:
+    """AC-133: An unanswered request expires."""
     view = await harness.service.create_request(
         principal(ANA), kind="question", to_member_id=BEN, text="?", due_hours=1
     )
@@ -348,6 +349,7 @@ async def test_the_inbox_leaves_out_items_of_projects_the_member_can_no_longer_s
 
 
 async def test_a_mention_notifies_the_member_and_every_member_of_a_team_once(harness: Harness) -> None:
+    """AC-99 (in part: link and 1-second bound): A mention notifies."""
     source = uuid.uuid4()
     targets = await harness.service.mention(
         principal(CARL),

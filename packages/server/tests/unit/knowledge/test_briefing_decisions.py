@@ -19,6 +19,7 @@ async def harness() -> Harness:
 
 
 async def test_the_briefing_asks_for_the_decisions_of_the_last_seven_days_and_lists_them(harness: Harness) -> None:
+    """AC-500 (in part: execution filter untested): The briefing lists the decisions of the last 7 days."""
     asked: list[dt.datetime] = []
     taken = {"D-3": harness.clock.current - dt.timedelta(days=6), "D-4": harness.clock.current - dt.timedelta(days=14)}
 

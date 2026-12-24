@@ -135,6 +135,7 @@ def test_an_update_needs_its_version_and_archiving_closes_the_project(web: Web) 
 
 
 def test_sources_bind_once_per_prefix_and_unbind(web: Web) -> None:
+    """AC-470: A source is split between projects only by disjoint prefixes."""
     created = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{created['id']}/sources"
     sent = {"url": "https://github.com/acme/mono", "kind": "git", "path_prefix": "services"}
@@ -261,6 +262,7 @@ def test_a_viewer_grant_answers_its_reason_and_a_revoke_needs_one_and_can_keep_t
 
 
 def test_the_note_keeps_each_sections_writer_and_version(web: Web) -> None:
+    """AC-70 (in part: refusal carries the current text): one note section never loses an update."""
     created = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{created['id']}/note/sections/current_state"
     written = web.client.put(path, headers=bearer("ben"), json={"text": "Export in review", "reason": "standup"})
@@ -307,6 +309,7 @@ def test_a_maintainer_overrides_the_policy_and_an_admin_changes_the_defaults(web
 
 
 def test_a_delivery_policy_keeps_its_versions_and_digest(web: Web) -> None:
+    """AC-153 (in part: invalid JSON 422): A delivery policy is a versioned document."""
     created = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{created['id']}/delivery-policy"
     put = {"document": {"versioning": "calver", "changelog": True}, "reason": REASON}

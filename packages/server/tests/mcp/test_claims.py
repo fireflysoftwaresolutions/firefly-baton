@@ -130,6 +130,7 @@ async def test_another_members_session_handle_answers_like_an_unknown_one(
 async def test_without_a_session_the_tool_says_to_start_one(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
+    """AC-480 (in part: bare call with one session): baton's session is the handle, never the MCP protocol session."""
     token = await issue(organization)
     async with connected(application.url, token, "2026-07-28") as client:
         result = await client.call_tool("baton_claim", path_claim(organization, "a/**"))
@@ -140,9 +141,9 @@ async def test_without_a_session_the_tool_says_to_start_one(
 async def test_the_baton_session_is_the_handle_and_never_the_protocol_session(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
-    """R11.7: a session started over MCP 2025-11-25 in one protocol session claims from another protocol session by
-    its handle, and the protocol session it started in never stands for it: with two live sessions, a call there
-    without the handle claims nothing and says how to start a session."""
+    """AC-480 (in part: bare call with one session): R11.7: a session started over MCP 2025-11-25 in one protocol
+    session claims from another protocol session by its handle, and the protocol session it started in never stands
+    for it: with two live sessions, a call there without the handle claims nothing and says how to start a session."""
     token = await issue(organization)
     async with connected(application.url, token, LEGACY) as first:
         opened = await first.call_tool("baton_session", {"agent_label": "research"})

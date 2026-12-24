@@ -122,8 +122,8 @@ PYTHON_STARTS = 3.6
 def test_a_hook_gives_up_on_a_silent_server_within_its_budget_from_process_start(
     server: FakeServer, sandbox: dict[str, str], tmp_path: Path
 ) -> None:
-    """NFR-4: the hook call as the host times it (process start to exit) ends within 1.5 s when baton never answers,
-    so the start-up and the repository facts before the network call come out of the budget, not on top of it.
+    """AC-483: NFR-4: the hook call as the host times it (process start to exit) ends within 1.5 s when baton never
+    answers, so the start-up and the repository facts before the network call come out of the budget, not on top of it.
 
     The network gives up 100 ms before the budget ends (``AFTER_NETWORK``), which leaves the interpreter's own start
     and the answer after it. That part is counted in starts of this machine's own Python, timed in the same loop, so
@@ -170,8 +170,9 @@ Python starts in 14 ms, as on an idle Mac."""
 def test_a_hook_whose_server_answers_in_100_ms_ends_within_200_ms_more(
     server: FakeServer, sandbox: dict[str, str], tmp_path: Path
 ) -> None:
-    """NFR-4: a hook call ends within its network time plus 200 ms, counted from process start to exit as the host
-    times it; the 200 ms are counted in starts of this machine's own Python, so a busy machine slows both alike."""
+    """AC-483: NFR-4: a hook call ends within its network time plus 200 ms, counted from process start to exit as
+    the host times it; the 200 ms are counted in starts of this machine's own Python, so a busy machine slows both
+    alike."""
     environment, payload = _prepared(server, sandbox, tmp_path)
     server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = Reply(200, ANSWER, delay=ANSWER_DELAY)
     command = [*_launcher(), "hook", "claude-code", "pre-tool"]

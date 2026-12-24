@@ -315,6 +315,7 @@ async def test_an_agent_written_lesson_reaches_only_its_authors_sessions_until_a
 
 
 async def test_a_lesson_is_recalled_once_an_hour_per_session_and_each_recall_is_journaled(harness: Harness) -> None:
+    """AC-112, AC-151: A lesson is recalled by its anchor, at most once an hour."""
     human_id = await harness.lesson()
     assert await harness.recall(BEN, BEN_SESSION) == [human_id]
     assert await harness.recall(BEN, BEN_SESSION) == []
@@ -366,6 +367,7 @@ async def test_a_lesson_of_a_team_project_is_invisible_outside_it() -> None:
 
 
 async def test_merging_counts_the_occurrences_on_the_kept_lesson_and_ends_the_others(harness: Harness) -> None:
+    """AC-152 (in part: journal entries with the reason): devkit consolidates lessons through the API."""
     keep, other = await harness.lesson(), await harness.lesson()
     await harness.lessons.recur_lesson(principal(BEN), other, evidence="it happened in CI again", session_id=None)
     kept = await harness.lessons.merge_lessons(principal(BEN), keep=keep, merge=[other], reason=WHY)
@@ -442,6 +444,7 @@ async def crowded(harness: Harness) -> None:
 
 
 async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_its_budget(harness: Harness) -> None:
+    """AC-111 (in part: 5 Now items and 3 lessons): The briefing is ordered and short."""
     await crowded(harness)
     briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
     text = briefing.text
@@ -461,7 +464,9 @@ async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_i
 
 
 async def test_two_session_starts_with_the_same_data_give_the_same_text(harness: Harness) -> None:
-    """AC-388: a start is no pure read, it acknowledges the handoffs it shows and journals the lessons it recalls;
+    """AC-388, AC-230 (in part: two replicas at one position).
+
+    A start is no pure read, it acknowledges the handoffs it shows and journals the lessons it recalls;
     the start of another session with the same data still gives the same text, cut the same way. (Within one
     session a lesson shows once an hour, R29.3, so the second start is another session's.)"""
     await crowded(harness)
@@ -523,7 +528,10 @@ async def test_a_lesson_the_starts_briefing_shows_is_journaled_as_recalled_from_
 async def test_a_read_of_the_briefing_shows_its_lesson_again_and_neither_marks_nor_journals_it(
     harness: Harness,
 ) -> None:
-    """D628: ``getBriefing`` and ``baton_briefing`` are reads; only the start marks and journals what it shows."""
+    """AC-458 (in part: the read shows no L-7).
+
+    D628: ``getBriefing`` and ``baton_briefing`` are reads; only the start marks and journals what it
+    shows."""
     lesson = await harness.lesson(stack=["Python"])
     ben = principal(BEN, session=BEN_SESSION)
 
@@ -599,6 +607,7 @@ async def test_a_briefing_remembers_only_its_own_callers_roles(harness: Harness)
 
 
 async def test_an_unbound_repository_gets_a_one_line_briefing(harness: Harness) -> None:
+    """AC-5 (in part: the exact text): An unbound repository is not coordinated."""
     harness.sessions.facts[BEN_SESSION] = SessionFacts(BEN_SESSION, BEN, None, None, True)
     briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
     assert (briefing.coordinated, briefing.text.count("\n")) == (False, 0)
@@ -816,6 +825,7 @@ async def test_a_project_report_as_of_a_moment_ends_its_window_at_the_moment(har
 
 
 async def test_the_overview_shows_only_visible_projects_with_their_now_count() -> None:
+    """AC-114 (in part: report counts, health, status, latest block): The overview lists Now counts."""
     harness = Harness()
     await harness.setup(visibility="team")
     await harness.work.create_item(
@@ -871,6 +881,8 @@ async def test_lessons_filter_by_sharing_author_and_trust_and_count_every_unshar
 
 
 async def test_a_counted_set_of_lessons_is_confirmed_at_once_in_the_console(harness: Harness) -> None:
+    """AC-185 (in part: auditor refusal, inbox notice of the rest): A set of lessons is confirmed with its count; an
+    auditor cannot confirm."""
     hooks = [await harness.lesson(trust=TrustLevel.DEVICE_HOOK) for _ in range(3)]
     await harness.lesson(trust=TrustLevel.DEVICE_CLI)
     console = principal(BEN, TrustLevel.CONSOLE)

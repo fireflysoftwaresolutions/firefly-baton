@@ -265,6 +265,7 @@ async def baton_for(baton: Any, org: Any) -> Baton:
 async def test_the_call_that_ended_the_outage_hides_no_claim_granted_meanwhile_and_its_conflict_is_found_by_path(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
+    """AC-390: A replay reports every claim granted during the outage, and one granted just before it."""
     world = await baton_for(baton, organization)
     device = principal_of(organization, organization.member_id)
     start = SessionStartRequest(

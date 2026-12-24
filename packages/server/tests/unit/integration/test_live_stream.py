@@ -384,6 +384,7 @@ async def test_the_fan_out_polls_its_hub_every_second() -> None:
 
 
 async def test_reconnect_replays_later_events_in_order_and_reloads_when_too_old() -> None:
+    """AC-50 (in part: the console and the 1-second bound): Live events arrive and survive a reconnect."""
     rows = [row(n, f"project:{PROJECT}" if n != 12 else f"project:{SECRET_PROJECT}") for n in range(10, 15)]
     streams = hub(*rows)
     subscriber = streams.open(reader(), StreamFilter())

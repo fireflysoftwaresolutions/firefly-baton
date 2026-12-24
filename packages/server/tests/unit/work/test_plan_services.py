@@ -154,6 +154,7 @@ async def test_a_mention_in_the_body_reaches_the_inbox(harness: Harness) -> None
 
 
 async def test_a_maintainer_approves_and_a_changed_body_returns_the_plan_to_draft(harness: Harness) -> None:
+    """AC-101 (in part: the stored SHA-256): A changed approved plan goes back to draft."""
     human_id = await harness.spec()
     approved = await harness.service.approve_plan(principal(ANA), human_id, version=1, reason=None)
     assert (approved.plan.state, approved.plan.approved_version, approved.plan.version) == (PlanState.APPROVED, 1, 2)
@@ -272,6 +273,7 @@ async def test_an_archived_superseded_plans_project_answers_409_before_the_succe
 
 
 async def test_a_body_hash_from_devkit_that_differs_is_recorded_as_drift(harness: Harness) -> None:
+    """AC-495: A body changed without a revision is reported."""
     human_id = await harness.spec()
     same = await harness.service.verify_body(principal(BEN), human_id, sha256=body_sha256(SPEC))
     other = await harness.service.verify_body(principal(BEN), human_id, sha256="0" * 64)

@@ -109,6 +109,7 @@ def test_two_hooks_starting_at_once_rotate_the_device_token_once_and_both_use_th
 
 
 def test_a_token_rotated_within_the_day_is_used_as_it_is(server: FakeServer, sandbox: dict[str, str]) -> None:
+    """AC-488: Each token kind has its lifetime."""
     data = _device(server, sandbox, rotated_ago=3600)
     rotations = _rotating(server)
 

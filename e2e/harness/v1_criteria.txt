@@ -9,7 +9,7 @@ AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	open	An unbound repository is not coordinated
 AC-6	open	Starting an activity starts its work item
 AC-7	open	A transition the state machine forbids is refused
-AC-8	open	Named resources conflict like files
+AC-8	named	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison
 AC-10	open	The default branch scope covers every branch
 AC-11	open	Heartbeats renew a lease without changing its token
@@ -26,7 +26,7 @@ AC-21	open	The pattern language and the root are guarded
 AC-22	named	[e2e] An enforced conflict denies the edit with a useful answer
 AC-23	open	Other people's text reaches agents only as framed data
 AC-24	named	Waiters are served in arrival order
-AC-25	open	A shared request does not overtake a waiting exclusive one
+AC-25	named	A shared request does not overtake a waiting exclusive one
 AC-26	named	[e2e] An accepted handoff moves the claims with new tokens
 AC-27	open	A handoff to an offline member waits for them
 AC-28	named	An unaccepted handoff expires and frees its claims
@@ -35,7 +35,7 @@ AC-30	named	[e2e] A lead breaks a stale claim
 AC-31	open	A break without the right or the reason is refused
 AC-32	open	A policy change is versioned and validated
 AC-33	open	A kind that needs no claim is not checked
-AC-34	named	Advise warns, lets the edit through and grants only intent
+AC-34	open	Advise warns, lets the edit through and grants only intent
 AC-35	named	Lockfiles are exempt
 AC-36	open	Shared-by-default files take shared automatic claims
 AC-37	open	A policy change waits for the next renewal
@@ -45,7 +45,7 @@ AC-40	named	[e2e] Fail open allows, warns and replays
 AC-41	named	[e2e] Replay never grants back in time
 AC-42	open	Replay is idempotent and never overwrites newer records
 AC-43	named	[e2e] An altered entry breaks the chain at that entry
-AC-44	open	A deleted entry is detected
+AC-44	named	A deleted entry is detected
 AC-45	open	Erasure keeps the journal verifiable
 AC-46	open	An unnamed commit with two live sessions is ambiguous
 AC-47	open	The journal holds no content
@@ -56,7 +56,7 @@ AC-51	named	[e2e] An agent learns of its grant at its next hook call
 AC-52	open	The MCP server offers the tools and the briefing
 AC-53	named	[e2e] MCP and REST give the same conflict answer
 AC-54	named	An MCP client without a token is told how to authenticate
-AC-55	open	A retried claim with the same key changes nothing
+AC-55	named	A retried claim with the same key changes nothing
 AC-56	named	[e2e] Session start registers and briefs
 AC-57	open	Post-tool records hold metadata; reads send nothing
 AC-58	open	A move checks both paths
@@ -69,7 +69,7 @@ AC-64	named	A departing member's work goes to a successor
 AC-65	named	[e2e] Commits under a foreign exclusive claim are stopped or warned
 AC-66	named	[e2e] A commit is recorded with its session
 AC-67	open	A change against an old version is refused
-AC-68	open	`baton who` answers in text and JSON with an exit code
+AC-68	named	`baton who` answers in text and JSON with an exit code
 AC-69	named	Installing hooks twice changes nothing and keeps existing hooks
 AC-70	open	Two note sections change at once; one section never loses an update
 AC-71	open	Errors are problem details
@@ -84,12 +84,12 @@ AC-79	open	An agent never has more rights than its member
 AC-80	open	Self-approval is refused
 AC-81	named	[e2e] The end-to-end suite runs in CI
 AC-84	open	A standup respects the reader's time zone
-AC-85	open	Parallel sessions are not counted twice
+AC-85	named	Parallel sessions are not counted twice
 AC-86	open	The project registry holds devkit's fields
 AC-87	open	An archived project accepts no claims
-AC-88	open	Only members change an initiative
+AC-88	named	Only members change an initiative
 AC-89	open	A change of scope needs a reason
-AC-90	open	Done checks the done-when criteria
+AC-90	named	Done checks the done-when criteria
 AC-91	open	A closed item keeps its state
 AC-92	named	[e2e] Starting an item takes a lock linked to the branch
 AC-93	open	The lock lives while someone works on its branch
@@ -99,26 +99,26 @@ AC-96	open	A merge closes the branch's items
 AC-97	open	A dependency cycle is refused
 AC-98	open	A parent with open children cannot be done
 AC-99	open	A mention notifies
-AC-100	open	Search shows only what the reader may see
+AC-100	named	Search shows only what the reader may see
 AC-101	open	A changed approved plan goes back to draft
-AC-102	open	A revision with the same body keeps the approval
+AC-102	named	A revision with the same body keeps the approval
 AC-103	open	Requirement ids in a plan are addressable
 AC-104	open	Presence shows sessions and locks
-AC-105	open	Each session leaves a log line
-AC-106	open	A step closes only with evidence and after its dependencies
+AC-105	named	Each session leaves a log line
+AC-106	named	A step closes only with evidence and after its dependencies
 AC-107	open	A run with a waiting decision cannot end
-AC-108	open	An auto decision is taken at once and marked
+AC-108	named	An auto decision is taken at once and marked
 AC-109	open	A new run shows its calibration
-AC-110	open	Reopening a step flags its dependents
+AC-110	named	Reopening a step flags its dependents
 AC-111	open	The briefing is ordered and short
-AC-112	open	A lesson is recalled by its anchor, at most once an hour
-AC-113	open	A repeat increments occurrences
+AC-112	named	A lesson is recalled by its anchor, at most once an hour
+AC-113	named	A repeat increments occurrences
 AC-114	open	Report and overview
 AC-115	named	[e2e] Import preserves ids and history
 AC-116	open	A second import changes nothing
 AC-117	open	An unknown identity becomes a placeholder
-AC-118	open	The devkit audit chain is checked on import
-AC-119	open	A dry run writes nothing
+AC-118	named	The devkit audit chain is checked on import
+AC-119	named	A dry run writes nothing
 AC-120	open	A commit result is linked to the whole chain
 AC-121	open	A newer check changes the verification state
 AC-122	open	Trace up from a commit
@@ -131,7 +131,7 @@ AC-128	named	[e2e] Handing off to one's own next session
 AC-129	open	A person's time is theirs
 AC-130	open	Exports are valid JSON
 AC-132	open	A team assignment waits in every member's inbox until taken
-AC-133	open	An unanswered request expires
+AC-133	named	An unanswered request expires
 AC-134	named	A guided decision is answered only by its person
 AC-135	open	One inbox across projects
 AC-136	open	Agents read the delivery policy
@@ -144,18 +144,18 @@ AC-142	open	Every tool is titled and annotated
 AC-143	open	One skill reaches every host that loads skills
 AC-144	named	[e2e] Enforcement holds when a host hook fails
 AC-145	open	The host is read from the payload
-AC-146	open	The doctor finds an untrusted hook
+AC-146	named	The doctor finds an untrusted hook
 AC-147	open	A handoff is accepted from the console inbox
 AC-148	open	Every request is traced without personal data
 AC-149	open	Search finds comments the reader may see
 AC-150	open	An initiative document has versions but no approval
-AC-151	open	Each recall is recorded
+AC-151	named	Each recall is recorded
 AC-152	open	devkit consolidates lessons through the API
 AC-153	open	A delivery policy is a versioned document
 AC-154	open	Imported history survives the first retention run
 AC-155	named	[e2e] devkit's parity operations pass their contract tests
 AC-156	open	A one-member organization's agent approvals are labeled
-AC-157	open	A figure over fewer than 3 people shows no number
+AC-157	named	A figure over fewer than 3 people shows no number
 AC-159	named	[e2e] An unauthenticated connector call is told where to sign in
 AC-160	named	[e2e] The reference client signs in with PKCE; a token for another audience is refused
 AC-161	named	[e2e] A chat agent's claim is attributed to its connector
@@ -170,7 +170,7 @@ AC-170	open	Other people's text is shown as text
 AC-171	open	The board is accessible in the host's frame
 AC-172	open	Each surface is checked with a real account on an individual plan before release
 AC-173	named	[e2e] A Windows path conflicts with a Linux claim
-AC-174	open	A file on another drive is not checked
+AC-174	named	A file on another drive is not checked
 AC-175	open	The same content has the same hash on every platform
 AC-176	open	Tokens go to the platform's keychain
 AC-177	open	A headless Linux machine keeps its token in the kernel keyring
@@ -213,7 +213,7 @@ AC-213	open	An analysis keeps its notebook as a URI and a hash
 AC-214	named	[e2e] The market research playbook starts with its steps assigned by capability
 AC-215	open	A step closes only with its required evidence
 AC-216	open	A new playbook version leaves running runs on theirs
-AC-217	open	An agent without the capability cannot be assigned
+AC-217	named	An agent without the capability cannot be assigned
 AC-218	named	[e2e] A chat agent does research through MCP alone
 AC-219	named	[e2e] The watcher records a save and warns on a claim, on each platform
 AC-220	named	A watched edit names an agent session only with evidence
@@ -241,7 +241,7 @@ AC-241	open	A budget miss blocks the release
 AC-242	named	A new organization has the built-in types and playbooks
 AC-243	open	devkit items keep their types and prefixes
 AC-244	open	A dataset is an address only, and a corpus is versioned
-AC-245	open	A research question queues like a file
+AC-245	named	A research question queues like a file
 AC-246	open	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
 AC-248	open	An organization adds a check kind
@@ -329,11 +329,11 @@ AC-330	open	devkit's crew roles map to step roles, and no agent is accountable
 AC-331	open	A team takes its work, and an agent needs a person who may work in the project
 AC-332	open	Steps take the plan's default accountable, or the run's owner
 AC-333	open	The overview a lead reads counts what needs her
-AC-334	open	Nothing about who does what is buffered while baton is unreachable
+AC-334	named	Nothing about who does what is buffered while baton is unreachable
 AC-335	open	A board of the past, or of an archived project, offers no move
 AC-336	open	Moving a project to another team changes the derived roles and hands over orphaned work
 AC-337	open	A person sets their agent's capacity; a lead only reads it
-AC-338	open	A team that owns active work is not archived
+AC-338	named	A team that owns active work is not archived
 AC-339	open	Work that closes withdraws its take requests
 AC-340	named	[e2e] A device CLI write that only a person may make waits for the person and lands once
 AC-341	open	A declined or late confirmation changes nothing
@@ -358,7 +358,7 @@ AC-359	open	A chat saves a new plan, and chat hosts list the core set
 AC-360	open	A member is found by email, and an import that maps others needs the admin token
 AC-361	open	An import with a broken audit chain says so and exits 3
 AC-362	open	A server failure says whether to run the command again
-AC-363	open	A team move names every handoff it creates
+AC-363	named	A team move names every handoff it creates
 AC-364	open	A person in several organizations chooses one
 AC-365	open	Waits of a project you may not see stay hidden
 AC-366	open	A run ends when nothing waits, and only a passing close opens the next step
@@ -383,8 +383,8 @@ AC-385	named	Every organization sign-in checks its token, and each refusal is jo
 AC-386	named	A test by a linked identity names its member and links nothing
 AC-387	named	[e2e] Requiring the provider moves no deadline, suspends nobody at once and revives nobody
 AC-388	named	A long session-start text is cut in the fixed order and keeps handoffs and overlapping claims
-AC-389	open	Revoking a device releases the claims a pending handoff carries
-AC-390	open	A replay reports every claim granted during the outage, and one granted just before it
+AC-389	named	Revoking a device releases the claims a pending handoff carries
+AC-390	named	A replay reports every claim granted during the outage, and one granted just before it
 AC-391	named	A lost device's pending handoff tells its receiver once
 AC-392	named	One revoked token tells each member of a receiving team
 AC-393	named	A revocation leaves a member's parked claims and work item locks
@@ -431,9 +431,9 @@ AC-433	named	My agents counts the agents it lists, and a device with no agent co
 AC-434	named	One agent has one name on every screen
 AC-435	named	People and a team count the same agents
 AC-436	named	The same host on two devices is two agents, and a new label keeps the agent
-AC-437	open	A session of another project cannot start this project's step
-AC-438	open	A session of another project cannot close this project's step
-AC-439	open	A run is carried only into a session of its own project
+AC-437	named	A session of another project cannot start this project's step
+AC-438	named	A session of another project cannot close this project's step
+AC-439	named	A run is carried only into a session of its own project
 AC-440	open	An approver answers a step approval from a session of any project
 AC-441	open	By default the refusal names nobody
 AC-442	open	The setting admins names the active admins by display name
@@ -446,63 +446,63 @@ AC-448	named	A member reads whom to ask on My agents only while a surface is off
 AC-449	named	A deactivated admin is named in no refusal after the deactivation
 AC-450	named	The console ends a contact text that has its own period with one period
 AC-451	named	An erasure is approved only for a deactivated member
-AC-452	open	A session of another project starts no run there, with or without a playbook
+AC-452	named	A session of another project starts no run there, with or without a playbook
 AC-453	named	The person's console sign-in session runs any project's steps, and carries a run only into its project
 AC-454	named	A delegated token acts only in the sessions it binds
 AC-455	named	A service token acting for nobody opens no session
 AC-456	named	With her console sign-in session the person carries a run into any session of hers in its project
 AC-457	named	An admin's forced stop is the person's alone
-AC-458	open	A briefing read records no recall and takes no past moment
+AC-458	named	A briefing read records no recall and takes no past moment
 AC-459	named	The briefing lists 3 other live sessions
 AC-460	named	A shared handoff repository imports only the importer's own machines
-AC-461	open	An imported audit record belongs to its chain's member
+AC-461	named	An imported audit record belongs to its chain's member
 AC-462	named	A replay's outage start is never more than 7 days old
-AC-463	open	A data export that keeps failing ends failed, and the member is told
-AC-464	open	My agents never hides an agent
-AC-465	open	In use names a stale holder first, now only
+AC-463	named	A data export that keeps failing ends failed, and the member is told
+AC-464	named	My agents never hides an agent
+AC-465	named	In use names a stale holder first, now only
 AC-466	named	One claim reads in the same words on every surface
 AC-467	open	My work shows who does the work whole at 1440 px
 AC-468	named	Needs attention lists the waits and the stale holders
 AC-469	open	A sub-agent's work is a lane of its host session
-AC-470	open	A source is split between projects only by disjoint prefixes
-AC-471	open	Document URIs are compared after normalization
+AC-470	named	A source is split between projects only by disjoint prefixes
+AC-471	named	Document URIs are compared after normalization
 AC-472	open	A session keeps sending heartbeats while its agent thinks
-AC-473	open	A sole shared holder is upgraded at once; one beside another holder waits
-AC-474	open	A wait ends expired after its wait time, and a waiter can withdraw
-AC-475	open	The 51st waiter is denied
-AC-476	open	A wait on a pattern is granted once, when every overlapping claim has ended
-AC-477	open	A state change and its journal entry commit together
-AC-478	open	The journal is append-only
+AC-473	named	A sole shared holder is upgraded at once; one beside another holder waits
+AC-474	named	A wait ends expired after its wait time, and a waiter can withdraw
+AC-475	named	The 51st waiter is denied
+AC-476	named	A wait on a pattern is granted once, when every overlapping claim has ended
+AC-477	named	A state change and its journal entry commit together
+AC-478	named	The journal is append-only
 AC-479	named	[e2e] An event reaches the listeners of every replica within 1 second
 AC-480	open	baton's session is the handle, never the MCP protocol session
-AC-481	open	A shell command that writes a file is caught at commit
-AC-482	open	Adapters are tested on recorded payloads, and an unknown shape lets the action through
-AC-483	open	A hook ends within its network budget plus 200 ms
-AC-484	open	pre-push checks only the commits the remote does not have
+AC-481	named	A shell command that writes a file is caught at commit
+AC-482	named	Adapters are tested on recorded payloads, and an unknown shape lets the action through
+AC-483	named	A hook ends within its network budget plus 200 ms
+AC-484	named	pre-push checks only the commits the remote does not have
 AC-485	open	pre-commit tells a session whose claim ended
-AC-486	open	The SDK is typed and covers the contract
-AC-487	open	The served routes are the contract's operations
-AC-488	open	Each token kind has its lifetime
+AC-486	named	The SDK is typed and covers the contract
+AC-487	named	The served routes are the contract's operations
+AC-488	named	Each token kind has its lifetime
 AC-489	open	A note's generated part comes from the records
 AC-490	open	A linked item counts toward its initiative
-AC-491	open	A title has 1 to 200 characters, and an id is never reused
-AC-492	open	A locked item refuses changes but takes comments, links and watchers
-AC-493	open	An item shows its estimate and the time spent
+AC-491	named	A title has 1 to 200 characters, and an id is never reused
+AC-492	named	A locked item refuses changes but takes comments, links and watchers
+AC-493	named	An item shows its estimate and the time spent
 AC-494	open	Each plan kind has its template sections
-AC-495	open	A body changed without a revision is reported
-AC-496	open	A member writes a session line by hand
-AC-497	open	A lane records its sub-agent, step, scope and outcome
-AC-498	open	A run message stays shown until it is acknowledged
-AC-499	open	A lesson anchored on a resource is refused in v1
+AC-495	named	A body changed without a revision is reported
+AC-496	named	A member writes a session line by hand
+AC-497	named	A lane records its sub-agent, step, scope and outcome
+AC-498	named	A run message stays shown until it is acknowledged
+AC-499	named	A lesson anchored on a resource is refused in v1
 AC-500	open	The briefing lists the decisions of the last 7 days
 AC-501	open	A view comes in four forms
-AC-502	open	devkit states map to baton's
+AC-502	named	devkit states map to baton's
 AC-503	open	An import stores a secret it finds redacted
 AC-504	open	The trace is walked one hop or up to 5 hops, paged
 AC-505	named	An accepted handoff's context shows for 7 days or until dismissed
 AC-506	open	A handoff cannot carry another's claim or one already carried
 AC-507	open	Estimates meet actuals per step, run, item and kind of work
-AC-508	open	Parts overlap by their addresses, never by contents
+AC-508	named	Parts overlap by their addresses, never by contents
 AC-509	open	Hashed JSON is canonical
 AC-510	open	Readiness fails while PostgreSQL is unreachable
 AC-511	open	Work from before version 11 keeps its assignee as responsible

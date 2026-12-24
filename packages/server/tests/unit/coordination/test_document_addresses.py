@@ -22,6 +22,7 @@ def section(*heading: str) -> ClaimSpec:
 
 
 async def test_a_document_named_with_another_case_port_and_fragment_is_the_held_document() -> None:
+    """AC-471: Document URIs are compared after normalization."""
     world = World()
     held = await world.service.request(ANA, document(REPORT))
     attempt = await world.service.request(
@@ -33,6 +34,7 @@ async def test_a_document_named_with_another_case_port_and_fragment_is_the_held_
 
 
 async def test_a_folder_of_documents_conflicts_with_a_document_held_under_it() -> None:
+    """AC-471: Document URIs are compared after normalization."""
     world = World()
     held = await world.service.request(ANA, document(REPORT))
     folder = await world.service.request(BEN, document("https://docs.acme.example/market-study/"))
@@ -44,6 +46,7 @@ async def test_a_folder_of_documents_conflicts_with_a_document_held_under_it() -
 
 
 async def test_sections_overlap_by_their_heading_paths_only() -> None:
+    """AC-508: Parts overlap by their addresses, never by contents."""
     world = World()
     europe = await world.service.request(ANA, section("Market sizing", "Europe"))
     germany = await world.service.request(BEN, section("Market sizing", "Germany"))

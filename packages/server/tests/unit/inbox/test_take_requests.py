@@ -52,6 +52,7 @@ WHY_NOT = "Ben has three reviews due this week already"
 
 
 def test_the_decider_is_the_first_of_the_chain_who_holds_a_role_and_is_not_away() -> None:
+    """AC-305 (in part: inbox, words to Ben, Raj told): An away decider is skipped."""
     chain = [(DeciderBasis.ACCOUNTABLE, ANA), (DeciderBasis.PLAN_OWNER, BEN), (DeciderBasis.MAINTAINER, CARL)]
     back = dt.date(2027, 1, 5)
     chosen = choose_decider(chain, away={ANA: back}, with_role={ANA, CARL})
@@ -99,6 +100,7 @@ async def test_a_take_request_reaches_its_decider_and_journals_the_unit_and_the_
 
 
 async def test_accepting_tells_the_units_context_and_withdraws_the_other_requests(harness: Harness) -> None:
+    """AC-306 (in part: second accept answers 409, requester told): Accepting one request withdraws the others."""
     first = await _asked(harness)
     second = await _asked(harness, requester=CARL)
     request = await harness.service.readable(principal(ANA), first)

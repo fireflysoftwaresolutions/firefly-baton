@@ -129,6 +129,7 @@ async def test_runs_move_into_a_plan_and_out_and_an_unknown_run_answers_404() ->
 
 
 async def test_a_run_joins_only_a_plan_of_its_projects_and_leaves_only_the_plan_it_is_in() -> None:
+    """AC-429 (in part: the auditor's 403): A run joins and leaves only its plans."""
     world = World()
     world.projects.also_visible.add(OTHER_PROJECT)
     ours = run_in(world, step(1), plan=None)
@@ -151,8 +152,9 @@ async def test_a_run_joins_only_a_plan_of_its_projects_and_leaves_only_the_plan_
 
 
 async def test_a_run_that_joins_a_plan_hands_its_open_steps_to_the_plans_default_accountable() -> None:
-    """A step nobody named another accountable for answers to its plan's default accountable (ADR 0044 decision 3);
-    a step with its own accountable keeps it, and a closed step stays as it closed."""
+    """AC-332 (in part: run started outside a plan): A step nobody named another accountable for answers to its
+    plan's default accountable (ADR 0044
+    decision 3); a step with its own accountable keeps it, and a closed step stays as it closed."""
     world = World()
     world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
     world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=ANA, default_accountable=BEN)

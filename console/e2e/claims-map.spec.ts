@@ -23,6 +23,7 @@ async function expectAccessible(page: Page): Promise<void> {
 test.describe('Live, In use', () => {
   test.skip(realServer, 'The In use flows run on the fixture world until the server seeds the same moment.');
 
+  // AC-465: who holds which part and who waits, one card per source
   test('answers who holds which part and who waits for it, one card per source', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');

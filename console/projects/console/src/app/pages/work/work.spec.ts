@@ -260,6 +260,7 @@ describe('WorkPage', () => {
     expect(await sheetLinks('RS-1')).toEqual([['Open the item', '/items/RS-1']]);
   });
 
+  // AC-371 (in part: teams after people, Find a person): Give to… lists people with their load and says what changes first
   it('gives a card with Give to…: the people with their load, then what changes, and the move with the reason', async () => {
     const {fixture, element, cardEl} = await render(boardOf([interview, volumes]));
     cardEl('DAT-1').querySelector<HTMLButtonElement>('.grab button')!.click();

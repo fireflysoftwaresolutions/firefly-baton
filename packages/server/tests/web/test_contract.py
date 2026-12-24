@@ -152,6 +152,7 @@ def test_the_public_list_of_the_authentication_filter_is_the_contracts() -> None
 
 
 def test_every_route_is_an_operation_of_the_contract() -> None:
+    """AC-487: The served routes are the contract's operations."""
     table = operations()
     unknown = sorted(
         f"{route.method} {route.path} ({route.controller})"
@@ -162,6 +163,7 @@ def test_every_route_is_an_operation_of_the_contract() -> None:
 
 
 def test_every_route_carries_the_authorization_of_its_operation() -> None:
+    """AC-487: The served routes are the contract's operations."""
     table = operations()
     wrong: list[str] = []
     for route in routes():

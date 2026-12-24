@@ -108,6 +108,7 @@ describe('InUsePage', () => {
     await page.viewport(1440, 900);
   });
 
+  // AC-465: the page answers who holds and who waits
   it('answers with the claimed parts in their sources, who waits for what, and the claim that lapses', async () => {
     const {element} = await open();
     expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources');
@@ -133,6 +134,7 @@ describe('InUsePage', () => {
     expect(cards().map((card) => card.querySelector('[role=tree]')?.getAttribute('aria-label'))).toEqual(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'acme/fee-engine']);
   });
 
+  // AC-74 (in part: the tree of 300 paths): each part in use shows its holders, mode, lease and queue without a file list
   it('lists each part in use as one flat row, file › part, with its holders as pills and its last change', async () => {
     const {item} = await open();
     const reportId = 'src_pricing:doc:EU fee report.docx';

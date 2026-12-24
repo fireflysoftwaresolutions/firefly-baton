@@ -25,6 +25,7 @@ def enforcing(source_kind: str) -> World:
 async def test_a_contributors_root_claim_is_refused_with_who_may_claim_it_why_and_what_to_do(
     source_kind: str, whole: str
 ) -> None:
+    """AC-21 (in part: brace syntax 422 not here): The pattern language and the root are guarded."""
     world = enforcing(source_kind)
 
     with pytest.raises(Forbidden) as refused:

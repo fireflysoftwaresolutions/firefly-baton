@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_pyright_checks_the_sdk_source_in_strict_mode() -> None:
+    """AC-486: The SDK is typed and covers the contract."""
     configuration = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pyright"]
     assert "packages/sdk/src" in configuration["strict"]
     assert "packages" in configuration["include"]

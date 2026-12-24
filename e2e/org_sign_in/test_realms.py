@@ -73,6 +73,7 @@ def test_an_operator_account_without_the_second_factor_is_never_asked_for_it(ope
 
 
 def test_an_entra_tenant_sends_the_v2_claims_of_its_tenant(entra_acme_realm: EmulationRealm) -> None:
+    """AC-384 (in part: no real-tenant dates): The stand-ins prove the rules, and the real tenants are recorded."""
     claims = entra_acme_realm.id_token("omar@acme.example")
 
     assert claims["iss"] == entra_acme_realm.issuer.rstrip("/")
@@ -135,6 +136,7 @@ def test_the_other_tenant_signs_the_same_object_id_and_email_under_its_own_tenan
 
 
 def test_a_workspace_account_carries_its_hosted_domain_and_no_groups(google_realm: EmulationRealm) -> None:
+    """AC-384 (in part: no real-tenant dates): The stand-ins prove the rules, and the real tenants are recorded."""
     claims = google_realm.id_token("priya@lumen-research.example")
 
     assert (claims["hd"], claims["email"], claims["email_verified"]) == (

@@ -93,6 +93,7 @@ def test_a_past_board_names_nobody_before_the_request_was_opened(web: Web) -> No
 
 
 async def test_a_request_filed_under_a_project_the_reader_may_not_see_stays_hidden(web: Web) -> None:
+    """AC-365 (in part: queue length of the visible wait): Waits of a project you may not see stay hidden."""
     asked = asked_by_ben(web, "Source review for FR fees")
     hidden = await web.harness.portfolio.register_project(
         principal(ANA),

@@ -83,6 +83,7 @@ async def test_a_member_maps_their_own_identity_and_an_unmapped_one_becomes_a_pl
 
 
 async def test_a_second_import_finds_the_same_members_and_devices() -> None:
+    """AC-116 (in part: no 0 new, 0 changed report): A second import changes nothing."""
     world = World()
     ana = world.caller(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=3))
     mapping = {ANA_LAPTOP: IdentityMapping("ana-lima")}

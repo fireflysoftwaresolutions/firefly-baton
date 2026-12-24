@@ -159,7 +159,9 @@ async def test_a_claim_list_reads_the_readers_project_roles_once_whatever_the_nu
 
 
 async def test_a_claim_lists_pages_and_cursors_name_only_claims_the_reader_may_see() -> None:
-    """The projects are filtered in the read itself: a page that ended on a claim of a project the reader may not
+    """AC-72 (in part: the default page size).
+
+    The projects are filtered in the read itself: a page that ended on a claim of a project the reader may not
     see handed out its time and id in the cursor (a cursor is base64 JSON, D185)."""
     world = World()
     claims = [(await world.claim(BEN_CALLER, f"src/part-{n}/**")).claim for n in range(5)]

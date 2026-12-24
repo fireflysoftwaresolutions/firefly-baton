@@ -313,6 +313,7 @@ async def test_the_note_reads_its_sections_and_generated_facts_as_they_were(
     issue: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
+    """AC-489 (in part: no count after a close): A note's generated part comes from the records."""
     await join_team(baton, organization)
     token = await issue(organization)
     url, study = application.url, encode("prj", organization.project_id)

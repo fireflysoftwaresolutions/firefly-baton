@@ -240,6 +240,7 @@ async def test_concurrent_first_uses_of_a_source_agree_on_one_row(portfolio: Any
 
 
 async def test_bindings_of_one_source_never_overlap(portfolio: Any, organization: Any) -> None:
+    """AC-470: A source is split between projects only by disjoint prefixes."""
     bindings = SqlBindings()
     other = project_of(organization, f"{organization.slug}/other")
     await in_unit(settings(organization), lambda: projects.add(other))

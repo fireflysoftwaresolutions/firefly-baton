@@ -394,6 +394,7 @@ def test_verify_state_of_a_project_nobody_can_see_answers_404(verifying: Verifyi
 
 
 def test_a_retried_verification_replays_its_first_answer(verifying: Verifying) -> None:
+    """AC-250 (in part: another body refused, claim command): A retried command answers the first answer."""
     headers = bearer("ida", **{"Idempotency-Key": "nightly-2026-12-22"})
     first = answer(
         verifying.client.post("/v1/journal/state-verifications", json={}, headers=headers), "verifyState", 200

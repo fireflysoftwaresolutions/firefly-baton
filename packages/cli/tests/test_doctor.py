@@ -326,7 +326,7 @@ def test_codex_hooks_without_their_table_are_repaired(
 def test_codex_hooks_it_does_not_trust_are_named_and_left_to_the_person(
     sandbox: dict[str, str], repository: Path, server: FakeServer, codex: Path, status: str
 ) -> None:
-    """Trusting a hook is the person's decision in Codex's /hooks; doctor --repair never makes it."""
+    """AC-146: Trusting a hook is the person's decision in Codex's /hooks; doctor --repair never makes it."""
     _signed_in(sandbox, server)
     _install(sandbox, repository, "--codex")
     (codex / "trust.txt").write_text(status, encoding="utf-8")
