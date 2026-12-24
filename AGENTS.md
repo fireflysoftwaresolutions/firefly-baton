@@ -134,9 +134,11 @@ Run the narrowest tests for what you changed first; the full suite once before a
 - Contract tests: server answers validate against `contracts/openapi.yaml`; MCP structured content equals the REST
   answer; hook parsers match the recorded fixtures in `packages/cli/tests/fixtures/hosts/`.
 - Deterministic: fixed clocks in unit tests (the database clock port), no sleeps, no order dependence.
-- Every test must be able to fail for a real bug.
+- Every test must be able to fail for a real bug. Write it first: run it and read the failure for the right reason,
+  then write the code.
 - Prove it without git: `uv run python tools/prove_in_copy.py --test <test> --mutant|--without|--baseline …` runs
-  the tests in a copy, unchanged and once per change ([how](docs/development.md#prove-that-a-test-can-fail)).
+  the tests in a copy, unchanged and once per change ([how](docs/development.md#prove-that-a-test-can-fail)). A
+  reviewer proving committed code adds `--from-head`, so other people's uncommitted edits cannot move a mutant's line.
 
 ## Conventions
 
