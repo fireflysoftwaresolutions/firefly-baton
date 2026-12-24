@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -114,6 +114,15 @@ class Journal:
         if self._reader is None:
             raise RuntimeError("the journal was built without a reader")
         return await self._reader.entries(org_id, query, page, position=position)
+
+    async def sessions_that_wrote(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], since: dt.datetime, *, position: int | None = None
+    ) -> frozenset[uuid.UUID]:
+        """Of ``session_ids``, those a journal entry recorded at or after ``since`` names, whose subject is not a
+        session, in one read; as of ``position``, of the entries committed by then."""
+        if self._reader is None:
+            raise RuntimeError("the journal was built without a reader")
+        return await self._reader.sessions_that_wrote(org_id, session_ids, since, position=position)
 
     async def texts(self, org_id: uuid.UUID, text_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, TextView]:
         if self._texts is None:

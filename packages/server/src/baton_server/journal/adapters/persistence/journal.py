@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from typing import Any
 
 from pyfly.container import repository
@@ -511,6 +511,16 @@ class ChainRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID]]
         last = kept[-1]
         return Page(items, Cursor((last[0], str(last[1]), last[2]), None).encode())
 
+    async def sessions_that_wrote(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], since: dt.datetime, *, position: int | None = None
+    ) -> frozenset[uuid.UUID]:
+        """One read on ``journal_entries_session_ix`` (:func:`sessions_that_wrote_statement`)."""
+        if not session_ids:
+            return frozenset()
+        statement = sessions_that_wrote_statement(org_id, session_ids, since, as_of=position)
+        found = (await self._require_session().scalars(statement)).all()
+        return frozenset(session_id for session_id in found if session_id is not None)
+
     async def _positioned_keys(
         self,
         org_id: uuid.UUID,
@@ -853,6 +863,29 @@ def unpositioned_keys_statement(
         .order_by(entry.chain_id, entry.seq.desc())
         .limit(wanted)
     )
+
+
+def sessions_that_wrote_statement(
+    org_id: uuid.UUID, session_ids: Collection[uuid.UUID], since: dt.datetime, *, as_of: int | None
+) -> Select[uuid.UUID | None]:
+    """The sessions among ``session_ids`` that an entry recorded at or after ``since`` names, whose subject is not a
+    session (a sign-in that only read touches only its own row), each once; as of ``as_of``, of the entries whose
+    transaction's position is at or below it and of those without a kept position, as ``entries`` reads them."""
+    entry = JournalEntryModel
+    criteria: list[ColumnElement[bool]] = [
+        entry.org_id == org_id,
+        entry.session_id.in_(sorted(session_ids)),
+        entry.recorded_at >= since,
+        entry.subject_type != "session",
+    ]
+    if as_of is not None:
+        criteria.append(
+            or_(
+                exists().where(_transaction_of(entry), JournalTransactionModel.position <= as_of),
+                not_(exists().where(_transaction_of(entry))),
+            )
+        )
+    return select(entry.session_id).where(*criteria).distinct()
 
 
 def _checkpoint(row: JournalCheckpointModel) -> Checkpoint:

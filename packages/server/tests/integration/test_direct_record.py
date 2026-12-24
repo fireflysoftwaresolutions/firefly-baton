@@ -15,14 +15,18 @@ her laptop, beside her Claude Code there.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from baton_protocol.ids import decode, encode
+from baton_server.execution.application.ports import SessionRepository
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.identity.application.authentication import Authenticator
 from baton_server.identity.application.ports import TokenStore
@@ -603,3 +607,43 @@ async def test_the_board_and_the_briefing_list_a_direct_session_only_as_presence
     others = [session["id"] for session in briefing["live_sessions"]]
     assert (idle in listed, idle in others) == (False, False)
     assert (terminal in listed, terminal in others) == (True, True)
+
+
+@contextlib.contextmanager
+def journal_reads() -> Iterator[list[str]]:
+    """The statements sent while the block runs that read journal entries."""
+    sent: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool) -> None:
+        if "journal_entries" in statement:
+            sent.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+
+
+async def test_telling_which_direct_sessions_wrote_reads_the_journal_as_often_for_six_sessions_as_for_two(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """getPresence, reportWho, the briefing and the board ask which direct sessions wrote lately: one grouped read
+    of the journal, however many direct sessions there are."""
+    noor = await add_member(baton, organization, "Noor Haddad")
+    token = await issue(organization, member=noor)
+    terminals = [await started(application, token, organization, "direct") for _ in range(6)]
+    repository, sessions = application.bean(SessionRepository), application.bean(SessionService)
+    clock = application.bean(DatabaseClock)
+
+    async def reads_for(ids: list[uuid.UUID]) -> int:
+        async def read() -> int:
+            found = [session for session in [await repository.get(organization.id, i) for i in ids] if session]
+            now = await clock.now()
+            with journal_reads() as sent:
+                await sessions.direct_writers(organization.id, found, now)
+            return len(sent)
+
+        return await application.in_unit(organization.id, noor.member_id, read)
+
+    assert await reads_for(terminals[:2]) == await reads_for(terminals)

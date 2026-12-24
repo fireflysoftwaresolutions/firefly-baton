@@ -82,6 +82,7 @@ async def append_one(
     paths: tuple[JournalPath, ...] = (),
     member_id: uuid.UUID | None = None,
     trust: TrustLevel = TrustLevel.DEVICE_HOOK,
+    session_id: uuid.UUID | None = None,
 ) -> Entry:
     chain_id = await port.chain_id(org.id, chain)
     head = await port.lock_head(org.id, chain_id)
@@ -93,7 +94,12 @@ async def append_one(
         recorded_at=await clock.now(),
         project_id=org.project_id if chain.kind is ChainKind.PROJECT else None,
         attribution=Attribution(
-            org.id, trust, member_id=member_id or org.member_id, agent_id=org.agent_id, device_id=org.device_id
+            org.id,
+            trust,
+            member_id=member_id or org.member_id,
+            agent_id=org.agent_id,
+            device_id=org.device_id,
+            session_id=session_id,
         ),
         text_ids=[uuid.uuid4() for _ in event.texts],
         client=ClientInfo(seq=7, time=dt.datetime(2026, 12, 21, 9, 30, tzinfo=dt.UTC), outage=True),
@@ -648,3 +654,39 @@ async def test_an_entry_cursor_of_another_form_is_refused(journal: ApplicationCo
     by_time = Cursor(("2026-12-21T09:00:00+00:00",), uuid.uuid4()).encode()
     with pytest.raises(ValidationFailed, match="cursor"):
         await labels(organization, PageRequest.of(10, by_time))
+
+
+async def test_the_sessions_that_wrote_since_a_time_are_those_an_entry_names_about_something_else(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    """An entry about the session itself (its start, a heartbeat) is no write; as of a position, the entries
+    committed by then count, and those without a kept position counted at every moment."""
+    chain = ChainRef.project(organization.project_id)
+    earlier, wrote, only_itself, retained, silent = (uuid.uuid4() for _ in range(5))
+    await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(1), session_id=earlier))
+    since = await in_unit(settings(organization), clock.now, read_only=True)
+    before_the_writes = await head_position(organization)
+    await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(2), session_id=wrote))
+    about_itself = DomainEvent("session.heartbeat", "session", only_itself, {})
+    await in_unit(settings(organization), lambda: append_one(organization, chain, about_itself, session_id=only_itself))
+    async with baton.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        await connection.execute(
+            "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, "
+            "subject_id, trust, payload, prev_hash, hash, txn_id, session_id) VALUES ($1, $2, 1, now(), $3, "
+            "'label.created', 'label', 'retained', 'imported', '{}', $4, $4, NULL, $5)",
+            organization.id,
+            await new_chain(baton, organization),
+            uuid.uuid4(),
+            bytes(32),
+            retained,
+        )
+    asked = [earlier, wrote, only_itself, retained, silent]
+
+    async def read(position: int | None) -> frozenset[uuid.UUID]:
+        return await reader.sessions_that_wrote(organization.id, asked, since, position=position)
+
+    now = await in_unit(settings(organization), lambda: read(None), read_only=True, snapshot=True)
+    then = await in_unit(settings(organization), lambda: read(before_the_writes), read_only=True, snapshot=True)
+    assert now == {wrote, retained}
+    assert then == {retained}

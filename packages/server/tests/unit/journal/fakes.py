@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from typing import Any
 
 from baton_server.identity.domain.history import HistoryOperation, permit_history_read
@@ -129,6 +129,20 @@ class MemoryJournal:
         ]  # readable_projects is left to the service's own check, as the database's filter is not written yet
         rows.sort(key=lambda entry: (entry.recorded_at, entry.id), reverse=True)
         return page_of(rows[: page.limit + 1], page, lambda row: Cursor(None, row.id))
+
+    async def sessions_that_wrote(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], since: dt.datetime, *, position: int | None = None
+    ) -> frozenset[uuid.UUID]:
+        """The memory journal keeps no history, so ``position`` reads the same."""
+        return frozenset(
+            session_id
+            for entries in self.entries_by_chain.values()
+            for entry in entries
+            if (session_id := entry.attribution.session_id) is not None
+            and session_id in session_ids
+            and entry.recorded_at >= since
+            and entry.subject_type != "session"
+        )
 
     async def walk(
         self, org_id: uuid.UUID, chain_id: uuid.UUID, from_seq: int, to_seq: int

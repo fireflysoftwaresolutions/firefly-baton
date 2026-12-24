@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -90,6 +90,13 @@ class ChainReader(Protocol):
         self, org_id: uuid.UUID, query: EntryQuery, page: PageRequest, *, position: int | None = None
     ) -> Page[Entry]:
         """In commit-position order, newest first, then chain, then sequence newest first (``x-baton-sort``)."""
+        ...
+
+    async def sessions_that_wrote(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], since: dt.datetime, *, position: int | None = None
+    ) -> frozenset[uuid.UUID]:
+        """Of ``session_ids``, those that a journal entry recorded at or after ``since`` names, whose subject is not
+        a session, in one read; as of ``position``, of the entries committed by then."""
         ...
 
     def walk(
