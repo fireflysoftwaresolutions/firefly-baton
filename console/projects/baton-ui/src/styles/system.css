@@ -530,6 +530,8 @@ dialog.wide{max-width:min(760px,calc(100vw - 32px))}
 .choice .opt .explain{grid-column:2;font:var(--type-caption);color:var(--muted)}
 @media (max-width:759px){
   dialog:modal{max-width:100vw;width:100vw;max-height:100dvh;height:100dvh;margin:0;border:0;border-radius:0}
+  /* The menu stays a drawer beside a strip of the page, not a full-screen dialog. */
+  dialog.drawer:modal{width:min(300px,86vw);border-inline-end:1px solid var(--border)}
   .dlg{padding:var(--space-4)}
   .dlg .actions .btn{flex:1}
 }

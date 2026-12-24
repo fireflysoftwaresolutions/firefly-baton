@@ -19,6 +19,18 @@ async function openFromSidebar(page: Page, isMobile: boolean, zone: string, link
 }
 
 test.describe('Journeys', () => {
+  test('on a phone the menu opens as a drawer, with the page still in view beside it', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'Only a phone has the menu.');
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    await page.getByRole('button', {name: 'Open the menu'}).click();
+    const drawer = page.getByRole('dialog', {name: 'Menu'});
+    await expect(drawer).toBeVisible();
+    const box = (await drawer.boundingBox())!;
+    expect(box.x).toBe(0);
+    expect(box.width).toBeLessThanOrEqual(300);
+  });
+
   test('a lead gives a step to someone else: Inbox, Work, Give to…', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
