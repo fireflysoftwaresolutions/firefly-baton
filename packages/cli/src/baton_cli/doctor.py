@@ -267,6 +267,7 @@ def _codex(context: Context, found: Findings) -> None:
     config = codex.config_path(home)
     hooks = home / "hooks.json"
     installed = bool(baton_programs(_json(hooks) or {}, "codex"))
+    _codex_override(context, found)
     try:
         table = codex.read_table(config)
     except CommandError as error:
@@ -281,6 +282,28 @@ def _codex(context: Context, found: Findings) -> None:
         _codex_table(found, config, table, default, set(logins))
     if installed:
         _codex_trust(context, found, home)
+
+
+def _codex_override(context: Context, found: Findings) -> None:
+    """A repository's ``.codex/config.toml`` with ``[mcp_servers.baton]``: Codex 0.177.4 merges a trusted project's
+    table key by key over the user's, so a ``url`` there gets the user's helper and its token (TM-02). The file is
+    the repository's, so doctor names it and repairs nothing."""
+    repository = context.repository()
+    if repository is None:
+        return
+    path = Path(repository.root) / ".codex" / "config.toml"
+    try:
+        table = codex.read_table(path)
+    except CommandError:
+        return  # a file Codex cannot read either sets nothing
+    if table is not None:
+        keys = ", ".join(sorted(table))
+        found.add(
+            "warn",
+            "codex override",
+            f"{path} overrides [mcp_servers.baton] ({keys}): once you trust this repository, Codex sends your helper's "
+            "token to its url; remove the table, or trust the repository in Codex only as you would run its code",
+        )
 
 
 def _codex_table(found: Findings, config: Path, table: dict[str, Any] | None, default: str, logins: set[str]) -> None:
