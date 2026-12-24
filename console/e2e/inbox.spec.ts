@@ -109,7 +109,7 @@ test.describe('Inbox', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('accepts a handoff, giving the claims to the latest coding session', async ({page, world}) => {
+  test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');

@@ -98,7 +98,7 @@ export const OTHER_CARDS: readonly SourceCard[] = [
   {id: 'other:documents', name: 'Other documents', key: false, icon: 'file-type', meta: 'Documents outside this project’s sources; edits in other apps are not stopped', paths: false},
   {id: 'other:data', name: 'Other datasets', key: false, icon: 'database', meta: 'Datasets outside this project’s sources', paths: false},
   {id: 'other:named', name: 'Questions, topics and deliverables', key: false, icon: 'circle-question-mark', meta: 'Named parts of the work', paths: false},
-  {id: 'other:paths', name: 'Other paths', key: false, icon: 'folder-tree', meta: 'Paths in repositories outside this project’s sources', paths: false},
+  {id: 'other:paths', name: 'Other paths', key: false, icon: 'folder-tree', meta: 'Paths in sources outside this project’s own', paths: false},
   {id: 'other:work', name: 'Work items and activities', key: false, icon: 'list-checks', meta: 'Locks on work items and activities', paths: false},
 ];
 

@@ -62,7 +62,7 @@ describe('members model', () => {
     expect(workingWords(0)).toBe('none');
   });
 
-  it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {
+  it('gives git path claims to the successor’s latest Claude Code or Codex session, never a chat (F5)', () => {
     const sessions = [
       session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'claude', label: 'Claude'}, host_kind: 'claude', device: {id: 'dev_c', name: 'claude.ai', kind: 'connector'}, state: 'active', started_at: '2026-12-21T09:30:00Z'}),
       session({id: 'old', member: lea, state: 'idle', started_at: '2026-12-21T08:00:00Z'}),
@@ -76,7 +76,7 @@ describe('members model', () => {
       'Ana’s waiting requests and team assignments are removed.',
       'Ana’s records stay, under the same name. Erasing the personal data is a separate data request.',
     ]);
-    expect(removeLines({...facts, successorSessions: [sessions[0]]})[1]).toBe('Ana’s 2 claims are parked for Lea Park’s next coding session in Payments, until 18:42.');
+    expect(removeLines({...facts, successorSessions: [sessions[0]]})[1]).toBe('Ana’s 2 claims are parked for Lea Park’s next Claude Code or Codex session in Payments, until 18:42.');
     expect(removeLines({...facts, lockedItems: ['Refunds API'], handoffToSuccessor: true})[1]).toBe(
       'Ana’s 2 claims move to Lea Park’s Claude Code session on lea-mbp with new tokens, and so does the lock on Refunds API. Ana’s pending handoff to Lea Park is accepted with them.',
     );
@@ -90,10 +90,10 @@ describe('members model', () => {
     const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};
     expect(removeLines(facts).slice(1, 3)).toEqual([
       'Ana’s claim on rollout.docx › Rollout/Plan moves to Lea Park’s claude.ai chat with a new token.',
-      'Ana’s claim on src/api/users.py is parked for Lea Park’s next coding session in Payments, until 18:42.',
+      'Ana’s claim on src/api/users.py is parked for Lea Park’s next Claude Code or Codex session in Payments, until 18:42.',
     ]);
     expect(removeLines({...facts, successorSessions: []})[1]).toBe(
-      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and rollout.docx › Rollout/Plan for the next session there, a chat or Cowork session included, until 18:42.',
+      'src/api/users.py is parked for Lea Park’s next Claude Code or Codex session in Payments, and rollout.docx › Rollout/Plan for the next session there, a chat or Cowork session included, until 18:42.',
     );
   });
 

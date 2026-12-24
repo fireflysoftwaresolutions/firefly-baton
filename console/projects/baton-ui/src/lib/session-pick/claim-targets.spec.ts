@@ -48,7 +48,7 @@ describe('where accepted claims go', () => {
     expect(isCodingSession(chat)).toBe(false);
   });
 
-  it('puts the next coding session first when no coding session is live', () => {
+  it('puts the next Claude Code or Codex session first when no coding session is live', () => {
     const {choices, preselected} = claimTargets([chat], null, carried);
     expect(ids(choices)).toEqual(['next', 'ses_lea_chat']);
     expect(preselected?.kind).toBe('next');
@@ -63,7 +63,7 @@ describe('where accepted claims go', () => {
       'When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it. They end 10 minutes after the chat’s last call to baton, at 10:50 unless you use it again, and then Ben Okafor gets src/api/users.py. You become the assignee of Refunds API, and you own its run.',
     );
     expect(acceptOutcome({kind: 'next'}, facts)).toBe(
-      'baton parks src/api/** and docs/refunds.md for you: others see them as parked for you and wait behind them. Your next coding session in Payments adopts them with new tokens. If none starts by 18:42 (Payments’ maximum hold of 8 hours), they expire and Ben Okafor gets src/api/users.py. Your inbox warns you 10 minutes before. When you accept, you become the assignee of Refunds API, and you own its run.',
+      'baton parks src/api/** and docs/refunds.md for you: others see them as parked for you and wait behind them. Your next Claude Code or Codex session in Payments adopts them with new tokens. If none starts by 18:42 (Payments’ maximum hold of 8 hours), they expire and Ben Okafor gets src/api/users.py. Your inbox warns you 10 minutes before. When you accept, you become the assignee of Refunds API, and you own its run.',
     );
   });
 
@@ -74,16 +74,16 @@ describe('where accepted claims go', () => {
     expect(preselected?.kind).toBe('split');
     const plain = {...facts, claims: mixed, firstWaiters: [], items: [], runs: 0};
     expect(acceptOutcome(preselected, plain)).toBe(
-      'When you accept, your claude.ai chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your claude.ai chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
     );
     expect(acceptToast(preselected, mixed, 'Payments', '18:42')).toBe(
-      'Accepted. Your claude.ai chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
+      'Accepted. Your claude.ai chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
     );
     expect(acceptOutcome({kind: 'session', session: claudeAi}, plain, {code: '10:52', other: '10:42'})).toBe(
       'When you accept, your claude.ai chat holds src/api/users.py and rollout.docx › Rollout/Plan with new tokens. Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again; rollout.docx › Rollout/Plan lasts 60 minutes after that call and renews while you use it.',
     );
     expect(acceptOutcome({kind: 'next'}, plain)).toContain(
-      'Your next coding session in Payments adopts src/api/users.py, and your next session there, a chat or Cowork session included, adopts rollout.docx › Rollout/Plan, with new tokens.',
+      'Your next Claude Code or Codex session in Payments adopts src/api/users.py, and your next session there, a chat or Cowork session included, adopts rollout.docx › Rollout/Plan, with new tokens.',
     );
   });
 
@@ -118,7 +118,7 @@ describe('where accepted claims go', () => {
     const picked = claimTargets([coding, elsewhere, inPricing], null, docs);
     expect(ids(picked.choices)).toEqual(['ses_lea_cc', 'ses_lea_web', 'ses_ben_cowork']);
     expect(picked.preselected?.kind === 'session' && picked.preselected.session.id).toBe('ses_ben_cowork');
-    // Path claims still go to the latest coding session, whatever source a chat works in.
+    // Path claims still go to the latest Claude Code or Codex session, whatever source a chat works in.
     const paths = claimTargets([coding, inPricing], null, [{...users, source: pricing}]);
     expect(paths.preselected?.kind === 'session' && paths.preselected.session.id).toBe('ses_lea_cc');
   });
@@ -145,7 +145,7 @@ describe('where accepted claims go', () => {
 
   it('names where the claims went in the toast', () => {
     expect(acceptToast({kind: 'session', session: coding}, carried, 'Payments', null)).toBe('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
-    expect(acceptToast({kind: 'next'}, carried, 'Payments', '18:42')).toBe('Accepted. src/api/** and docs/refunds.md are parked for your next coding session in Payments, until 18:42.');
+    expect(acceptToast({kind: 'next'}, carried, 'Payments', '18:42')).toBe('Accepted. src/api/** and docs/refunds.md are parked for your next Claude Code or Codex session in Payments, until 18:42.');
     expect(acceptToast({kind: 'session', session: chat}, carried, 'Payments', null)).toBe('Accepted. Your Claude chat holds src/api/** and docs/refunds.md now.');
   });
 
