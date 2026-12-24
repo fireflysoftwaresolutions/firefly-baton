@@ -3756,7 +3756,7 @@ export interface paths {
         put?: never;
         /**
          * Propose a handoff; carried claims follow its window (R35.5)
-         * @description The carried claims are the claims the sender names plus her own locks of the carried items; each follows the handoff's expiry and journals claim.carried (R35.11). The sender reaches a claim as renewClaim says (D664): the token of the session that holds it; for a claim held by a session, a token of her bound to no session and her console sign-in, but a delegated token only for a claim its own service account holds; a work item lock from any token of hers. Reach is checked first: a named claim she does not reach answers 404 not-found as an unknown claim does, whatever its state, so no refusal tells a caller that another session's claim exists (D699). Of the claims she reaches, one no longer live answers 409 claim-no-longer-held, and so does a parked claim, which its member adopts instead; one carried by another pending handoff answers 409 carried-elsewhere. Any refusal proposes nothing and carries no claim.
+         * @description The carried claims are the claims the sender names plus her own locks of the carried items; each follows the handoff's expiry and journals claim.carried (R35.11). The sender reaches a claim as renewClaim says (D664): the token of the session that holds it; for a claim held by a session, a token of her bound to no session and her console sign-in, but a delegated token only for a claim its own service account holds; a work item lock from any token of hers. Reach is checked first: a named claim she does not reach answers 404 not-found as an unknown claim does, whatever its state, so no refusal tells a caller that another session's claim exists (D699). Of the claims she reaches, one no longer live answers 409 claim-no-longer-held, and so does a parked claim, which its member adopts instead; one carried by another pending handoff answers 409 carried-elsewhere. A receiver.agent that names a person's direct record answers 422 validation on /receiver/agent, "That is the person, not an agent: name the member." (D726, D729). Any refusal proposes nothing and carries no claim.
          */
         post: operations["createHandoff"];
         delete?: never;
@@ -3883,7 +3883,10 @@ export interface paths {
         /** List requests sent or received */
         get: operations["listRequests"];
         put?: never;
-        /** Ask a member, team or agent (R37.2) */
+        /**
+         * Ask a member, team or agent (R37.2)
+         * @description A to_agent that names a person's direct record (host_kind direct, her console sign-in or her CLI in a terminal) answers 422 validation on /to_agent, "That is the person, not an agent: name the member.", and stores nothing: the direct record is the person, never an agent (D726, D729).
+         */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
