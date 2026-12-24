@@ -20,6 +20,7 @@ from baton_server.execution.application.sessions import SessionService, SessionS
 from baton_server.execution.domain.sessions import PartKind, WorkPlace
 from baton_server.identity.application.authentication import Authenticator
 from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_item_as_of import outsider
 from packages.server.tests.integration.test_live_as_of import session_in_project
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
@@ -251,6 +252,47 @@ async def test_a_projects_reports_as_of_a_moment_before_it_existed_answer_that_i
     assert {name: answer.status_code for name, answer in now.items()} == {"project": 200, "standup": 200, "who": 200}
     assert {name: answer.status_code for name, answer in then.items()} == {"project": 404, "standup": 404, "who": 404}
     assert all("did_not_exist_as_of" in answer.json() for answer in then.values()), [a.text for a in then.values()]
+
+
+async def test_a_hidden_or_unknown_projects_reports_as_of_a_moment_answer_the_plain_not_found(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """Who may see a project is decided now, before anything about its past: a person outside the team reads the
+    project report, the standup and who's working as of a moment, for the team's field survey registered after it and
+    for an id no project has, and each answers the plain 404, never ``did_not_exist_as_of``, so the reader learns
+    nothing of whether a project hidden from them existed then."""
+    token = await issue(organization)
+    stranger = await issue(organization, member=await outsider(baton, organization))
+    url = application.url
+    since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    async with http(token) as rest:
+        moment = (await rest.get(f"{url}/v1/reports/overview")).headers["Baton-Journal-Position"]
+        field = await sent(
+            rest,
+            f"{url}/v1/projects",
+            {
+                "key": f"{organization.slug}/field-survey",
+                "name": "Field survey",
+                "team": encode("team", organization.team_id),
+                "visibility": "team",
+            },
+        )
+    answers = {}
+    async with http(stranger) as rest:
+        for project in (field["id"], encode("prj", uuid.uuid4())):
+            reads = {
+                "project": (f"{url}/v1/reports/project", {"project": project, "days": 7}),
+                "standup": (f"{url}/v1/reports/standup", {"project": project, "since": since}),
+                "who": (f"{url}/v1/reports/who", {"project": project}),
+            }
+            for name, (path, query) in reads.items():
+                answers[name, project] = await rest.get(path, params={**query, "as_of": moment})
+    assert {key: answer.status_code for key, answer in answers.items()} == dict.fromkeys(answers, 404)
+    assert [key for key, answer in answers.items() if "did_not_exist_as_of" in answer.json()] == []
+    assert {answer.json()["slug"] for answer in answers.values()} == {"not-found"}
 
 
 async def session_at(running: Running, token: str, org: Organization, folder: str) -> str:
