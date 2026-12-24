@@ -572,7 +572,7 @@ async def test_deactivation_ends_tokens_and_names_the_successor() -> None:
 
 async def test_a_placeholder_merges_into_an_active_person_once() -> None:
     """AC-189 (in part: dialog wording, lessons stay unconfirmed, journal reason): A placeholder is merged into a
-    member, with its counts and no way back."""
+    member, with its counts and no way back. AC-117 (in part: the merge of a placeholder into its member later)."""
     world = Directory()
     placeholder = Member(
         ORG,

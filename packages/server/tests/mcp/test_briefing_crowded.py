@@ -67,7 +67,8 @@ async def test_a_crowded_start_shows_the_handoff_first_five_now_items_and_7_more
 ) -> None:
     """AC-111: a pending handoff for Ana, 12 Now items, 8 items locked by others and 6 matching lessons; Ana's
     session starts. The briefing begins with the handoff, lists 5 Now items and "7 more", lists at most 3 lessons,
-    and the whole text, the session handle included, is at most 2,000 characters."""
+    and the whole text, the session handle included, is at most 2,000 characters. AC-127 (in part: the handoff is
+    the briefing's first section, under its title line): a pending handoff opens the briefing."""
     await join_team(baton, organization)
     ben = await add_member(baton, organization, "Ben")
     ana_token, ben_token = await issue(organization), await issue(organization, member=ben)

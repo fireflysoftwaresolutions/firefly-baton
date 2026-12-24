@@ -128,6 +128,8 @@ async def test_a_first_import_applies_every_record_once(world: World) -> None:
 
 
 async def test_a_second_import_of_the_same_repository_changes_nothing(world: World) -> None:
+    """AC-116 (in part: the report counts per kind, with no "0 new, 0 changed" line): A second import changes
+    nothing: no record is created or changed, and nothing more is journaled."""
     await world.run(fixture_records())
     calls, entries = len(world.targets.calls), len(world.journal.of_type("imported.audit_record"))
     report = await world.run(fixture_records())

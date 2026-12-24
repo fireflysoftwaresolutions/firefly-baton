@@ -62,6 +62,8 @@ class World:
 
 
 async def test_a_member_maps_their_own_identity_and_an_unmapped_one_becomes_a_placeholder() -> None:
+    """AC-117 (in part: the placeholder is named "unmapped person 1", not "unmapped: <identity>"): An unknown
+    identity becomes a placeholder."""
     world = World()
     ana = world.caller(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=3))
 
