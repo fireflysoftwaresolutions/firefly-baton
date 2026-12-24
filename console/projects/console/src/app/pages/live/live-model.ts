@@ -312,7 +312,8 @@ export function doingLink(row: SessionRow): {readonly path: readonly string[]; r
 /** Where a session works, as its row shows it: the source's icon, then the source and its part. */
 export interface SessionPlace {
   readonly icon: IconName;
-  readonly parts: readonly {readonly text: string; readonly key: boolean}[];
+  /** Each part as it reads; tip is the whole address of a source the server knows only by its address. */
+  readonly parts: readonly {readonly text: string; readonly key: boolean; readonly tip?: string}[];
 }
 
 const SOURCE_ICONS: Record<string, IconName> = {
@@ -326,12 +327,27 @@ const SOURCE_ICONS: Record<string, IconName> = {
 /** Code type only for a repository's paths and branches; a dataset, a table and a folder read as words (D266). */
 const KEY_PARTS = new Set(['path', 'branch']);
 
+/** A source's name that is its address: the server names only folder and corpus sources (D902). */
+const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/** An address's last part: "https://github.com/acme/fee-engine.git" → "fee-engine", "postgresql://warehouse/sales.orders" → "sales.orders". */
+function addressName(address: string): string {
+  const segments = address.replace(ADDRESS, '').replace(/[?#].*$/, '').split('/').filter(Boolean);
+  const last = (segments.at(-1) ?? address).replace(/\.git$/, '');
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
 /** "acme-analytics › sales.orders", "Pricing › EU fee report.docx", "acme/fee-engine › feat/eu-fee-caps". */
 export function sessionPlace(session: Session, projectKey: string | null = null): SessionPlace | null {
   const place = session.place;
   if (place?.source) {
     const source = place.source;
-    const parts = [{text: source.name, key: source.kind === 'git'}];
+    const key = source.kind === 'git';
+    const parts: {text: string; key: boolean; tip?: string}[] = [ADDRESS.test(source.name) ? {text: addressName(source.name), key, tip: source.name} : {text: source.name, key}];
     if (place.part) parts.push({text: place.part.label, key: KEY_PARTS.has(place.part.kind)});
     return {icon: SOURCE_ICONS[source.kind] ?? 'link', parts};
   }

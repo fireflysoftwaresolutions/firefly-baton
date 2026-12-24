@@ -143,6 +143,32 @@ test.describe('Live', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('names a source the server knows only by its address by its last part, the whole address on hover (D902)', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    // The server names only folder and corpus sources; a git source reaches the console as its address.
+    let changed = '';
+    await page.route('**/v1/reports/who*', async (route) => {
+      const response = await route.fetch();
+      const report = (await response.json()) as {sessions: {session: {id: string; place?: {source?: {name: string} | null} | null}}[]};
+      const row = report.sessions.find((one) => one.session.place?.source);
+      if (row?.session.place?.source) {
+        row.session.place.source.name = 'https://github.com/acme/fee-engine.git';
+        changed = row.session.id;
+      }
+      await route.fulfill({response, json: report});
+    });
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const people = page.getByRole('region', {name: 'People'});
+    await expect(people.locator('.row-item').first()).toBeVisible();
+    expect(changed).not.toBe('');
+    const source = people.locator('.c-place').getByText('fee-engine', {exact: true});
+    await expect(source).toHaveCount(1);
+    await expect(people.locator('.c-place').filter({hasText: 'https://'})).toHaveCount(0);
+    await source.hover();
+    await expect(page.locator('.tip')).toHaveText('https://github.com/acme/fee-engine.git');
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('marks a service account’s session filed under the person it acts for', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     // A service account runs Codex on ci-runner for Lea: its row sits in Lea's card, marked, never as Lea's own agent.

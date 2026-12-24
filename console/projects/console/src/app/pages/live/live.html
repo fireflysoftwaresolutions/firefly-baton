@@ -205,7 +205,7 @@
                     <span class="cell c-place">
                       @if (place(row.session); as place) {
                         <bt-icon [name]="place.icon" />
-                        <span class="trunc">@for (part of place.parts; track $index) {@if (!$first) {<span aria-hidden="true"> › </span><span class="vh">, </span>}<span [class.key]="part.key">{{ part.text }}</span>}</span>
+                        <span class="trunc">@for (part of place.parts; track $index) {@if (!$first) {<span aria-hidden="true"> › </span><span class="vh">, </span>}<span [class.key]="part.key" [btTip]="part.tip ?? ''">{{ part.text }}</span>}</span>
                       } @else {
                         <span class="trunc muted">Nowhere yet</span>
                       }

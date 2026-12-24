@@ -157,6 +157,27 @@ describe('board model', () => {
     expect(sessionPlace(session({id: 'ses_n', branch: null, place: null}))).toBeNull();
   });
 
+  it('names a document source the server knows only by its address by the address’s last part, the whole address its tip', () => {
+    const inShare = session({id: 'ses_s', place: {source: {id: 'src_s', kind: 'documents', name: 'https://acme.sharepoint.com/sites/pricing'}, part: {kind: 'document', label: 'EU fee report.docx'}}});
+    expect(sessionPlace(inShare)?.parts).toEqual([
+      {text: 'pricing', key: false, tip: 'https://acme.sharepoint.com/sites/pricing'},
+      {text: 'EU fee report.docx', key: false},
+    ]);
+  });
+
+  it('names a dataset source known only by its address by its table, the whole address its tip', () => {
+    const inWarehouse = session({id: 'ses_w', place: {source: {id: 'src_w', kind: 'dataset', name: 'postgresql://warehouse/sales.orders'}, part: null}});
+    expect(sessionPlace(inWarehouse)?.parts).toEqual([{text: 'sales.orders', key: false, tip: 'postgresql://warehouse/sales.orders'}]);
+  });
+
+  it('names a git source known only by its address by its repository, without .git, the whole address its tip', () => {
+    const inRepository = session({id: 'ses_g', place: {source: {id: 'src_g', kind: 'git', name: 'https://github.com/acme/fee-engine.git'}, part: {kind: 'branch', label: 'feat/eu-fee-caps'}}});
+    expect(sessionPlace(inRepository)?.parts).toEqual([
+      {text: 'fee-engine', key: true, tip: 'https://github.com/acme/fee-engine.git'},
+      {text: 'feat/eu-fee-caps', key: true},
+    ]);
+  });
+
   it('says what a session does: its activity, how long it is idle, when a stale one lapses, and the past without countdowns', () => {
     const now = new Date('2026-12-21T09:42:05Z');
     const clock = (at: Date) => at.toISOString().slice(11, 16);
