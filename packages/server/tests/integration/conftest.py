@@ -219,6 +219,26 @@ def prepare_database(cluster: Cluster, prefix: str, revision: str = "head") -> B
     return database
 
 
+DATABASE_GRANTS = """
+REVOKE ALL ON DATABASE "{name}" FROM PUBLIC;
+GRANT CONNECT ON DATABASE "{name}" TO baton_owner, baton_app, baton_readonly;
+"""
+"""What install.sql grants on the database itself: a copy takes the template's schemas and rows, not these."""
+
+
+def clone_database(cluster: Cluster, template: BatonDatabase, prefix: str) -> BatonDatabase:
+    """A new database as ``template`` is, copied by PostgreSQL in about a second instead of migrated again."""
+    name = f"{prefix}_{secrets.token_hex(5)}"
+    create = f'CREATE DATABASE "{name}" TEMPLATE "{template.name}" ENCODING \'UTF8\''
+    asyncio.run(_superuser_script(cluster, "postgres", create))
+    asyncio.run(_superuser_script(cluster, name, DATABASE_GRANTS.format(name=name)))
+    return BatonDatabase(cluster, name)
+
+
+def drop_database(cluster: Cluster, database: BatonDatabase) -> None:
+    asyncio.run(_superuser_script(cluster, "postgres", f'DROP DATABASE IF EXISTS "{database.name}" WITH (FORCE)'))
+
+
 def migrate(
     database: BatonDatabase, revision: str = "head", *, arguments: tuple[str, ...] = ()
 ) -> subprocess.CompletedProcess[str]:
@@ -241,25 +261,34 @@ def migrate(
 
 @pytest.fixture(scope="session")
 def database_factory(cluster: Cluster) -> Iterator[Callable[..., BatonDatabase]]:
-    """A new installed and migrated database, for tests that need one of their own (data sets, races). Every
-    database the session made is dropped when it ends, so a long-lived cluster (``BATON_TEST_POSTGRES_URL``) does not
-    fill up run after run."""
+    """A new installed and migrated database, for tests that need one of their own (data sets, races). The first
+    database at a revision is installed and migrated once, as a template nobody connects to; every database at that
+    revision is a copy of it, so a test file never pays for the migrations. Every database the session made is
+    dropped when it ends, so a long-lived cluster (``BATON_TEST_POSTGRES_URL``) does not fill up run after run."""
     made: list[BatonDatabase] = []
+    templates: dict[str, BatonDatabase] = {}
 
     def make(prefix: str, revision: str = "head") -> BatonDatabase:
-        database = prepare_database(cluster, prefix, revision)
+        if revision not in templates:
+            templates[revision] = prepare_database(cluster, f"baton_template_{revision}", revision)
+            made.append(templates[revision])
+        database = clone_database(cluster, templates[revision], prefix)
         made.append(database)
         return database
 
     yield make
     for database in reversed(made):
-        asyncio.run(_superuser_script(cluster, "postgres", f'DROP DATABASE IF EXISTS "{database.name}" WITH (FORCE)'))
+        drop_database(cluster, database)
 
 
-@pytest.fixture(scope="session")
-def baton(database_factory: Callable[..., BatonDatabase]) -> BatonDatabase:
-    """The suite's shared database. Tests write only rows of organizations they create, so they never collide."""
-    return database_factory("baton_it")
+@pytest.fixture(scope="module")
+def baton(cluster: Cluster, database_factory: Callable[..., BatonDatabase]) -> Iterator[BatonDatabase]:
+    """The test file's shared database, a fresh copy of the migrated template. Tests write only rows of organizations
+    they create, so they never collide; a file of its own keeps the organizations of earlier files out of what a
+    server it starts loads for every organization (the built-in documents), which grew with the suite."""
+    database = database_factory("baton_it")
+    yield database
+    drop_database(cluster, database)
 
 
 @dataclasses.dataclass(frozen=True)
