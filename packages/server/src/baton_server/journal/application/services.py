@@ -23,6 +23,7 @@ from typing import Any
 from pyfly.container import service
 
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import Journal
 from baton_server.journal.application.ports import (
     AsOf,
     ChainReader,
@@ -33,6 +34,7 @@ from baton_server.journal.application.ports import (
     HistorySubjects,
     Readers,
     RetentionGateway,
+    RetentionResult,
     TextStore,
 )
 from baton_server.journal.domain.access import Reader
@@ -47,9 +49,10 @@ from baton_server.journal.domain.verification import (
     sink_unreadable,
     verify_chain,
 )
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound
-from baton_server.shared.kernel.events import ChainKind, ChainRef
+from baton_server.shared.kernel.events import ChainKind, ChainRef, DomainEvent
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
@@ -122,11 +125,13 @@ class CheckpointWriter:
         clock: DatabaseClock,
         *,
         metrics: BatonMetrics | None = None,
+        journal: Journal | None = None,
     ) -> None:
         self._store = store
         self._sink = sink
         self._clock = clock
         self._metrics = metrics
+        self._journal = journal
         self.failed_writes = 0
         self._unwritten: dict[uuid.UUID, Checkpoint] = {}
 
@@ -151,8 +156,18 @@ class CheckpointWriter:
             prev_checkpoint=previous.digest if previous is not None else None,
         )
         await self._store.add(checkpoint)
+        if self.announces(summary):
+            assert self._journal is not None  # noqa: S101 - announces() says so
+            written = {"checkpoint": checkpoint.id, "last_seq": checkpoint.last_seq, "reason": reason.value}
+            event = DomainEvent("journal.checkpoint_written", "chain", summary.id, written)
+            await self._journal.record(org_id, summary.ref, [event], Attribution.system(org_id))
         await self._push(checkpoint)
         return checkpoint
+
+    def announces(self, summary: ChainSummary) -> bool:
+        """Whether a checkpoint of the chain is journaled on it: the organization chain's own checkpoints are
+        ``journal.checkpoint_written`` entries, every other chain's are rows only (contracts/events.md)."""
+        return self._journal is not None and summary.ref.kind is ChainKind.ORGANIZATION
 
     async def _push(self, checkpoint: Checkpoint) -> None:
         try:
@@ -194,7 +209,9 @@ class JournalService:
         subjects: HistorySubjects | None = None,
         readers: Readers | None = None,
         metrics: BatonMetrics | None = None,
+        journal: Journal | None = None,
     ) -> None:
+        self._journal = journal
         self._reader = reader
         self._texts = texts
         self._checkpoints = checkpoints
@@ -528,9 +545,12 @@ class JournalService:
         changed = set(await self._reader.changed_chains(org_id, since))
         for summary in chains.items:
             latest = await self._checkpoints.latest(org_id, summary.id)
+            covered = latest.last_seq if latest else 0
+            if latest is not None and self._writer.announces(summary):
+                covered += 1  # the entry that tells of the checkpoint follows it and needs no checkpoint of its own
             reason = checkpoint_due(
                 head_seq=summary.head.seq,
-                last_checkpoint_seq=latest.last_seq if latest else 0,
+                last_checkpoint_seq=covered,
                 changed_since_hour=summary.id in changed,
             )
             if reason is not None:
@@ -580,7 +600,24 @@ class JournalService:
             result = await self._retention.apply_retention(org_id, summary.id, before=before, checkpoint=checkpoint)
             if result.removed:
                 removed.append((summary.id, result.removed))
+                await self._retention_applied(org_id, summary.id, result, checkpoint)
         return ChainPass(removed, chains.next_cursor)
+
+    async def _retention_applied(
+        self, org_id: uuid.UUID, chain_id: uuid.UUID, result: RetentionResult, checkpoint: Checkpoint
+    ) -> None:
+        """``journal.retention_applied`` on the organization chain, by the system: which chain lost which entries,
+        after which checkpoint (contracts/events.md)."""
+        if self._journal is None:
+            return
+        cut = {
+            "chain": chain_id,
+            "through_seq": result.through_seq,
+            "removed": result.removed,
+            "checkpoint": checkpoint.id,
+        }
+        event = DomainEvent("journal.retention_applied", "chain", chain_id, cut)
+        await self._journal.record(org_id, ChainRef.organization(org_id), [event], Attribution.system(org_id))
 
     async def erase_member_texts(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """Erasure deletes bodies and salts only; every commitment, and so every hash, stays (AC-45)."""
