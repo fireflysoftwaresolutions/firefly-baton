@@ -31,7 +31,7 @@ from baton_server.handoffs.application.commands import (
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, expires, member_name, name, quoted
+from baton_server.integration.mcp.text import Lines, expires, handoff_claims, member_name, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.support import model, present
 from baton_server.shared.kernel.errors import ValidationFailed
@@ -66,12 +66,12 @@ def receiver_name(receiver: object) -> str:
 
 
 def handoff_text(verb: str, handoff: Mapping[str, Any], budget: int) -> str:
-    claims = cast("list[Any]", handoff.get("claims") or [])
+    _, claims = handoff_claims(cast("list[Mapping[str, Any]]", handoff.get("claims") or []))
     items = cast("list[Any]", handoff.get("items") or [])
     sender = cast("Mapping[str, Any]", handoff.get("sender") or {})
     lines = Lines(budget).add(
         f"{verb} handoff {name(handoff.get('id'))} from {member_name(sender.get('member') or sender)} to "
-        f"{receiver_name(handoff.get('receiver'))}: {name(handoff.get('state'))}, {len(claims)} claims, "
+        f"{receiver_name(handoff.get('receiver'))}: {name(handoff.get('state'))}, {claims}, "
         f"{len(items)} work items, {expires(handoff.get('expires_at'))}."
     )
     if handoff.get("claims_parked_until"):

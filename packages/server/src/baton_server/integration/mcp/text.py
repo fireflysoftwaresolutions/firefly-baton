@@ -183,6 +183,16 @@ def until(seconds: object) -> str:
     return f"until {moment(cast('Mapping[str, Any]', seconds))}"
 
 
+def handoff_claims(claims: Iterable[Mapping[str, Any]]) -> tuple[int, str]:
+    """A handoff's claims as its texts count them: how many it still carries, and the words for them, with those a
+    revocation released before an answer counted apart, as the console's Inbox row does (D356): ``2 claims``, or
+    ``0 claims, 7 released``."""
+    states = [claim.get("state") for claim in claims]
+    released = states.count("released")
+    carried = len(states) - released
+    return carried, f"{carried} claims, {released} released" if released else f"{carried} claims"
+
+
 def expires(seconds: object) -> str:
     """When something ends on its own, as "expires at 14:05:00Z (in 8 min)"."""
     if not isinstance(seconds, Mapping):

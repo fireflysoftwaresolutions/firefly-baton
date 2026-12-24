@@ -662,6 +662,22 @@ def test_a_handoffs_expiry_reads_as_a_time_with_the_minutes_left() -> None:
     assert "seconds_remaining" not in rendered
 
 
+def test_a_handoff_counts_as_carried_only_the_claims_no_revocation_released() -> None:
+    """D356: the body names the claims a revocation released, in state released; the text counts the claims the
+    handoff still carries and the released ones apart, as the console's Inbox row does."""
+    handoff = {
+        "id": "hof_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        "sender": {"member": {"display_name": "Ana"}},
+        "receiver": {"kind": "member", "member": {"display_name": "Ben"}},
+        "state": "proposed",
+        "claims": [{"state": "granted"}, {"state": "released"}, {"state": "released"}],
+        "items": [],
+        "expires_at": {"at": "2026-12-23T09:30:00Z", "seconds_remaining": 480},
+    }
+    rendered = handoff_text("Read", handoff, 6000)
+    assert "proposed, 1 claims, 2 released, 0 work items," in rendered
+
+
 SOURCE = {"id": "src_01jfb0q4z6x8n2m4k6h8g0f2d4", "kind": "documents", "name": "Market research drive"}
 
 

@@ -27,6 +27,7 @@ from baton_server.integration.mcp.text import (
     BRIEFING_LIMIT,
     CONFLICT_LIMIT,
     Lines,
+    handoff_claims,
     long_name,
     member_name,
     name,
@@ -231,14 +232,18 @@ def handoff_lines(view: BoardView, this_session: str) -> list[str]:
     lines: list[str] = []
     for handoff in sorted(view.handoffs, key=lambda found: str(found.get("expires_at") or "")):
         sender = cast("Mapping[str, Any]", handoff.get("sender") or {})
-        claims = cast("list[Any]", handoff.get("claims") or [])
+        count, claims = handoff_claims(cast("list[Mapping[str, Any]]", handoff.get("claims") or []))
         titles = [name(title, 60) for title in view.handoff_titles.get(str(handoff.get("id")), ())[:2]]
         carried = f"with {' and '.join(titles)} and " if titles else ""
+        answer = (
+            f"accept with the session that gets the claims, by default {this_session}; or decline with a reason"
+            if count
+            else "accept, or decline with a reason"
+        )
         lines.append(
-            f"Handoff for you: from {member_name(sender.get('member'))}, {carried}{len(claims)} claims, expires "
+            f"Handoff for you: from {member_name(sender.get('member'))}, {carried}{claims}, expires "
             f"{clock(handoff.get('expires_at'), view.zone)} ({in_minutes(handoff.get('expires_at'), view.now)}). "
-            "Answer with baton_handoff_respond (accept with the session that gets the claims, by default "
-            f"{this_session}; or decline with a reason)."
+            f"Answer with baton_handoff_respond ({answer})."
         )
     return lines
 

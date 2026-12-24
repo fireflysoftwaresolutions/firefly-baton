@@ -11,7 +11,7 @@ import dataclasses
 import datetime as dt
 from typing import Any
 
-from baton_server.integration.mcp.fallback import BoardView, Waiter, fallback_text
+from baton_server.integration.mcp.fallback import BoardView, Waiter, fallback_text, handoff_lines
 from packages.server.tests.mcp.support import HOSTILE
 
 NOW = dt.datetime(2026, 1, 14, 9, 42, 5, tzinfo=dt.UTC)
@@ -259,6 +259,23 @@ def test_a_conflict_and_a_handoff_need_the_reader_in_that_order_within_the_confl
         "decline with a reason)."
     )
     assert len("\n".join(lines[2:5])) <= 600
+
+
+def test_a_handoff_whose_claims_a_revocation_released_offers_no_session_for_them() -> None:
+    """D356: all of Ana's claims left her handoff to a revocation, so it carries none; its line says so, and the answer
+    it suggests names no session to get claims."""
+    released = [{"id": f"clm_{n}", "state": "released"} for n in range(7)]
+    handoff = {
+        "id": "hnd_y",
+        "sender": {"member": member(ANA)},
+        "claims": released,
+        "expires_at": "2026-01-15T01:00:00Z",
+    }
+    view = dataclasses.replace(eu_fee_launch(), handoffs=[handoff], handoff_titles={"hnd_y": ["Refunds API"]})
+    assert handoff_lines(view, "Claude Code on lea-mbp") == [
+        "Handoff for you: from Ana Ruiz, with Refunds API and 0 claims, 7 released, expires 02:00 (in 15 h). Answer "
+        "with baton_handoff_respond (accept, or decline with a reason)."
+    ]
 
 
 def test_nothing_waits_and_text_people_wrote_reaches_the_model_framed() -> None:
