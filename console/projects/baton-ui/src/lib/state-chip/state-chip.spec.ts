@@ -1,7 +1,7 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {expectNoAxeViolations} from '../../../testing';
-import {StateGroup} from '../../brand/states';
+import {STATES, type StateGroup, type StateToken} from '../../brand/states';
 import {StateChip} from './state-chip';
 import {chipFor} from './state-map';
 
@@ -26,6 +26,13 @@ async function render(group: StateGroup, state: string, label?: string) {
 }
 
 describe('StateChip', () => {
+  it('gives Seen, Observed and a requested data request icons of their own: Watch keeps the eye and the Inbox its tray (D854)', () => {
+    const states: readonly StateToken[] = Object.values(STATES).flatMap((group) => Object.values(group) as StateToken[]);
+    expect(states.filter((one) => one.icon === 'eye').map((one) => one.label)).toEqual([]);
+    expect(states.filter((one) => one.icon === 'inbox').map((one) => one.label)).toEqual([]);
+    expect(STATES.handoffs.acknowledged.icon).not.toBe(STATES.sources.observed.icon);
+  });
+
   it('shows the state as a word with its icon and border, never by color alone', async () => {
     const {chip} = await render('handoffs', 'acknowledged');
     expect(chip.textContent?.trim()).toBe('Seen');

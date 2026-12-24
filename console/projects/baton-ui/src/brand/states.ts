@@ -28,7 +28,7 @@ export const STATES = {
   },
   handoffs: {
     proposed: {"label":"Proposed","icon":"send","border":"dashed","token":"handoff-proposed"},
-    acknowledged: {"label":"Seen","icon":"eye","border":"solid","token":"handoff-acknowledged"},
+    acknowledged: {"label":"Seen","icon":"check-check","border":"solid","token":"handoff-acknowledged"},
     accepted: {"label":"Accepted","icon":"handshake","border":"solid","token":"handoff-accepted"},
     declined: {"label":"Declined","icon":"x","border":"solid","token":"handoff-declined"},
     expired: {"label":"Expired","icon":"timer-off","border":"dotted","token":"handoff-expired"},
@@ -44,7 +44,7 @@ export const STATES = {
     superseded: {"label":"Superseded","icon":"replace","border":"dotted","token":"result-superseded"},
   },
   sources: {
-    observed: {"label":"Observed","icon":"eye","border":"solid","token":"source-observed"},
+    observed: {"label":"Observed","icon":"binoculars","border":"solid","token":"source-observed"},
     reported: {"label":"Reported","icon":"message-square","border":"dashed","token":"source-reported"},
     unattributed: {"label":"Unattributed","icon":"circle-question-mark","border":"solid","token":"source-unattributed"},
   },
@@ -109,7 +109,7 @@ export const STATES = {
     inputChanged: {"label":"Input changed since the analysis","icon":"database-zap","border":"dashed","token":"mark-input-changed"},
   },
   dataRequests: {
-    requested: {"label":"Requested","icon":"inbox","border":"dashed","token":"data-request-requested"},
+    requested: {"label":"Requested","icon":"file-clock","border":"dashed","token":"data-request-requested"},
     approved: {"label":"Approved","icon":"badge-check","border":"double","token":"data-request-approved"},
     running: {"label":"Running","icon":"refresh-cw","border":"solid","token":"data-request-running"},
     completed: {"label":"Completed","icon":"circle-check","border":"solid","token":"data-request-completed"},

@@ -329,6 +329,11 @@
       "bytes": 486
     },
     {
+      "path": "icons/binoculars.svg",
+      "sha256": "b2affb98256ebfc8c74a6677a05270743e5f3a8cd18a256d6c25304f115c145f",
+      "bytes": 685
+    },
+    {
       "path": "icons/blend.svg",
       "sha256": "be21d97edd30cb0e5f2c07a78acb9ed814674d5536b48acd43c2833a12fe9fef",
       "bytes": 369
@@ -362,6 +367,11 @@
       "path": "icons/chart-column.svg",
       "sha256": "6b847fe277334231f8041c9f2aa32aa0505750b4dd3af5081aaea135ac98612a",
       "bytes": 407
+    },
+    {
+      "path": "icons/check-check.svg",
+      "sha256": "6c2ea352ff2c645ffb817583dd9d64cea45a041fff9ddb01c38552f8dfa394c7",
+      "bytes": 368
     },
     {
       "path": "icons/check.svg",
@@ -487,6 +497,11 @@
       "path": "icons/file-check.svg",
       "sha256": "ed93dacdb48b8ec0f707bfb583a3ceba47617303965db896e23a4a60e536cd14",
       "bytes": 492
+    },
+    {
+      "path": "icons/file-clock.svg",
+      "sha256": "259fcaafdcbb75166c1f3de204125271ec135b99b73274381b4fc5c3906570d4",
+      "bytes": 517
     },
     {
       "path": "icons/file-diff.svg",
@@ -830,8 +845,8 @@
     },
     {
       "path": "icons/sprite.svg",
-      "sha256": "f2e8a278860f46b892a4a76d842571d9b10b0ffdb36f921d9dc5e742dc8af455",
-      "bytes": 40028
+      "sha256": "30429002df8794329bdeead584770faafc1726e9363d359324febe6ebfdf167b",
+      "bytes": 41140
     },
     {
       "path": "icons/square-kanban.svg",
@@ -935,8 +950,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "533e02b43c6988d8cc6191886c593b1bca3ede8632005cb04ac64dc895deaf65",
-      "bytes": 169278
+      "sha256": "918daffd5b6af69820b9f666a986e75950c5dcc2a9ee712250dce3f29306d64f",
+      "bytes": 169684
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -1060,8 +1075,8 @@
     },
     {
       "path": "tokens.json",
-      "sha256": "ef1101b53979acf0c532f88f89a32649469f7ab414b634554ffc3b5b7b0104f5",
-      "bytes": 40814
+      "sha256": "db260868795d181aaa0f46b58bce767f3d2dab4cac597437a5749f2c74900bd1",
+      "bytes": 40834
     },
     {
       "path": "tools/.gitignore",
