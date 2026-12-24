@@ -16,7 +16,7 @@ from baton_server.privacy.application.ports import PersonalDataSource, Record, S
 from baton_server.privacy.domain.processing import CATEGORIES
 from baton_server.privacy.domain.requests import MACHINE, DataRequest, RequestKind, RequestState
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import TransitionNotAllowed
+from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from packages.server.tests.unit.journal.fakes import MemoryJournal
@@ -169,8 +169,10 @@ class FakePeople:
     async def deactivate_after_restore(
         self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None
     ) -> uuid.UUID | None:
-        """As identity does: the member is deactivated; the work goes to the successor only when it is another
-        active member here."""
+        """As identity does: the last active admin cannot leave; otherwise the member is deactivated, and the work
+        goes to the successor only when it is another active member here."""
+        if self.admins == [member_id]:
+            raise Forbidden("The last active admin cannot be removed.")
         self.deactivated.append((member_id, successor_id))
         self.people[member_id] = MemberRow("deactivated")
         successor = self.people.get(successor_id) if successor_id is not None else None

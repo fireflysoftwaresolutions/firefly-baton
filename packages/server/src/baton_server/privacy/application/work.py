@@ -99,6 +99,10 @@ class Reapplied(StrEnum):
     ALREADY_ERASED = "already erased"
     ABSENT = "absent"
     """The restored database does not hold the member: they joined after the recovery point."""
+    LAST_ADMIN = "last admin"
+    """Active in the restored database and its organization's only active admin there: the last-admin rule refuses the
+    deactivation, so nothing changes until the operator makes another active person an admin (``baton-server admins
+    add``) and runs the command again."""
     HELD = "held"
     """Their organization is under a legal hold in the restored database: a member it holds active is deactivated
     again all the same (a deactivation touches no personal data), and only the erasure waits for the hold to end."""
@@ -256,8 +260,10 @@ class DataRequestWork:
         still active there was deactivated after that point too: an erasure follows a deactivation (D579), so identity
         deactivates them again first, handing their work to ``successor_id``, the successor the original deactivation
         named, when the restored database holds that member as an active person, else to nobody, and then every admin
-        is told. A legal hold leaves the erasure to the people who set it, but not the deactivation, which touches no
-        personal data: a held member never signs in again while the hold lasts. Then the member is erased in the
+        is told; when they are the organization's only active admin there, the last-admin rule would refuse it, so
+        nothing changes and the answer is ``LAST_ADMIN``. A legal hold leaves the erasure to the people who set it,
+        but not the deactivation, which touches no personal data: a held member never signs in again while the hold
+        lasts. Then the member is erased in the
         job's order, and their approved erasure request, if the restored database holds one, completes as the job
         would complete it."""
         found = await self._people.lock_member(org_id, member_id)
@@ -267,6 +273,8 @@ class DataRequestWork:
             return Reapplied.ALREADY_ERASED
         outcome = Reapplied.REAPPLIED
         if found.status == "active":
+            if list(await self._people.active_admin_ids(org_id)) == [member_id]:
+                return Reapplied.LAST_ADMIN
             successor = await self._people.deactivate_after_restore(org_id, member_id, successor_id)
             outcome = Reapplied.DEACTIVATED if successor is not None else Reapplied.NO_SUCCESSOR
         if (await self._people.organization(org_id)).legal_hold:

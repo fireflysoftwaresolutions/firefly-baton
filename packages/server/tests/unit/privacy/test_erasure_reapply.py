@@ -163,6 +163,19 @@ async def test_a_held_member_with_no_successor_is_deactivated_and_the_admins_are
     assert "legal hold" in summary
 
 
+async def test_the_only_active_admin_waits_for_the_operator_to_make_another_person_admin(world: World) -> None:
+    """The last-admin rule refuses her deactivation, so nothing is changed and the rerun goes on once she is not."""
+    world.people.admins = [member("ana")]
+
+    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.LAST_ADMIN
+
+    assert world.people.deactivated == []
+    assert world.people.erased == []
+    world.people.admins = [member("ana"), member("ben")]
+    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.DEACTIVATED
+    assert world.people.erased == [member("ana")]
+
+
 async def test_a_held_member_deactivated_in_the_restored_database_is_left_deactivated(world: World) -> None:
     world.people.organization_row.legal_hold = True
     world.people.people[member("ana")] = MemberRow("deactivated")
@@ -285,6 +298,16 @@ def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_
     assert waiting.startswith(f"{outcome.value}: member {encode('mbr', member('ben'))}")
     assert "run this command again" in waiting
     assert out.splitlines()[-1] == f"2 erasures: 1 absent, 1 {outcome.value}"
+
+
+def test_the_command_exits_1_and_names_the_command_that_makes_another_person_admin(tmp_path: Path) -> None:
+    code, out, _, _ = run(tmp_path, [line(ORG, member("ana"), 7)], {member("ana"): Reapplied.LAST_ADMIN})
+
+    assert code == 1
+    waiting = out.splitlines()[0]
+    assert waiting.startswith(f"last admin: member {encode('mbr', member('ana'))}")
+    assert f"baton-server admins add {encode('org', ORG)} <member> --reason" in waiting
+    assert waiting.endswith("then run this command again")
 
 
 def test_the_command_says_the_admins_were_told_of_a_member_with_no_successor_and_exits_0(tmp_path: Path) -> None:

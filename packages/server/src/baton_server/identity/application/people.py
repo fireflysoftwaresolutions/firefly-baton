@@ -297,6 +297,38 @@ class MemberService:
         )
         return successor.id
 
+    async def add_admin_after_restore(self, org_id: uuid.UUID, member_id: uuid.UUID, reason: str) -> bool:
+        """``baton-server admins add``, run by the operator on the server host: the member becomes an admin of an
+        organization that has at most one active admin, so that ``baton-server erasures reapply`` can deactivate and
+        erase an only admin a restore brought back, which the last-admin rule refuses otherwise. Never while another
+        admin could do it in the console: an organization with two active admins or more is refused (409). Only an
+        active person can be one (422). Attributed to ``system``, with the operator's reason as the entry's text and
+        no author: the operator is not a member. Answers False, changing nothing, when the member is an admin
+        already."""
+        text = require_reason(reason)
+        member = await self._members.lock(org_id, member_id)
+        if member is None:
+            raise NotFound("member")
+        if not member.active or member.kind is not MemberKind.PERSON:
+            raise ValidationFailed("An admin is an active person.", errors=[("/member", "not an active person")])
+        if member.org_role is OrgRole.ADMIN:
+            return False
+        active_admins = await self._members.count_active_admins(org_id)
+        if active_admins > 1:
+            raise Conflict(
+                ProblemType.TRANSITION_NOT_ALLOWED,
+                "The organization has another active admin: an admin makes a new one in the console.",
+            )
+        previous = member.version
+        events = [
+            EntryDraft(event.type, event.subject_type, event.subject_id, event.payload, (TextField("reason", text),))
+            for event in member.change_role(OrgRole.ADMIN, active_admins=active_admins)
+        ]
+        await self._members.save(member, previous)
+        await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
+        self._authenticator.evict_member(org_id, member.id)
+        return True
+
     async def _successor(self, principal: Principal, member: Member, successor_id: uuid.UUID | None) -> Member:
         if successor_id is not None:
             successor = await self._members.get(principal.org_id, successor_id)

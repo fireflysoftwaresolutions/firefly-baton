@@ -8,7 +8,9 @@ default team and the single-use admin binding that the subject's first console s
 organization exists, unless ``--allow-additional`` says this deployment holds more than one. ``baton-server job ls``
 lists the scheduled jobs and ``baton-server job run <name>`` runs one once, in the server's configuration, with the
 scheduler off (:mod:`baton_server.shared.jobs_command`); ``baton-server erasures reapply <file>`` applies again, after a
-restore, the member erasures the restore lost (:mod:`baton_server.privacy.adapters.restore_command`).
+restore, the member erasures the restore lost (:mod:`baton_server.privacy.adapters.restore_command`), and ``baton-server
+admins add <organization> <member> --reason <why>`` makes another active person an admin first when the only active
+admin is one of those members (:mod:`baton_server.identity.adapters.admin_command`).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from uvicorn.config import STARTUP_FAILURE
 from uvicorn.lifespan.on import LifespanOn
 
 from baton_server.app import BatonApplication, configuration_path, create_application
+from baton_server.identity.adapters import admin_command
 from baton_server.privacy.adapters import restore_command
 from baton_server.shared import jobs_command
 
@@ -179,6 +182,11 @@ def parser() -> argparse.ArgumentParser:
     restore_command.add_arguments(
         commands.add_parser("erasures", help="after a restore, apply again the member erasures the restore lost")
     )
+    admin_command.add_arguments(
+        commands.add_parser(
+            "admins", help="after a restore, make another person an admin of an organization whose only admin is erased"
+        )
+    )
     return root
 
 
@@ -233,6 +241,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return jobs_command.command(arguments)
     if arguments.command == "erasures":
         return restore_command.command(arguments)
+    if arguments.command == "admins":
+        return admin_command.command(arguments)
     return serve()
 
 
