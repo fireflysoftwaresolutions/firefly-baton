@@ -15,7 +15,15 @@ from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Surface
-from packages.server.tests.unit.execution.world import ANA, BEN, ORG, PROJECT, World, device_principal
+from packages.server.tests.unit.execution.world import (
+    ANA,
+    BEN,
+    ORG,
+    PROJECT,
+    World,
+    device_principal,
+    session_principal,
+)
 from packages.server.tests.unit.shared.clock import START
 from packages.server.tests.unit.shared.transactions import MemoryTransactionManager, memory_transactions
 
@@ -164,6 +172,29 @@ async def test_a_run_that_joins_a_plan_hands_its_open_steps_to_the_plans_default
         str(run.steps[0].id),
         {"from": str(ANA), "to": str(BEN)},
     )
+
+
+async def test_an_agent_moving_its_persons_run_into_a_plan_hands_its_open_steps_to_the_plans_default() -> None:
+    """The move is the person's to make, so the plan's default accountable is baton's own change on the agent's
+    behalf: never refused as the agent's change of roles on another session's run."""
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben"})
+    world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=ANA, default_accountable=BEN)
+    loose = run_in(world, step(1), step(2, StepState.DONE), plan=None)
+    agent = session_principal(uuid.uuid4())
+
+    moved = await world.api.move_runs_to_plan(
+        agent,
+        [loose.id],
+        PLAN,
+        reason=TextField("reason", "Part of the EU fee launch plan"),
+        within={PROJECT.project_id},
+        leaving=None,
+    )
+
+    run = world.state.runs[loose.id]
+    assert moved == [loose.id]
+    assert [run.accountable_of(found) for found in run.steps] == [BEN, ANA]
 
 
 async def test_a_step_added_to_a_run_in_a_plan_answers_to_its_default_accountable_while_they_may_work() -> None:

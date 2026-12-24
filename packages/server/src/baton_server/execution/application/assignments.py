@@ -110,15 +110,24 @@ class StepAssignments:
         return decide(actor, unit, resolved)
 
     async def decide_as(
-        self, org_id: uuid.UUID, actor: Actor, run: ProgressRun, step: Step, change: RoleChange
+        self,
+        org_id: uuid.UUID,
+        actor: Actor,
+        run: ProgressRun,
+        step: Step,
+        change: RoleChange,
+        *,
+        plan: PlanTakeFacts | None = None,
     ) -> Assignment:
-        """The rule for a change baton makes on someone's behalf (a removal's handover): ``actor`` is given."""
-        unit = await self.unit(org_id, run, step)
+        """The rule for a change baton makes on someone's behalf (a removal's handover, a plan's default accountable
+        when a run joins the plan): ``actor`` is given; ``plan`` is the run's plan, whose owner answers for it."""
+        unit = await self.unit(org_id, run, step, plan=plan)
         resolved = await self.change_in(org_id, run.project_id, change, actor=actor)
         return decide(actor, unit, resolved)
 
     async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Actor:
-        """Who takes a removed member's work, acting as the person (a handover is never an agent's change)."""
+        """The member acting as the person (never an agent's change): who takes a removed member's work, or the
+        person behind a caller whose move baton completes."""
         teams = frozenset(await self._identity.teams_of(org_id, member_id))
         return Actor(member_id=member_id, channel=Channel.PERSON, team_ids=teams)
 

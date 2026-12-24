@@ -416,17 +416,19 @@ class RunService:
         """A run that joined a plan: each open step that answers to the run's owner, as a step nobody named another
         accountable for does, answers to the plan's default accountable from now on, through the assignment rule
         with the move's reason (``step.roles_changed``, ADR 0044 decision 3); a step with its own accountable keeps
-        it, and a closed step stays as it closed."""
+        it, and a closed step stays as it closed. The move was authorized, so the default is baton's change on
+        behalf of the person behind the caller: an agent that moved its person's run is not refused for it."""
         default = await self.plan_default_accountable(run.org_id, run.plan_id, run.project_id)
         if run.plan_id is None or default is None or default == run.owner_member_id:
             return
         plan = await self._items.plan_facts(run.org_id, run.plan_id)
+        actor = await self._assignments.receiver(run.org_id, principal.member_id or run.owner_member_id)
         based_on = run.revision
         events: list[EntryDraft] = []
         for step in run.steps:
             if run.answers_by_default(step):
                 change = RoleChange(accountable=default, reason=reason.text)
-                assignment = await self._assignments.decide(principal, run, step, change, plan=plan)
+                assignment = await self._assignments.decide_as(run.org_id, actor, run, step, change, plan=plan)
                 events += run.assign_step(step.id, assignment, reason=reason)
         if events:
             await self._runs.save(run, based_on)
