@@ -43,6 +43,7 @@ from baton_server.coordination.adapters.web.models import CheckRequestBody
 from baton_server.coordination.adapters.web.representation import check_body
 from baton_server.coordination.application.bodies import claim_body, conflict_body
 from baton_server.coordination.application.commands import (
+    BlockingClaims,
     CheckPaths,
     ClaimQuery,
     CountSessionClaims,
@@ -381,26 +382,17 @@ class StatusTools(ToolSet):
         return await self._kit.ask(ListClaims(call.principal, query))
 
     async def _blocking(self, call: ToolCall, mine: Sequence[ClaimView]) -> list[dict[str, Any]]:
-        """The granted claims of others that each waiting claim of the caller's conflicts with, once each: one read
-        of the granted claims per project, source and kind the waiting claims are in, not one per waiting claim."""
-        groups: dict[tuple[Any, ...], list[ClaimView]] = {}
-        for view in mine:
-            if view.claim.state is ClaimState.WAITING:
-                claim = view.claim
-                groups.setdefault((claim.project_id, claim.source_id, claim.kind), []).append(view)
-        found: dict[uuid.UUID, dict[str, Any]] = {}
-        for (project, source, kind), waiting in groups.items():
-            query = ClaimQuery(
-                project_id=project,
-                source_id=source,
-                states=(ClaimState.GRANTED,),
-                kind=kind,
-                page=PageRequest.of(MAX_LIMIT, None),
-            )
-            for other in await self._claims(call, query):
-                if other.claim.id not in found and any(view.claim.conflicts_with(other.claim) for view in waiting):
-                    found[other.claim.id] = conflict_body(ConflictView(other))
+        """The granted claims that the caller's waiting claims conflict with, once each and whatever their kind or
+        source (coordination's ``BlockingClaims``: one bounded read per scope, so a synced folder's path claim is
+        blocked by its library's document claim, D75)."""
+        blocked = await self._blocked(call, [view for view in mine if view.claim.state is ClaimState.WAITING])
+        found = {other.claim.id: conflict_body(ConflictView(other)) for views in blocked.values() for other in views}
         return [found[key] for key in sorted(found)]
+
+    async def _blocked(self, call: ToolCall, waiting: Sequence[ClaimView]) -> dict[uuid.UUID, list[ClaimView]]:
+        if not waiting:
+            return {}
+        return await self._kit.ask(BlockingClaims(call.principal, tuple(view.claim for view in waiting)))
 
     async def _pending_handoffs(self, call: ToolCall, project: uuid.UUID | None) -> list[dict[str, Any]]:
         handoffs = HandoffFilter(
@@ -651,32 +643,17 @@ class StatusTools(ToolSet):
     async def _blocking_pairs(
         self, call: ToolCall, waiting: Sequence[ClaimView]
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """The granted claims of others that the reader's waiting claims conflict with (``my_conflicts``), and for
-        each waiting claim the ones it conflicts with (``my_waits``): one read per project, source and kind."""
-        groups: dict[tuple[Any, ...], list[ClaimView]] = {}
-        for view in waiting:
-            claim = view.claim
-            groups.setdefault((claim.project_id, claim.source_id, claim.kind), []).append(view)
-        found: dict[uuid.UUID, dict[str, Any]] = {}
-        blockers: dict[uuid.UUID, set[uuid.UUID]] = {view.claim.id: set() for view in waiting}
-        for (project, source, kind), group in groups.items():
-            query = ClaimQuery(
-                project_id=project,
-                source_id=source,
-                states=(ClaimState.GRANTED,),
-                kind=kind,
-                page=PageRequest.of(MAX_LIMIT, None),
-            )
-            for other in await self._claims(call, query):
-                for view in group:
-                    if other.claim.id != view.claim.id and view.claim.conflicts_with(other.claim):
-                        blockers[view.claim.id].add(other.claim.id)
-                        found.setdefault(other.claim.id, conflict_body(ConflictView(other)))
+        """The granted claims that the reader's waiting claims conflict with (``my_conflicts``), and for each waiting
+        claim the ones it conflicts with (``my_waits``), whatever their kind or source (``BlockingClaims``)."""
+        blocked = await self._blocked(call, waiting)
+        found = {other.claim.id: conflict_body(ConflictView(other)) for views in blocked.values() for other in views}
         conflicts = [found[key] for key in sorted(found)]
         waits = [
             {
                 "claim": typeid("clm", view.claim.id),
-                "blocked_by": [typeid("clm", key) for key in sorted(blockers[view.claim.id])],
+                "blocked_by": [
+                    typeid("clm", key) for key in sorted(o.claim.id for o in blocked.get(view.claim.id, []))
+                ],
             }
             for view in waiting
         ]

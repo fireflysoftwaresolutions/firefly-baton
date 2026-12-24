@@ -338,6 +338,10 @@ class MemoryClaims:
             key=lambda c: (c.queued_at, c.id),
         )
 
+    async def granted_in_scope(self, org_id: uuid.UUID, scope: str, *, limit: int) -> list[Claim]:
+        found = [c for c in self.rows.values() if c.scope == scope and c.state is ClaimState.GRANTED]
+        return sorted(found, key=lambda c: (c.granted_at or c.requested_at, c.id))[:limit]
+
     async def waiting_in_scopes(
         self, org_id: uuid.UUID, scopes: Sequence[str], *, near: Mapping[uuid.UUID, Collection[str]] | None = None
     ) -> list[Claim]:

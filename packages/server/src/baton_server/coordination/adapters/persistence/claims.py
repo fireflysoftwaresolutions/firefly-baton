@@ -1137,6 +1137,23 @@ class ClaimRepository(
         rows = (await self._require_session().execute(waiting_statement(org_id, keys, wanted, near))).all()
         return await self._claims(rows)
 
+    async def granted_in_scope(self, org_id: uuid.UUID, scope: str, *, limit: int) -> list[Claim]:
+        """The granted claims of ``scope`` on ``claims_scope_live_ix``, oldest grant first (then id), at most
+        ``limit``: the scope key computed by PostgreSQL first, so the read is an index scan of that scope."""
+        key = (await self._require_session().execute(select(_scope_key(org_id, scope)))).scalar_one()
+        statement = (
+            _loaded()
+            .where(
+                ClaimModel.org_id == org_id,
+                ClaimModel.scope_key == key,
+                ClaimModel.scope == scope,
+                ClaimModel.state == literal_column(f"'{ClaimState.GRANTED.value}'"),
+            )
+            .order_by(ClaimModel.granted_at, ClaimModel.id)
+            .limit(limit)
+        )
+        return await self._claims((await self._require_session().execute(statement)).all())
+
     async def _waiting_as_of(self, org_id: uuid.UUID, moment: Moment, scoped: Any) -> list[Claim]:
         """The claims waiting as of ``moment`` in the scopes ``scoped(t)`` names, in queue order."""
         past = await AsOfReader(self._require_session()).models(

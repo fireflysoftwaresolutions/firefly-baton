@@ -20,6 +20,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
 from baton_server.coordination.application.claims_map import ClaimsMap, ClaimsMapView
 from baton_server.coordination.application.commands import (
+    BlockingClaims,
     BreakClaim,
     CheckAndClaim,
     CheckPaths,
@@ -364,6 +365,36 @@ class WaitingBehindHandler(QueryHandler[WaitingBehind, dict[uuid.UUID, list[Clai
         waiters = list({waiter.id: waiter for found in behind.values() for waiter in found}.values())
         views = {view.claim.id: view for view in await self._views.views(query.principal, waiters)}
         return {claim_id: [views[waiter.id] for waiter in found] for claim_id, found in behind.items()}
+
+
+GRANTED_PER_SCOPE = 200
+"""The granted claims ``BlockingClaims`` reads per scope: the status tool's answers name far fewer."""
+
+
+@query_handler
+@service
+class BlockingClaimsHandler(QueryHandler[BlockingClaims, dict[uuid.UUID, list[ClaimView]]]):
+    def __init__(self, views: ClaimViews, reader: ClaimReader) -> None:
+        super().__init__()
+        self._views = views
+        self._reader = reader
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: BlockingClaims) -> dict[uuid.UUID, list[ClaimView]]:
+        """One bounded read of the granted claims of each scope the waiting claims are in."""
+        waiting = [claim for claim in query.claims if claim.state is ClaimState.WAITING]
+        granted: list[Claim] = []
+        for scope in sorted({claim.scope for claim in waiting}):
+            granted += await self._reader.granted_in_scope(query.principal.org_id, scope, limit=GRANTED_PER_SCOPE)
+        kept = readable(granted, await self._views.readable_projects(query.principal, granted))
+        blocked: dict[uuid.UUID, list[Claim]] = {}
+        for claim in waiting:
+            found = [o for o in kept if o.scope == claim.scope and o.id != claim.id and claim.conflicts_with(o)]
+            if found:
+                blocked[claim.id] = found
+        blockers = list({other.id: other for found in blocked.values() for other in found}.values())
+        views = {view.claim.id: view for view in await self._views.views(query.principal, blockers)}
+        return {claim_id: [views[other.id] for other in found] for claim_id, found in blocked.items()}
 
 
 @query_handler

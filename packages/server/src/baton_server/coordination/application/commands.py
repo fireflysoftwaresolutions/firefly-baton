@@ -120,6 +120,17 @@ class WaitingBehind(Query[dict[uuid.UUID, list[ClaimView]]]):
 
 
 @dataclass(frozen=True)
+class BlockingClaims(Query[dict[uuid.UUID, list[ClaimView]]]):
+    """For each of ``claims`` the reader waits with, the granted claims of its scope that conflict with it, oldest
+    grant first and whatever their kind or source: a path claim of a folder that syncs a library is blocked by a
+    granted document claim of that library (D75). Granted claims of projects the reader may not see are left out
+    (D185); at most ``GRANTED_PER_SCOPE`` granted claims are read per scope; a claim nothing blocks is absent."""
+
+    principal: Principal
+    claims: tuple[Claim, ...]
+
+
+@dataclass(frozen=True)
 class ListClaims(Query[Page[ClaimView]]):
     """``moment``: read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
