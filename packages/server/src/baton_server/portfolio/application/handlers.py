@@ -482,7 +482,9 @@ class GetNoteHandler(_PortfolioHandler, QueryHandler[GetNote, Body]):
 class GetProjectPolicyHandler(_PortfolioHandler, QueryHandler[GetProjectPolicy, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetProjectPolicy) -> Body:
-        return await self._bodies.policy(m.principal.org_id, await self._p.project_policy(m.principal, m.project_id))
+        return await self._bodies.policy(
+            m.principal.org_id, await self._p.project_policy(m.principal, m.project_id, moment=m.moment)
+        )
 
 
 @query_handler
@@ -493,7 +495,7 @@ class ListPolicyVersionsHandler(_PortfolioHandler, QueryHandler[ListPolicyVersio
         return await self._bodies.policy_page(
             m.principal.org_id,
             m.project_id,
-            await self._p.policy_versions(m.principal, m.project_id, limit=m.limit, cursor=m.cursor),
+            await self._p.policy_versions(m.principal, m.project_id, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -502,7 +504,9 @@ class ListPolicyVersionsHandler(_PortfolioHandler, QueryHandler[ListPolicyVersio
 class GetPolicyDefaultsHandler(_PortfolioHandler, QueryHandler[GetPolicyDefaults, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetPolicyDefaults) -> Body:
-        return await self._bodies.policy(m.principal.org_id, await self._p.policy_defaults(m.principal))
+        return await self._bodies.policy(
+            m.principal.org_id, await self._p.policy_defaults(m.principal, moment=m.moment)
+        )
 
 
 @query_handler
@@ -511,7 +515,9 @@ class GetDeliveryPolicyHandler(_PortfolioHandler, QueryHandler[GetDeliveryPolicy
     @transactional(read_only=True)
     async def do_handle(self, m: GetDeliveryPolicy) -> Body:
         return await self._bodies.delivery(
-            await self._p.delivery_policy(m.principal, project_id=m.project_id, initiative_id=m.initiative_id)
+            await self._p.delivery_policy(
+                m.principal, project_id=m.project_id, initiative_id=m.initiative_id, moment=m.moment
+            )
         )
 
 
@@ -549,7 +555,7 @@ class ListCorpusEntriesHandler(_SourceHandler, QueryHandler[ListCorpusEntries, B
     @transactional(read_only=True)
     async def do_handle(self, m: ListCorpusEntries) -> Body:
         listing = await self._s.entries(
-            m.principal, m.source_id, version=m.version, page=PageRequest.of(m.limit, m.cursor)
+            m.principal, m.source_id, version=m.version, page=PageRequest.of(m.limit, m.cursor), moment=m.moment
         )
         return await self._bodies.corpus_page(m.principal.org_id, listing)
 
@@ -578,7 +584,7 @@ class RemoveCorpusEntryHandler(_SourceHandler, CommandHandler[RemoveCorpusEntry,
 class ListDocumentAliasesHandler(_SourceHandler, QueryHandler[ListDocumentAliases, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListDocumentAliases) -> Body:
-        page = await self._s.aliases_of(m.principal, m.source_id, PageRequest.of(m.limit, m.cursor))
+        page = await self._s.aliases_of(m.principal, m.source_id, PageRequest.of(m.limit, m.cursor), moment=m.moment)
         return await self._bodies.alias_page(m.principal.org_id, page)
 
 

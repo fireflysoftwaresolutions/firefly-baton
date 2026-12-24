@@ -317,7 +317,13 @@ def _source(row: SourceModel) -> Source:
 
 @repository
 class SqlSources(Repository[SourceModel, tuple[uuid.UUID, uuid.UUID]], SourceRepository):
-    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None:
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: Moment | None = None) -> Source | None:
+        """The source; as of ``moment``, as it stood then (its corpus version then included)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                SourceModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == source_id)
+            )
+            return _source(past) if past is not None else None
         row = await self._require_session().get(SourceModel, (org_id, source_id), populate_existing=True)
         return _source(row) if row is not None else None
 
@@ -443,7 +449,8 @@ class SqlCorpus(Repository[CorpusEntryModel, tuple[uuid.UUID, uuid.UUID]], Corpu
     async def entries(
         self, org_id: uuid.UUID, source_id: uuid.UUID, version: int, page: PageRequest
     ) -> Page[CorpusEntry]:
-        """The entries of corpus ``version`` by ``added_at``, then ``id`` (``corpus_entries_version_ix``)."""
+        """The entries of corpus ``version`` by ``added_at``, then ``id`` (``corpus_entries_version_ix``). A version
+        is a past moment of its own: an entry changes in place only to record the version that removed it."""
         order = sort("added_at", descending=False)
         after = position(page, CorpusEntryModel, org_id=org_id, sort_property="added_at")
 
@@ -527,8 +534,21 @@ class SqlDocumentAliases(Repository[DocumentAliasModel, tuple[uuid.UUID, uuid.UU
                 raise AliasConflict from error
             raise
 
-    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
-        """By ``created_at``, then ``id`` (listDocumentAliases' ``x-baton-sort``)."""
+    async def list(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[DocumentAlias]:
+        """By ``created_at``, then ``id`` (listDocumentAliases' ``x-baton-sort``); as of ``moment``, those then."""
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                DocumentAliasModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.source_id == source_id),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("created_at")],
+            )
+            return Page([_alias(row) for row in rows], cursor)
         order = sort("created_at", descending=False)
         after = position(page, DocumentAliasModel, org_id=org_id, sort_property="created_at")
         spec: Specification[DocumentAliasModel] = Specification(
@@ -773,16 +793,23 @@ class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], N
             for row in rows
         ]
 
-    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+    async def sections(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[NoteSection]:
         """The sections written so far: purpose, current state, decisions and gotchas, links, then the sections of
-        kind other by their first write (``created_at``, then the key)."""
-        rows = list(
-            await self._require_session().scalars(
-                select(NoteSectionModel).where(
-                    NoteSectionModel.org_id == org_id, NoteSectionModel.project_id == project_id
+        kind other by their first write (``created_at``, then the key); as of ``moment``, as they stood then."""
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                NoteSectionModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.project_id == project_id)
+            )
+        else:
+            rows = list(
+                await self._require_session().scalars(
+                    select(NoteSectionModel).where(
+                        NoteSectionModel.org_id == org_id, NoteSectionModel.project_id == project_id
+                    )
                 )
             )
-        )
         order = {row.section: (row.created_at, row.section) for row in rows}
         found = await self._sections(org_id, rows)
 
@@ -1347,8 +1374,9 @@ def _reason_id(reason: TextField | None) -> uuid.UUID:
     return required_text_id(reason, "policies.reason_text_id")
 
 
-def _scope_of(project_id: uuid.UUID | None) -> Any:
-    return PolicyModel.project_id.is_(None) if project_id is None else PolicyModel.project_id == project_id
+def _scope_of(project_id: uuid.UUID | None, root: Any = PolicyModel) -> Any:
+    """The policy rows of the organization defaults (``None``) or of a project, over a model's or a table's columns."""
+    return root.project_id.is_(None) if project_id is None else root.project_id == project_id
 
 
 @repository
@@ -1372,8 +1400,21 @@ class SqlPolicies(Repository[PolicyModel, tuple[uuid.UUID, uuid.UUID]], PolicyRe
             for row in rows
         ]
 
-    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
-        """The highest stored version of the organization defaults (``None``) or of a project's overrides."""
+    async def current(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, *, moment: Moment | None = None
+    ) -> PolicyVersion | None:
+        """The highest stored version of the organization defaults (``None``) or of a project's overrides; as of
+        ``moment``, the highest stored by then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                PolicyModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, _scope_of(project_id, t.c)),
+                order_by=lambda c: [c.version.desc()],
+                limit=1,
+            )
+            found = await self._versions(org_id, past)
+            return found[0] if found else None
         row = await self._require_session().scalar(
             select(PolicyModel)
             .where(PolicyModel.org_id == org_id, _scope_of(project_id))
@@ -1407,8 +1448,21 @@ class SqlPolicies(Repository[PolicyModel, tuple[uuid.UUID, uuid.UUID]], PolicyRe
                 raise StaleVersion(current.version if current is not None else 1) from error
             raise
 
-    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
-        """Stored versions, newest first (``listPolicyVersions``)."""
+    async def versions(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[PolicyVersion]:
+        """Stored versions, newest first (``listPolicyVersions``); as of ``moment``, those stored by then."""
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                PolicyModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, _scope_of(project_id, t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("version", descending=True)],
+            )
+            return Page(await self._versions(org_id, rows), cursor)
         order = sort("version")
         after = position(page, PolicyModel, org_id=org_id, sort_property="version")
         spec: Specification[PolicyModel] = Specification(
@@ -1425,19 +1479,35 @@ class SqlDeliveryPolicies(Repository[DeliveryPolicyModel, tuple[uuid.UUID, uuid.
     """Delivery policies of a project or an initiative; no implicit version (404 until the first write)."""
 
     async def current(
-        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        moment: Moment | None = None,
     ) -> DeliveryPolicy | None:
-        owner = (
-            DeliveryPolicyModel.project_id == project_id
-            if project_id is not None
-            else DeliveryPolicyModel.initiative_id == initiative_id
-        )
-        row = await self._require_session().scalar(
-            select(DeliveryPolicyModel)
-            .where(DeliveryPolicyModel.org_id == org_id, owner)
-            .order_by(DeliveryPolicyModel.version.desc())
-            .limit(1)
-        )
+        """The highest stored version of the project's or initiative's delivery policy; as of ``moment``, the highest
+        stored by then."""
+
+        def owner(root: Any) -> Any:
+            return root.project_id == project_id if project_id is not None else root.initiative_id == initiative_id
+
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                DeliveryPolicyModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, owner(t.c)),
+                order_by=lambda c: [c.version.desc()],
+                limit=1,
+            )
+            row = past[0] if past else None
+        else:
+            row = await self._require_session().scalar(
+                select(DeliveryPolicyModel)
+                .where(DeliveryPolicyModel.org_id == org_id, owner(DeliveryPolicyModel))
+                .order_by(DeliveryPolicyModel.version.desc())
+                .limit(1)
+            )
         if row is None:
             return None
         texts = await text_fields(self._require_session(), org_id, [row.reason_text_id])

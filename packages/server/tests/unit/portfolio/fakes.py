@@ -100,7 +100,7 @@ class MemorySources:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Source] = {}
 
-    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None:
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: Any = None) -> Source | None:
         return self.rows.get(source_id)
 
     async def find(
@@ -183,7 +183,7 @@ class MemoryNotes:
     def __init__(self) -> None:
         self.rows: dict[tuple[uuid.UUID, str], NoteSection] = {}
 
-    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None) -> Sequence[NoteSection]:
         order = [name.value for name in SectionName]
         found = [copy.deepcopy(s) for (pid, _), s in self.rows.items() if pid == project_id]
         named = sorted((s for s in found if s.section.value in order), key=lambda s: order.index(s.section.value))
@@ -332,7 +332,9 @@ class MemoryPolicies:
     def __init__(self) -> None:
         self.rows: list[PolicyVersion] = []
 
-    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
+    async def current(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, *, moment: Any = None
+    ) -> PolicyVersion | None:
         mine = [v for v in self.rows if v.project_id == project_id]
         return max(mine, key=lambda v: v.version, default=None)
 
@@ -342,7 +344,9 @@ class MemoryPolicies:
             raise StaleVersion(current.version if current else 1)
         self.rows.append(version)
 
-    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
+    async def versions(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest, *, moment: Any = None
+    ) -> Page[PolicyVersion]:
         mine = sorted((v for v in self.rows if v.project_id == project_id), key=lambda v: -v.version)
         if page.after is not None:
             mine = [v for v in mine if v.version < int(page.after.sort_key or 0)]
@@ -354,7 +358,12 @@ class MemoryDeliveryPolicies:
         self.rows: list[DeliveryPolicy] = []
 
     async def current(
-        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        moment: Any = None,
     ) -> DeliveryPolicy | None:
         mine = [p for p in self.rows if p.project_id == project_id and p.initiative_id == initiative_id]
         return max(mine, key=lambda p: p.version, default=None)
@@ -579,7 +588,9 @@ class MemoryAliases:
             raise AliasConflict
         self.rows[alias.id] = alias
 
-    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
+    async def list(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest, *, moment: Any = None
+    ) -> Page[DocumentAlias]:
         rows = sorted((a for a in self.rows.values() if a.source_id == source_id), key=lambda a: (a.created_at, a.id))
         rows = _after(rows, page, None)
         return page_of(rows[: page.limit + 1], page, lambda a: Cursor(None, a.id))

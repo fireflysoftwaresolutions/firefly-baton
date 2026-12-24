@@ -129,3 +129,120 @@ async def test_projects_bindings_grants_and_initiatives_read_as_they_were(
     assert then["initiatives"].json()["items"] == []
     assert not_yet.status_code == 404, not_yet.text
     assert "did_not_exist_as_of" in not_yet.json()
+
+
+async def corpus_of_the_study(baton: Any, org: Organization) -> uuid.UUID:
+    """A research corpus bound to the study's project, at its first version."""
+    corpus = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url, corpus_version) "
+            "VALUES ($1, $2, 'corpus', $3, $3, 1)",
+            org.id,
+            corpus,
+            f"corpus:{org.slug}/pricing-{corpus.hex[:6]}",
+        )
+        await connection.execute(
+            "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+            "VALUES ($1, $2, $3, $4, '', '(,)')",
+            org.id,
+            uuid.uuid4(),
+            org.project_id,
+            corpus,
+        )
+    return corpus
+
+
+async def test_policies_delivery_policies_corpus_entries_and_aliases_read_as_they_were(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    token = await issue(organization)
+    admin = await issue(organization, kind=TokenKind.ADMIN, scopes=frozenset(Scope))
+    url, study = application.url, encode("prj", organization.project_id)
+    corpus = encode("src", await corpus_of_the_study(baton, organization))
+    async with http(token) as rest:
+        library = await sent(
+            rest,
+            "POST",
+            f"{url}/v1/projects/{study}/sources",
+            {"url": "https://library.example.org/pricing", "kind": "documents"},
+        )
+        moment = (await rest.get(f"{url}/v1/policy-defaults")).headers["Baton-Journal-Position"]
+        async with http(admin) as privileged:  # a policy is the person's change: an admin token makes it
+            policy = (await privileged.get(f"{url}/v1/projects/{study}/policy")).json()
+            await sent(
+                privileged,
+                "PUT",
+                f"{url}/v1/projects/{study}/policy",
+                {
+                    "document": {**policy["document"], "wait_minutes": 45},
+                    "base_version": policy["version"],
+                    "reason": "Interviews run long.",
+                },
+            )
+            defaults = (await privileged.get(f"{url}/v1/policy-defaults")).json()
+            await sent(
+                privileged,
+                "PUT",
+                f"{url}/v1/policy-defaults",
+                {
+                    "document": {**defaults["document"], "lock_hours": 6},
+                    "base_version": defaults["version"],
+                    "reason": "Shorter locks.",
+                },
+            )
+            await sent(
+                privileged,
+                "PUT",
+                f"{url}/v1/projects/{study}/delivery-policy",
+                {"document": {"review": "two readers sign off"}, "reason": "The study is reviewed before release."},
+            )
+        await sent(
+            rest,
+            "POST",
+            f"{url}/v1/sources/{corpus}/corpus-entries",
+            {
+                "uri": "https://example.org/eu-pricing-2026",
+                "title": "EU pricing 2026",
+                "retrieved_at": "2026-12-01T09:00:00Z",
+            },
+        )
+        await sent(
+            rest,
+            "POST",
+            f"{url}/v1/sources/{library['source']['id']}/document-aliases",
+            {"uri": "https://library.example.org/pricing/Q4/Report.docx", "provider_id": "sharepoint:b!x!01A"},
+        )
+        reads = {
+            "policy": f"{url}/v1/projects/{study}/policy",
+            "versions": f"{url}/v1/projects/{study}/policy/versions",
+            "defaults": f"{url}/v1/policy-defaults",
+            "corpus": f"{url}/v1/sources/{corpus}/corpus-entries",
+            "aliases": f"{url}/v1/sources/{library['source']['id']}/document-aliases",
+        }
+        now = {name: await rest.get(path) for name, path in reads.items()}
+        then = {name: await rest.get(path, params={"as_of": moment}) for name, path in reads.items()}
+        delivery = await rest.get(f"{url}/v1/projects/{study}/delivery-policy", params={"as_of": moment})
+    assert {name: answer.status_code for name, answer in then.items()} == dict.fromkeys(reads, 200), then
+    assert {name: answer.headers["Baton-Journal-Position"] for name, answer in then.items()} == dict.fromkeys(
+        reads, moment
+    )
+    effective = {
+        name: answer.json()["effective"]["wait_minutes"]
+        for name, answer in (("now", now["policy"]), ("then", then["policy"]))
+    }
+    assert effective == {"now": 45, "then": 30}
+    assert then["policy"].headers["ETag"] == f'"{then["policy"].json()["version"]}"'
+    assert len(now["versions"].json()["items"]) == len(then["versions"].json()["items"]) + 1
+    locks = {
+        name: answer.json()["document"]["lock_hours"]
+        for name, answer in (("now", now["defaults"]), ("then", then["defaults"]))
+    }
+    assert locks == {"now": 6, "then": 8}
+    assert [len(now["corpus"].json()["items"]), len(then["corpus"].json()["items"])] == [1, 0]
+    assert [len(now["aliases"].json()["items"]), len(then["aliases"].json()["items"])] == [1, 0]
+    assert delivery.status_code == 404, delivery.text
+    assert "did_not_exist_as_of" in delivery.json()

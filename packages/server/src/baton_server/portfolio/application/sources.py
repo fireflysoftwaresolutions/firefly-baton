@@ -15,7 +15,7 @@ from typing import Final
 
 from pyfly.container import component, service
 
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.access import ProjectAccess, require_scope
 from baton_server.portfolio.application.ports import (
     BindingRepository,
@@ -107,10 +107,23 @@ class SourceService:
     # -- corpus entries ------------------------------------------------------------------------------------------
 
     async def entries(
-        self, principal: Principal, source_id: uuid.UUID, *, version: int | None, page: PageRequest
+        self,
+        principal: Principal,
+        source_id: uuid.UUID,
+        *,
+        version: int | None,
+        page: PageRequest,
+        moment: AsOf | None = None,
     ) -> CorpusListing:
-        """``listCorpusEntries``: the list of the corpus at ``version``, its current one by default."""
+        """``listCorpusEntries``: the list of the corpus at ``version``, its current one by default; as of ``moment``,
+        at most the version the corpus had then, its version then by default (a corpus version is a past moment of
+        its own)."""
         source, _ = await self._corpus(principal, source_id, ProjectRole.VIEWER, Scope.READ)
+        if moment is not None:
+            past = await self._d.sources.get(principal.org_id, source_id, moment=moment)
+            if past is None or past.corpus_version is None:
+                raise NotFound.did_not_exist("corpus", moment.committed_at)
+            source = past
         current = source.corpus_version or 1
         chosen = current if version is None else version
         if not 1 <= chosen <= current:
@@ -232,7 +245,11 @@ class SourceService:
             return DocumentIdentity(source.id, source.path_case.value, key, alias.provider_id if alias else None)
         return None
 
-    async def aliases_of(self, principal: Principal, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
-        """``listDocumentAliases``."""
+    async def aliases_of(
+        self, principal: Principal, source_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[DocumentAlias]:
+        """``listDocumentAliases``; as of ``moment``, the aliases reported by then."""
         await self._bound(principal, source_id, ProjectRole.VIEWER, Scope.READ)
-        return await self._d.aliases.list(principal.org_id, source_id, page)
+        if moment is not None and await self._d.sources.get(principal.org_id, source_id, moment=moment) is None:
+            raise NotFound.did_not_exist("source", moment.committed_at)
+        return await self._d.aliases.list(principal.org_id, source_id, page, moment=moment)

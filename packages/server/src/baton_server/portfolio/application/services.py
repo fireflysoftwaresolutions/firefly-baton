@@ -892,12 +892,12 @@ class PortfolioService:
 
     # -- policies ------------------------------------------------------------------------------------------------
 
-    async def _defaults(self, org_id: uuid.UUID) -> PolicyVersion:
-        stored = await self._d.policies.current(org_id, None)
+    async def _defaults(self, org_id: uuid.UUID, *, moment: AsOf | None = None) -> PolicyVersion:
+        stored = await self._d.policies.current(org_id, None, moment=moment)
         return stored or PolicyVersion.builtin_defaults(org_id, await self._d.clock.now())
 
-    async def _overrides(self, project: Project) -> PolicyVersion:
-        stored = await self._d.policies.current(project.org_id, project.id)
+    async def _overrides(self, project: Project, *, moment: AsOf | None = None) -> PolicyVersion:
+        stored = await self._d.policies.current(project.org_id, project.id, moment=moment)
         return stored or PolicyVersion.no_overrides(project.org_id, project.id, project.created_at)
 
     async def effective_policy(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> EffectivePolicy:
@@ -911,13 +911,22 @@ class PortfolioService:
             effective_policy(defaults.document, overrides.document), defaults.version, overrides.version
         )
 
-    async def project_policy(self, principal: Principal, project_id: uuid.UUID) -> PolicyView:
+    async def project_policy(
+        self, principal: Principal, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> PolicyView:
+        """The project's policy, its overrides over the organization defaults; as of ``moment``, both as stored by
+        then (404 ``did_not_exist_as_of`` for a project created after it)."""
         project, _ = await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        return await self._policy_view(project)
+        if moment is not None:
+            past = await self._project_then(principal.org_id, project_id, moment)
+            if past is None:
+                raise NotFound.did_not_exist("project", moment.committed_at)
+            project = past
+        return await self._policy_view(project, moment=moment)
 
-    async def _policy_view(self, project: Project) -> PolicyView:
-        defaults = await self._defaults(project.org_id)
-        overrides = await self._overrides(project)
+    async def _policy_view(self, project: Project, *, moment: AsOf | None = None) -> PolicyView:
+        defaults = await self._defaults(project.org_id, moment=moment)
+        overrides = await self._overrides(project, moment=moment)
         return PolicyView(
             project.id, overrides, effective_policy(defaults.document, overrides.document), sorted(overrides.document)
         )
@@ -952,14 +961,25 @@ class PortfolioService:
         return await self._policy_view(project)
 
     async def policy_versions(
-        self, principal: Principal, project_id: uuid.UUID, *, limit: int | None, cursor: str | None
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        moment: AsOf | None = None,
     ) -> Page[PolicyVersion]:
+        """The project's stored policy versions, newest first; as of ``moment``, those stored by then."""
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        return await self._d.policies.versions(principal.org_id, project_id, PageRequest.of(limit, cursor))
+        await self._existed(principal.org_id, project_id, moment)
+        return await self._d.policies.versions(
+            principal.org_id, project_id, PageRequest.of(limit, cursor), moment=moment
+        )
 
-    async def policy_defaults(self, principal: Principal) -> PolicyView:
+    async def policy_defaults(self, principal: Principal, *, moment: AsOf | None = None) -> PolicyView:
+        """The organization's policy defaults; as of ``moment``, the version stored by then."""
         require_scope(principal, Scope.READ)
-        defaults = await self._defaults(principal.org_id)
+        defaults = await self._defaults(principal.org_id, moment=moment)
         return PolicyView(None, defaults, dict(defaults.document), [])
 
     async def put_policy_defaults(
@@ -1005,10 +1025,27 @@ class PortfolioService:
         return ChainRef.initiative(initiative_id)
 
     async def delivery_policy(
-        self, principal: Principal, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> DeliveryPolicy:
+        """The delivery policy of a project or an initiative; as of ``moment``, the version stored by then (404
+        ``did_not_exist_as_of`` before its first)."""
         await self._delivery_scope(principal, project_id=project_id, initiative_id=initiative_id, write=False)
-        policy = await self._d.delivery.current(principal.org_id, project_id=project_id, initiative_id=initiative_id)
+        org_id = principal.org_id
+        if moment is not None:
+            policy = await self._d.delivery.current(
+                org_id, project_id=project_id, initiative_id=initiative_id, moment=moment
+            )
+            if policy is None:
+                if await self._d.delivery.current(org_id, project_id=project_id, initiative_id=initiative_id) is None:
+                    raise NotFound("delivery policy")
+                raise NotFound.did_not_exist("delivery policy", moment.committed_at)
+            return policy
+        policy = await self._d.delivery.current(org_id, project_id=project_id, initiative_id=initiative_id)
         if policy is None:
             raise NotFound("delivery policy")
         return policy

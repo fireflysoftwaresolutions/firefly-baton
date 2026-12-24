@@ -90,7 +90,7 @@ class BoundSource:
 
 
 class SourceRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None: ...
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: AsOf | None = None) -> Source | None: ...
     async def find(
         self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str, *, moment: AsOf | None = None
     ) -> Source | None: ...
@@ -137,7 +137,9 @@ class DocumentAliasRepository(Protocol):
         """Insert; raises ``AliasConflict`` (portfolio.domain.corpus) when another request paired the URI first."""
         ...
 
-    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
+    async def list(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[DocumentAlias]:
         """Ordered by ``created_at``, then ``id`` (listDocumentAliases' ``x-baton-sort``)."""
         ...
 
@@ -176,7 +178,9 @@ class GrantRepository(Protocol):
 
 
 class NoteRepository(Protocol):
-    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+    async def sections(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[NoteSection]:
         """The sections written so far, in the order purpose, current state, decisions and gotchas, links."""
         ...
 
@@ -268,7 +272,9 @@ class InitiativeRepository(Protocol):
 
 
 class PolicyRepository(Protocol):
-    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
+    async def current(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, *, moment: AsOf | None = None
+    ) -> PolicyVersion | None:
         """The highest stored version of the organization defaults (``None``) or of a project's overrides."""
         ...
 
@@ -276,14 +282,21 @@ class PolicyRepository(Protocol):
         """Insert a version; ``StaleVersion`` when ``(project, version)`` was stored meanwhile."""
         ...
 
-    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
+    async def versions(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[PolicyVersion]:
         """Stored versions, newest first."""
         ...
 
 
 class DeliveryPolicyRepository(Protocol):
     async def current(
-        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> DeliveryPolicy | None: ...
     async def add(self, policy: DeliveryPolicy) -> None:
         """Insert a version; ``StaleVersion`` when it was stored meanwhile."""

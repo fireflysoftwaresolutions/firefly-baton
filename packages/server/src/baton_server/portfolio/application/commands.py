@@ -235,6 +235,8 @@ class GetNote(Query[Body]):
 class GetProjectPolicy(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -243,11 +245,15 @@ class ListPolicyVersions(Query[Body]):
     project_id: uuid.UUID
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class GetPolicyDefaults(Query[Body]):
     principal: Principal
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -255,6 +261,8 @@ class GetDeliveryPolicy(Query[Body]):
     principal: Principal
     project_id: uuid.UUID | None = None
     initiative_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 # -- initiatives -----------------------------------------------------------------------------------------------------
@@ -372,6 +380,8 @@ class ListCorpusEntries(Query[Body]):
     version: int | None = None
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -397,6 +407,8 @@ class ListDocumentAliases(Query[Body]):
     source_id: uuid.UUID
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

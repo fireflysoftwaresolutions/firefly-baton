@@ -407,11 +407,12 @@ class PortfolioController:
         corpus_version: QueryParam[int | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListCorpusEntries(
-            current_principal(), path_id(source_id, "src", "source"), corpus_version, limit, cursor
+        principal, source = current_principal(), path_id(source_id, "src", "source")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListCorpusEntries(principal, source, corpus_version, limit, cursor, moment)
         )
-        return json_answer(await self._queries.query(query))
 
     @post_mapping("/sources/{source_id}/corpus-entries")
     @pre_authorize(WORK)
@@ -441,10 +442,16 @@ class PortfolioController:
     @get_mapping("/sources/{source_id}/document-aliases")
     @pre_authorize(READ)
     async def list_document_aliases(
-        self, source_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        source_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListDocumentAliases(current_principal(), path_id(source_id, "src", "source"), limit, cursor)
-        return json_answer(await self._queries.query(query))
+        principal, source = current_principal(), path_id(source_id, "src", "source")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListDocumentAliases(principal, source, limit, cursor, moment)
+        )
 
     @post_mapping("/sources/{source_id}/document-aliases")
     @pre_authorize(WORK)
@@ -568,9 +575,11 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/policy")
     @pre_authorize(READ)
-    async def get_project_policy(self, project_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetProjectPolicy(current_principal(), path_id(project_id, "prj", "project")))
-        return json_answer(body, version=body["version"])
+    async def get_project_policy(self, project_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: GetProjectPolicy(principal, project, moment), versioned=True
+        )
 
     @put_mapping("/projects/{project_id}/policy")
     @pre_authorize(READ)
@@ -593,16 +602,24 @@ class PortfolioController:
     @get_mapping("/projects/{project_id}/policy/versions")
     @pre_authorize(READ)
     async def list_policy_versions(
-        self, project_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        project_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListPolicyVersions(current_principal(), path_id(project_id, "prj", "project"), limit, cursor)
-        return json_answer(await self._queries.query(query))
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListPolicyVersions(principal, project, limit, cursor, moment)
+        )
 
     @get_mapping("/policy-defaults")
     @pre_authorize(READ)
-    async def get_policy_defaults(self) -> Response:
-        body = await self._queries.query(GetPolicyDefaults(current_principal()))
-        return json_answer(body, version=body["version"])
+    async def get_policy_defaults(self, as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: GetPolicyDefaults(principal, moment), versioned=True
+        )
 
     @put_mapping("/policy-defaults")
     @pre_authorize(ORG_ADMIN)
@@ -616,10 +633,14 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/delivery-policy")
     @pre_authorize(READ)
-    async def get_delivery_policy(self, project_id: PathVar[str]) -> Response:
-        query = GetDeliveryPolicy(current_principal(), project_id=path_id(project_id, "prj", "project"))
-        body = await self._queries.query(query)
-        return json_answer(body, version=body["version"])
+    async def get_delivery_policy(self, project_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: GetDeliveryPolicy(principal, project_id=project, moment=moment),
+            versioned=True,
+        )
 
     @put_mapping("/projects/{project_id}/delivery-policy")
     @pre_authorize(WORK)
@@ -853,10 +874,16 @@ class PortfolioController:
 
     @get_mapping("/initiatives/{initiative_id}/delivery-policy")
     @pre_authorize(READ)
-    async def get_initiative_delivery_policy(self, initiative_id: PathVar[str]) -> Response:
-        query = GetDeliveryPolicy(current_principal(), initiative_id=path_id(initiative_id, "ini", "initiative"))
-        body = await self._queries.query(query)
-        return json_answer(body, version=body["version"])
+    async def get_initiative_delivery_policy(
+        self, initiative_id: PathVar[str], as_of: QueryParam[str | None] = None
+    ) -> Response:
+        principal, initiative = current_principal(), path_id(initiative_id, "ini", "initiative")
+        return await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: GetDeliveryPolicy(principal, initiative_id=initiative, moment=moment),
+            versioned=True,
+        )
 
     @put_mapping("/initiatives/{initiative_id}/delivery-policy")
     @pre_authorize(WORK)
