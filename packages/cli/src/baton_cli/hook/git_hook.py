@@ -129,6 +129,8 @@ def _check(
             return 1
         if len(unchecked) < len(paths):
             sys.stderr.write(f"baton: {len(unchecked)} paths were not checked within the time budget\n")
+        elif hook == "pre-push":
+            sys.stderr.write(f"baton: {len(unchecked)} paths were not checked\n")
         origin = select_origin(Path(data_dir(environment)), environment).origin
         if origin and OutageWindow(Path(data_dir(environment)), origin).warn_due(now=time.time()):
             sys.stderr.write(FAIL_OPEN_TEXT + "\n")
@@ -211,7 +213,7 @@ def _send(
             budget=budget,
         )
     except Unreachable as error:
-        if error.outage:
+        if error.outage and not error.slow:  # a slow batch leaves the server reachable for the next one (EC-16)
             window.failed(now=time.time())
         return None
     window.recovered()

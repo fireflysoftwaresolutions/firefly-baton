@@ -353,6 +353,68 @@ def test_a_push_of_a_hundred_thousand_paths_is_checked_in_batches_of_ten_thousan
     assert capsys.readouterr().err == ""
 
 
+def test_a_push_batch_answered_past_its_budget_leaves_its_paths_unchecked_counts_them_and_sends_the_rest(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """EC-16: a server that answers one batch of a large push too slowly is still reachable: the push sends its other
+    batches, applies the fail policy (open here) to that batch's paths, says how many went unchecked, and the next
+    hook reaches the server at once instead of skipping it as in an outage."""
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    pushed = _git(repository, "rev-parse", "HEAD")
+    files = "".join(f"M 100644 :1 many/{index // 1000:03}/{index % 1000:03}.txt\n" for index in range(25_000))
+    stream = (
+        "blob\nmark :1\ndata 2\nx\n\n"
+        "commit refs/heads/feat/refunds\ncommitter Ben <ben@acme.example> 1766311200 +0000\ndata 4\nmany\n"
+        f"from {pushed}\n{files}\n"
+    )
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repository, input=stream, text=True, check=True)
+    sent: list[Recorded] = []
+
+    def handle(request: Recorded) -> Reply:
+        sent.append(request)
+        slow = request.body["event"] == "push.intent" and request.body["batch"]["index"] == 0
+        return Reply(200, _answer(), delay=2.5 if slow else 0.0)
+
+    server.routes[("POST", "/v1/git-events")] = handle
+    line = f"refs/heads/feat/refunds {_git(repository, 'rev-parse', 'feat/refunds')} refs/heads/feat/refunds {pushed}\n"
+
+    assert run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line) == 0
+
+    assert [request.body["batch"]["index"] for request in sent] == [0, 1, 2]
+    assert "baton: 10000 paths were not checked within the time budget" in capsys.readouterr().err
+    _git(repository, "reset", "-q")  # the index takes the imported commit, so only the next change is staged
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+    assert run("pre-commit", [], signed_in, cwd=str(repository)) == 0
+    assert [request.body["event"] for request in sent[3:]] == ["commit.intent"]
+
+
+def test_a_push_baton_cannot_reach_says_how_many_paths_went_unchecked(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """EC-16: a push no batch of which baton checked still says how many paths went unchecked."""
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    pushed = _git(repository, "rev-parse", "HEAD")
+    (repository / "a.py").write_text("a\n", encoding="utf-8")
+    (repository / "b.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "a.py", "b.py")
+    _git(repository, "commit", "-q", "-m", "two")
+    server.stop()
+    line = f"refs/heads/feat/refunds {_git(repository, 'rev-parse', 'feat/refunds')} refs/heads/feat/refunds {pushed}\n"
+
+    assert run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line) == 0
+
+    err = capsys.readouterr().err
+    assert "baton: 2 paths were not checked" in err
+    assert "baton unreachable: working uncoordinated" in err
+
+
 def test_outside_a_repository_the_hook_does_nothing(
     tmp_path: Path, signed_in: dict[str, str], server: FakeServer
 ) -> None:

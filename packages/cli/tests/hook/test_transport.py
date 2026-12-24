@@ -78,6 +78,36 @@ def test_a_server_that_never_answers_fails_within_the_budget(server: FakeServer)
 
     assert time.monotonic() - started < 0.9
     assert raised.value.outage
+    assert raised.value.slow, "it took the connection: reachable, only slow"
+
+
+def test_a_server_that_answers_byte_by_byte_past_the_budget_is_slow_not_gone() -> None:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def trickle() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            for byte in b"HTTP/1.1 200 OK\r\n":
+                connection.sendall(bytes([byte]))
+                time.sleep(0.05)
+
+    threading.Thread(target=trickle, daemon=True).start()
+    try:
+        with pytest.raises(Unreachable) as raised:
+            call(
+                "GET",
+                f"http://127.0.0.1:{listener.getsockname()[1]}",
+                "/v1/meta",
+                token=None,
+                budget=0.4,
+                environment={},
+            )
+        assert (raised.value.outage, raised.value.slow) == (True, True)
+    finally:
+        listener.close()
 
 
 def test_a_refused_connection_fails_fast() -> None:
@@ -86,10 +116,11 @@ def test_a_refused_connection_fails_fast() -> None:
         port = probe.getsockname()[1]
     started = time.monotonic()
 
-    with pytest.raises(Unreachable):
+    with pytest.raises(Unreachable) as raised:
         call("GET", f"http://127.0.0.1:{port}", "/v1/meta", token=None, environment={})
 
     assert time.monotonic() - started < 0.5
+    assert not raised.value.slow, "nothing took the connection: an outage"
 
 
 def test_a_black_hole_proxy_fails_open_within_the_budget() -> None:
@@ -100,10 +131,11 @@ def test_a_black_hole_proxy_fails_open_within_the_budget() -> None:
         environment = {"HTTPS_PROXY": f"http://127.0.0.1:{hole.getsockname()[1]}"}
         started = time.monotonic()
 
-        with pytest.raises(Unreachable):
+        with pytest.raises(Unreachable) as raised:
             call("GET", "https://baton.acme.dev", "/v1/meta", token=None, budget=0.4, environment=environment)
 
         assert time.monotonic() - started < 0.9
+        assert not raised.value.slow, "no connection to baton within the budget: an outage"
     finally:
         hole.close()
 

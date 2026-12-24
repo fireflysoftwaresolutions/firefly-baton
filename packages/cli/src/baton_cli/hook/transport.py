@@ -7,6 +7,8 @@ Rules:
 - **Never a redirect.** A 3xx answer is a failure, so a token never reaches another origin (TM-02).
 - **Outages.** Network errors, timeouts and 5xx answers raise :class:`Unreachable` with ``outage=True`` (the
   CLI then skips the network for 30 seconds); 429 raises it with ``outage=False``. Other answers are returned.
+  A server that took the connection and did not answer within the budget raises it with ``slow=True`` too: it is
+  reachable, only slow for this request, so a caller with budget left may send its next request.
 - **TLS** is always verified (C-DX-13): ``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` name a custom CA, otherwise the
   certifi bundle, as httpx does. There is no switch to turn verification off.
 - **Proxies** from ``HTTPS_PROXY``, ``HTTP_PROXY`` and ``NO_PROXY`` (lower case first); the loopback never uses one.
@@ -31,10 +33,11 @@ _contexts: dict[tuple[str, str], ssl.SSLContext] = {}
 class Unreachable(Exception):  # noqa: N818 (named for the state it reports)
     """baton could not be reached within the budget; ``outage`` says whether to skip the network for a while."""
 
-    def __init__(self, reason: str, *, outage: bool = True) -> None:
+    def __init__(self, reason: str, *, outage: bool = True, slow: bool = False) -> None:
         super().__init__(reason)
         self.reason = reason
         self.outage = outage
+        self.slow = slow
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,10 +86,11 @@ def call(
         headers["Idempotency-Key"] = idempotency_key
 
     outcome: list[Response | BaseException] = []
+    reached = threading.Event()
 
     def work() -> None:
         try:
-            outcome.append(_send(method, origin, path, headers, payload, budget, connect, environment))
+            outcome.append(_send(method, origin, path, headers, payload, budget, connect, environment, reached))
         except BaseException as error:  # handed to the caller's thread below
             outcome.append(error)
 
@@ -94,7 +98,7 @@ def call(
     worker.start()
     worker.join(budget)
     if not outcome:
-        raise Unreachable("no answer within the budget")
+        raise Unreachable("no answer within the budget", slow=reached.is_set())
     result = outcome[0]
     if isinstance(result, Unreachable):
         raise result
@@ -118,6 +122,7 @@ def _send(
     budget: float,
     connect: float,
     environment: Mapping[str, str],
+    reached: threading.Event | None = None,
 ) -> Response:
     import http.client  # here, not at the top: a hook that skips the network during an outage never loads it
 
@@ -152,6 +157,8 @@ def _send(
             connection.connect()
         except (OSError, http.client.HTTPException) as error:
             raise Unreachable(f"cannot connect: {type(error).__name__}") from error
+        if reached is not None:
+            reached.set()
         if connection.sock is not None:
             connection.sock.settimeout(budget)
         try:
@@ -159,7 +166,8 @@ def _send(
             answer = connection.getresponse()
             body = answer.read()
         except (OSError, http.client.HTTPException) as error:
-            raise Unreachable(f"no answer: {type(error).__name__}") from error
+            # the worker's deadline usually ends the call first; when the socket's ends it, it is as slow
+            raise Unreachable(f"no answer: {type(error).__name__}", slow=isinstance(error, TimeoutError)) from error
         return Response(answer.status, body, {name.lower(): value for name, value in answer.getheaders()})
     finally:
         connection.close()
