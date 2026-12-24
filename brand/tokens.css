@@ -332,6 +332,7 @@
   --shadow-1: 0 1px 2px rgb(16 17 15 / 0.08);
   --shadow-2: 0 8px 24px rgb(16 17 15 / 0.12);
   --shadow-3: 0 24px 64px rgb(16 17 15 / 0.18);
+  --shadow-side: -24px 0 64px -16px rgb(16 17 15 / 0.18);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -610,6 +611,7 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
   --shadow-3: 0 24px 64px rgb(0 0 0 / 0.6);
+  --shadow-side: -24px 0 64px -16px rgb(0 0 0 / 0.6);
   }
 }
 :root[data-theme="dark"] {
@@ -888,6 +890,7 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
   --shadow-3: 0 24px 64px rgb(0 0 0 / 0.6);
+  --shadow-side: -24px 0 64px -16px rgb(0 0 0 / 0.6);
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --motion-fast: 0ms; --motion-base: 0ms; --motion-slow: 0ms; }

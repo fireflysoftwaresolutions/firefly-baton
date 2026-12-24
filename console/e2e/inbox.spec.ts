@@ -132,6 +132,39 @@ test.describe('Inbox', () => {
     expect(cut, isMobile ? 'parts cut at 390 px' : 'parts cut at 1440 px').toEqual([]);
   });
 
+  test('casts the side sheet’s shadow to its left only, so a full-page capture shows one clean sheet column', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A phone’s sheet covers the screen; it sits beside nothing.');
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_handoff');
+    await expect(page.locator('dialog.sheet').getByRole('button', {name: 'Accept handoff'})).toBeVisible();
+    // The sheet has slid in: its shadow is where it stays.
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
+    const viewport = page.viewportSize()!;
+    const shot = await page.screenshot({fullPage: true});
+    // The sheet's column for 48 px below the screen's height, where a full-page capture ends the fixed sheet,
+    // against its ground at the page's end: how far the darkest of those pixels is from the ground, per channel.
+    const darkest = await page.evaluate(
+      async ({data, x, y}) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const at = (top: number) => [...context.getImageData(x, top, 1, 1).data.slice(0, 3)];
+        const ground = at(image.height - 16);
+        let most = 0;
+        for (let top = y + 1; top <= y + 48; top++) most = Math.max(most, ...at(top).map((channel, index) => Math.abs(channel - ground[index])));
+        return most;
+      },
+      {data: shot.toString('base64'), x: viewport.width - 200, y: viewport.height},
+    );
+    // No shadow band: at most one level off the ground, which no eye sees.
+    expect(darkest).toBeLessThanOrEqual(1);
+  });
+
   test('lists what waits, the lessons to confirm among it (D69), then what is for information', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');

@@ -935,8 +935,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "0226bf378f5174534782aa21010d444a60a439dfbdca51c668770f1dbe8c59c7",
-      "bytes": 169162
+      "sha256": "533e02b43c6988d8cc6191886c593b1bca3ede8632005cb04ac64dc895deaf65",
+      "bytes": 169278
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -1055,13 +1055,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "d4049bed78a83fddf348f20f3b52549c68c1f8be87af2dacd9388e8335f94612",
-      "bytes": 29058
+      "sha256": "5483851fe2f449eaee2ca7e71b364a26e9fb014ab2b744191b009b9887a86a46",
+      "bytes": 29224
     },
     {
       "path": "tokens.json",
-      "sha256": "136a9ff49c29a3317b2e5f71cab2eebf64e198ec2aa52897e11b03916aa34b37",
-      "bytes": 40622
+      "sha256": "ef1101b53979acf0c532f88f89a32649469f7ab414b634554ffc3b5b7b0104f5",
+      "bytes": 40814
     },
     {
       "path": "tools/.gitignore",
