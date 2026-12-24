@@ -637,7 +637,7 @@ html{scroll-padding-top:calc(var(--layout-header) + var(--layout-as-of) + var(--
   .asof{gap:var(--space-2);padding:0 var(--margin)}
   .asof :is(.asof-why,.asof-pick){display:none}
   .asof .btn{min-height:var(--layout-target-touch)}
-  .asof-more{display:grid;justify-items:start;gap:var(--space-2);margin-bottom:var(--space-6);color:var(--info-ink)}
+  .asof-more{display:grid;justify-items:start;gap:var(--space-2);margin:calc(-1 * var(--space-6)) calc(-1 * var(--margin)) var(--space-6);padding:var(--space-2) var(--margin);background:var(--info-bg);color:var(--info-ink);border-bottom:1px solid var(--claim-shared-edge)}
   .tc .tc-label{display:none}
 }
 /* ============================================================ screen parts: what one screen adds to the system */

@@ -312,6 +312,12 @@ test.describe('Live', () => {
       expect((await banner.getByRole('button', {name: 'Back to now'}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const more = page.locator('main .asof-more');
       await expect(more).toContainText('nothing here can be changed');
+      // It continues the banner: right under the line, as wide as the screen, on the banner's ground.
+      const line = (await banner.boundingBox())!;
+      const part = (await more.boundingBox())!;
+      expect(Math.abs(part.y - (line.y + line.height))).toBeLessThanOrEqual(1);
+      expect([part.x, part.width]).toEqual([0, page.viewportSize()!.width]);
+      expect(await more.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(await banner.evaluate((element) => getComputedStyle(element).backgroundColor));
       await expect(more.getByRole('button', {name: 'Pick another moment'})).toBeVisible();
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await expect(more).not.toBeInViewport();
