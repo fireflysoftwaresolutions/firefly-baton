@@ -99,3 +99,13 @@ async def test_without_a_ceiling_every_sessions_claims_are_read_at_once() -> Non
     sessions = Sessions([5] * 30, [600] * 30)
     await sources(sessions).who(ANA_P, [PROJECT], None, claims_per_session=PER_SESSION)
     assert sessions.reads == [sessions.ids]
+
+
+async def test_each_session_lists_at_most_its_share_of_claims_when_read_in_batches() -> None:
+    """20 sessions of 7 small claims, under the ceiling: each session lists its first 5 claims, never all 7."""
+    sessions = Sessions([7] * 20, [10] * 20)
+    rows = await sources(sessions).who(
+        ANA_P, [PROJECT], None, claims_per_session=PER_SESSION, listed_bytes=STRUCTURED_LIMIT
+    )
+    assert [len(row["claims"]) for row in rows] == [5] * 20
+    assert [claim["id"] for claim in rows[0]["claims"]] == [f"clm_{sessions.ids[0].hex}_{n}" for n in range(5)]
