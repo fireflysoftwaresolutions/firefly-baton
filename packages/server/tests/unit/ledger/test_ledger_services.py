@@ -881,7 +881,7 @@ async def test_a_sessions_commits_are_its_live_commit_results_oldest_first(harne
 def test_an_approvals_evidence_is_its_checks_or_its_results_decoded() -> None:
     """approveStep and an answered step approval request read evidence with one helper: all checks, or all results
     where the step requires no check (D124), decoded in the order given."""
-    first, second = uuid.uuid4(), uuid.uuid4()
+    first, second = uuid.UUID(int=2), uuid.UUID(int=1)  # given in descending order, so a sort would show
     checks = approval_evidence([encode("chk", first), encode("chk", second)])
     results = approval_evidence([encode("res", second)])
     assert (checks, results) == ((EvidenceKind.CHECK, (first, second)), (EvidenceKind.RESULT, (second,)))
