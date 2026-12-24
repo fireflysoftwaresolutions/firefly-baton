@@ -1,7 +1,7 @@
 // The Types and playbooks pages for the fixture world, read only: one item type (getItemType), the playbooks and one
 // playbook with its document (listPlaybooks, getPlaybook), the versions of a definition (listSchemaVersions) and the
-// registry's documents (listSchemas). The item types list and a template's document are answered by create-item.ts.
-// Every other request falls through.
+// registry's documents (listSchemas), and the editor's check (validateAgainstSchema). The item types list and a
+// template's document are answered by create-item.ts. Every other request falls through.
 import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -33,7 +33,21 @@ function registry(): SchemaVersion[] {
   return [...types, ...playbooks, ...OTHERS, ...PAYLOADS].sort((a, b) => a.kind.localeCompare(b.kind) || a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) || b.version - a.version);
 }
 
-const definitions: RouteModule = ({path, method, url, json, problem, scenario}) => {
+/** The value kinds baton:meta/item-type@1 allows a field, as contracts/schemas/meta/common.schema.json lists them. */
+const VALUE_KINDS = (JSON.parse(readFileSync(join(SCHEMAS, 'meta/common.schema.json'), 'utf8')) as {$defs: {value_kind: {enum: string[]}}}).$defs.value_kind.enum;
+
+/** validateAgainstSchema for the editor's check: a field's value kind outside the allowed ones, in the validator's words. */
+async function validate(body: () => Promise<Record<string, unknown>>, json: (status: number, payload: unknown) => void): Promise<boolean> {
+  const {schema, instance} = (await body()) as {schema: string; instance: {fields?: {value_kind?: string}[]}};
+  const errors = (instance.fields ?? []).flatMap((field, at) =>
+    field.value_kind && !VALUE_KINDS.includes(field.value_kind) ? [{pointer: `/fields/${at}/value_kind`, message: `'${field.value_kind}' is not one of [${VALUE_KINDS.map((one) => `'${one}'`).join(', ')}]`}] : [],
+  );
+  json(200, {valid: !errors.length, schema, errors});
+  return true;
+}
+
+const definitions: RouteModule = ({path, method, url, json, problem, scenario, body}) => {
+  if (path === '/v1/schemas:validate' && method === 'POST') return validate(body, json);
   if (method !== 'GET') return false;
   const type = /^\/v1\/item-types\/([a-z][a-z0-9-]*)$/.exec(path);
   if (type) {

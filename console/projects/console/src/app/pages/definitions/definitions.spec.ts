@@ -2,7 +2,7 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {page} from 'vitest/browser';
 import {type TestRequest} from '@angular/common/http/testing';
-import type {ItemType, Playbook, PlaybookSummary, SchemaVersion} from 'baton-ui';
+import {Toasts, type ItemType, type Playbook, type PlaybookSummary, type SchemaVersion} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -560,5 +560,65 @@ describe('Types and playbooks', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('bt-banner'))).toContain('No such type');
     expect(element.querySelector('bt-banner a')?.getAttribute('href')).toBe('/org/work-types');
+  });
+});
+
+describe('Withdraw a version (AC-274)', () => {
+  const briefPage = {
+    '/v1/item-types/market-brief': brief,
+    '/v1/schemas/item-type/market-brief/versions': {
+      items: [version('org:item-type/market-brief@3', 3, {kind: 'item-type', name: 'market-brief'}), version('org:item-type/market-brief@2', 2, {kind: 'item-type', name: 'market-brief'})],
+      next_cursor: null,
+    },
+    '/v1/playbooks/baton/single-step': {summary: summary('single-step', 'baton', 1, 'One step'), digest: 'd', document: {}},
+    '/v1/items': {items: [{id: 'MB-5'}, {id: 'MB-6'}], next_cursor: null, total: 2},
+  };
+
+  async function openBrief(role: 'admin' | 'member'): Promise<ComponentFixture<DefinitionPage>> {
+    await signIn(role);
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'type');
+    fixture.componentRef.setInput('key', 'market-brief');
+    await serve(fixture, briefPage);
+    return fixture;
+  }
+
+  it('withdraws version 2 only for version 3, naming the items that stay valid, with a reason of 10 characters; version 3 says to publish a fix first', async () => {
+    const fixture = await openBrief('admin');
+    const element = fixture.nativeElement as HTMLElement;
+    const rows = [...element.querySelectorAll('.versions .row-item')] as HTMLElement[];
+    expect(rows[0].querySelector('button')).toBeNull();
+    expect(visibleText(rows[0])).toContain('To withdraw version 3, publish a fixed version first.');
+    const withdraw = rows[1].querySelector('button') as HTMLButtonElement;
+    expect(visibleText(withdraw)).toBe('Withdraw…');
+    withdraw.click();
+    await serve(fixture, briefPage);
+    const dialog = element.querySelector('bt-reason-dialog dialog') as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    expect(visibleText(dialog.querySelector('h1'))).toBe('Withdraw version 2 of Market brief?');
+    expect([...dialog.querySelectorAll('#fixed-by option')].map((one) => visibleText(one as HTMLElement))).toEqual(['Version 3']);
+    expect(visibleText(dialog.querySelector('.consequences'))).toContain('MB-5 and MB-6, written under version 2, stay valid and readable under it.');
+    expect(visibleText(dialog.querySelector('.consequences'))).toContain('New items and writes that name version 2 are refused and told to use version 3.');
+    const go = dialog.querySelector('button[type=submit]') as HTMLButtonElement;
+    expect(visibleText(go)).toBe('Withdraw version 2');
+    typeInto(dialog.querySelector('textarea'), 'Too short');
+    await fixture.whenStable();
+    expect(go.disabled).toBe(true);
+    typeInto(dialog.querySelector('textarea'), 'Version 2 named the field regoin by mistake.');
+    await fixture.whenStable();
+    expect(go.disabled).toBe(false);
+    go.click();
+    const [post] = http().match((request) => request.url === '/v1/schemas/item-type/market-brief/versions/2:withdraw');
+    expect(post.request.body).toEqual({fixed_by: 'org:item-type/market-brief@3', reason: 'Version 2 named the field regoin by mistake.'});
+    post.flush(version('org:item-type/market-brief@2', 2, {kind: 'item-type', withdrawn_at: '2026-12-21T09:42:05Z', withdrawn_by: 'org:item-type/market-brief@3'}));
+    await serve(fixture, briefPage);
+    expect(TestBed.inject(Toasts).message()?.text).toBe('Withdrew version 2 of Market brief. Writes are sent to version 3.');
+  });
+
+  it('offers a member no withdrawal', async () => {
+    const fixture = await openBrief('member');
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelectorAll('.versions button')).toHaveLength(0);
+    expect(visibleText(element.querySelector('.versions'))).not.toContain('To withdraw');
   });
 });

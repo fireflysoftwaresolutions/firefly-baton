@@ -69,3 +69,18 @@ ol.row-list,ul.row-list{margin:0;padding:0;list-style:none}
 .check-line{display:flex;gap:var(--space-2);align-items:center}
 .check-line.ok{color:var(--success-ink)}
 .check-line.error{color:var(--danger-ink)}
+/* The check: its state, the problems (each moves the caret to its place), What changes and Who it affects. */
+.editor-check .check-body{display:grid;gap:var(--space-3);padding:0 var(--space-4) var(--space-4)}
+.editor-check .sub{font:var(--type-label);color:var(--muted)}
+.editor-check .problems,.editor-check .changes{margin:0;padding:0;list-style:none;display:grid;gap:var(--space-2)}
+.editor-check .problems:empty{display:none}
+.editor-check .changes li{padding-left:var(--space-4);text-indent:calc(-1 * var(--space-4))}
+.editor-check .changes li::before{content:"•";display:inline-block;width:var(--space-4);text-indent:0;color:var(--muted)}
+.editor-check .changes li.quiet::before{content:none}
+.editor-check .problem{all:unset;display:block;cursor:pointer;color:var(--danger-ink);font:var(--type-code);overflow-wrap:anywhere;border-radius:var(--radius-sm)}
+.editor-check .problem:hover{text-decoration:underline}
+.editor-check .problem:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.editor-check footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+@media (max-width:759px){
+  .editor > .editor-check{order:-1}
+}

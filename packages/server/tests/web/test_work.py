@@ -654,6 +654,7 @@ async def test_an_item_of_an_organizations_type_is_refused_without_its_required_
     assert (created["id"][:3], created["fields"]) == ("MB-", {"region": "EU"})
 
 
+# AC-272: the research item stays on version 1 after the console publishes version 2 of its template.
 async def test_a_new_template_version_leaves_an_item_on_its_own_and_binds_only_new_items(web: Web) -> None:
     """AC-200 (R41.5): MB-1 was created under ``market-brief`` version 1; Omar publishes version 2, which requires
     "audience". MB-1 still validates against version 1 and is done without "audience", and a new item needs it."""

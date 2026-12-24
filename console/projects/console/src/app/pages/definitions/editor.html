@@ -25,8 +25,10 @@
       <div class="doc-area">
         <pre class="gutter" aria-hidden="true" #gutter>{{ numbers() }}</pre>
         <textarea
+          #docField
           id="doc"
           aria-labelledby="doc-label"
+          aria-describedby="check-state doc-problems"
           spellcheck="false"
           autocapitalize="off"
           autocomplete="off"
@@ -37,6 +39,63 @@
         ></textarea>
       </div>
     </section>
+    <section class="card editor-check" aria-labelledby="check-t">
+      <header><div class="t"><h2 class="title" id="check-t">Check</h2></div></header>
+      <div class="check-body">
+        <p id="check-state" class="check-line" [class.ok]="checkState() === 'valid'" [class.error]="checkState() === 'invalid'">
+          @if (checkState() === 'valid') {
+            <bt-icon name="circle-check" />
+          } @else if (checkState() === 'invalid') {
+            <bt-icon name="circle-x" />
+          }
+          {{ checkLine() }}
+        </p>
+        <ul id="doc-problems" class="problems" aria-label="Problems">
+          @for (problem of problems(); track problem.offset + problem.text) {
+            <li><button type="button" class="problem" (click)="goTo(problem)">{{ problem.text }}</button></li>
+          }
+        </ul>
+        @if (base()!.version) {
+          <h3 class="sub">What changes from version {{ base()!.version }}</h3>
+          <ul id="changes" class="changes">
+            @for (change of changes(); track change) {
+              <li>{{ change }}</li>
+            } @empty {
+              <li class="quiet">{{ document() ? 'This document is the same as version ' + base()!.version + '. Change something to publish a new version.' : 'What changes shows once the document reads as JSON.' }}</li>
+            }
+          </ul>
+          <h3 class="sub">Who it affects</h3>
+          <p id="who">{{ affects() }}</p>
+        }
+        <p class="vh" aria-live="polite">{{ announcement() }}</p>
+      </div>
+      <footer>
+        <button type="button" class="btn primary" [disabled]="!canReview()" [attr.aria-describedby]="blocked() ? 'review-blocked' : null" (click)="review()">{{ reviewLabel() }}</button>
+        @if (blocked(); as why) {
+          <span class="meta" id="review-blocked">{{ why }}</span>
+        }
+        <a class="btn quiet" [routerLink]="back()">Discard</a>
+      </footer>
+    </section>
   </div>
+  <bt-reason-dialog
+    [heading]="reviewHeading()"
+    reasonLabel="Reason (kept with the version)"
+    [reasonMin]="10"
+    [reasonMax]="500"
+    shortMessage="Write at least 10 characters; the reason is kept with the version."
+    safeLabel="Keep editing"
+    [actionLabel]="actionLabel()"
+    tone="primary"
+    busyLabel="Publishing…"
+    [busy]="publishing()"
+    [error]="publishError()"
+    (confirmed)="publish($event.reason)"
+  >
+    <ul class="consequences">
+      @for (line of reviewLines(); track line) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
 }
-

@@ -1,13 +1,14 @@
-import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {Component, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, Skeleton, StateChip, Tip, Toasts, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
+import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, StateChip, Tip, Toasts, problemSentence, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {templateWords, type TemplateWords} from '../../ui/add-item/add-item-model';
 import {DefinitionTabs} from './definition-tabs';
 import {playbookSteps, refParts, typeFacts, versionRows, type StepRow} from './definitions-model';
+import {withdrawItems, withdrawRuns} from './editor-model';
 
 type Shown =
   | {readonly kind: 'type'; readonly type: ItemType; readonly words: TemplateWords | null; readonly procedure: string; readonly versions: readonly SchemaVersion[] | null}
@@ -21,7 +22,7 @@ type Shown =
  */
 @Component({
   selector: 'bt-definition-page',
-  imports: [Banner, Command, DefinitionTabs, Icon, PageHeader, RouterLink, Skeleton, StateChip, Tip],
+  imports: [Banner, Command, DefinitionTabs, Icon, PageHeader, ReasonDialog, RouterLink, Skeleton, StateChip, Tip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/definitions.css',
   template: `
     <header bt-page-header [heading]="heading()" [trail]="orgTrail()" [context]="context()" [busy]="!shown() && !failure()"></header>
@@ -101,6 +102,13 @@ type Shown =
                     }
                   </span>
                   <span class="cell under-line quiet">{{ version.line }}</span>
+                  @if (mayWithdraw() && version.state !== 'withdrawn' && isOrg(version.version)) {
+                    @if (fixesFor(version.version).length) {
+                      <span class="cell under-line"><button type="button" class="btn quiet small" [attr.aria-label]="'Withdraw version ' + version.version + '…'" (click)="openWithdraw(version.version)">Withdraw…</button></span>
+                    } @else {
+                      <span class="cell under-line quiet">To withdraw version {{ version.version }}, publish a fixed version first.</span>
+                    }
+                  }
                 </li>
               }
             </ul>
@@ -110,6 +118,35 @@ type Shown =
         </section>
       </div>
     }
+    <bt-reason-dialog
+      [heading]="'Withdraw version ' + (withdrawing() ?? '') + ' of ' + heading() + '?'"
+      reasonLabel="Reason (kept with the version)"
+      [reasonMin]="10"
+      [reasonMax]="500"
+      shortMessage="Write at least 10 characters; the reason is kept with the version."
+      [safeLabel]="'Keep version ' + (withdrawing() ?? '')"
+      [actionLabel]="'Withdraw version ' + (withdrawing() ?? '')"
+      tone="danger"
+      busyLabel="Withdrawing…"
+      [busy]="withdrawBusy()"
+      [error]="withdrawError()"
+      (confirmed)="withdraw($event.reason)"
+    >
+      <div class="field">
+        <label for="fixed-by">Fixed by</label>
+        <span class="hint" id="fixed-by-hint">Only newer versions can replace it.</span>
+        <select id="fixed-by" aria-describedby="fixed-by-hint" (change)="fixedBy.set(+$any($event.target).value)">
+          @for (fix of fixesFor(withdrawing() ?? 0); track fix) {
+            <option [value]="fix" [selected]="fix === fixedBy()">Version {{ fix }}</option>
+          }
+        </select>
+      </div>
+      <ul class="consequences">
+        @for (line of withdrawLines(); track line) {
+          <li>{{ line }}</li>
+        }
+      </ul>
+    </bt-reason-dialog>
   `,
 })
 export class DefinitionPage {
@@ -157,6 +194,27 @@ export class DefinitionPage {
     const may = this.session.isAdmin() || project?.your_role === 'maintainer';
     return may ? ['/org/work-types/playbooks', summary.namespace, summary.name, 'publish'] : null;
   });
+  /** Who may withdraw is who may publish (D82, D128): only the organization's own documents, never baton's. */
+  protected readonly mayWithdraw = computed(() => !!this.publishLink());
+  /** Only the organization's own versions can be withdrawn; a built-in version is baton's. */
+  protected readonly isOrg = (version: number) => (this.shown()?.versions ?? []).some((one) => one.version === version && one.namespace === 'org');
+  /** The version the Withdraw dialog is open for, the fix picked, and what stays on the version: items or runs. */
+  protected readonly withdrawing = signal<number | null>(null);
+  protected readonly fixedBy = signal<number | null>(null);
+  private readonly staying = signal<{readonly ids: readonly string[]; readonly total: number | null} | null>(null);
+  protected readonly withdrawBusy = signal(false);
+  protected readonly withdrawError = signal<string | null>(null);
+  private readonly withdrawDialog = viewChild(ReasonDialog);
+  private withdrawKey = '';
+  protected readonly withdrawLines = computed(() => {
+    const version = this.withdrawing();
+    const fixed = this.fixedBy();
+    const staying = this.staying();
+    if (!version || !fixed) return [];
+    const kept = 'Nothing is deleted, and a withdrawal cannot be undone.';
+    if (this.asPlaybook()) return [withdrawRuns(staying?.total ?? null, version, fixed), `Starts that name version ${version} are refused and told to use version ${fixed}.`, kept];
+    return [`New items and writes that name version ${version} are refused and told to use version ${fixed}.`, withdrawItems(staying?.ids ?? [], staying?.total ?? null, version), kept];
+  });
   protected readonly heading = computed(() => {
     const shown = this.shown();
     if (!shown) return this.kind() === 'type' ? 'Work item type' : 'Playbook';
@@ -202,6 +260,70 @@ export class DefinitionPage {
       const name = this.name();
       untracked(() => void this.load(kind, key, namespace, name));
     });
+  }
+
+  /** The newer versions that may fix `version`, newest first: published, and not withdrawn themselves. */
+  protected fixesFor(version: number): number[] {
+    return (this.shown()?.versions ?? [])
+      .filter((one) => one.namespace === 'org' && one.version > version && !one.withdrawn_at)
+      .map((one) => one.version)
+      .sort((a, b) => b - a);
+  }
+
+  private versionRef(version: number): string | null {
+    return (this.shown()?.versions ?? []).find((one) => one.version === version && one.namespace === 'org')?.ref ?? null;
+  }
+
+  /** Opens Withdraw for `version`, its newest fix picked, and counts what stays on it (ADR 0042). */
+  protected async openWithdraw(version: number): Promise<void> {
+    const ref = this.versionRef(version);
+    if (!ref) return;
+    this.withdrawing.set(version);
+    this.fixedBy.set(this.fixesFor(version)[0] ?? null);
+    this.staying.set(null);
+    this.withdrawError.set(null);
+    this.withdrawKey = crypto.randomUUID();
+    this.withdrawDialog()?.open();
+    try {
+      if (this.asPlaybook()) {
+        const [running, blocked] = await Promise.all((['running', 'blocked'] as const).map((state) => firstValueFrom(this.api.get('/v1/runs', {query: {playbook: ref, state, limit: 1}}))));
+        this.staying.set({ids: [], total: running.total !== undefined && blocked.total !== undefined ? running.total + blocked.total : null});
+      } else {
+        const page = await firstValueFrom(this.api.get('/v1/items', {query: {template: ref, limit: 3}}));
+        this.staying.set({ids: page.items.map((item) => item.id), total: page.total ?? null});
+      }
+    } catch {
+      // The line keeps its fallback sentence: the consequence holds whatever the number.
+    }
+  }
+
+  protected async withdraw(reason: string): Promise<void> {
+    const version = this.withdrawing();
+    const fixed = this.fixedBy();
+    const fix = fixed ? this.versionRef(fixed) : null;
+    const parts = version ? refParts(this.versionRef(version) ?? '') : null;
+    if (!version || !fix || !parts) return;
+    this.withdrawBusy.set(true);
+    this.withdrawError.set(null);
+    try {
+      await firstValueFrom(
+        this.api.post('/v1/schemas/{kind}/{name}/versions/{version}:withdraw', {path: {kind: parts.kind as 'item-type' | 'playbook', name: parts.name, version}, body: {fixed_by: fix, reason}, idempotencyKey: this.withdrawKey}),
+      );
+    } catch (error) {
+      const failure = toApiError(error);
+      this.withdrawError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not withdraw it. Your reason is kept; try again in a moment.');
+      return;
+    } finally {
+      this.withdrawBusy.set(false);
+    }
+    this.withdrawDialog()?.close();
+    const running = this.staying()?.total;
+    this.toasts.show(
+      this.asPlaybook()
+        ? `Withdrew version ${version} of ${this.heading()}. New runs start on version ${fixed}${running ? `; the ${running} running keep version ${version}` : ''}.`
+        : `Withdrew version ${version} of ${this.heading()}. Writes are sent to version ${fixed}.`,
+    );
+    await this.load(this.kind(), this.key(), this.namespace(), this.name());
   }
 
   /** Copies a registry reference: agents and the CLI name versions that way. */
