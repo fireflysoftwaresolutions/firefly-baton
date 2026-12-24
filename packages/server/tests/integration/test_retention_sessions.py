@@ -7,8 +7,10 @@ only theirs, and the records that stay let go of them.
 - A session that ended before the cutoff goes, with its lane, activity, status block, log line and session token; the
   result, decision, handoff, comment and run step that named it, its lane or its activity stay and name none of
   them, and the results' history keeps the version that named it. The session leaves no history row of its own.
-- A session that ended inside the retention stays, as does a live one, one a run names (``Run.session`` is
-  required) and one a handoff that changed inside the retention names (its journal entries still name the session).
+- A session that ended inside the retention stays, as does a live one, and one a run or a handoff that changed inside
+  the retention names (their journal entries still name the session). A run unchanged since before the cutoff lets
+  go of its session as the other records do: it keeps its owner and state, with no session (``Run.session`` may be
+  null, D573), and its history keeps the version that named the session.
 - A session also stays while a claim names one of its activities or lanes (an activity claim another session holds,
   a parked claim that keeps its activity) or another session's activity names one of its lanes; the batch still
   removes the sessions nothing names, where it failed on ``claims_activity_id_fk`` before revision 0058.
@@ -294,6 +296,43 @@ async def test_a_session_past_retention_goes_and_the_records_that_named_it_let_g
     payload = json.loads(entry["payload"])
     assert (payload["table"], payload["rows"], entry["trust"]) == ("sessions", 1, "system")
     for kept in (ids.run_named, ids.handed_off, ids.inside, ids.live):
+        assert await present(baton, "sessions", kept), kept
+
+
+async def test_a_run_unchanged_since_the_cutoff_lets_go_of_its_session_and_keeps_its_owner_and_state(
+    baton: BatonDatabase, retention: SessionRetention, organization: Organization
+) -> None:
+    await keep_three_months(baton, organization)
+    ids = await seeded(baton, organization)
+    async with baton.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        run = await connection.fetchval(
+            "UPDATE baton.progress_runs SET state = 'done', ended_at = now() - interval '4 months', "
+            f"sys_from_at = now() - interval '{PAST}' WHERE org_id = $1 AND session_id = $2 RETURNING id",
+            organization.id,
+            ids.run_named,
+        )
+
+    removed = await retention.remove_past_retention()
+
+    async with baton.connect() as connection:
+        after = await connection.fetchrow(
+            "SELECT session_id, owner_member_id, state, version FROM baton.progress_runs WHERE id = $1", run
+        )
+    async with baton.transaction("baton_app", organization.id) as connection:  # a later change of the run
+        await connection.execute(
+            "UPDATE baton.progress_runs SET version = 2 WHERE org_id = $1 AND id = $2", organization.id, run
+        )
+    async with baton.connect() as connection:
+        history = await connection.fetch(
+            "SELECT session_id FROM baton.progress_runs_history WHERE id = $1 ORDER BY sys_from_at", run
+        )
+    assert removed == 2  # the session nothing names, and the one only the unchanged run named
+    assert not await present(baton, "sessions", ids.run_named)
+    assert after is not None
+    assert dict(after) == {"session_id": None, "owner_member_id": organization.member_id, "state": "done", "version": 1}
+    assert [row["session_id"] for row in history] == [ids.run_named, None]
+    for kept in (ids.handed_off, ids.inside, ids.live):
         assert await present(baton, "sessions", kept), kept
 
 
