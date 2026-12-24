@@ -157,6 +157,8 @@ describe('the live board in a chat', () => {
     expect(spokenText(document.activeElement!)).toBe('Accept handoff');
   });
 
+  // AC-287 (in part: no test reads that the card offers no Approve button or that a member who may not approve
+  // sees no link): the board leads the approver to the console's inbox.
   it('opens the approval in the console through the host, at baton’s own address', async () => {
     const {host, root} = await open(euLive);
     const link = button(root, 'Review it in baton') as HTMLAnchorElement;
