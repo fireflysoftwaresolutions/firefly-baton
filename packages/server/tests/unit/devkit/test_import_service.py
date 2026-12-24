@@ -36,6 +36,7 @@ from packages.server.tests.unit.devkit.fakes import (
     BEN_ID,
     MACHINE,
     MemoryImports,
+    Person,
     RecordingJournal,
     RecordingTargets,
     audit_records,
@@ -1168,6 +1169,66 @@ async def test_an_import_whose_map_an_erasure_renamed_takes_the_read_map_plus_a_
         with pytest.raises(ValidationFailed) as malformed:
             await world.service.update_map(admin, row.id, {**new, **wrong}, based_on=3)
         assert malformed.value.extensions["errors"] == [{"pointer": "/identity_map", "message": "key"}]
+
+
+def erase_ben(world: World, import_id: Any) -> None:
+    """What an erasure of Ben leaves: his member erased, and his identity renamed in the import's map and report."""
+    world.targets.people[BEN_ID] = Person("former member 1", former=True)
+    row = world.store.rows[import_id]
+    world.store.rows[import_id] = dataclasses.replace(
+        row,
+        identity_map=replaced(row.identity_map, {BEN}, "former member 1"),
+        report=replaced(row.report, {BEN}, "former member 1"),
+        version=row.version + 1,
+    )
+
+
+async def test_an_import_whose_map_an_erasure_renamed_imports_its_next_batch(world: World, tmp_path: Any) -> None:
+    """The renamed entry names the erased member, whom no batch resolves: its records were applied before, and no
+    record names a key that is not user@machine."""
+    admin = principal(admin=True, stepped_up=True)
+    records = chain_of(tmp_path, 3)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
+    await world.service.batch(admin, row.id, records[:2])
+    erase_ben(world, row.id)
+
+    report = await world.service.batch(admin, row.id, records)
+
+    assert report["counts"]["audit_record"] == {"created": 3, "updated": 0, "unchanged": 2, "skipped": 0}
+    assert world.store.rows[row.id].identity_map["former member 1"] == {"member": encode("mbr", BEN_ID)}
+
+
+async def test_a_new_import_names_no_deactivated_or_erased_member(world: World) -> None:
+    world.targets.people[BEN_ID] = Person("Ben Okafor", former=True)
+    with pytest.raises(ValidationFailed) as refused:
+        await world.service.create(
+            principal(admin=True, stepped_up=True), source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM
+        )
+    assert refused.value.extensions["errors"] == [{"pointer": f"/identity_map/{BEN}", "message": "former member"}]
+    assert (world.store.rows, world.journal.of_type("import.started")) == ({}, [])
+
+
+async def test_a_changed_entry_names_no_deactivated_or_erased_member_and_a_kept_one_stays(world: World) -> None:
+    """After Ben left, the map keeps his entry as it was, but no entry that changes may name him: neither a machine
+    found since, nor his own entry with another device name, nor an identity moved to him."""
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
+    world.targets.people[BEN_ID] = Person("Ben Okafor", former=True)
+    ben = encode("mbr", BEN_ID)
+    for changed, identity in (
+        ({**TEAM, NEW_MACHINE: {"member": ben}}, NEW_MACHINE),
+        ({**TEAM, BEN: {"member": ben, "device_name": "box"}}, BEN),
+        ({ANA: {"member": ben}, BEN: TEAM[BEN]}, ANA),
+    ):
+        with pytest.raises(ValidationFailed) as refused:
+            await world.service.update_map(admin, row.id, changed, based_on=1)
+        assert refused.value.extensions["errors"] == [
+            {"pointer": f"/identity_map/{identity}", "message": "former member"}
+        ]
+    assert world.journal.of_type("import.map_changed") == []
+
+    kept = {**TEAM, NEW_MACHINE: {"member": encode("mbr", ANA_ID)}}
+    assert (await world.service.update_map(admin, row.id, kept, based_on=1)).identity_map == kept
 
 
 async def test_a_change_names_the_version_it_read(world: World) -> None:

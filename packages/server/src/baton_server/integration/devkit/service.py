@@ -259,7 +259,8 @@ class ImportService:
         refuse_unverified: bool = False,
     ) -> ImportRow:
         """Admins import anyone's history, after a recent sign-in (the identity map in the body is the approval,
-        C-MG-02); a member without admin imports their own data, every identity mapped to themself. The chain
+        C-MG-02); a member without admin imports their own data, every identity mapped to themself. No entry names a
+        deactivated or erased member (422 at its pointer). The chain
         breaks the importer found are the report's from the start (ADR 0047), and hold every batch to them;
         ``refuse_unverified`` makes every batch refuse an audit record baton cannot verify (D339)."""
         member_id = self._require_scope(principal)
@@ -268,6 +269,7 @@ class ImportService:
         report["chain_breaks"] = _breaks(chain_breaks)
         report["_state"]["refuse_unverified"] = refuse_unverified
         await self._may_map(principal, identity_map, member_id)
+        await self._names_no_former(principal.org_id, identity_map)
         try:
             row = await self._store.open(
                 NewImport(principal.org_id, uuid7(), source_ref, source_commit, dry_run, dict(identity_map), member_id)
@@ -290,6 +292,29 @@ class ImportService:
             raise Forbidden(
                 "Mapping identities to other members needs an admin with a recent sign-in.",
                 slug=ProblemType.RECENT_SIGN_IN_REQUIRED if principal.is_admin() else None,
+            )
+
+    async def _names_no_former(
+        self,
+        org_id: uuid.UUID,
+        identity_map: Mapping[str, Mapping[str, str]],
+        current: Mapping[str, Any] | None = None,
+    ) -> None:
+        """No entry the map adds or changes names a deactivated or erased member, so an erased person's identity is
+        never stored again; an entry kept as the ``current`` map holds it stays, an erasure's renamed one included."""
+        changed = {
+            identity: member
+            for identity, target in identity_map.items()
+            if not _kept(identity, target, current) and (member := _member_of(target)) is not None
+        }
+        if not changed:
+            return
+        people = await self._targets.people_named(org_id, set(changed.values()))
+        former = [identity for identity, member in changed.items() if member in people and people[member].former]
+        if former:
+            raise ValidationFailed(
+                "A changed entry of the identity map names a member who is deactivated or erased.",
+                errors=[(f"/identity_map/{_token(identity)}", "former member") for identity in sorted(former)],
             )
 
     async def _import_open(self, principal: Principal, taken: Conflict) -> Conflict:
@@ -339,8 +364,9 @@ class ImportService:
         """updateImport (D748): the open import's map, replaced whole under createImport's rules, at the version the
         caller read. Its starter changes it with any token of theirs; another member's import only an admin with the
         admin token and a recent sign-in, as for abandonImport. Batches applied before keep what they applied; an
-        identity a record they applied names keeps the member it had then, or stays unmapped (422 at its pointer).
-        Journaled ``import.map_changed`` with the new map's digest and what it adds, removes and remaps."""
+        identity a record they applied names keeps the member it had then, or stays unmapped (422 at its pointer); an
+        entry that changes names no deactivated or erased member (422 at its pointer). Journaled
+        ``import.map_changed`` with the new map's digest and what it adds, removes and remaps."""
         member_id = self._require_scope(principal)
         admin = principal.is_admin() and principal.stepped_up(await self._clock.now())
         row = await self._own(principal, import_id, for_update=True, admin=admin)
@@ -350,6 +376,7 @@ class ImportService:
         _check_map(identity_map, row.identity_map)
         await self._may_map(principal, identity_map, member_id)
         _keeps_applied(row, identity_map)
+        await self._names_no_former(principal.org_id, identity_map, row.identity_map)
         changed = await self._store.replace_map(principal.org_id, import_id, dict(identity_map))
         added, removed, remapped = _map_changes(row.identity_map, identity_map)
         await self._journal.map_changed(
@@ -541,7 +568,10 @@ class ImportService:
     ) -> Mapping[str, Identity]:
         if not identities:
             return {}
-        return await self._targets.identities(_imported(principal), identities, row.identity_map)
+        # Only an erasure writes a key that is not user@machine: its member is erased, its records were applied
+        # before, and no record names it, so a batch resolves it no more.
+        identity_map = {identity: target for identity, target in row.identity_map.items() if _is_key(identity)}
+        return await self._targets.identities(_imported(principal), identities, identity_map)
 
     async def _apply(
         self,
@@ -651,12 +681,21 @@ def _check_map(identity_map: Mapping[str, Any], current: Mapping[str, Any] | Non
     """createImport's map rules; for updateImport, an entry the ``current`` map holds with the same target passes
     whatever its key, since an erasure renamed it ``former member <n>`` there and the map must carry it back."""
     for identity, target in identity_map.items():
-        user, at, machine = identity.partition("@")
-        kept = current is not None and identity in current and current[identity] == target
-        if not kept and (not (user and at and machine) or len(identity) > 255):
+        if not _kept(identity, target, current) and not _is_key(identity):
             raise ValidationFailed("An identity map key is user@machine.", errors=[("/identity_map", "key")])
         if not isinstance(target, Mapping) or not isinstance(target.get("member"), str):
             raise ValidationFailed("Each identity maps to {member, device_name}.", errors=[("/identity_map", "value")])
+
+
+def _is_key(identity: str) -> bool:
+    """A key a map may add: ``user@machine``, at most 255 characters."""
+    user, at, machine = identity.partition("@")
+    return bool(user and at and machine) and len(identity) <= 255
+
+
+def _kept(identity: str, target: Any, current: Mapping[str, Any] | None) -> bool:
+    """The entry is as the import's ``current`` map holds it (updateImport; createImport has none)."""
+    return current is not None and identity in current and current[identity] == target
 
 
 def _named(record: Mapping[str, Any]) -> set[str]:

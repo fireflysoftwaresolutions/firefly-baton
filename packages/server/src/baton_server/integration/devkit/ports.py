@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -221,6 +221,10 @@ class ImportTargets(Protocol):
 
     async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
         """The member who started an import, as ``import-open`` names them; None for an unknown id."""
+        ...
+
+    async def people_named(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
+        """The members these ids name, in one read, ``former`` when deactivated or erased; unknown ids left out."""
         ...
 
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:

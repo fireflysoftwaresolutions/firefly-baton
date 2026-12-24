@@ -15,9 +15,11 @@ from pyfly.container import Provider
 
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
+from baton_server.identity.application.organization import MemberSummary
+from baton_server.identity.domain.organization import MemberStatus
 from baton_server.integration.devkit.appliers import RefusedError
 from baton_server.integration.devkit.gateways import ContextImports, sections_of
-from baton_server.integration.devkit.ports import Audience, History, Scope, Target
+from baton_server.integration.devkit.ports import Audience, History, Person, Scope, Target
 from baton_server.knowledge.application.api import ImportHistory as KnowledgeHistory
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.portfolio.application.api import InitiativeAccess, PortfolioApi
@@ -278,6 +280,23 @@ async def test_identities_map_through_the_identity_api() -> None:
     mapping = identity.calls["resolve_import_identities"]["args"][2]["ana@m-a1b2c3d4"]
     assert (mapping.member, mapping.device_name) == ("mbr_x", "ana-mbp")
     assert resolved["ana@m-a1b2c3d4"].member_id == ANA_ID
+
+
+async def test_people_are_former_when_deactivated_or_erased_and_unknown_ids_are_left_out() -> None:
+    cara = uuid.uuid4()
+    found = {
+        ANA_ID: MemberSummary(ANA_ID, "Ana Lima", "ana", MemberStatus.ACTIVE),
+        BEN_ID: MemberSummary(BEN_ID, "Ben Okafor", "ben", MemberStatus.DEACTIVATED),
+        cara: MemberSummary(cara, "former member 1", "former-member-1", MemberStatus.ERASED),
+    }
+    identity = Calls(answer=found)
+    people = await targets(identity=identity).people_named(principal().org_id, [ANA_ID, BEN_ID, cara])
+    assert people == {
+        ANA_ID: Person("Ana Lima"),
+        BEN_ID: Person("Ben Okafor", former=True),
+        cara: Person("former member 1", former=True),
+    }
+    assert identity.calls["members"]["args"] == (principal().org_id, [ANA_ID, BEN_ID, cara])
 
 
 class Audiences:

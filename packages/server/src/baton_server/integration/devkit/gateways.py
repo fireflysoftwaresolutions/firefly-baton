@@ -16,7 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import Provider, component
@@ -158,6 +158,10 @@ class ContextImports(ImportTargets):
     async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
         found = (await self._identity.get().members(org_id, [member_id])).get(member_id)
         return Person(found.display_name, found.former) if found is not None else None
+
+    async def people_named(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
+        found = await self._identity.get().members(org_id, member_ids)
+        return {member_id: Person(member.display_name, member.former) for member_id, member in found.items()}
 
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return await self._portfolio.get().project_ids_by_key(principal, keys)

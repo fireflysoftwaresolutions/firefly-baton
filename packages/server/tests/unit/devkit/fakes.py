@@ -8,7 +8,7 @@ import copy
 import dataclasses
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,7 +30,7 @@ from baton_server.integration.devkit.ports import (
     Target,
 )
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Conflict, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Surface
 from baton_server.shared.kernel.principal import Scope as TokenScope
@@ -229,7 +229,15 @@ class RecordingTargets:
     async def identities(
         self, principal: Principal, identities: Sequence[str], identity_map: Mapping[str, Mapping[str, str]]
     ) -> Mapping[str, Identity]:
+        """As the identity context resolves them: every entry of the map, each to an active person (404 ``member``
+        otherwise), and each identity the records name."""
         out: dict[str, Identity] = {}
+        for identity, target in identity_map.items():
+            member = decode(str(target["member"]), "mbr")
+            person = self.people.get(member)
+            if person is None or person.former:
+                raise NotFound("member")
+            out[identity] = Identity(member, uuid.uuid5(ORG, "device " + identity), False)
         for identity in identities:
             mapped = (identity_map.get(identity) or {}).get("member")
             if mapped is not None:
@@ -243,6 +251,9 @@ class RecordingTargets:
 
     async def person(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Person | None:
         return self.people.get(member_id)
+
+    async def people_named(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
+        return {member_id: self.people[member_id] for member_id in member_ids if member_id in self.people}
 
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return {key: self.projects[key] for key in keys if key in self.projects}
