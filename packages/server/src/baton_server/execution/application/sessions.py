@@ -25,6 +25,7 @@ from baton_server.execution.application.ports import (
     ActivityRepository,
     CoordinationGateway,
     IdentityGateway,
+    InboxGateway,
     LaneRepository,
     LedgerGateway,
     NoticeQueue,
@@ -169,10 +170,13 @@ class SessionService(ConsoleSessionStarter):
         clock: DatabaseClock,
         adoption: ParkedClaimAdoption | None = None,
         step_stops: Provider[SessionStepStops] | None = None,
+        inbox: InboxGateway | None = None,
     ) -> None:
         """``adoption`` runs P16 inside the start unit; a slice without coordination starts sessions without it.
-        ``step_stops`` leaves the steps a session ran unverified when it ends (ADR 0037)."""
+        ``step_stops`` leaves the steps a session ran unverified when it ends (ADR 0037). ``inbox`` tells a person
+        an admin stopped her session (R17.9)."""
         self._step_stops = step_stops
+        self._inbox = inbox
         self._sessions = sessions
         self._lanes = lanes
         self._activities = activities
@@ -796,7 +800,32 @@ class SessionService(ConsoleSessionStarter):
             session = await self.member_scoped(principal, session_id)
         if not session.live:
             return session
-        return await self.end_session(session, reason=reason, attribution=principal.attribution(), outcome=outcome)
+        ended = await self.end_session(session, reason=reason, attribution=principal.attribution(), outcome=outcome)
+        if reason is EndReason.ADMIN and session.member_id not in (None, principal.member_id):
+            await self._tell_forced_stop(principal, ended, admin_reason)
+        return ended
+
+    async def _tell_forced_stop(self, principal: Principal, session: Session, reason: str | None) -> None:
+        """One inbox entry for the person whose session an admin stopped (R17.9, UC-7): baton's words with the
+        admin's name in a slot, the admin's reason kept beside them as her own text (D258)."""
+        if self._inbox is None or session.member_id is None:
+            return
+        admin = "An admin"
+        if principal.member_id is not None:
+            found = (await self._identity.members(principal.org_id, [principal.member_id])).get(principal.member_id)
+            admin = f"{sanitize_inline(found.display_name)}, an admin," if found is not None else admin
+        handle = encode("ses", session.id)
+        await self._inbox.notify(
+            principal.org_id,
+            member_ids=[session.member_id],
+            kind="session_ended",
+            ref_type="session",
+            ref_id=handle,
+            summary=f"{admin} ended your session {handle}.",
+            project_id=session.project_id,
+            reason=reason,
+            reason_author_member_id=principal.member_id,
+        )
 
     @staticmethod
     def _the_person(principal: Principal) -> bool:

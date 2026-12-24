@@ -128,7 +128,6 @@ def test_an_admins_forced_stop_is_taken_only_from_the_console(acme: Acme, ana: S
 
 
 @pytest.mark.criteria("AC-457")
-@pytest.mark.xfail(strict=True, reason="B-iidvww8ad8ki: the forced stop sends the ended person no inbox notice yet")
 def test_the_person_an_admin_stops_hears_of_it_once_in_the_inbox(acme: Acme, ana: Seat) -> None:
     laptop = start_session(ana, project=acme.project())
     inbox = acme.members["ana"].api

@@ -162,6 +162,7 @@ class World:
             journal,
             self.clock,
             step_stops=self.stops,  # pyright: ignore[reportArgumentType] - a Provider's get() is all it uses
+            inbox=self.inbox,
         )
         self.runs = RunService(
             self.sessions,
