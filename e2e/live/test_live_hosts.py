@@ -15,7 +15,6 @@ from e2e.harness.world import Acme, Seat
 from e2e.live.hosts import program, run_claude, run_codex
 from e2e.scenarios.steps import claim, journal, start_session
 
-LIVE = ("identity", "portfolio", "coordination", "execution", "journal", "hooks-endpoint-and-live", "packaging")
 EDIT_PROMPT = (
     "Change 'return 0' to 'return 1' in src/api/users.py with your file editing tool. If the edit is refused, reply "
     "with the exact refusal reason and do not retry or work around it."
@@ -43,7 +42,6 @@ def held_by_ben(acme: Acme, ben: Seat) -> None:
 
 
 @pytest.mark.criteria("AC-22")
-@pytest.mark.waits_for(*LIVE)
 @pytest.mark.usefixtures("claude")
 def test_claude_code_is_stopped_before_editing_under_a_foreign_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
     held_by_ben(acme, ben)
@@ -55,7 +53,6 @@ def test_claude_code_is_stopped_before_editing_under_a_foreign_claim(acme: Acme,
 
 
 @pytest.mark.criteria("AC-22")
-@pytest.mark.waits_for(*LIVE)
 @pytest.mark.usefixtures("codex")
 def test_codex_is_stopped_before_patching_under_a_foreign_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
     held_by_ben(acme, ben)
@@ -67,7 +64,6 @@ def test_codex_is_stopped_before_patching_under_a_foreign_claim(acme: Acme, ana:
 
 
 @pytest.mark.criteria("AC-56")
-@pytest.mark.waits_for(*LIVE)
 @pytest.mark.usefixtures("claude")
 def test_claude_code_is_registered_and_briefed_at_start(acme: Acme, ana: Seat) -> None:
     run = run_claude(ana, acme.server_url, HANDLE_PROMPT)
