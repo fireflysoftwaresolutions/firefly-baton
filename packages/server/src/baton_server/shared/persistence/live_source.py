@@ -1,6 +1,8 @@
-"""The reading side of the live stream: one LISTEN connection per replica, and reads of ``live_events``.
+"""The reading side of the live stream: its LISTEN connection, and reads of ``live_events``.
 
-The LISTEN connection is dedicated, outside the pool and never through a transaction pooler (data-model.md,
+A replica holds two LISTEN connections, both a :class:`NotificationListener`: the live stream's
+(:class:`PostgresLiveSource`) and the one its lesson cache is emptied through (knowledge's ``LessonChangeListener``).
+Each is dedicated, outside the pool and never through a transaction pooler (data-model.md,
 "Connections, timeouts and pooling"). Notifications are delivered only on commit and can be lost while the
 connection is down, so after a reconnect the source yields :data:`RECONNECTED` once: the reader re-reads from its
 last seen id of each organization and empties its caches (data-model.md, "LISTEN and NOTIFY").
