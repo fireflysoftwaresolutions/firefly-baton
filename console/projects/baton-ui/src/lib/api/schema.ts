@@ -1646,7 +1646,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who loses their role if a project moves to another team, and their open work (R58.3) */
+        /**
+         * Who loses their role if a project moves to another team, and their open work (R58.3)
+         * @description Changes nothing. A past moment does not apply: a request with as_of answers 422 validation at /query/as_of.
+         */
         get: operations["previewProjectMove"];
         put?: never;
         post?: never;
@@ -1820,7 +1823,7 @@ export interface paths {
         };
         /**
          * A member's open work that moves if their project grant is revoked or lowered to viewer (D201)
-         * @description Changes nothing. people is empty when the member keeps a right to work in the project through the owning team, or has no open work there.
+         * @description Changes nothing. people is empty when the member keeps a right to work in the project through the owning team, or has no open work there. A past moment does not apply: a request with as_of answers 422 validation at /query/as_of.
          */
         get: operations["previewProjectGrantRevoke"];
         put?: never;
@@ -2910,7 +2913,7 @@ export interface paths {
         };
         /**
          * The session's briefing (R29.4)
-         * @description A read of the briefing: it leaves out the lessons the session was shown in the last hour and neither marks nor journals the lessons it shows; only the session's start (startSession) marks them for the hour and journals them as lesson.recalled with surface briefing (R29.3, R29.6, D628). A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported), as baton_briefing does (D645); with Baton-Min-Position it answers from state at or after that position (ADR 0038), as getSession does (D637).
+         * @description A read of the briefing: it leaves out the lessons the session was shown in the last hour and neither marks nor journals the lessons it shows; only the session's start (startSession) marks them for the hour and journals them as lesson.recalled with surface briefing (R29.3, R29.6, D628). A past moment does not apply: a request with as_of answers 422 validation at /query/as_of, as baton_briefing does at /as_of (D645); with Baton-Min-Position it answers from state at or after that position (ADR 0038), as getSession does (D637).
          */
         get: operations["getBriefing"];
         put?: never;
@@ -3997,7 +4000,7 @@ export interface paths {
         };
         /**
          * The caller's inbox, open items first
-         * @description In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id breaks every tie. Items without waiting_since or ends_at sort after those that have one. A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
+         * @description In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id breaks every tie. Items without waiting_since or ends_at sort after those that have one. A past moment does not apply: a request with as_of answers 422 validation at /query/as_of.
          */
         get: operations["listInbox"];
         put?: never;
@@ -4394,7 +4397,7 @@ export interface paths {
         };
         /**
          * Team view: each person with their agents, availability, capacity, load and work now (R31.6)
-         * @description Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only projects the reader may see; availability only to readers who share a team or a project with the person (D152). A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
+         * @description Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only projects the reader may see; availability only to readers who share a team or a project with the person (D152). A past moment does not apply: a request with as_of answers 422 validation at /query/as_of.
          */
         get: operations["reportTeam"];
         put?: never;
@@ -4414,7 +4417,7 @@ export interface paths {
         };
         /**
          * The project overview a lead reads (R31.7, R58.9)
-         * @description A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
+         * @description A past moment does not apply: a request with as_of answers 422 validation at /query/as_of.
          */
         get: operations["reportProjectOverview"];
         put?: never;
