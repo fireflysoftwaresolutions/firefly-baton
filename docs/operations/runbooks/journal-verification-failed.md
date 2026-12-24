@@ -23,7 +23,7 @@ Use this runbook when a journal chain does not verify: an entry, a link or a che
 3. Export the chain for the record, as an admin or auditor:
 
    ```bash
-   baton journal export --project <key> --output <key>.jsonl
+   (umask 077; baton journal export --project <key> --output <key>.jsonl)
    baton journal verify --file <key>.jsonl
    ```
 

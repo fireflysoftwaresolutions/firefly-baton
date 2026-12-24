@@ -12,7 +12,9 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import re
+import stat
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -156,7 +158,7 @@ def journal_export(context: Context, options: argparse.Namespace) -> int:
         if options.output:
             target = Path(options.output).expanduser()
             count = 0
-            with target.open("w", encoding="utf-8", newline="\n") as handle:
+            with _owner_only(target) as handle:
                 for line in lines:
                     handle.write(line + "\n")
                     count += 1
@@ -167,6 +169,25 @@ def journal_export(context: Context, options: argparse.Namespace) -> int:
             for line in lines:
                 context.out.write(line + "\n")
     return DONE
+
+
+def _owner_only(target: Path) -> TextIO:
+    """``target``, emptied and open to write, that only its owner can read, whatever the umask: an export can hold
+    reasons members wrote. A new file is created 0600, never changed after, so no other account can open it even while
+    it is empty and keep reading it; a file there before keeps its own mode on open, so it is made 0600 before the
+    first line. A pipe or a device, such as ``/dev/stdout``, keeps its mode."""
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor, existed = os.open(target, flags | os.O_EXCL, 0o600), False
+    except FileExistsError:
+        descriptor, existed = os.open(target, flags | os.O_TRUNC, 0o600), True
+    try:
+        if existed and os.name == "posix" and stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.fchmod(descriptor, 0o600)
+        return os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def verify_state(context: Context, options: argparse.Namespace) -> int:
@@ -411,7 +432,7 @@ def register(commands: Commands) -> None:
         parser.add_argument("--to-seq", type=int)
         parser.add_argument("--since", metavar="<time>", help="entries from this time on")
         parser.add_argument("--until", metavar="<time>", help="entries before this time")
-        parser.add_argument("--output", "-o", help="a file to write (default: standard output)")
+        parser.add_argument("--output", "-o", help="a file to write, that only you can read (default: standard output)")
 
     check = commands.group("verify", "check that what baton reports agrees with its journal")
     state = check.add(

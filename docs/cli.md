@@ -4146,7 +4146,7 @@ options:
   --to-seq TO_SEQ
   --since <time>       entries from this time on
   --until <time>       entries before this time
-  --output, -o OUTPUT  a file to write (default: standard output)
+  --output, -o OUTPUT  a file to write, that only you can read (default: standard output)
 ```
 
 ## baton export
@@ -4170,7 +4170,7 @@ options:
   --to-seq TO_SEQ
   --since <time>       entries from this time on
   --until <time>       entries before this time
-  --output, -o OUTPUT  a file to write (default: standard output)
+  --output, -o OUTPUT  a file to write, that only you can read (default: standard output)
 ```
 
 ## baton verify

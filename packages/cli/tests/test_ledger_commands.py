@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import stat
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -114,6 +117,30 @@ def test_the_export_writes_every_line_to_the_file_named(baton: Baton, api: ApiSe
     assert target.read_text(encoding="utf-8").splitlines() == export_lines()
     assert f"chain={CHAIN}" in api.calls("exportJournal")[0].path
     assert "baton journal verify --file" in err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+@pytest.mark.parametrize("before", [None, 0o644], ids=["a new file", "a file there before that others can read"])
+def test_the_export_file_is_the_owners_alone_under_the_usual_umask(
+    baton: Baton, api: ApiServer, tmp_path: Path, before: int | None
+) -> None:
+    """An export can hold reasons members wrote: under umask 022, which makes files others can read, it is 0600, and
+    a longer file at that name is replaced whole."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    target = tmp_path / "acme.jsonl"
+    if before is not None:
+        target.write_text("an older export, longer than this one\n" * 100, encoding="utf-8")
+        target.chmod(before)
+    usual = os.umask(0o022)
+    try:
+        code, _, _ = baton("export", "--output", str(target))
+    finally:
+        os.umask(usual)
+
+    assert code == 0
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert target.read_text(encoding="utf-8").splitlines() == export_lines()
 
 
 def test_verify_state_exits_0_only_when_state_and_journal_agree(baton: Baton, api: ApiServer) -> None:
