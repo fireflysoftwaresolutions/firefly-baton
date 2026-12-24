@@ -787,6 +787,8 @@ async def test_reconcile_lists_four_stale_items_and_applying_it_fixes_the_lockle
         (str(lockless.item.id), "lock_missing", None),
         (str(merged.item.id), "branch_merged", merge_commit),
     ]
+    closed = [e.payload for e in harness.entries("item.transitioned") if e.subject_id == str(merged.item.id)][-1]
+    assert (closed["event"], closed.get("merge_commit")) == ("merged", merge_commit)  # the changelog's evidence
     assert (applied.in_progress_without_lock, applied.open_on_merged_branch, applied.duplicates) == (
         [],
         [],

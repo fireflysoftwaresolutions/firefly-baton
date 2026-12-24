@@ -387,6 +387,7 @@ process step, named in the gap, not by a test.
 | AC-93 | R24.2, R24.3 | `packages/server/tests/unit/coordination/test_lock_renewal.py::test_a_branch_lock_whose_only_session_left_the_branch_expires_eight_hours_after_its_last_renewal`, `packages/server/tests/unit/work/test_work_services.py::test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry` | unit | proved | |
 | AC-94 | R24.5 | `packages/server/tests/unit/work/test_delegate_reason.py::test_a_delegated_item_reaches_the_teammates_inbox_with_its_reason` | unit | proved | |
 | AC-95 | R24.6 | `packages/server/tests/unit/work/test_work_services.py::test_reconcile_lists_four_stale_items_and_applying_it_fixes_the_lockless_and_the_merged_one_only` | unit | proved | |
+| AC-96 | R24.7 | `packages/server/tests/web/test_merge_changelog.py::test_a_reported_merge_closes_the_branchs_items_and_their_changelogs_name_the_pull_request_and_commit` | web | proved | |
 | AC-97 | R25.1 | `packages/server/tests/unit/work/test_work_services.py::test_a_dependency_back_onto_its_blocker_is_refused_naming_both_items` | unit | proved | |
 | AC-98 | R25.2 | `packages/server/tests/unit/work/test_work_services.py::test_a_parent_with_an_open_child_is_refused_done_without_a_reason_naming_the_child` | unit | proved | |
 | AC-99 | R25.4, R25.5, R37.4, R37.6 | `packages/server/tests/mcp/test_comment_mentions.py::test_a_mention_in_a_comment_reaches_the_inbox_with_a_link_to_that_comment` | integration | proved | |

@@ -2078,7 +2078,9 @@ class WorkService:
         now = await self._d.clock.now()
         for item in items:
             stored = item.version
-            outcome = item.close_by_merge(merge_commit=merge_commit, evidence=results, now=now)
+            outcome = item.close_by_merge(
+                merge_commit=merge_commit, evidence=results, now=now, pull_request=pull_request
+            )
             await self._apply_lock(principal, item, outcome, release_reason="item_closed")
             await self._d.items.save(item, based_on=stored)
             await self._record(principal, item, outcome.events)

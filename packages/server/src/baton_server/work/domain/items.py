@@ -794,9 +794,16 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         ]
 
     def close_by_merge(
-        self, *, merge_commit: str, evidence: Sequence[uuid.UUID], now: dt.datetime, reconcile: bool = False
+        self,
+        *,
+        merge_commit: str,
+        evidence: Sequence[uuid.UUID],
+        now: dt.datetime,
+        reconcile: bool = False,
+        pull_request: str | None = None,
     ) -> TransitionOutcome:
-        """The linked branch was merged: an open item becomes done with the merge as evidence (R24.6, R24.7)."""
+        """The linked branch was merged: an open item becomes done with the merge as evidence (R24.6, R24.7); its
+        changelog line names the merge commit, and the pull request when the report named one."""
         if not self.state.open:
             return TransitionOutcome([])
         source = self.state
@@ -807,6 +814,9 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         self.updated_at = now
         payload = self._transition_payload("merged", source, branch=self.linked_branch)
         payload["evidence"] = [str(result) for result in evidence] or None
+        payload["merge_commit"] = merge_commit
+        if pull_request is not None:
+            payload["pull_request"] = pull_request
         events = [DomainEvent("item.transitioned", "item", self.id, payload)]
         if reconcile:
             events.append(

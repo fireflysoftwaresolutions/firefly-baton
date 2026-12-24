@@ -95,7 +95,7 @@ AC-92	named	[e2e] Starting an item takes a lock linked to the branch
 AC-93	named	The lock lives while someone works on its branch
 AC-94	named	Delegating moves the item to a teammate's inbox
 AC-95	named	Reconcile lists and repairs stale items
-AC-96	open	A merge closes the branch's items
+AC-96	named	A merge closes the branch's items
 AC-97	named	A dependency cycle is refused
 AC-98	named	A parent with open children cannot be done
 AC-99	named	A mention notifies
