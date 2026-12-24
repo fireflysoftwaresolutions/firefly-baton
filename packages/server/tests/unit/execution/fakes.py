@@ -1151,6 +1151,8 @@ class Items:
         self.created: list[tuple[str, str, uuid.UUID, str | None]] = []
         """Each item a playbook start created: its type, title, project and plan (``RunWork.create_item``)."""
         self.created_ids: list[str] = []
+        self.item_plan: dict[uuid.UUID, uuid.UUID] = {}
+        """The plan each item is in, for the items in one (``item_plans``)."""
 
     def plan(
         self,
@@ -1188,13 +1190,25 @@ class Items:
     async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
         return {item_id: self.served[item_id] for item_id in item_ids if item_id in self.served}
 
-    def add(self, human_id: str, project_id: uuid.UUID | None = None, *, template: str | None = None) -> uuid.UUID:
+    def add(
+        self,
+        human_id: str,
+        project_id: uuid.UUID | None = None,
+        *,
+        template: str | None = None,
+        plan: uuid.UUID | None = None,
+    ) -> uuid.UUID:
         item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
         self.by_human[human_id] = item_id
         self.projects[item_id] = project_id
         if template is not None:
             self.templates[item_id] = template
+        if plan is not None:
+            self.item_plan[item_id] = plan
         return item_id
+
+    async def item_plans(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return {item_id: self.item_plan[item_id] for item_id in item_ids if item_id in self.item_plan}
 
     async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {item_id: self.templates[item_id] for item_id in item_ids if item_id in self.templates}

@@ -872,6 +872,17 @@ async def test_other_contexts_read_the_template_version_each_item_follows(harnes
     assert found == {item.id: "baton:item-type/task@1"}
 
 
+async def test_other_contexts_read_the_plan_each_item_is_in(harness: Harness) -> None:
+    """A run of an item belongs to the item's plan (R28.11): the directory names the plan of an item in one, and
+    none for an item in no plan."""
+    planned, loose = await harness.new("EU fee study"), await harness.new("Refund API")
+    plan_id = uuid.uuid4()
+    harness.items.stored(planned).plan_id = plan_id
+    ids = [harness.items.stored(planned).id, harness.items.stored(loose).id]
+    found = await ItemDirectory(harness.items, MemoryPlans()).item_summaries(ORG, ids)
+    assert [found[item_id].plan_id for item_id in ids] == [plan_id, None]
+
+
 async def test_an_items_spent_time_is_what_the_ledger_lets_the_reader_see(harness: Harness) -> None:
     human_id = await harness.new()
     item = (await harness.service.item(principal(BEN), human_id)).item

@@ -166,7 +166,8 @@ class PlaybookRuns:
         no step of that run could start from its own session (D646). The console's sign-in session works in no
         project, so the console starts a run in any project it contributes to (D654). Without ``item``, ``title``
         creates the item the run serves from the playbook's item type, and ``plan`` starts the run, and that new
-        item, in the plan; a run of an existing item takes no ``plan``."""
+        item, in the plan; a run of an existing item takes no ``plan`` and belongs to the item's plan, so its steps
+        answer to that plan's default accountable (R28.11)."""
         session_id = start.session_id or principal.session_id
         if session_id is None:
             raise ValidationFailed(
@@ -205,7 +206,9 @@ class PlaybookRuns:
         item_id = await self._item_id(principal, start.item)
         inputs = await self._inputs(principal, procedure, start.inputs)
         plan_id = (
-            await self._run_work.admit_run(principal, start.plan, start.project_id) if start.plan is not None else None
+            await self._run_work.admit_run(principal, start.plan, start.project_id)
+            if start.plan is not None
+            else await self._item_plan(principal.org_id, item_id)
         )
         steps = procedure.plan(skip=start.skip)
         now = await self._clock.now()
@@ -265,6 +268,18 @@ class PlaybookRuns:
         await self._record(principal.org_id, principal.attribution(), run.project_id, events)
         await self._tell_assignees(principal, run)
         return run
+
+    async def _item_plan(self, org_id: uuid.UUID, item_id: uuid.UUID | None) -> uuid.UUID | None:
+        """The plan a run of an existing item belongs to: the item's own, which its managers chose when they added
+        the item, so the start needs no right of theirs; none for an item in no plan or in a superseded one, which
+        takes no more work."""
+        if item_id is None:
+            return None
+        plan_id = (await self._items.item_plans(org_id, [item_id])).get(item_id)
+        if plan_id is None:
+            return None
+        plan = await self._items.plan_facts(org_id, plan_id)
+        return plan_id if plan is not None and not plan.superseded else None
 
     async def _item_id(self, principal: Principal, item: str | None) -> uuid.UUID | None:
         if item is None:

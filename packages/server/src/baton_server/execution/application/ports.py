@@ -823,6 +823,10 @@ class ItemDirectory(Protocol):
         """The template version each item follows, for the known items that follow one."""
         ...
 
+    async def item_plans(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """The plan each item is in, for the known items that are in one: a run of the item belongs to it."""
+        ...
+
 
 class ActivityWork(Protocol):
     """What an activity's start does to its work item, in the start's unit (``WorkApi``)."""

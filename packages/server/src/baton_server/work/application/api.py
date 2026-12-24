@@ -87,6 +87,8 @@ class ItemSummary:
     state: ItemState
     project_id: uuid.UUID | None
     initiative_id: uuid.UUID | None
+    plan_id: uuid.UUID | None = None
+    """The plan the item is in, if any: a run of the item belongs to it (R28.11)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +146,9 @@ class ItemDirectory:
     async def items_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemSummary]:
         found = await self._items.many_by_human_id(org_id, human_ids)
         return {
-            human_id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            human_id: ItemSummary(
+                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
+            )
             for human_id, item in found.items()
         }
 
@@ -153,7 +157,9 @@ class ItemDirectory:
     ) -> Mapping[uuid.UUID, ItemSummary]:
         found = await self._items.many(org_id, item_ids)
         return {
-            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            item.id: ItemSummary(
+                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
+            )
             for item in found.values()
         }
 
@@ -539,7 +545,9 @@ class WorkApi:
     async def summaries(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemSummary]:
         found = await self._items.many(org_id, item_ids)
         return {
-            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            item.id: ItemSummary(
+                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
+            )
             for item in found.values()
         }
 

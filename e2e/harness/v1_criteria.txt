@@ -327,7 +327,7 @@ AC-328	named	Away people are offered no work, and their notes stay private
 AC-329	named	[e2e] The lock of work that is not code renews while the work goes on
 AC-330	named	devkit's crew roles map to step roles, and no agent is accountable
 AC-331	named	A team takes its work, and an agent needs a person who may work in the project
-AC-332	open	Steps take the plan's default accountable, or the run's owner
+AC-332	named	Steps take the plan's default accountable, or the run's owner
 AC-333	open	The overview a lead reads counts what needs her
 AC-334	named	Nothing about who does what is buffered while baton is unreachable
 AC-335	named	A board of the past, or of an archived project, offers no move
