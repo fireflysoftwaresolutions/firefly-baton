@@ -75,6 +75,18 @@ def test_a_healthy_device_passes(sandbox: dict[str, str], repository: Path, serv
     assert checks["git pre-commit"] == ("ok", "installed")
 
 
+def test_doctor_says_how_this_cli_was_installed(sandbox: dict[str, str], repository: Path) -> None:
+    """The suite runs the workspace's editable install of packages/cli, which doctor reads from its metadata."""
+    import baton_cli
+
+    _, checks = _doctor(sandbox, repository)
+
+    state, detail = checks["installed by"]
+    assert state == "ok"
+    assert detail.startswith("a development checkout (editable): ")
+    assert Path(detail.split(": ", 1)[1]).samefile(Path(baton_cli.__file__).resolve().parents[2])
+
+
 def test_not_signed_in_fails(sandbox: dict[str, str], repository: Path) -> None:
     code, checks = _doctor(sandbox, repository)
 

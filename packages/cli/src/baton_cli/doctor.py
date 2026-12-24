@@ -96,9 +96,25 @@ def doctor(context: Context, *, repair: bool = False) -> int:
 
 def examine(context: Context) -> Findings:
     found = Findings()
-    for check in (_login, _storage, _hosts, _codex, _git, _sessions, _watch):
+    for check in (_installed, _login, _storage, _hosts, _codex, _git, _sessions, _watch):
         check(context, found)
     return found
+
+
+def _installed(context: Context, found: Findings) -> None:
+    """How this CLI was installed and its upgrade command; an install by name from an index fails (ADR 0054)."""
+    from importlib import metadata
+
+    from baton_cli import installation
+
+    del context
+    try:
+        distribution = metadata.distribution(installation.DISTRIBUTION)
+    except metadata.PackageNotFoundError:
+        found.add("warn", "installed by", f"no installed metadata of {installation.DISTRIBUTION}: it runs from files")
+        return
+    state, detail = installation.check(distribution.read_text("direct_url.json"), distribution.version, sys.prefix)
+    found.add(state, "installed by", detail)
 
 
 def _watch(context: Context, found: Findings) -> None:
