@@ -506,7 +506,7 @@ AC-508	named	Parts overlap by their addresses, never by contents
 AC-509	open	Hashed JSON is canonical
 AC-510	open	Readiness fails while PostgreSQL is unreachable
 AC-511	open	Work from before version 11 keeps its assignee as responsible
-AC-512	open	A large board opens in under 1 second
+AC-512	named	A large board opens in under 1 second
 AC-513	named	[e2e] An item due after its milestone says so
 AC-514	open	Project settings show the sources and the policy, and the CLI changes the rest
 AC-515	named	A decision answers the deadline it was asked with and refuses one already past

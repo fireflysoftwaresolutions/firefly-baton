@@ -654,10 +654,10 @@ class WorkService:
         milestones = await self._d.portfolio.milestone_refs(org_id, {i.milestone_id for i in items if i.milestone_id})
         overdue = await self.overdue(org_id, items, at=moment.committed_at if moment is not None else None)
         takes: dict[uuid.UUID, int] = {}
-        if self._d.inbox is not None:
-            for item in items:
-                if item.state.open:
-                    takes[item.id] = len(await self._d.inbox.open_takes(org_id, item_unit(item), moment=moment))
+        open_units = {item.id: item_unit(item) for item in items if item.state.open}
+        if self._d.inbox is not None and open_units:  # the page's open take requests, counted in one read
+            counted = await self._d.inbox.open_take_counts(org_id, set(open_units.values()), moment=moment)
+            takes = {item_id: counted.get(unit, 0) for item_id, unit in open_units.items()}
         views: list[ItemView] = []
         for item in items:
             scope = item.project_id or item.initiative_id

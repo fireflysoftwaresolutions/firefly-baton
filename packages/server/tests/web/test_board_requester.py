@@ -67,6 +67,27 @@ def test_the_requesters_of_a_page_are_read_once_whatever_its_size(web: Web) -> N
     assert len(web.harness.inbox.requester_reads) == reads + 1
 
 
+def test_a_board_page_counts_its_open_take_requests_in_one_read_whatever_its_size(web: Web) -> None:
+    """A large board opens in under 1 second (AC-512): its cards' open take requests are counted in one read for the
+    page, never one read per card."""
+    for n in range(3):
+        asked_by_ben(web, f"Review {n}")
+    inbox = web.harness.inbox
+    unit_reads, count_reads = len(inbox.take_reads), len(inbox.take_count_reads)
+    board_for(web, "ana")
+    assert (len(inbox.take_reads), len(inbox.take_count_reads)) == (unit_reads, count_reads + 1)
+
+
+def test_a_page_of_items_says_how_many_take_requests_each_has_from_one_read(web: Web) -> None:
+    asked = [asked_by_ben(web, f"Review {n}")["id"] for n in range(2)]
+    quiet = answer(create(web, who="ana", title="Glossary"), "createItem", 201)["id"]
+    count_reads = len(web.harness.inbox.take_count_reads)
+    listed = answer(web.client.get("/v1/items?open=true", headers=bearer("ana")), "listItems", 200)
+    counts = {item["id"]: item["take_requests_open"] for item in listed["items"]}
+    assert [counts[item] for item in (*asked, quiet)] == [1, 1, 0]
+    assert len(web.harness.inbox.take_count_reads) == count_reads + 1
+
+
 def test_a_cells_next_cards_and_a_moved_card_name_the_requester_too(web: Web) -> None:
     asked = asked_by_ben(web, "Source review for FR fees")
     project = encode("prj", web.harness.project)

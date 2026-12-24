@@ -636,6 +636,10 @@ class RecordingTakes(RecordingInbox):
         self.kept: dict[int, dict[uuid.UUID, TakeRecord]] = {}
         self.requester_reads: list[tuple[str, ...]] = []
         """The units of each read of a page's take requesters (``TakeRequesters``)."""
+        self.take_reads: list[str] = []
+        """The unit of each read of one unit's open take requests (``open_takes``)."""
+        self.take_count_reads: list[tuple[str, ...]] = []
+        """The units of each count of a page's open take requests (``open_take_counts``)."""
 
     async def open_take(
         self,
@@ -669,12 +673,16 @@ class RecordingTakes(RecordingInbox):
         """The take requests as the history tables hold them at a journal position."""
         self.kept[position] = copy.deepcopy(self.takes)
 
-    async def open_takes(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[TakeRecord]:
+    def _open_takes(self, unit: str, moment: AsOf | None) -> list[TakeRecord]:
         takes = self.takes
         if moment is not None:
             positions = [position for position in self.kept if position <= moment.position]
             takes = self.kept[max(positions)] if positions else {}
         return [t for t in takes.values() if t.unit == unit and t.state == "open"]
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[TakeRecord]:
+        self.take_reads.append(unit)
+        return self._open_takes(unit, moment)
 
     async def open_take_requests(
         self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
@@ -682,15 +690,16 @@ class RecordingTakes(RecordingInbox):
         """As the board's one read: every open take request of the units, oldest (first opened) first."""
         self.requester_reads.append(tuple(sorted(units)))
         found = {
-            unit: [OpenTake(t.from_member_id, t.project_id) for t in await self.open_takes(org_id, unit, moment=moment)]
-            for unit in units
+            unit: [OpenTake(t.from_member_id, t.project_id) for t in self._open_takes(unit, moment)] for unit in units
         }
         return {unit: takes for unit, takes in found.items() if takes}
 
     async def open_take_counts(
         self, org_id: uuid.UUID, units: Collection[str], *, moment: AsOf | None = None
     ) -> Mapping[str, int]:
-        counted = {unit: len(await self.open_takes(org_id, unit, moment=moment)) for unit in units}
+        """As the inbox's one statement: how many open take requests each unit has; a unit with none is left out."""
+        self.take_count_reads.append(tuple(sorted(units)))
+        counted = {unit: len(self._open_takes(unit, moment)) for unit in units}
         return {unit: count for unit, count in counted.items() if count}
 
     async def open_takes_of(
