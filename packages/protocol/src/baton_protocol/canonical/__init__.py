@@ -168,6 +168,12 @@ def _constant(name: str) -> object:
 def jcs_loads(data: bytes | str) -> object:
     """JSON text parsed for ``jcs``: UTF-8, no duplicate member name at any depth, no ``NaN`` or ``Infinity``
     literal, and the limits of ``jcs``; ``CanonicalValueError`` otherwise, never a ``RecursionError``."""
+    return jcs_parse(data)[0]
+
+
+def jcs_parse(data: bytes | str) -> tuple[object, bytes]:
+    """What ``jcs_loads`` parses, and its RFC 8785 bytes, written once: a reader of both (a request body's digest)
+    writes the form once instead of again after the check that it can be written."""
     try:
         text = data.decode("utf-8") if isinstance(data, bytes) else data
         value: object = json.loads(text, object_pairs_hook=_members, parse_constant=_constant)
@@ -175,8 +181,7 @@ def jcs_loads(data: bytes | str) -> object:
         if isinstance(error, CanonicalValueError):
             raise
         raise CanonicalValueError(f"not JSON that RFC 8785 can write: {type(error).__name__}") from error
-    jcs(value)
-    return value
+    return value, jcs(value)
 
 
 def entry_hash(canonical: bytes, prev_hash: str) -> str:
@@ -218,5 +223,6 @@ __all__ = [
     "format_time",
     "jcs",
     "jcs_loads",
+    "jcs_parse",
     "parse_time",
 ]

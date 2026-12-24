@@ -26,7 +26,6 @@ from pyfly.data.transaction import Isolation, TransactionTemplate
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from baton_protocol.canonical import CanonicalValueError, jcs, jcs_loads
 from baton_server.shared.kernel.confirmations import (
     ConfirmableRequest,
     PersonConfirmationGate,
@@ -39,7 +38,7 @@ from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.persistence.retryable import retry_transient
 from baton_server.shared.web.principal import optional_principal
 from baton_server.shared.web.problems import unwrap
-from baton_server.shared.web.security import confirmable_request
+from baton_server.shared.web.security import canonical_body, confirmable_request
 
 REPLAYED = "Idempotency-Replayed"
 
@@ -66,12 +65,28 @@ def route_template(request: Request) -> str:
     return str(path) if path else request.url.path
 
 
-def body_digest(body: bytes) -> bytes:
-    """SHA-256 of the request body's full RFC 8785 form (ADR 0055); of the bytes as sent for a body without one."""
-    try:
-        return hashlib.sha256(jcs(jcs_loads(body) if body else None)).digest()
-    except CanonicalValueError:
-        return hashlib.sha256(body).digest()
+def body_digest(body: bytes, form: tuple[bytes | None, Any] | None = None) -> bytes:
+    """SHA-256 of the request body's full RFC 8785 form (ADR 0055); of the bytes as sent for a body without one.
+    ``form`` is the body's ``canonical_body`` when the caller has worked it out already."""
+    digest, _ = form if form is not None else canonical_body(body)
+    return digest if digest is not None else hashlib.sha256(body).digest()
+
+
+class _BodyForm:
+    """A request's body and its ``canonical_body``, worked out once, when the first gate reads it: the retry key's
+    digest and a person confirmation's binding read the same form."""
+
+    __slots__ = ("_form", "_request")
+
+    def __init__(self, request: Request) -> None:
+        self._request = request
+        self._form: tuple[bytes | None, Any] | None = None
+
+    async def read(self) -> tuple[bytes, tuple[bytes | None, Any]]:
+        body = await self._request.body()
+        if self._form is None:
+            self._form = canonical_body(body)
+        return body, self._form
 
 
 def to_response(answer: Answer, *, replayed: bool = False) -> Response:
@@ -121,8 +136,9 @@ class CommandGateway:
         A device token's mutating request (ADR 0047) uses its ``X-Baton-Confirmation`` inside the unit, before the
         command; a ``person-required`` refusal of it becomes the gate's answer, recorded in a unit of its own after
         the rollback, so nothing is stored under the idempotency key and the confirmed retry runs the write once."""
-        call = await self._idempotent_call(request)
-        confirming = await self._confirming(request)
+        body = _BodyForm(request)
+        call = await self._idempotent_call(request, body)
+        confirming = await self._confirming(request, body)
         try:
             answer, replayed = await self._run(
                 command, render, call=call, omit=omit, on_replay=on_replay, confirming=confirming
@@ -143,11 +159,12 @@ class CommandGateway:
             raise await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(refusal) from refused
         return to_response(answer, replayed=replayed)
 
-    async def _confirming(self, request: Request) -> _Confirming | None:
+    async def _confirming(self, request: Request, body: _BodyForm) -> _Confirming | None:
         principal = optional_principal()
         if self._confirmations is None or principal is None or not needs_confirmation(principal):
             return None
-        return _Confirming(principal, await confirmable_request(request, route_template(request)))
+        _, form = await body.read()
+        return _Confirming(principal, await confirmable_request(request, route_template(request), body=form))
 
     async def run[R](
         self,
@@ -215,7 +232,7 @@ class CommandGateway:
             raise
         return answer, replayed
 
-    async def _idempotent_call(self, request: Request) -> IdempotencyRequest | None:
+    async def _idempotent_call(self, request: Request, body: _BodyForm) -> IdempotencyRequest | None:
         key = request.headers.get("idempotency-key")
         principal = optional_principal()
         if key is None or principal is None:
@@ -229,5 +246,5 @@ class CommandGateway:
             key=key,
             method=request.method,
             route=route_template(request),
-            body_sha256=body_digest(await request.body()),
+            body_sha256=body_digest(*await body.read()),
         )

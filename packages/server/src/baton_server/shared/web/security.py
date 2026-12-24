@@ -41,7 +41,7 @@ from pyfly.web.ports.filter import CallNext
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_protocol.canonical import CanonicalValueError, jcs, jcs_loads
+from baton_protocol.canonical import CanonicalValueError, jcs, jcs_parse
 from baton_server.configuration import BatonProperties
 from baton_server.shared.kernel.confirmations import ConfirmableRequest
 from baton_server.shared.kernel.errors import Conflict, Forbidden, RateLimited, Unauthorized
@@ -282,15 +282,18 @@ def canonical_body(body: bytes) -> tuple[bytes | None, Any]:
     body has no such form, a request baton cannot bind exactly, which is not confirmable. An empty body is JSON
     ``null``."""
     try:
-        parsed = jcs_loads(body) if body else None
-        return hashlib.sha256(jcs(parsed)).digest(), parsed
+        parsed, form = jcs_parse(body) if body else (None, jcs(None))
+        return hashlib.sha256(form).digest(), parsed
     except CanonicalValueError:
         return None, None
 
 
-async def confirmable_request(request: Request, template: str) -> ConfirmableRequest:
-    """The request as a person confirmation binds it: operation, method, path, sorted query and body digests."""
-    digest, parsed = canonical_body(await request.body())
+async def confirmable_request(
+    request: Request, template: str, *, body: tuple[bytes | None, Any] | None = None
+) -> ConfirmableRequest:
+    """The request as a person confirmation binds it: operation, method, path, sorted query and body digests.
+    ``body`` is the request body's ``canonical_body`` when the caller has worked it out already."""
+    digest, parsed = body if body is not None else canonical_body(await request.body())
     presented = request.headers.get(CONFIRMATION_HEADER)
     return ConfirmableRequest(
         operation=confirmable_operation(request.method, template),

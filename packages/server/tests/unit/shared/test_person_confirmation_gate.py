@@ -22,6 +22,7 @@ from pyfly.data import transactional
 from pyfly.security import SecurityContextHolder
 from starlette.requests import Request
 
+from baton_protocol import canonical
 from baton_protocol.problems import ProblemType
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.assignment import Channel, channel_of
@@ -154,6 +155,33 @@ def ok(result: dict[str, str]) -> Answer:
 async def send_as(principal: Principal, gateway: CommandGateway, request: Request) -> object:
     with SecurityContextHolder.using(security_context_for(principal)):
         return await gateway.send(request, SetCapacity(principal), ok)
+
+
+async def test_a_confirmed_write_with_a_retry_key_writes_its_body_in_rfc_8785_form_once(
+    manager: MemoryTransactionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry key's digest and the confirmation's binding read one form of the body: a push of 10,000 paths is
+    written once, not once per reader and again to check that it can be."""
+    written: list[object] = []
+    encode = canonical._encode  # every RFC 8785 form is written from its top value here
+
+    def counting(value: object, out: list[str], depth: int) -> None:
+        if depth == 0:
+            written.append(value)
+        encode(value, out, depth)
+
+    monkeypatch.setattr(canonical, "_encode", counting)
+    handler, idempotency, gate = PersonOnlyHandler(), MemoryGate(manager), FakeConfirmations(manager)
+    gate.approved.add(PCF)
+
+    await send_as(
+        marked_for_confirmation(DEVICE, "PUT"),
+        gateway_of(handler, idempotency, gate),
+        put(b'{"capacity": 8}', confirmation=PCF),
+    )
+
+    assert [value for value in written if value == {"capacity": 8}] == [{"capacity": 8}]
+    assert [request.body_sha256 for request in gate.used] == [canonical_body(b'{"capacity":8}')[0]]
 
 
 async def test_a_device_tokens_person_only_write_changes_nothing_and_names_a_new_confirmation(
