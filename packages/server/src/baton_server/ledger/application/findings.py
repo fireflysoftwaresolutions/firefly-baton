@@ -11,7 +11,7 @@ organization keeps hashes only (``store_quotes``), never fetches a source (D87),
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from pyfly.container import Provider, service
@@ -273,6 +273,3 @@ class FindingService:
             moment=query.moment,
         )
         return Page(await self._views(principal, list(page.items), query.moment), page.next_cursor)
-
-    async def findings_of(self, principal: Principal, result_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
-        return await self._findings.get().many(principal.org_id, result_ids)

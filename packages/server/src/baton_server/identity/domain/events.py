@@ -132,16 +132,3 @@ class ConnectorTokenExpiring:
     device_id: uuid.UUID
     token_id: uuid.UUID
     expires_at: dt.datetime
-
-
-IdentityFact = (
-    OrganizationFounded
-    | SessionTokensRevoked
-    | DeviceRevoked
-    | DeviceCompromised
-    | MemberDeactivated
-    | MemberReactivating
-    | TeamMemberRemoved
-    | DeviceRegistered
-    | ConnectorTokenExpiring
-)

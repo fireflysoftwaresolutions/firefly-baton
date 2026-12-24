@@ -301,4 +301,3 @@ def notices_line(notices: Sequence[NoticeView]) -> str:
 UNCOORDINATED = "baton: this repository is not coordinated"
 UNREACHABLE = "baton unreachable: working uncoordinated"
 SHELL_NOTE = "shell commands that write files are not checked before they run; the git hooks catch them at commit."
-OUTSIDE = "outside the repository: not coordinated"

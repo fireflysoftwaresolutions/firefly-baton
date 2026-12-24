@@ -24,9 +24,6 @@ from baton_server.coordination.application.ports import TouchedPaths
 from baton_server.coordination.domain.claims_map import TouchedPath
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 
-TOUCHING_ROLES = ("edited", "committed", "moved_to")
-"""The roles of a journaled path that count as a touch: a path claimed, checked or moved away is not one."""
-
 _TOUCHED = """
 WITH touched AS (
   SELECT string_to_array(p.path_key, '/') AS parts, p.path, p.recorded_at, p.chain_id, p.seq

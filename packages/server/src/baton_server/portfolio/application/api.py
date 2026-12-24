@@ -201,13 +201,6 @@ class PortfolioApi:
             cursor = page.next_cursor
         return await self._bodies.milestones(principal.org_id, views)
 
-    async def next_milestones(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Body]:
-        """Each project's next open milestone as a ``MilestoneRef`` (by due date, then name)."""
-        if self._milestones is None or not project_ids:
-            return {}
-        found = await self._milestones.next_open(org_id, project_ids)
-        return {project_id: milestone_ref(milestone) for project_id, milestone in found.items()}
-
     async def project_time_zones(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, str | None]:

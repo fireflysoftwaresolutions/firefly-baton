@@ -30,7 +30,6 @@ from baton_server.identity.application.outbound import TxtLookup
 TXT = 16
 CNAME = 5
 IN = 1
-UDP_LIMIT = 512
 TCP_LIMIT = 64 * 1024
 WAIT_SECONDS = 2.0
 MAX_JUMPS = 32

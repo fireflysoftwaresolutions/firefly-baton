@@ -435,6 +435,3 @@ class IdentityApi:
 
     async def end_session_tokens(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         return await self._tokens.revoke_for_session(org_id, session_id)
-
-    async def reissue_token(self, principal: Principal, token_id: uuid.UUID) -> TokenSecret:
-        return await self._tokens.reissue(principal, token_id)

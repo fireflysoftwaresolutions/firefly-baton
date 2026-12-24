@@ -81,7 +81,6 @@ from baton_server.integration.mcp.text import (
     resource_label,
     until,
 )
-from baton_server.integration.mcp.tools.handoffs import receiver_name
 from baton_server.integration.mcp.tools.kit import ReadHeads, ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
 from baton_server.integration.mcp.tools.sessions import HOOKLESS
@@ -272,15 +271,6 @@ def conflict_line(conflict: Mapping[str, Any]) -> str:
         f"{holder_name(conflict.get('holder'))} {until(conflict.get('lease_end'))}"
     )
     return line + (f"; reason {quoted(conflict['reason'], 160)}" if conflict.get("reason") else "")
-
-
-def handoff_line(handoff: Mapping[str, Any]) -> str:
-    sender = cast("Mapping[str, Any]", handoff.get("sender") or {})
-    claims = cast("list[Any]", handoff.get("claims") or [])
-    return (
-        f"- {name(handoff.get('id'))} from {member_name(sender.get('member'))} to "
-        f"{receiver_name(handoff.get('receiver'))}: {name(handoff.get('state'))}, {len(claims)} claims"
-    )
 
 
 def place_label(session: Mapping[str, Any]) -> str:

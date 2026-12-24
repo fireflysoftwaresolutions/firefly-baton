@@ -43,7 +43,6 @@ from baton_server.ledger.application.commands import (
     RejectResult,
     WalkTrace,
 )
-from baton_server.ledger.domain.checks import COMMAND_KINDS
 from baton_server.ledger.domain.findings import CitationTarget, NewCitation, Quote
 from baton_server.ledger.domain.results import DatasetRef, HeldClaim, ResultDetails
 from baton_server.shared.kernel.errors import ValidationFailed
@@ -65,8 +64,6 @@ from baton_server.shared.web.representation import (
 
 READ = "hasPermission('scope:read')"
 LEDGER = "hasPermission('scope:ledger')"
-CHECK_KINDS = COMMAND_KINDS
-"""Kinds whose check runs a command (``CheckCreate.command`` is required for them)."""
 
 
 def _dataset(value: dict[str, Any] | None) -> DatasetRef | None:

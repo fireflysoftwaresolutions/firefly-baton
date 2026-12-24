@@ -8,7 +8,6 @@ the database, so the procedures are tested directly, including the mutual-exclus
 from __future__ import annotations
 
 import datetime as dt
-import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -434,7 +433,3 @@ def lease_class_of(kind: ResourceKind, *, git_path: bool, connector_session: boo
     if connector_session and not git_path:
         return LeaseClass.CONNECTOR
     return LeaseClass.SESSION
-
-
-def holder_ids(claims: Iterable[Claim]) -> list[uuid.UUID]:
-    return [claim.id for claim in claims]

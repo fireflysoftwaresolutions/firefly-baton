@@ -93,7 +93,6 @@ _DELETE_ENDED = text(
 )
 """One batch of the 30-day cleanup of ended claims (see ``ClaimRepository.delete_ended``)."""
 STALE_SESSION_STATES = ("stale", "ended")
-SWEEP_LIMIT = 500
 
 # Read-only clauses for the tables a claim's liveness reads; execution and handoffs own and write them.
 _sessions = table(

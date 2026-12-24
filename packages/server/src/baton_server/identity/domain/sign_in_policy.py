@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from pyfly.domain import AggregateRoot, ValueObject
@@ -224,10 +224,6 @@ def provider_name(value: str) -> str:
     if not 1 <= len(cleaned) <= 80:
         raise ValidationFailed("A provider's name is 1 to 80 characters.", errors=[("/name", "length")])
     return cleaned
-
-
-def with_secret(connection: Connection, secret: SealedSecret) -> Connection:
-    return replace(connection, secret=secret)
 
 
 def suspend_after_days(value: int) -> int:

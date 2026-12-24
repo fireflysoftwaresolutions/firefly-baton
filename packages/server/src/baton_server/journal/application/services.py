@@ -520,19 +520,6 @@ class JournalService:
                 return sorted(stored, key=lambda checkpoint: (checkpoint.last_seq, checkpoint.issued_at))
             page = PageRequest.of(CHAIN_SCAN_PAGE, chunk.next_cursor)
 
-    async def run_checkpoints(self, org_id: uuid.UUID, since: dt.datetime) -> list[Checkpoint]:
-        """A checkpoint for each chain that changed since ``since``, or that grew by 10,000 entries, in one unit."""
-        written: list[Checkpoint] = []
-        page = PageRequest(limit=CHECKPOINT_PAGE)
-        while True:
-            done = await self.checkpoint_page(org_id, since, page)
-            written.extend(done.done)
-            if done.next_cursor is None:
-                break
-            page = PageRequest.of(CHECKPOINT_PAGE, done.next_cursor)
-        await self._writer.retry_unwritten(org_id)
-        return written
-
     async def checkpoint_page(self, org_id: uuid.UUID, since: dt.datetime, page: PageRequest) -> ChainPass[Checkpoint]:
         """One page of the checkpoint pass: a chain that changed since ``since`` and has entries past its latest
         checkpoint gets an hourly one, and every chain 10,000 entries past it a count one."""
@@ -607,7 +594,3 @@ def _months_before(moment: dt.datetime, months: int) -> dt.datetime:
         year -= 1
     day = min(moment.day, 28)
     return moment.replace(year=year, month=month, day=day)
-
-
-def chain_kind_of(summary: ChainSummary) -> ChainKind:
-    return summary.ref.kind

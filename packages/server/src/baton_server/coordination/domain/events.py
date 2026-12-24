@@ -103,8 +103,3 @@ class CarriedClaimsReleased:
     device_id: uuid.UUID | None = None
     lost: bool = False
     token_id: uuid.UUID | None = None
-
-
-CoordinationFact = (
-    ItemLockExpired | HolderNotice | ItemLockExpiring | ItemLockRenewed | ItemLockChanged | CarriedClaimsReleased
-)

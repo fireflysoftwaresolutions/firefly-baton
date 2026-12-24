@@ -21,9 +21,6 @@ from baton_server.shared.kernel.principal import OrgRole
 
 WHOLE_ORGANIZATION_ROLES = frozenset({OrgRole.ADMIN, OrgRole.AUDITOR})
 
-HISTORY_FILTERS = ("member", "agent", "device", "session")
-"""The ``listJournalEntries`` filters that can name another member's history (D51)."""
-
 
 @dataclass(frozen=True, slots=True)
 class Reader(ValueObject):

@@ -38,7 +38,6 @@ COLUMN_LABELS: Final[Mapping[ItemState, str]] = {
     ItemState.DONE: "Done",
     ItemState.CANCELED: "Canceled",
 }
-PRIORITY_ORDER: Final = (Priority.HIGH, Priority.NORMAL, Priority.LOW)
 UNKNOWN_PLAN: Final = "unknown"
 """The one lane of a board by plan for every plan the reader may not see and every plan that no longer exists
 (D666): its key names no plan, so the lanes show neither how many such plans there are nor when they were made."""

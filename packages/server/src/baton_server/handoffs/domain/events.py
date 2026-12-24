@@ -37,6 +37,3 @@ class HandoffAccepted:
     def __post_init__(self) -> None:
         if self.principal is None and not self.by_baton:
             raise ValueError("An accepted handoff names the call that accepted it, unless baton handed the work over.")
-
-
-HandoffFact = HandoffAccepted

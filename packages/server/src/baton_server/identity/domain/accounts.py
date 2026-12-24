@@ -23,7 +23,6 @@ from baton_server.shared.kernel.principal import Scope
 
 MAX_DELEGATION = dt.timedelta(days=30)
 MAX_DELEGATED_PROJECTS = 100
-DELEGABLE_SCOPES: frozenset[Scope] = frozenset(Scope) - {Scope.ADMIN}
 
 
 def _account_name(name: str) -> str:

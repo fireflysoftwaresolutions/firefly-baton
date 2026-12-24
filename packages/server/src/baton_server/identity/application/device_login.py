@@ -11,7 +11,6 @@ from typing import Any
 
 from pyfly.container import service
 
-from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties
 from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.outbound import ClientNetwork, RateLimiter
@@ -361,12 +360,3 @@ def oauth_error_for(answer: PollAnswer) -> OAuthDeviceError:
         PollAnswer.INVALID_GRANT: "The code was used already.",
     }
     return OAuthDeviceError(answer.value, descriptions[answer])
-
-
-def problem_for(answer: PollAnswer) -> ProblemType:
-    return {
-        PollAnswer.AUTHORIZATION_PENDING: ProblemType.AUTHORIZATION_PENDING,
-        PollAnswer.SLOW_DOWN: ProblemType.SLOW_DOWN,
-        PollAnswer.ACCESS_DENIED: ProblemType.ACCESS_DENIED,
-        PollAnswer.EXPIRED_TOKEN: ProblemType.EXPIRED_TOKEN,
-    }.get(answer, ProblemType.BAD_REQUEST)

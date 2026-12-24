@@ -191,16 +191,6 @@ def cost(lines: list[str]) -> int:
     return sum(len(line) + 1 for line in lines)
 
 
-def lines_that_fit(candidates: list[str], room: int) -> int:
-    """How many of ``candidates``, from the first, fit in ``room`` characters, each after a newline but the first."""
-    used = 0
-    for count, line in enumerate(candidates):
-        used += len(line) + (1 if count else 0)
-        if used > room:
-            return count
-    return len(candidates)
-
-
 def framed_reason(reason: object, room: int) -> str:
     """``; reason`` and the reason framed with its author in at most ``room`` characters, or nothing when less than
     ``MIN_REASON`` of the text would fit.

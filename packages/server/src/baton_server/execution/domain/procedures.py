@@ -616,10 +616,6 @@ def requires_checks(definition: StepDefinition) -> bool:
     return bool(definition.checks)
 
 
-ROUTED_ROLES: Final = frozenset({REQUESTER, "contributor"})
-"""Roles the starter holds by starting: a ``requester`` step and a ``contributor`` step go to the starter."""
-
-
 # -- the values of a playbook's inputs --------------------------------------------------------------------------
 
 TEXT_LIMITS: Final = {"text": 500, "long_text": 20_000, "uri": 2048}

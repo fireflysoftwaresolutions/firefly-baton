@@ -44,7 +44,6 @@ ResultKindName = Literal[
 
 SchemaRef = Annotated[str, StringConstraints(pattern=r"^(baton|org):[a-z-]+/[a-z][a-z0-9_-]{0,62}@[1-9][0-9]{0,8}$")]
 """A registry reference ``<namespace>:<kind>/<name>@<version>`` (R48.2)."""
-CitationId = Annotated[str, StringConstraints(pattern=rf"^cit_{ID}")]
 Doi = Annotated[str, StringConstraints(pattern=r"^10\.[0-9]{4,9}/\S{1,300}$")]
 Topic = Annotated[str, StringConstraints(pattern=r"^(question|topic):.{1,159}$")]
 
