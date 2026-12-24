@@ -2,3 +2,8 @@
 bt-work-page {
   display: block;
 }
+
+/* The board's five columns, as a class: a strict style policy refuses style attributes. */
+.wb.five-columns {
+  --wb-cols: repeat(5, minmax(12rem, 1fr));
+}

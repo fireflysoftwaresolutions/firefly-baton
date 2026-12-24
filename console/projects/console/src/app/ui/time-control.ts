@@ -43,7 +43,8 @@ export function instantIn(date: string, time: string, zone: string): Date | null
       <bt-icon name="chevron-down" />
     </button>
   `,
-  host: {style: 'display: contents'},
+  // Its host lays out as its button alone; a stylesheet rule, never a style attribute a strict style policy refuses.
+  styles: ':host { display: contents; }',
 })
 export class TimeControlButton {
   protected readonly time = inject(TimeControl);

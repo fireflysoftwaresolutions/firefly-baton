@@ -83,7 +83,7 @@
   </bt-banner>
 } @else if (loading() && !board()) {
   <section class="region" btSkeleton>
-    <div class="wb" data-workboard style="--wb-cols: repeat(5, minmax(12rem, 1fr))">
+    <div class="wb five-columns" data-workboard>
       <div class="wb-heads">
         @for (head of ['Ready', 'In progress', 'Blocked', 'In review', 'Done']; track head) {
           <div class="wb-head"><h3>{{ head }}</h3></div>

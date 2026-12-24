@@ -38,6 +38,30 @@ test.describe('Live', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('draws the work board and a session sheet with no style attribute a strict style policy would block', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'The same markup at both widths.');
+    await world('full', 'lea');
+    // The policy the server sends while it trials strict styles: report only, so the page still works and says what breaks.
+    await page.route('**/*', async (route) => {
+      if (route.request().resourceType() !== 'document') return route.fallback();
+      const response = await route.fetch({maxRedirects: 0});
+      if (response.status() >= 300 && response.status() < 400) return route.fulfill({response});
+      const html = (await response.text()).replaceAll('BATON_CSP_NONCE', 'trialnonce');
+      await route.fulfill({response, body: html, headers: {...response.headers(), 'content-security-policy-report-only': "style-src-attr 'none'"}});
+    });
+    await page.addInitScript(() => {
+      (window as unknown as {violations: string[]}).violations = [];
+      document.addEventListener('securitypolicyviolation', (event) => (window as unknown as {violations: string[]}).violations.push(`${event.violatedDirective} ${(event.target as Element)?.outerHTML?.slice(0, 80) ?? ''}`));
+    });
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    await expect(page.locator('[data-workboard]')).toBeVisible();
+    await page.goto('/projects/acme/eu-fee-launch/live');
+    const people = page.getByRole('region', {name: 'People'});
+    await people.getByRole('button', {name: /^Codex on ben-xps/}).click();
+    await expect(page.getByRole('dialog', {name: 'Codex on ben-xps'})).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as {violations: string[]}).violations)).toEqual([]);
+  });
+
   test('answers the person herself as the server does: her console sign-in only in her sessions, her terminal while it holds a claim, and never as an agent (D726)', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

@@ -246,7 +246,7 @@
               <div class="row-list">
                 <div class="row-item">
                   <span class="cell c-mark"></span>
-                  <span class="cell quiet" style="grid-column: 2 / -1"><span class="trunc">No live session. Parked for their next session:</span></span>
+                  <span class="cell quiet span-rest"><span class="trunc">No live session. Parked for their next session:</span></span>
                   <div class="under chips">
                     @for (claim of group.parked; track claim.id) {
                       <bt-claim-pill [claim]="claim" [reader]="readerId()" />

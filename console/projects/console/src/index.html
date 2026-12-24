@@ -14,6 +14,7 @@
     <link rel="manifest" href="/site.webmanifest" />
   </head>
   <body>
-    <bt-root></bt-root>
+    <!-- The server writes each response's style nonce here (ngCspNonce), so a strict style-src allows the app's styles. -->
+    <bt-root ngCspNonce="BATON_CSP_NONCE"></bt-root>
   </body>
 </html>

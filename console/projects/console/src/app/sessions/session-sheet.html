@@ -89,7 +89,7 @@
   }
 
   @if (loaded(); as loaded) {
-    <div sheet-actions class="actions" style="display: contents">
+    <div sheet-actions class="actions flow">
       <a class="btn quiet" [routerLink]="historyOf(loaded.session.project?.key ?? null)" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
       @if (canEnd()) {
         <button type="button" class="btn" (click)="openEnd()">End session…</button>

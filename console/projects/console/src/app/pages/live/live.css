@@ -55,3 +55,8 @@
     display: none;
   }
 }
+
+/* A parked row's line spans the rest of the row, as a class: a strict style policy refuses style attributes. */
+.span-rest {
+  grid-column: 2 / -1;
+}
