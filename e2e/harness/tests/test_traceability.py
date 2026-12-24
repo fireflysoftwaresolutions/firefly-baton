@@ -31,6 +31,11 @@ SECTIONS = (
 )
 # Criteria without [e2e] that the scenarios prove too; the strategy names them in one sentence.
 ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24", "AC-423", "AC-444", "AC-445", "AC-447", "AC-449", "AC-451"})
+# Every v1 criterion, named or open (D903): the requirements live outside the repository, so CI reads this list.
+V1_CRITERIA = REPO_ROOT / "e2e" / "harness" / "v1_criteria.txt"
+# The test files that may name a criterion: the server's and the CLI's tests, the end-to-end suite, the console's specs.
+TEST_FILES = ("packages/*/tests/**/*.py", "e2e/**/*.py", "console/projects/**/*.spec.ts", "console/e2e/**/*.spec.ts")
+_ID = re.compile(r"\bAC-(\d+)\b")
 _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
 _REFERENCE = re.compile(r"`(e2e/[^`:]+\.py)::(\w+)`")
 # Any test the sign-in map names: a file, with ``::name`` for a Python test function.
@@ -183,3 +188,56 @@ def test_every_test_the_sign_in_map_names_exists() -> None:
             if not path.is_file() or (name and not re.search(rf"\bdef {name}\(", path.read_text(encoding="utf-8"))):
                 missing.append(f"{file}::{name}" if name else file)
     assert missing == []
+
+
+def named_criteria(root: Path = REPO_ROOT) -> set[str]:
+    """Every AC id a test file names: in a criteria marker, a docstring, a test's title or a comment. This file and
+    the map documents do not count."""
+    found: set[str] = set()
+    for pattern in TEST_FILES:
+        for path in root.glob(pattern):
+            if "node_modules" in path.parts or path.name == Path(__file__).name:
+                continue
+            found |= {f"AC-{number}" for number in _ID.findall(path.read_text(encoding="utf-8"))}
+    return found
+
+
+def v1_criteria(document: Path = V1_CRITERIA) -> dict[str, str]:
+    """Each v1 criterion's id and its state in the list, ``named`` or ``open``."""
+    states: dict[str, str] = {}
+    for line in document.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            identifier, state, _title = line.split("\t", 2)
+            assert identifier not in states, f"{identifier} is listed twice"
+            states[identifier] = state
+    return states
+
+
+def test_every_v1_criterion_a_test_names_is_marked_named_and_every_other_open() -> None:
+    """The list ratchets: a criterion a test comes to name must be marked named, and one marked named must still be
+    named by a test, so a renamed or deleted test cannot leave a criterion counted as covered."""
+    states = v1_criteria()
+    assert set(states.values()) <= {"named", "open"}
+    named = named_criteria()
+    wrong = {identifier: state for identifier, state in states.items() if (identifier in named) != (state == "named")}
+    assert wrong == {}
+
+
+def test_the_v1_list_is_in_order_and_holds_the_ids_the_maps_name() -> None:
+    states = v1_criteria()
+    assert list(states) == sorted(states, key=lambda identifier: int(identifier.split("-")[1]))
+    mapped_ids = {identifier for identifier in [*mapped(), *mapped(SIGN_IN_MAP)] if identifier.startswith("AC-")}
+    assert sorted(mapped_ids - set(states), key=lambda identifier: int(identifier.split("-")[1])) == []
+
+
+def test_a_test_file_naming_an_id_counts_and_this_file_does_not(tmp_path: Path) -> None:
+    root = tmp_path / "repo"  # the root sits inside the temporary folder, so nothing it globs leaves it
+    (root / "packages" / "server" / "tests").mkdir(parents=True)
+    (root / "packages" / "server" / "tests" / "test_a.py").write_text('"""AC-7 and AC-70."""\n', encoding="utf-8")
+    (root / "e2e" / "harness" / "tests").mkdir(parents=True)
+    (root / "e2e" / "harness" / "tests" / Path(__file__).name).write_text("# AC-8\n", encoding="utf-8")
+    (root / "console" / "e2e").mkdir(parents=True)
+    (root / "console" / "e2e" / "x.spec.ts").write_text("test('AC-9 shows', () => {});\n", encoding="utf-8")
+    (root / "console" / "e2e" / "notes.md").write_text("AC-10\n", encoding="utf-8")
+
+    assert named_criteria(root) == {"AC-7", "AC-70", "AC-9"}
