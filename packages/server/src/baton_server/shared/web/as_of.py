@@ -56,7 +56,7 @@ from starlette.routing import Match, Route
 from baton_protocol.canonical import format_time
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf, Journal
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.errors import BadRequest, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.persistence.positions import AsOfRefused
 from baton_server.shared.web.problems import problem_response
@@ -111,6 +111,9 @@ def _min_position() -> int | None:
     return parse_min_position(request.get(MIN_POSITION_ATTRIBUTE) if request is not None else None)
 
 
+_READS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 @cache
 def answers_as_of(route_name: str) -> bool:
     """Whether the handler a route is named after (``module.Class.method``, as pyfly names a controller's routes)
@@ -136,13 +139,20 @@ def _route_name(request: Request) -> str | None:
 @component
 @order(MIN_POSITION_ORDER)
 class ReadPositionFilter(OncePerRequestFilter):
-    """Keeps ``Baton-Min-Position`` on the request for the read that checks it, and refuses ``as_of`` on a read that
-    does not answer it (after authentication, so a refused caller learns nothing of the journal)."""
+    """Keeps ``Baton-Min-Position`` on the request for the read that checks it, and refuses ``as_of`` where no past
+    moment applies (after authentication, so a refused caller learns nothing of the journal): 422 on a read that does
+    not answer it, and 400 ``as-of-on-write`` on a write, which then changes nothing (R51.8)."""
 
     async def do_filter(self, request: Request, call_next: CallNext) -> Response:
-        if request.method == "GET" and AS_OF_PARAMETER in request.query_params:
+        if AS_OF_PARAMETER in request.query_params:
             name = _route_name(request)
             if name is not None and not answers_as_of(name):
+                if request.method not in _READS:
+                    return problem_response(
+                        BadRequest(
+                            "A write changes the present; send it without as_of.", slug=ProblemType.AS_OF_ON_WRITE
+                        )
+                    )
                 return problem_response(
                     ValidationFailed(
                         "This read does not answer as_of; read the present without it.",

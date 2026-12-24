@@ -248,7 +248,7 @@ AC-248	open	An organization adds a check kind
 AC-249	open	The contract test fails on a difference
 AC-250	named	A retried command answers the first answer; another body is refused
 AC-251	open	The choice of lessons is fixed, and no model decides
-AC-252	open	Moments baton cannot answer are refused
+AC-252	named	Moments baton cannot answer are refused
 AC-253	named	[e2e] A crashed hook process resumes its session
 AC-254	open	An event is never lost or sent without its change
 AC-255	open	A missing runbook fails the release check
