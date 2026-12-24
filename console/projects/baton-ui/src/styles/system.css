@@ -717,7 +717,7 @@ details > :not(summary){margin-top:var(--space-2)}
 .tree .node .cell{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
 /* The ask takes the free width; who sent it, the project and its deadline, at most 24.5rem, so a sender's whole name
    fits beside its kind and project at 1440; when it came, 6rem, fits "Dec 22, 10:12". */
-.inbox-list{--cols:minmax(0,1fr) minmax(0,26rem) 6rem;--cols-phone:minmax(0,1fr)}
+.inbox-list{--cols:minmax(0,1fr) minmax(0,24.75rem) 5.75rem;--cols-phone:minmax(0,1fr)}
 /* What ends, or since when someone waits, follows who sent it and is never cut; a deadline in warning ink. The time
    column says when each item came, in tabular figures so the times line up. */
 .inbox-list .cell.quiet{gap:var(--space-1)}
