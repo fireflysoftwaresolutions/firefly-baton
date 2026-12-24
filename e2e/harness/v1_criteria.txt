@@ -357,7 +357,7 @@ AC-358	open	Revoking a grant hands the work over
 AC-359	open	A chat saves a new plan, and chat hosts list the core set
 AC-360	open	A member is found by email, and an import that maps others needs the admin token
 AC-361	open	An import with a broken audit chain says so and exits 3
-AC-362	open	A server failure says whether to run the command again
+AC-362	named	A server failure says whether to run the command again
 AC-363	named	A team move names every handoff it creates
 AC-364	named	A person in several organizations chooses one
 AC-365	open	Waits of a project you may not see stay hidden
