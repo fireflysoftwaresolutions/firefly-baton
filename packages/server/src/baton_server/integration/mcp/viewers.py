@@ -33,6 +33,7 @@ REFUSED_OPERATIONS: frozenset[str] = frozenset(
         "applyDistribution",
         "assignItem",
         "assignStep",
+        "carryRun",
         "createClaim",
         "createDecision",
         "createHandoff",
