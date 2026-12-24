@@ -20,6 +20,7 @@ from baton_server.execution.application.ports import (
     ActivityRepository,
     ActivityWork,
     DecisionRepository,
+    IdentityGateway,
     InboxGateway,
     ItemDirectory,
     LedgerGateway,
@@ -47,6 +48,7 @@ from baton_server.execution.domain.work import (
     KEEP,
     Activity,
     Decision,
+    DecisionState,
     Keep,
     ProgressRun,
     RunMessage,
@@ -75,7 +77,7 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole
-from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.text import frame, sanitize_inline
 from baton_server.shared.kernel.versions import require_version
 
 NOTE_LIMIT = 2000
@@ -89,6 +91,10 @@ NOT_REACHED = "Not reached: the run followed its end."
 STEP_LEFT_RUNNING = "step_left_running"
 STEP_APPROVED = "step_approved"
 RUN_ENDED = "run_ended"
+NAMED_DECISIONS = 3
+"""How many of its waiting decisions a refused run end names; it counts the others."""
+QUESTION_IN_REFUSAL = 120
+"""How much of a waiting decision's question a refused run end quotes."""
 # Need types that name what is missing in exit-criteria-unmet's ``missing``.
 MISSING_TYPES = frozenset({"result", "check", "approval"})
 
@@ -147,7 +153,10 @@ class RunService:
         projects: ProjectResolver,
         procedures: Procedures | None = None,
         activity_work: ActivityWork | None = None,
+        identity: IdentityGateway | None = None,
     ) -> None:
+        """``identity`` names the asker of a waiting decision a refused run end quotes; without it, unknown."""
+        self._identity = identity
         self._procedures = procedures
         self._activity_work = activity_work
         self._projects = projects
@@ -1004,6 +1013,7 @@ class RunService:
             waiting_decisions=waiting,
             reason=await self._text(principal, "reason", reason, NOTE_LIMIT) if reason and reason.strip() else None,
             by=principal.member_id,
+            named_decisions=await self._waiting_named(principal.org_id, run.id) if waiting else (),
         )
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -1011,6 +1021,22 @@ class RunService:
             if step.awaiting_approvals:
                 await self._inbox.withdraw_step_approval_requests(run.org_id, step.id, RUN_ENDED)
         return run
+
+    async def _waiting_named(self, org_id: uuid.UUID, run_id: uuid.UUID) -> list[str]:
+        """How a refused end names the run's waiting decisions (R28.4): the newest three, each by its id and its
+        question, framed as its asker's text, since the refusal reaches agents."""
+        page = await self._decisions.list(
+            org_id, PageRequest(NAMED_DECISIONS), run_id=run_id, states=(DecisionState.OPEN.value,)
+        )
+        askers = {d.question.author_member_id for d in page.items if d.question.author_member_id is not None}
+        known = await self._identity.members(org_id, askers) if self._identity is not None and askers else {}
+        named: list[str] = []
+        for decision in page.items:
+            question = decision.question
+            asker = known.get(question.author_member_id) if question.author_member_id is not None else None
+            name = asker.display_name if asker is not None else "unknown"
+            named.append(f"{encode('dec', decision.id)} {frame(question.text, name, None, QUESTION_IN_REFUSAL)}")
+        return named
 
     async def _ending_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
         """The run's owner (or its own session) ends it, and so does a maintainer of its project (D453); an

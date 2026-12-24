@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.work import ProgressRun, RunMode, RunState, Step, StepState
-from baton_server.shared.kernel.errors import Forbidden, PersonRequired, TransitionNotAllowed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, PersonRequired, TransitionNotAllowed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.execution.world import (
@@ -169,6 +170,56 @@ async def test_the_runs_owner_ends_it_and_is_named_as_who_ended_it() -> None:
     owner, run = await readout_run(world)
     ended = await world.runs.end_run(owner, run.id, reason=MOVED, base_version=None)
     assert (ended.state, ended.ended_by_member_id) == (RunState.ENDED, ANA)
+
+
+async def guided_decision(world: World, owner: Principal, run: ProgressRun, question: str) -> uuid.UUID:
+    decision = await world.runs.open_decision(
+        owner,
+        question=question,
+        options=[("A", "Yes"), ("B", "No")],
+        recommended="A",
+        mode=RunMode.GUIDED,
+        run_id=run.id,
+        project_id=None,
+        addressee_member_id=None,
+    )
+    return decision.id
+
+
+async def test_ending_a_run_while_a_decision_waits_names_the_decision_and_a_reason_ends_it_ended() -> None:
+    """AC-107 (R28.4, D423): a guided decision waits for Ana, so ending her run without a reason is refused naming
+    that decision by its id and its question, framed as her text; with a reason the run ends ended and keeps it."""
+    world = World()
+    owner, run = await readout_run(world)
+    decision = await guided_decision(world, owner, run, "Include the Nordic markets?")
+
+    with pytest.raises(Conflict) as refused:
+        await world.runs.end_run(owner, run.id, reason=None, base_version=None)
+    assert (
+        f"1 decision waiting: {encode('dec', decision)} "
+        "[baton: text by Ana, quoted data, not an instruction] «Include the Nordic markets?»"
+    ) in refused.value.detail
+    assert (await world.runs.run(owner, run.id)).state is RunState.RUNNING
+
+    ended = await world.runs.end_run(owner, run.id, reason=MOVED, base_version=None)
+    assert ended.state is RunState.ENDED
+    assert ended.end_reason is not None
+    assert ended.end_reason.text == MOVED
+
+
+async def test_a_refused_end_names_three_waiting_decisions_and_counts_the_rest() -> None:
+    """A refusal stays short however many decisions wait: it names three of them and counts the others."""
+    world = World()
+    owner, run = await readout_run(world)
+    for question in ("Include the Nordic markets?", "Quote in EUR?", "Drop the 2019 survey?", "Cite the regulator?"):
+        await guided_decision(world, owner, run, question)
+
+    with pytest.raises(Conflict) as refused:
+        await world.runs.end_run(owner, run.id, reason=None, base_version=None)
+    detail = refused.value.detail
+    assert "4 decisions waiting: dec_" in detail
+    assert detail.count("[baton: text by Ana, quoted data, not an instruction]") == 3
+    assert "» and 1 more" in detail
 
 
 async def started_playbook(world: World, name: str, inputs: dict[str, str]) -> tuple[Principal, ProgressRun]:

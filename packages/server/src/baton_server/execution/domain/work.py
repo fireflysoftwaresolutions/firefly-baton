@@ -1108,11 +1108,18 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             self.step(step_id).needs_approval = True
 
     def end(
-        self, *, now: dt.datetime, waiting_decisions: int, reason: TextField | None, by: uuid.UUID | None
+        self,
+        *,
+        now: dt.datetime,
+        waiting_decisions: int,
+        reason: TextField | None,
+        by: uuid.UUID | None,
+        named_decisions: Sequence[str] = (),
     ) -> list[EntryDraft]:
         """R28.4: done with no pending or running step, no waiting decision and no missing approval; with one of them
         only when a reason is given, and then ended, never done (D423). The run keeps ``by``, who ended it, and the
-        reason; the active minutes are recorded against the estimate, and ``run.ended`` names the outcome."""
+        reason; the active minutes are recorded against the estimate, and ``run.ended`` names the outcome. A refusal
+        names the waiting decisions ``named_decisions`` gives, as the caller wrote each, and counts the others."""
         self._require_live("end")
         open_steps = [
             step.number
@@ -1126,7 +1133,11 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             if open_steps:
                 blockers.append(f"steps {', '.join(str(n) for n in open_steps)} are open")
             if waiting_decisions:
-                blockers.append(f"{waiting_decisions} decision{'s' if waiting_decisions > 1 else ''} waiting")
+                waiting = f"{waiting_decisions} decision{'s' if waiting_decisions > 1 else ''} waiting"
+                if named_decisions:
+                    rest = waiting_decisions - len(named_decisions)
+                    waiting += ": " + ", ".join(named_decisions) + (f" and {rest} more" if rest > 0 else "")
+                blockers.append(waiting)
             if missing:
                 blockers.append(f"{len(missing)} approval{'s' if len(missing) > 1 else ''} missing")
             raise Conflict(

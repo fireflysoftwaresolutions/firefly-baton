@@ -179,6 +179,7 @@ class World:
             StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
             self.projects,
             self.procedures,
+            identity=self.identity,
         )
         self.playbooks = PlaybookRuns(
             self.runs,
