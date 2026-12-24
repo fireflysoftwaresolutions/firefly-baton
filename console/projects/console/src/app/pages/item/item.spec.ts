@@ -295,12 +295,17 @@ describe('ItemPage', () => {
     requested.length = 0;
     FakeEventSource.last!.send('step.checkpointed', {id: 'evt_1', type: 'io.firefly.baton.step.checkpointed', batonposition: 1_204_913, data: {}});
     FakeEventSource.last!.send('step.changed', {id: 'evt_2', type: 'io.firefly.baton.step.changed', batonposition: 1_204_917, data: {}});
-    // The view waits for the events to settle, then reads once.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await serve(fixture, refunds, reads);
-    const reread = requested.find((url) => url.startsWith(`/v1/runs/${benchmarks.id}?`) || url === `/v1/runs/${benchmarks.id}`);
-    expect(reread).toBeDefined();
-    expect(positions.get(reread!)).toBe('1204917');
+    // The view waits for the events to settle, then reads once: answered as soon as it asks, never after a fixed wait.
+    const rereads = () => requested.filter((url) => url.startsWith(`/v1/runs/${benchmarks.id}?`) || url === `/v1/runs/${benchmarks.id}`);
+    await vi.waitFor(
+      async () => {
+        await serve(fixture, refunds, reads);
+        expect(rereads()).not.toEqual([]);
+      },
+      {timeout: 5_000, interval: 50},
+    );
+    expect(rereads()).toHaveLength(1);
+    expect(positions.get(rereads()[0])).toBe('1204917');
     // The list it reads the run from is as new, too.
     expect(positions.get(requested.find((url) => url.startsWith('/v1/runs?'))!)).toBe('1204917');
   });
