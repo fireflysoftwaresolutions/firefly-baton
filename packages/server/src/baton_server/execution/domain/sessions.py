@@ -20,6 +20,7 @@ from pyfly.domain import AggregateRoot, DomainEvent, ValueObject
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft, TextField
+from baton_server.shared.kernel.surfaces import surface_of as surface_of  # one name for the execution API
 from baton_server.shared.kernel.text import is_removed, sanitize_inline
 
 STALE_AFTER_HEARTBEAT = dt.timedelta(seconds=90)
@@ -117,30 +118,6 @@ class WorkPlace(ValueObject):
             "part_kind": self.part_kind.value if self.part_kind is not None else None,
             "part": sanitize_inline(self.part_label, PART_LABEL_LIMIT) if self.part_label is not None else None,
         }
-
-
-_SURFACES = {
-    "claude-code": "Claude Code",
-    "codex": "Codex",
-    "claude-agent-sdk": "Claude Agent SDK",
-    "openai-agents-sdk": "OpenAI Agents SDK",
-    "direct": "API",
-}
-_MCP_SURFACES = {
-    "claude-ai": "claude.ai",  # claude.ai and Claude Desktop sign in through the same Claude connector (D791)
-    "claude-desktop": "Claude Desktop",
-    "chatgpt": "ChatGPT",
-    "vscode": "VS Code",
-    "claude-code": "Claude Code",
-    "codex": "Codex",
-}
-
-
-def surface_of(host_kind: str) -> str:
-    """The surface a host kind runs on, by the names of R38 and R12.1, shown beside the agent (R46.5)."""
-    if host_kind.startswith("mcp:"):
-        return _MCP_SURFACES.get(host_kind.removeprefix("mcp:"), "MCP client")
-    return _SURFACES.get(host_kind, "Other")
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,6 +20,7 @@ from baton_server.identity.domain.accounts import ServiceAccount
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
+from baton_server.shared.kernel.surfaces import surface_of
 
 type Body = dict[str, Any]
 
@@ -39,9 +40,10 @@ _LABEL_KINDS = {
 }
 
 
-def write_surface(attribution: Attribution, session: Body | None) -> str | None:
-    """Where a write was made: its session's surface, else the console or the device CLI; ``None`` for baton's own
-    facts and for anything else made without a session."""
+def write_surface(attribution: Attribution, session: Body | None, agent: Agent | None = None) -> str | None:
+    """Where a write was made: its session's surface, else the console or the device CLI, else the chat a chat
+    connector's agent runs in (a tool that takes no session, R26.12); ``None`` for baton's own facts and for anything
+    else made without a session."""
     if session is not None:
         surface = session.get("surface")
         return surface if isinstance(surface, str) else None
@@ -49,6 +51,8 @@ def write_surface(attribution: Attribution, session: Body | None) -> str | None:
         return "console"
     if attribution.trust is TrustLevel.DEVICE_CLI:
         return "cli"
+    if attribution.trust is TrustLevel.MCP_CONNECTOR and agent is not None:
+        return surface_of(agent.host_kind)
     return None
 
 
@@ -125,7 +129,9 @@ class References:
             label = attribution.device_label
             device = {"id": None, "name": _LABEL_NAMES[label], "kind": _LABEL_KINDS[label], "platform": None}
         return {
-            "surface": write_surface(attribution, session),
+            "surface": write_surface(
+                attribution, session, self.agents.get(attribution.agent_id) if attribution.agent_id else None
+            ),
             "member": self.member(attribution.member_id),
             "agent": self.agent(attribution.agent_id),
             "device": device,

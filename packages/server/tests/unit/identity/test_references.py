@@ -91,3 +91,12 @@ def test_a_sessionless_write_names_the_console_or_the_cli() -> None:
     assert references.attribution_body(console, at=NOW)["surface"] == "console"
     assert references.attribution_body(cli, at=NOW)["surface"] == "cli"
     assert references.attribution_body(system, at=NOW)["surface"] is None
+
+
+def test_a_sessionless_write_from_a_chat_connector_names_the_chats_surface() -> None:
+    """AC-359: a plan a person saves from claude.ai, through a tool that takes no session, names the chat's surface
+    beside the person and the chat's agent (R26.12, R46.5)."""
+    from_chat = Attribution(org_id=ORG, trust=TrustLevel.MCP_CONNECTOR, member_id=ANA, agent_id=ANA_AGENT)
+    unknown_agent = Attribution(org_id=ORG, trust=TrustLevel.MCP_CONNECTOR, member_id=ANA)
+    assert references.attribution_body(from_chat, at=NOW)["surface"] == "claude.ai"
+    assert references.attribution_body(unknown_agent, at=NOW)["surface"] is None
