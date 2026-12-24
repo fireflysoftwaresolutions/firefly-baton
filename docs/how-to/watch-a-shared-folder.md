@@ -7,8 +7,7 @@ someone else's claim. The `baton watch` companion records and warns; it never bl
 ## Before you begin
 
 - The `baton` command with its `watch` extra: install `"firefly-baton-cli[watch]"` in place of `firefly-baton-cli`,
-  as [Getting started](../getting-started.md#install-the-baton-command-on-your-teams-machines) shows. The Homebrew
-  formula includes it.
+  as [Getting started](../getting-started.md#install-the-baton-command-on-your-teams-machines) shows.
 - A signed-in device: `baton login --url https://<your baton>`.
 - A folder source of your project for the shared folder. A maintainer adds it under **Project settings**, then
   **Sources**, or with `baton source bind --kind folder`. `baton source ls --project <key>` lists the project's

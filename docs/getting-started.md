@@ -228,7 +228,7 @@ own, on macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later:
 
 | System | Install |
 | --- | --- |
-| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or the pipx or uv command below |
+| macOS | The pipx or uv command below (baton has no Homebrew tap yet) |
 | Windows 11 | In PowerShell, install uv with `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"`, then run the uv command below |
 | Linux | The pipx command below, or the uv command |
 
@@ -250,10 +250,10 @@ baton login --url https://baton.example.org
 uv brings its own Python. To move to the next release, run the same command again with `--force` after `install`;
 `uv tool upgrade` keeps the version the file pinned. To import a devkit handoff repository, install
 `"firefly-baton-cli[devkit]"` instead. To watch a shared folder, such as a synced SharePoint, OneDrive or
-Google Drive folder, install `"firefly-baton-cli[watch]"` (both extras: `"firefly-baton-cli[devkit,watch]"`); the
-Homebrew formula includes it. If the shell then says `baton: command not found`
+Google Drive folder, install `"firefly-baton-cli[watch]"` (both extras: `"firefly-baton-cli[devkit,watch]"`). If the
+shell then says `baton: command not found`
 (PowerShell: `baton is not recognized`), run `uv tool update-shell` and open a new terminal. These commands install
-baton's releases from PyPI and its Homebrew tap: until baton's first release, use `uv run baton` in a clone, as
+baton's releases from PyPI: until baton's first release, use `uv run baton` in a clone, as
 in this tutorial.
 
 ## Stop and clean up
