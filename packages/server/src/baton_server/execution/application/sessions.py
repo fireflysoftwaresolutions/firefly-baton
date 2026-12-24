@@ -605,9 +605,12 @@ class SessionService(ConsoleSessionStarter):
             return session
         raise NotFound("session")
 
-    async def list(self, principal: Principal, query: SessionQuery, page: PageRequest) -> Page[Session]:
+    async def list(
+        self, principal: Principal, query: SessionQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Session]:
         """D51: others' sessions only while live and for 24 hours after they end; a member or device filter that
-        names another member's history needs the admin or auditor role and the access reason."""
+        names another member's history needs the admin or auditor role and the access reason. As of ``moment``, the
+        sessions that matched then, each as it stood then; the rights, and those 24 hours, are counted from now."""
         member = query.member_id
         other = member is not None and member != principal.member_id
         if query.device_id is not None and not other:
@@ -644,6 +647,7 @@ class SessionService(ConsoleSessionStarter):
                 ended_since=ended_since,
             ),
             page,
+            moment=moment,
         )
         visible = await self.visible_projects(principal)
         return Page(
@@ -1156,12 +1160,14 @@ class SessionService(ConsoleSessionStarter):
         member_id: uuid.UUID | None,
         since: dt.datetime | None,
         until: dt.datetime | None,
+        moment: AsOf | None = None,
     ) -> Page[SessionLogLine]:
+        """The session log of the projects the reader may see, newest first; as of ``moment``, the lines by then."""
         visible = await self.visible_projects(principal)
         if project_id is not None and project_id not in visible:
             raise NotFound("project")
         found = await self._log.list(
-            principal.org_id, page, project_id=project_id, member_id=member_id, since=since, until=until
+            principal.org_id, page, project_id=project_id, member_id=member_id, since=since, until=until, moment=moment
         )
         return Page([line for line in found.items if line.project_id in visible], found.next_cursor)
 

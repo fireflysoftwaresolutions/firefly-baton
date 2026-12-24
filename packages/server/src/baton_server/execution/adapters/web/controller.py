@@ -9,12 +9,14 @@ handlers' to check.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from pyfly.container import rest_controller
-from pyfly.cqrs import CommandBus, QueryBus
+from pyfly.cqrs import CommandBus, Query, QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import (
     Body,
@@ -100,10 +102,13 @@ from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionQuery
 from baton_server.execution.domain.sessions import EndReason, LaneOutcome, PartKind, SessionState, WorkPlace
 from baton_server.execution.domain.work import KEEP, RunMode, Step
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.versions import etag
 from baton_server.shared.web.as_of import AS_OF_PARAMETER, StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
@@ -227,6 +232,24 @@ class ExecutionController:
         self._queries = queries
         self._reads = reads
 
+    async def _past_or_now(
+        self,
+        principal: Principal,
+        as_of: str | None,
+        query: Callable[[AsOf | None], Query[Any]],
+        *,
+        versioned: bool = False,
+    ) -> Response:
+        """The read in one ``REPEATABLE READ READ ONLY`` unit, now or as of ``as_of``, with its journal position; a
+        versioned record also answers its ``ETag``."""
+        found, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(query(moment))
+        )
+        headers = at.headers()
+        if versioned:
+            headers["ETag"] = etag(int(found["version"]))
+        return JSONResponse(found, headers=headers)
+
     # -- sessions ----------------------------------------------------------------------------------------------------
 
     @get_mapping("/sessions")
@@ -241,6 +264,7 @@ class ExecutionController:
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
         x_baton_access_reason: Header[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
         try:
             chosen = SessionState(state) if state is not None else None
@@ -254,7 +278,8 @@ class ExecutionController:
             state=chosen,
             access_reason=x_baton_access_reason,
         )
-        return json_answer(await self._queries.query(ListSessions(current_principal(), query, _page(limit, cursor))))
+        principal, wanted = current_principal(), _page(limit, cursor)
+        return await self._past_or_now(principal, as_of, lambda moment: ListSessions(principal, query, wanted, moment))
 
     @get_mapping("/sessions/{session_id}")
     @pre_authorize(READ)
@@ -362,17 +387,19 @@ class ExecutionController:
         to: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
         """``from`` is a Python keyword, so it is read from the query string itself."""
+        principal = current_principal()
         query = ListSessionLog(
-            current_principal(),
+            principal,
             _page(limit, cursor),
             project_id=query_id(project, "prj", "project"),
             member_id=query_id(member, "mbr", "member"),
             since=query_time(request.query_params.get("from"), "from"),
             until=query_time(to, "to"),
         )
-        return json_answer(await self._queries.query(query))
+        return await self._past_or_now(principal, as_of, lambda moment: dataclasses.replace(query, moment=moment))
 
     @post_mapping("/session-log")
     @pre_authorize(WORK)
@@ -410,15 +437,17 @@ class ExecutionController:
         state: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListActivities(
-            current_principal(),
+            principal,
             _page(limit, cursor),
             item=item,
             session_id=query_id(session, "ses", "session"),
             state=state,
         )
-        return json_answer(await self._queries.query(query))
+        return await self._past_or_now(principal, as_of, lambda moment: dataclasses.replace(query, moment=moment))
 
     @post_mapping("/activities")
     @pre_authorize(LEDGER)
@@ -435,9 +464,9 @@ class ExecutionController:
 
     @get_mapping("/activities/{activity_id}")
     @pre_authorize(READ)
-    async def get_activity(self, activity_id: PathVar[str]) -> Response:
-        query = GetActivity(current_principal(), path_id(activity_id, "act", "activity"))
-        return json_answer(await self._queries.query(query))
+    async def get_activity(self, activity_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, wanted = current_principal(), path_id(activity_id, "act", "activity")
+        return await self._past_or_now(principal, as_of, lambda moment: GetActivity(principal, wanted, moment))
 
     @post_mapping("/activities/{activity_id}/transitions")
     @pre_authorize(LEDGER)
@@ -461,9 +490,11 @@ class ExecutionController:
         item: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListRuns(
-            current_principal(),
+            principal,
             _page(limit, cursor),
             project_id=query_id(project, "prj", "project"),
             session_id=query_id(session, "ses", "session"),
@@ -472,7 +503,7 @@ class ExecutionController:
             step_id=query_id(step, "stp", "step"),
             item=item,
         )
-        return json_answer(await self._queries.query(query))
+        return await self._past_or_now(principal, as_of, lambda moment: dataclasses.replace(query, moment=moment))
 
     @post_mapping("/runs")
     @pre_authorize(WORK)
@@ -491,9 +522,11 @@ class ExecutionController:
 
     @get_mapping("/runs/{run_id}")
     @pre_authorize(READ)
-    async def get_run(self, run_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetRun(current_principal(), path_id(run_id, "run", "run")))
-        return json_answer(body, version=int(body["version"]))
+    async def get_run(self, run_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, wanted = current_principal(), path_id(run_id, "run", "run")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: GetRun(principal, wanted, moment), versioned=True
+        )
 
     @post_mapping("/runs/{run_id}:end")
     @pre_authorize(WORK)
@@ -631,15 +664,17 @@ class ExecutionController:
         to_lane: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListRunMessages(
-            current_principal(),
+            principal,
             path_id(run_id, "run", "run"),
             _page(limit, cursor),
             unacknowledged=bool(query_bool(unacknowledged, "unacknowledged")),
             to_lane_id=query_id(to_lane, "lan", "to_lane"),
         )
-        return json_answer(await self._queries.query(query))
+        return await self._past_or_now(principal, as_of, lambda moment: dataclasses.replace(query, moment=moment))
 
     @post_mapping("/runs/{run_id}/messages")
     @pre_authorize(WORK)
@@ -683,16 +718,18 @@ class ExecutionController:
         addressee: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListDecisions(
-            current_principal(),
+            principal,
             _page(limit, cursor),
             project_id=query_id(project, "prj", "project"),
             run_id=query_id(run, "run", "run"),
             state=state,
             addressee_member_id=_member(addressee, "addressee"),
         )
-        return json_answer(await self._queries.query(query))
+        return await self._past_or_now(principal, as_of, lambda moment: dataclasses.replace(query, moment=moment))
 
     @post_mapping("/decisions")
     @pre_authorize(WORK)
@@ -712,9 +749,11 @@ class ExecutionController:
 
     @get_mapping("/decisions/{decision_id}")
     @pre_authorize(READ)
-    async def get_decision(self, decision_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetDecision(current_principal(), path_id(decision_id, "dec", "decision")))
-        return json_answer(body, version=int(body["version"]))
+    async def get_decision(self, decision_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, wanted = current_principal(), path_id(decision_id, "dec", "decision")
+        return await self._past_or_now(
+            principal, as_of, lambda moment: GetDecision(principal, wanted, moment), versioned=True
+        )
 
     @post_mapping("/decisions/{decision_id}:decide")
     @pre_authorize(INBOX)

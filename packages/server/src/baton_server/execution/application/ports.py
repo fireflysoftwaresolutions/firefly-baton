@@ -128,7 +128,10 @@ class LaneRepository(Protocol):
 
 
 class ActivityRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID) -> Activity | None: ...
+    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID, *, moment: AsOf | None = None) -> Activity | None:
+        """The activity; as of ``moment``, as it stood then, its active time cut at its commit time."""
+        ...
+
     async def add(self, activity: Activity) -> None: ...
     async def save(self, activity: Activity) -> None: ...
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]: ...
@@ -148,6 +151,7 @@ class ActivityRepository(Protocol):
         item_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Activity]: ...
 
 
@@ -274,8 +278,8 @@ class RunningSteps(Protocol):
 
 
 class RunRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
-        """The run with its steps."""
+    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun | None:
+        """The run with its steps; as of ``moment``, as they stood then."""
         ...
 
     async def run_projects(
@@ -344,9 +348,10 @@ class RunRepository(Protocol):
         owner_member_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
         seen: RunsSeen | None = None,
+        moment: AsOf | None = None,
     ) -> Page[ProgressRun]:
         """Newest first by ``(started_at, id)``; with ``seen``, only the runs that reader may see, in the query, so
-        every page holds only those (``sees_run``)."""
+        every page holds only those (``sees_run``); as of ``moment``, the runs then, as they stood."""
         ...
 
     async def with_open_steps_of(
@@ -365,10 +370,16 @@ class RunRepository(Protocol):
 
 
 class DecisionRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID) -> Decision | None: ...
+    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID, *, moment: AsOf | None = None) -> Decision | None:
+        """The decision; as of ``moment``, as it stood then."""
+        ...
+
     async def add(self, decision: Decision) -> None: ...
     async def save(self, decision: Decision, based_on: int) -> None: ...
-    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int: ...
+    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: AsOf | None = None) -> int:
+        """How many of the run's decisions wait for an answer; as of ``moment``, how many waited then."""
+        ...
+
     async def many(self, org_id: uuid.UUID, decision_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Decision]: ...
     async def list(
         self,
@@ -379,6 +390,7 @@ class DecisionRepository(Protocol):
         addressee_member_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Decision]: ...
 
 
@@ -394,6 +406,7 @@ class MessageRepository(Protocol):
         *,
         unacknowledged: bool = False,
         to_lane_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[RunMessage]: ...
 
 
@@ -420,8 +433,9 @@ class SessionLogRepository(Protocol):
         member_id: uuid.UUID | None = None,
         since: dt.datetime | None = None,
         until: dt.datetime | None = None,
+        moment: AsOf | None = None,
     ) -> Page[SessionLogLine]:
-        """Newest first by ``(at, id)``."""
+        """Newest first by ``(at, id)``; as of ``moment``, the lines written by then."""
         ...
 
 

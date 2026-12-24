@@ -82,6 +82,7 @@ from baton_server.execution.application.views import (
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import ProgressRun, Step
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
@@ -114,8 +115,13 @@ class RunViews:
         details = await self._playbooks.step_details(principal, run, steps) if self._playbooks is not None else {}
         return await self._views.steps(principal.org_id, run, steps, await self._clock.now(), details)
 
-    async def bodies(self, principal: Principal, runs: list[ProgressRun]) -> list[Body]:
-        waiting = {run.id: await self._decisions.waiting_of_run(principal.org_id, run.id) for run in runs if run.live}
+    async def bodies(self, principal: Principal, runs: list[ProgressRun], *, moment: AsOf | None = None) -> list[Body]:
+        """Run bodies; as of ``moment``, at its commit time with the decisions waiting then. The calibration of a
+        kind of work and a playbook step's details are read as they are now."""
+        org_id = principal.org_id
+        waiting = {
+            run.id: await self._decisions.waiting_of_run(org_id, run.id, moment=moment) for run in runs if run.live
+        }
         ratios: dict[uuid.UUID, float | None] = {}
         calibrations: dict[tuple[uuid.UUID | None, str | None], float | None] = {}
         for run in runs:
@@ -129,12 +135,11 @@ class RunViews:
                 calibrations[key] = found.median_ratio
             ratios[run.id] = calibrations[key]
         details = await self._playbooks.details(principal, runs) if self._playbooks is not None else None
-        return await self._views.runs(
-            principal.org_id, runs, await self._clock.now(), waiting=waiting, ratio=ratios, details=details
-        )
+        now = moment.committed_at if moment is not None else await self._clock.now()
+        return await self._views.runs(org_id, runs, now, waiting=waiting, ratio=ratios, details=details)
 
-    async def body(self, principal: Principal, run: ProgressRun) -> Body:
-        return (await self.bodies(principal, [run]))[0]
+    async def body(self, principal: Principal, run: ProgressRun, *, moment: AsOf | None = None) -> Body:
+        return (await self.bodies(principal, [run], moment=moment))[0]
 
 
 # -- sessions ------------------------------------------------------------------------------------------------------
@@ -172,8 +177,9 @@ class ListSessionsHandler(QueryHandler[ListSessions, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListSessions) -> Body:
-        found = await self._sessions.list(query.principal, query.query, query.page)
-        bodies = await self._views.sessions(query.principal.org_id, list(found.items), await self._clock.now())
+        found = await self._sessions.list(query.principal, query.query, query.page, moment=query.moment)
+        at = query.moment.committed_at if query.moment is not None else await self._clock.now()
+        bodies = await self._views.sessions(query.principal.org_id, list(found.items), at, moment=query.moment)
         return page(bodies, found.next_cursor)
 
 
@@ -382,6 +388,7 @@ class ListSessionLogHandler(QueryHandler[ListSessionLog, Body]):
             member_id=query.member_id,
             since=query.since,
             until=query.until,
+            moment=query.moment,
         )
         return page(await self._views.log_lines(query.principal.org_id, list(found.items)), found.next_cursor)
 
@@ -459,7 +466,7 @@ class GetActivityHandler(QueryHandler[GetActivity, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetActivity) -> Body:
-        activity = await self._runs.activity(query.principal, query.activity_id)
+        activity = await self._runs.activity(query.principal, query.activity_id, moment=query.moment)
         return (await self._views.activities(query.principal.org_id, [activity]))[0]
 
 
@@ -473,7 +480,12 @@ class ListActivitiesHandler(QueryHandler[ListActivities, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: ListActivities) -> Body:
         found = await self._runs.list_activities(
-            query.principal, query.page, item=query.item, session_id=query.session_id, state=query.state
+            query.principal,
+            query.page,
+            item=query.item,
+            session_id=query.session_id,
+            state=query.state,
+            moment=query.moment,
         )
         return page(await self._views.activities(query.principal.org_id, list(found.items)), found.next_cursor)
 
@@ -512,7 +524,8 @@ class GetRunHandler(QueryHandler[GetRun, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetRun) -> Body:
-        return await self._views.body(query.principal, await self._runs.run(query.principal, query.run_id))
+        run = await self._runs.run(query.principal, query.run_id, moment=query.moment)
+        return await self._views.body(query.principal, run, moment=query.moment)
 
 
 @query_handler
@@ -539,6 +552,7 @@ class ListRunsHandler(QueryHandler[ListRuns, Body]):
             owner_member_id=query.owner_member_id,
             step_id=query.step_id,
             item_id=item_id,
+            moment=query.moment,
         )
         return page(await self._views.bodies(query.principal, list(found.items)), found.next_cursor)
 
@@ -879,7 +893,12 @@ class ListRunMessagesHandler(QueryHandler[ListRunMessages, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: ListRunMessages) -> Body:
         found = await self._runs.messages(
-            query.principal, query.run_id, query.page, unacknowledged=query.unacknowledged, to_lane_id=query.to_lane_id
+            query.principal,
+            query.run_id,
+            query.page,
+            unacknowledged=query.unacknowledged,
+            to_lane_id=query.to_lane_id,
+            moment=query.moment,
         )
         return page(await self._views.messages(query.principal.org_id, list(found.items)), found.next_cursor)
 
@@ -947,7 +966,7 @@ class GetDecisionHandler(QueryHandler[GetDecision, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetDecision) -> Body:
-        decision = await self._runs.decision(query.principal, query.decision_id)
+        decision = await self._runs.decision(query.principal, query.decision_id, moment=query.moment)
         return (await self._views.decisions(query.principal.org_id, [decision]))[0]
 
 
@@ -967,5 +986,6 @@ class ListDecisionsHandler(QueryHandler[ListDecisions, Body]):
             run_id=query.run_id,
             state=query.state,
             addressee_member_id=query.addressee_member_id,
+            moment=query.moment,
         )
         return page(await self._views.decisions(query.principal.org_id, list(found.items)), found.next_cursor)

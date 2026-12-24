@@ -42,6 +42,8 @@ class ListSessions(Query[Body]):
     principal: Principal
     query: SessionQuery
     page: PageRequest
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,8 @@ class ListSessionLog(Query[Body]):
     member_id: uuid.UUID | None = None
     since: dt.datetime | None = None
     until: dt.datetime | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -175,6 +179,8 @@ class TransitionActivity(Command[Body]):
 class GetActivity(Query[Body]):
     principal: Principal
     activity_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -184,6 +190,8 @@ class ListActivities(Query[Body]):
     item: str | None = None
     session_id: uuid.UUID | None = None
     state: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 # -- runs and steps ------------------------------------------------------------------------------------------------
@@ -205,6 +213,8 @@ class StartRun(Command[Body]):
 class GetRun(Query[Body]):
     principal: Principal
     run_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -218,6 +228,8 @@ class ListRuns(Query[Body]):
     step_id: uuid.UUID | None = None
     item: str | None = None
     """The human id of the item whose runs are read; an unknown one reads none."""
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -396,6 +408,8 @@ class ListRunMessages(Query[Body]):
     page: PageRequest
     unacknowledged: bool = False
     to_lane_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 # -- decisions -----------------------------------------------------------------------------------------------------
@@ -433,6 +447,8 @@ class WithdrawDecision(Command[Body]):
 class GetDecision(Query[Body]):
     principal: Principal
     decision_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -443,3 +459,5 @@ class ListDecisions(Query[Body]):
     run_id: uuid.UUID | None = None
     state: str | None = None
     addressee_member_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""

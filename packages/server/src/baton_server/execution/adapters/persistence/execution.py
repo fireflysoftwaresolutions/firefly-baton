@@ -124,7 +124,7 @@ from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.models import SessionNoticeModel
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
+from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of, page_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 
 LIVE = (SessionState.ACTIVE.value, SessionState.IDLE.value, SessionState.STALE.value)
@@ -930,13 +930,38 @@ def _activities() -> Select[*tuple[Any, ...]]:
 
 @repository
 class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], ActivityRepository):
-    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID) -> Activity | None:
+    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID, *, moment: Moment | None = None) -> Activity | None:
+        """The activity; as of ``moment``, as it stood then, its active time cut at the moment's commit time (None
+        when it did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                ActivityModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == activity_id)
+            )
+            found = await self._spent_by(org_id, [past] if past is not None else [], moment.committed_at)
+            return found[0] if found else None
         row = (
             await self._require_session().execute(
                 _activities().where(ActivityModel.org_id == org_id, ActivityModel.id == activity_id)
             )
         ).first()
         return _activity(row) if row is not None else None
+
+    async def _spent_by(self, org_id: uuid.UUID, models: Sequence[ActivityModel], at: dt.datetime) -> list[Activity]:
+        """Activities of past rows, in their order, each with the active time its intervals held by ``at``."""
+        if not models:
+            return []
+        length = func.least(func.upper(_intervals.c.period), at) - func.lower(_intervals.c.period)
+        spent = await self._require_session().execute(
+            select(_intervals.c.activity_id, func.coalesce(func.sum(func.extract("epoch", length) * 1000), 0))
+            .where(
+                _intervals.c.org_id == org_id,
+                _intervals.c.activity_id.in_([model.id for model in models]),
+                func.lower(_intervals.c.period) < at,
+            )
+            .group_by(_intervals.c.activity_id)
+        )
+        active = {row[0]: row[1] for row in spent}
+        return [_activity_of(model, active.get(model.id, 0)) for model in models]
 
     async def add(self, activity: Activity) -> None:
         await self._require_session().execute(insert(ActivityModel).values(_activity_values(activity)))
@@ -998,19 +1023,7 @@ class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], Acti
         )
         if not models:
             return {}
-        at = moment.committed_at
-        length = func.least(func.upper(_intervals.c.period), at) - func.lower(_intervals.c.period)
-        spent = await session.execute(
-            select(_intervals.c.activity_id, func.coalesce(func.sum(func.extract("epoch", length) * 1000), 0))
-            .where(
-                _intervals.c.org_id == org_id,
-                _intervals.c.activity_id.in_([model.id for model in models]),
-                func.lower(_intervals.c.period) < at,
-            )
-            .group_by(_intervals.c.activity_id)
-        )
-        active = {row[0]: row[1] for row in spent}
-        return {model.session_id: _activity_of(model, active.get(model.id, 0)) for model in models}
+        return {activity.session_id: activity for activity in await self._spent_by(org_id, models, moment.committed_at)}
 
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]:
         """Running and paused activities of the session (``activities_session_ix``)."""
@@ -1035,20 +1048,37 @@ class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], Acti
         item_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: Moment | None = None,
     ) -> Page[Activity]:
-        """Newest first by ``(started_at, id)`` (``activities_item_ix`` for an item)."""
+        """Newest first by ``(started_at, id)`` (``activities_item_ix`` for an item); as of ``moment``, the versions
+        valid then, their active time cut at its commit time, with cursors of the same form."""
+
+        def criteria(root: Any) -> list[Any]:
+            found: list[Any] = [root.org_id == org_id]
+            if item_id is not None:
+                found.append(root.item_id == item_id)
+            if session_id is not None:
+                found.append(root.session_id == session_id)
+            if states:
+                found.append(root.state.in_(list(states)))
+            return found
+
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                ActivityModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("started_at", descending=True)],
+            )
+            return Page(await self._spent_by(org_id, rows, moment.committed_at), cursor)
         order = sort("started_at")
         after = position(page, ActivityModel, org_id=org_id, sort_property="started_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            if item_id is not None:
-                criteria.append(root.item_id == item_id)
-            if session_id is not None:
-                criteria.append(root.session_id == session_id)
-            if states:
-                criteria.append(root.state.in_(list(states)))
-            return statement.where(*criteria)
+            return statement.where(*criteria(root))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         rows = (
@@ -1493,7 +1523,15 @@ class SqlRuns(
             for model in models
         ]
 
-    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
+    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: Moment | None = None) -> ProgressRun | None:
+        """The run with its steps; as of ``moment``, the run, steps and dependencies as they stood then (None when it
+        did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                ProgressRunModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == run_id)
+            )
+            runs = await self._runs(org_id, [past] if past is not None else [], moment)
+            return runs[0] if runs else None
         model = await self._require_session().get(ProgressRunModel, (org_id, run_id), populate_existing=True)
         runs = await self._runs(org_id, [model] if model is not None else [])
         return runs[0] if runs else None
@@ -1957,28 +1995,45 @@ class SqlRuns(
         owner_member_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
         seen: RunsSeen | None = None,
+        moment: Moment | None = None,
     ) -> Page[ProgressRun]:
         """Newest first by ``(started_at, id)``; ``member_id`` and ``owner_member_id`` both name the owner;
         ``item_id`` the runs that serve that item (``progress_runs_item_ix``); ``seen`` only the runs that reader
-        may see, in the query, so a page of runs the reader may not see never hides a later one."""
+        may see, in the query, so a page of runs the reader may not see never hides a later one. As of ``moment``,
+        the runs that matched then, as they stood then (who may see them is decided now), with the same cursors."""
+
+        def criteria(root: Any) -> list[Any]:
+            found: list[Any] = [root.org_id == org_id]
+            if session_id is not None:
+                found.append(root.session_id == session_id)
+            if item_id is not None:
+                found.append(root.item_id == item_id)
+            for owner in {member_id, owner_member_id} - {None}:
+                found.append(root.owner_member_id == owner)
+            if project_id is not None:
+                found.append(root.project_id == project_id)
+            if states:
+                found.append(root.state.in_(list(states)))
+            if seen is not None and not seen.every:
+                found.append(runs_seen(root, seen))
+            return found
+
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                ProgressRunModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("started_at", descending=True)],
+            )
+            return Page(await self._runs(org_id, rows, moment), cursor)
         order = sort("started_at")
         after = position(page, ProgressRunModel, org_id=org_id, sort_property="started_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            if session_id is not None:
-                criteria.append(root.session_id == session_id)
-            if item_id is not None:
-                criteria.append(root.item_id == item_id)
-            for owner in {member_id, owner_member_id} - {None}:
-                criteria.append(root.owner_member_id == owner)
-            if project_id is not None:
-                criteria.append(root.project_id == project_id)
-            if states:
-                criteria.append(root.state.in_(list(states)))
-            if seen is not None and not seen.every:
-                criteria.append(runs_seen(root, seen))
-            return statement.where(*criteria)
+            return statement.where(*criteria(root))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         runs = {run.id: run for run in await self._runs(org_id, window.items)}
@@ -2081,7 +2136,14 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
         )
         return {decision.id: decision for decision in await self._decisions(org_id, models)}
 
-    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID) -> Decision | None:
+    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID, *, moment: Moment | None = None) -> Decision | None:
+        """The decision; as of ``moment``, as it stood then (None when it did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                DecisionModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == decision_id)
+            )
+            found = await self._decisions(org_id, [past] if past is not None else [])
+            return found[0] if found else None
         model = await self._require_session().get(DecisionModel, (org_id, decision_id), populate_existing=True)
         found = await self._decisions(org_id, [model] if model is not None else [])
         return found[0] if found else None
@@ -2101,7 +2163,16 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
             based_on=based_on,
         )
 
-    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int:
+    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: Moment | None = None) -> int:
+        """The run's open decisions; as of ``moment``, those open then."""
+        if moment is not None:
+            open_then = AsOfReader(self._require_session()).union(
+                DecisionModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.run_id == run_id, t.c.state == DecisionState.OPEN.value),
+            )
+            counted = await self._require_session().scalar(select(func.count()).select_from(open_then.subquery()))
+            return int(counted or 0)
         return int(
             await self._require_session().scalar(
                 select(func.count()).where(
@@ -2122,22 +2193,38 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
         addressee_member_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: Moment | None = None,
     ) -> Page[Decision]:
-        """Newest first by ``(created_at, id)``."""
+        """Newest first by ``(created_at, id)``; as of ``moment``, the decisions that matched then, as they stood."""
+
+        def criteria(root: Any) -> list[Any]:
+            found: list[Any] = [root.org_id == org_id]
+            if run_id is not None:
+                found.append(root.run_id == run_id)
+            if addressee_member_id is not None:
+                found.append(root.addressee_member_id == addressee_member_id)
+            if project_id is not None:
+                found.append(root.project_id == project_id)
+            if states:
+                found.append(root.state.in_(list(states)))
+            return found
+
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                DecisionModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("created_at", descending=True)],
+            )
+            return Page(await self._decisions(org_id, rows), cursor)
         order = sort("created_at")
         after = position(page, DecisionModel, org_id=org_id, sort_property="created_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            if run_id is not None:
-                criteria.append(root.run_id == run_id)
-            if addressee_member_id is not None:
-                criteria.append(root.addressee_member_id == addressee_member_id)
-            if project_id is not None:
-                criteria.append(root.project_id == project_id)
-            if states:
-                criteria.append(root.state.in_(list(states)))
-            return statement.where(*criteria)
+            return statement.where(*criteria(root))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         decisions = {decision.id: decision for decision in await self._decisions(org_id, window.items)}
@@ -2210,9 +2297,35 @@ class SqlRunMessages(Repository[RunMessageModel, tuple[uuid.UUID, uuid.UUID]], M
         *,
         unacknowledged: bool = False,
         to_lane_id: uuid.UUID | None = None,
+        moment: Moment | None = None,
     ) -> Page[RunMessage]:
         """Oldest first by ``(created_at, id)``: a conversation reads in order (``run_messages_unacked_ix`` for the
-        unacknowledged ones of a lane)."""
+        unacknowledged ones of a lane). As of ``moment``, the messages sent by then; an acknowledgment, a time kept in
+        place, counts once it came by the moment's commit time."""
+        if moment is not None:
+            at = moment.committed_at
+
+            def past(t: Any) -> Any:
+                found: list[Any] = [t.c.org_id == org_id, t.c.run_id == run_id]
+                if unacknowledged:
+                    found.append(or_(t.c.acknowledged_at.is_(None), t.c.acknowledged_at > at))
+                if to_lane_id is not None:
+                    found.append(t.c.to_lane_id == to_lane_id)
+                return and_(*found)
+
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                RunMessageModel,
+                moment,
+                past,
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("created_at")],
+            )
+            for row in rows:  # transient rows: the acknowledgment as it stood then
+                if row.acknowledged_at is not None and row.acknowledged_at > at:
+                    row.acknowledged_at = None
+            return Page(await self._messages(org_id, rows), cursor)
         order = sort("created_at", descending=False)
         after = position(page, RunMessageModel, org_id=org_id, sort_property="created_at")
 
@@ -2444,28 +2557,48 @@ class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]]
         member_id: uuid.UUID | None = None,
         since: dt.datetime | None = None,
         until: dt.datetime | None = None,
+        moment: Moment | None = None,
     ) -> Page[SessionLogLine]:
-        """Newest first by ``(at, id)`` (``session_log_lines_project_ix`` for a project)."""
+        """Newest first by ``(at, id)`` (``session_log_lines_project_ix`` for a project); as of ``moment``, the lines
+        written by then, with cursors of the same form."""
+
+        def criteria(root: Any) -> list[Any]:
+            found: list[Any] = [root.org_id == org_id]
+            if project_id is not None:
+                found.append(root.project_id == project_id)
+            if member_id is not None:
+                found.append(root.member_id == member_id)
+            if since is not None:
+                found.append(root.at >= since)
+            if until is not None:
+                found.append(root.at < until)
+            return found
+
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                SessionLogLineModel,
+                moment,
+                lambda t: and_(*criteria(t.c)),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("at", descending=True)],
+            )
+            return Page(await self._lines(org_id, rows), cursor)
         order = sort("at")
         after = position(page, SessionLogLineModel, org_id=org_id, sort_property="at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            if project_id is not None:
-                criteria.append(root.project_id == project_id)
-            if member_id is not None:
-                criteria.append(root.member_id == member_id)
-            if since is not None:
-                criteria.append(root.at >= since)
-            if until is not None:
-                criteria.append(root.at < until)
-            return statement.where(*criteria)
+            return statement.where(*criteria(root))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
-        texts = await text_fields(self._require_session(), org_id, [model.outcome_text_id for model in window.items])
-        return page_of(
-            window,
-            lambda model: SessionLogLine(
+        lines = {line.id: line for line in await self._lines(org_id, window.items)}
+        return page_of(window, lambda model: lines[model.id], sort_property="at")
+
+    async def _lines(self, org_id: uuid.UUID, models: Sequence[SessionLogLineModel]) -> list[SessionLogLine]:
+        texts = await text_fields(self._require_session(), org_id, [model.outcome_text_id for model in models])
+        return [
+            SessionLogLine(
                 org_id=model.org_id,
                 id=model.id,
                 project_id=model.project_id,
@@ -2479,9 +2612,9 @@ class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]]
                 commits=tuple(model.commits),
                 imported=model.imported,
                 place=_place(model),
-            ),
-            sort_property="at",
-        )
+            )
+            for model in models
+        ]
 
 
 @repository

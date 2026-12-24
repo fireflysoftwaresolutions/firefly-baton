@@ -52,7 +52,7 @@ from baton_server.execution.domain.work import (
     Step,
     StepState,
 )
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import (
     REASON_MAXIMUM,
     Actor,
@@ -233,12 +233,19 @@ class RunService:
         )
         await self._sessions.refuse_marked_viewer(principal, session_project, item_project)
 
-    async def activity(self, principal: Principal, activity_id: uuid.UUID) -> Activity:
+    async def activity(self, principal: Principal, activity_id: uuid.UUID, *, moment: AsOf | None = None) -> Activity:
+        """The activity the reader may see through its session; as of ``moment``, as it stood then (404
+        ``did_not_exist_as_of`` when it started after it)."""
         activity = await self._activities.get(principal.org_id, activity_id)
         if activity is None:
             raise NotFound("activity")
         await self._sessions.visible(principal, activity.session_id)
-        return activity
+        if moment is None:
+            return activity
+        past = await self._activities.get(principal.org_id, activity_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("activity", moment.committed_at)
+        return past
 
     async def transition_activity(self, principal: Principal, activity_id: uuid.UUID, event: str) -> Activity:
         """The session moves its activity; an admin may abandon it."""
@@ -265,12 +272,19 @@ class RunService:
         item: str | None,
         session_id: uuid.UUID | None,
         state: str | None,
+        moment: AsOf | None = None,
     ) -> Page[Activity]:
+        """Activities of the sessions the reader may see; as of ``moment``, those of then, as they stood."""
         item_id = await self.item_id(principal, item) if item is not None else None
         if session_id is not None:
             await self._sessions.visible(principal, session_id)
         found = await self._activities.list(
-            principal.org_id, page, item_id=item_id, session_id=session_id, states=(state,) if state else None
+            principal.org_id,
+            page,
+            item_id=item_id,
+            session_id=session_id,
+            states=(state,) if state else None,
+            moment=moment,
         )
         sessions = await self._sessions_of(principal, {activity.session_id for activity in found.items})
         return Page([a for a in found.items if a.session_id in sessions], found.next_cursor)
@@ -344,13 +358,20 @@ class RunService:
         await self._record(principal, project, events)
         return run
 
-    async def run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
+    async def run(self, principal: Principal, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun:
+        """The run the reader may see now; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when it
+        started after it)."""
         run = await self._runs.get(principal.org_id, run_id)
         if run is None:
             raise NotFound("run")
         if not sees_run(principal, run, await self._sessions.visible_projects(principal)):
             raise NotFound("run")
-        return run
+        if moment is None:
+            return run
+        past = await self._runs.get(principal.org_id, run_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("run", moment.committed_at)
+        return past
 
     async def writable_run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
         """The run a write changes, as ``run`` reads it; 403 to a viewer of its project when the operation refuses
@@ -985,14 +1006,16 @@ class RunService:
         owner_member_id: uuid.UUID | None,
         step_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[ProgressRun]:
         """``step``: the one run that holds the step, when it passes the other filters and the reader may see it;
         an empty page otherwise, the same for an unknown step (D191, R1.5). ``item``: the runs of that item only, and
-        the same empty page, with no cursor, when the reader may see none of a page of them (R1.5)."""
+        the same empty page, with no cursor, when the reader may see none of a page of them (R1.5). As of
+        ``moment``, the runs that matched then, as they stood then; who may see them is decided now."""
         visible = await self._require_visible(principal, project_id)
         if step_id is not None:
             site = (await self._runs.step_sites(principal.org_id, [step_id])).get(step_id)
-            run = await self._runs.get(principal.org_id, site[0]) if site is not None else None
+            run = await self._runs.get(principal.org_id, site[0], moment=moment) if site is not None else None
             kept = run is not None and sees_run(principal, run, visible)
             if run is None or not kept or not _passes(run, project_id, session_id, state, owner_member_id, item_id):
                 return Page([], None)
@@ -1006,6 +1029,7 @@ class RunService:
             owner_member_id=owner_member_id,
             item_id=item_id,
             seen=runs_seen_by(principal, visible),
+            moment=moment,
         )
         kept = [run for run in found.items if sees_run(principal, run, visible)]
         if item_id is not None and not kept:
@@ -1075,13 +1099,20 @@ class RunService:
             await self._inbox.decision_waiting(decision, "A decision waits for you; the options are on it.")
         return decision
 
-    async def decision(self, principal: Principal, decision_id: uuid.UUID) -> Decision:
+    async def decision(self, principal: Principal, decision_id: uuid.UUID, *, moment: AsOf | None = None) -> Decision:
+        """The decision the reader may see now; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when
+        it was asked after it)."""
         decision = await self._decisions.get(principal.org_id, decision_id)
         if decision is None or not self._may_see_decision(
             principal, decision, await self._sessions.visible_projects(principal)
         ):
             raise NotFound("decision")
-        return decision
+        if moment is None:
+            return decision
+        past = await self._decisions.get(principal.org_id, decision_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("decision", moment.committed_at)
+        return past
 
     @staticmethod
     def _may_see_decision(principal: Principal, decision: Decision, visible: frozenset[uuid.UUID]) -> bool:
@@ -1131,10 +1162,12 @@ class RunService:
         run_id: uuid.UUID | None,
         state: str | None,
         addressee_member_id: uuid.UUID | None,
+        moment: AsOf | None = None,
     ) -> Page[Decision]:
+        """The decisions the reader may see; as of ``moment``, those of then, as they stood."""
         visible = await self._require_visible(principal, project_id)
         if run_id is not None:
-            await self.run(principal, run_id)
+            await self.run(principal, run_id, moment=moment)
         found = await self._decisions.list(
             principal.org_id,
             page,
@@ -1142,6 +1175,7 @@ class RunService:
             addressee_member_id=addressee_member_id,
             project_id=project_id,
             states=(state,) if state else None,
+            moment=moment,
         )
         return Page([d for d in found.items if self._may_see_decision(principal, d, visible)], found.next_cursor)
 
@@ -1195,10 +1229,12 @@ class RunService:
         *,
         unacknowledged: bool,
         to_lane_id: uuid.UUID | None,
+        moment: AsOf | None = None,
     ) -> Page[RunMessage]:
-        run = await self.run(principal, run_id)
+        """The run's messages, oldest first; as of ``moment``, those sent by then, acknowledged as they stood."""
+        run = await self.run(principal, run_id, moment=moment)
         return await self._messages.of_run(
-            principal.org_id, run.id, page, unacknowledged=unacknowledged, to_lane_id=to_lane_id
+            principal.org_id, run.id, page, unacknowledged=unacknowledged, to_lane_id=to_lane_id, moment=moment
         )
 
     async def acknowledge_message(self, principal: Principal, message_id: uuid.UUID) -> RunMessage:

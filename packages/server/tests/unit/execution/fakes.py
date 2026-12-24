@@ -226,7 +226,7 @@ class Activities:
     def __init__(self, state: MemoryExecution) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID) -> Activity | None:
+    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID, *, moment: Any = None) -> Activity | None:
         return self.state.activities.get(activity_id)
 
     async def add(self, activity: Activity) -> None:
@@ -258,6 +258,7 @@ class Activities:
         item_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: Any = None,
     ) -> Page[Activity]:
         found = [
             a
@@ -355,7 +356,7 @@ class Runs:
             and (step.assignee_member_id in member_ids or step.assignee_agent_id in agent_ids)
         )
 
-    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
+    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: Any = None) -> ProgressRun | None:
         return self.state.runs.get(run_id)
 
     async def run_projects(
@@ -428,6 +429,7 @@ class Runs:
         owner_member_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
         seen: RunsSeen | None = None,
+        moment: Any = None,
     ) -> Page[ProgressRun]:
         found = [
             r
@@ -483,7 +485,7 @@ class Decisions:
     def __init__(self, state: MemoryExecution) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID) -> Decision | None:
+    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID, *, moment: Any = None) -> Decision | None:
         return self.state.decisions.get(decision_id)
 
     async def add(self, decision: Decision) -> None:
@@ -492,7 +494,7 @@ class Decisions:
     async def save(self, decision: Decision, based_on: int) -> None:
         self.state.decisions[decision.id] = decision
 
-    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int:
+    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: Any = None) -> int:
         return sum(1 for d in self.state.decisions.values() if d.run_id == run_id and d.state is DecisionState.OPEN)
 
     async def many(self, org_id: uuid.UUID, decision_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Decision]:
@@ -507,6 +509,7 @@ class Decisions:
         addressee_member_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
+        moment: Any = None,
     ) -> Page[Decision]:
         found = [
             d
@@ -540,6 +543,7 @@ class Messages:
         *,
         unacknowledged: bool = False,
         to_lane_id: uuid.UUID | None = None,
+        moment: Any = None,
     ) -> Page[RunMessage]:
         found = [
             m
@@ -587,6 +591,7 @@ class SessionLog:
         member_id: uuid.UUID | None = None,
         since: dt.datetime | None = None,
         until: dt.datetime | None = None,
+        moment: Any = None,
     ) -> Page[SessionLogLine]:
         found = [
             line
