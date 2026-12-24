@@ -84,8 +84,8 @@ same options removes only baton's entries and puts a chained hook back.
 ## Everyday commands
 
 `baton <command> --help` shows every option with examples. Every command takes `--json` and prints the API's fields,
-every read takes `--as-of <position or time>` to read a past moment, and the reads that have a Markdown form take
-`--markdown` for a handoff note. `--debug` writes debug lines to stderr with tokens removed.
+every read of state takes `--as-of <position or time>` to read a past moment and then names on stderr the journal
+position and time it answered, and the reads that have a Markdown form take `--markdown` for a handoff note. `--debug` writes debug lines to stderr with tokens removed.
 
 ### Plan and share the work
 

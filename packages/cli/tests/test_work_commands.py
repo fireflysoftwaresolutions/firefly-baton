@@ -85,6 +85,27 @@ def test_plan_work_with_markdown_prints_batons_own_text_for_a_handoff_note(baton
     assert "as_of=2026-12-20T17%3A00%3A00Z" in api.calls("getPlanWork")[0].path
 
 
+def test_a_read_of_a_past_moment_says_on_stderr_which_journal_position_and_time_it_answered(
+    baton: Baton, api: ApiServer
+) -> None:
+    moment = {"Baton-Journal-Position": "1198207", "Baton-As-Of": "2026-12-20T16:59:58Z"}
+    api.answer("getPlanWork", "# Who does what: EU heat pump market brief\n", raw=True, headers=moment)
+
+    code, out, err = baton("plan", "work", PLAN, "--markdown", "--as-of", "2026-12-20T17:00:00Z")
+
+    assert code == 0
+    assert out == "# Who does what: EU heat pump market brief\n"
+    assert err == "baton: as of journal position 1198207, committed at 2026-12-20T16:59:58Z\n"
+
+
+def test_a_current_read_says_nothing_of_its_journal_position(baton: Baton, api: ApiServer) -> None:
+    api.answer("getPlanWork", "# Who does what\n", raw=True, headers={"Baton-Journal-Position": "1204330"})
+
+    code, out, err = baton("plan", "work", PLAN, "--markdown")
+
+    assert (code, out, err) == (0, "# Who does what\n", "")
+
+
 def test_plan_approve_names_the_version_the_person_read(baton: Baton, api: ApiServer) -> None:
     api.answer("approvePlan", {"id": PLAN, "title": "EU heat pump market brief", "state": "approved", "version": 4})
 

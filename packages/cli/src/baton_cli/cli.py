@@ -299,7 +299,7 @@ def run(arguments: list[str], context: Context | None = None) -> int:
     chosen = getattr(options, "handler", None)
     handler: Callable[[Context], int] = (lambda c: chosen(c, options)) if chosen else _handler(options)
     try:
-        return _in_a_live_direct_session(ctx, handler)
+        code = _in_a_live_direct_session(ctx, handler)
     except CommandError as error:
         ctx.warn(f"baton: {error}")
         return error.code
@@ -314,6 +314,9 @@ def run(arguments: list[str], context: Context | None = None) -> int:
     except KeyboardInterrupt:
         ctx.warn("baton: stopped.")
         return INTERRUPTED
+    if ctx.moment is not None:
+        ctx.warn(f"baton: as of journal position {ctx.moment.position}, committed at {ctx.moment.as_of}")
+    return code
 
 
 def _in_a_live_direct_session(ctx: Context, handler: Callable[[Context], int]) -> int:

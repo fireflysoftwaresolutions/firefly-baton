@@ -97,6 +97,9 @@ class Contract:
         schema = ((answer.get("content") or {}).get("application/json") or {}).get("schema")
         return int(code), schema
 
+    def answer_headers(self, operation: Operation, code: int) -> list[str]:
+        return list(self.resolve(operation.definition["responses"][str(code)]).get("headers") or {})
+
     # Samples ---------------------------------------------------------------------------------------------
 
     def sample(self, schema: Any) -> Any:
@@ -231,8 +234,17 @@ class ApiServer(FakeServer):
         self.by_operation: dict[str, list[Recorded]] = {}
         self._answers: dict[str, list[tuple[int, Any, dict[str, str]]]] = {}
 
-    def answer(self, operation_id: str, body: Any = None, *, status: int | None = None, raw: bool = False) -> Any:
-        """Program the next answers of an operation; returns the body it will send (a sample under ``body``)."""
+    def answer(
+        self,
+        operation_id: str,
+        body: Any = None,
+        *,
+        status: int | None = None,
+        raw: bool = False,
+        headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Program the next answers of an operation; returns the body it will send (a sample under ``body``).
+        ``headers`` go with the answer, each one a header the operation's answer declares."""
         operation = self.contract.operations[operation_id]
         code, schema = self.contract.success_schema(operation, status)
         if raw or schema is None:
@@ -240,7 +252,11 @@ class ApiServer(FakeServer):
         else:
             payload = self.contract.fill(schema, body or {})
             self.violations += self.contract.validate(schema, payload, f"{operation_id} answer")
-        self._answers.setdefault(operation_id, []).append((code, payload, {}))
+        declared = {name.lower() for name in self.contract.answer_headers(operation, code)}
+        for name in headers or {}:
+            if name.lower() not in declared:
+                self.violations.append(f"{operation_id}: its {code} answer declares no header {name}")
+        self._answers.setdefault(operation_id, []).append((code, payload, dict(headers or {})))
         return payload
 
     def problem(self, operation_id: str, status: int, slug: str, **extra: Any) -> None:

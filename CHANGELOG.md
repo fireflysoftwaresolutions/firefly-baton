@@ -41,8 +41,8 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   cite, and re-checks of those sources.
 - **A hash-chained journal.** Every change is a journal entry in the same transaction, attributed to the person, their
   agent, the device, and the session. Walk the trace from a result, an item, a plan, or a commit; read any state as
-  of a past moment; from the SDK, read at least a state a program already saw, by the journal position of its
-  answer; export a chain and verify it offline.
+  of a past moment, and `baton` names the journal position and time it answered; from the SDK, read at least a state
+  a program already saw, by the journal position of its answer; export a chain and verify it offline.
 - **The console.** Seven modules: **You** (the inbox, your work, and your agents), **Overview**, **Work** (the
   board, items, plans, and runs), **Live** (who works now, and what is **In use**), **History** (results and the
   trace behind each), **Project settings** (members, sources, claim rules, and agent lessons), and **Organization**

@@ -2,7 +2,8 @@
 
 Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its
 side (fail open), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C.
-``--json`` prints the API's fields (R14.2); text is for people.
+``--json`` prints the API's fields (R14.2); text is for people. A read of a past moment (``--as-of``) also says on
+stderr which journal position and commit time it answered (``Baton-Journal-Position``, ``Baton-As-Of``).
 
 Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
 agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
@@ -26,7 +27,7 @@ from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, resolve_repository
 from baton_cli.hook.origin import environment_token, select_origin
 from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
-from baton_sdk import BatonClient, BatonProblemError
+from baton_sdk import AnswerPosition, BatonClient, BatonProblemError
 
 DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
 INTERRUPTED = 130  # 128 + SIGINT, as shells report a command stopped with Ctrl-C
@@ -65,6 +66,8 @@ class Context:
     """Seconds the device token's rotation may take, its wait for another process's rotation included, for a command
     the host runs within its own timeout as it runs a hook (``mcp-headers``); None gives a command's 5 s call and
     the lock's whole wait."""
+    moment: AnswerPosition | None = None
+    """The journal position and commit time of the latest answer to a read of a past moment this command made."""
 
     @property
     def data(self) -> Path:
@@ -120,7 +123,11 @@ class Context:
                 options["confirm"] = waiter(self)
         if self.sleep is not None:
             options["sleep"] = self.sleep
-        return BatonClient(target, token, **options)
+        return BatonClient(target, token, on_position=self._answered, **options)
+
+    def _answered(self, found: AnswerPosition) -> None:
+        if found.as_of is not None:
+            self.moment = found
 
     def agent_session_token(self, origin: str) -> str | None:
         """The token of the agent session this command runs in (``BATON_SESSION``), when the device stores it."""

@@ -25,8 +25,8 @@ position committed by then, and reads the rows that were current at that positio
 | Where | How |
 | --- | --- |
 | The console | The time control in the header, on any page; **Back to now** returns to the live page |
-| The `baton` command | `--as-of` on every read, with a position such as `1204330` or a time such as `2026-12-20T17:00:00Z` |
-| The REST API | `as_of` on every read of state; `Baton-Min-Position` reads at least your own last write |
+| The `baton` command | `--as-of` on every read of state, with a position such as `1204330` or a time such as `2026-12-20T17:00:00Z`; stderr names the position and time it answered |
+| The REST API | `as_of` on every read of state; `Baton-Min-Position` reads at least a position an earlier answer named |
 | MCP | `as_of` on the tools that read state |
 
 ## Limits
