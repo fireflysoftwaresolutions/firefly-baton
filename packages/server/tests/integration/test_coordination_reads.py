@@ -248,7 +248,7 @@ async def test_a_sessions_member_and_the_sessions_on_a_branch_leave_out_ended_on
         )
 
     assert await in_unit(settings(organization), reads) == (
-        SessionHolder(member_id=organization.member_id, service_account_id=None),
+        SessionHolder(member_id=organization.member_id, service_account_id=None, agent_id=organization.agent_id),
         None,
         None,
         ({on_branch}, {organization.member_id}),
