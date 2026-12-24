@@ -25,11 +25,11 @@ CONFLICT_LIMIT = 600
 BRIEFING_LIMIT = 2000
 """The briefing (R29.4)."""
 QUOTE_LIMIT = 300
+"""A quoted text inside a list line, such as a reason or a status block."""
 NAME_SLOT = 80
 """The longest value ``sanitize_inline()`` keeps in one slot."""
 RESERVE = 40
 """Room kept at the end of a text part for the count of the lines left out."""
-"""A quoted text inside a list line, such as a reason or a status block."""
 
 
 def name(value: object, limit: int = 80) -> str:

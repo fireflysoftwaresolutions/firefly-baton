@@ -430,6 +430,22 @@ def test_a_reserved_claim_beside_a_held_one_with_a_long_reason_keeps_both_holder
     ]
 
 
+def test_a_reserved_claim_beside_a_held_one_with_an_80_character_reason_keeps_the_closing_line() -> None:
+    """The held claim's reason takes only what the closing line leaves: with Ben's full name and an 80-character
+    reason, the text still ends with the ways on, and the reason is framed whole on Ben's line."""
+    reason = "Rewriting the onboarding guide and its appendix of worked examples for new staff"
+    problem = reserved_beside_held(authored(reason, "Ben Okafor"))
+    problem["conflicts"][1]["holder"]["member"]["display_name"] = "Ben Okafor"
+    rendered = problem_text(problem)
+    assert len(rendered) <= 600
+    lines = rendered.split("\n")
+    assert lines[2].endswith(f"«{reason}»")
+    assert lines[3:] == [
+        "Wait for it (baton_claim with wait), ask for a handoff of a held claim (baton_request_handoff) or pick other "
+        "work."
+    ]
+
+
 def test_a_reserved_claim_beside_a_held_one_suggests_a_handoff_only_of_the_held_claim() -> None:
     rendered = problem_text(reserved_beside_held(None))
     assert len(rendered) <= 600
