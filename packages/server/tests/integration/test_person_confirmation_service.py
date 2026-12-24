@@ -246,6 +246,8 @@ async def test_two_retries_with_one_confirmation_take_turns_on_its_row_and_only_
 async def test_only_its_member_reads_it_only_a_console_approves_it_and_the_asking_device_declines_it(
     baton: Any, context: Any, organization: Any, make_organization: Any
 ) -> None:
+    """AC-341 (R60.4, R60.7): the asking device's decline is journaled once as person_confirmation.declined naming
+    the operation and the device, and the declined confirmation is never approved afterwards."""
     pcf = pcf_of(await asked(organization, limits(organization)))
     other = pcf_of(await asked(organization, limits(organization)))
     wanted = decode(pcf, "pcf")

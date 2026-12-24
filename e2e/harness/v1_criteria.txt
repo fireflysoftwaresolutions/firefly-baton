@@ -311,7 +311,7 @@ AC-312	open	A move is the item's transition, by drag or by the menu
 AC-313	open	Moving a card to another lane reassigns it, or asks to take it
 AC-314	open	A stale move is refused
 AC-315	named	The order in a column is shared and journaled
-AC-316	open	An agent reads the board and moves only its person's work
+AC-316	named	An agent reads the board and moves only its person's work
 AC-317	open	Every record names the person first, then the agent, its surface and device
 AC-318	open	Integrating systems, lanes and erased members are named
 AC-319	named	Team leads create projects for their teams
@@ -336,7 +336,7 @@ AC-337	open	A person sets their agent's capacity; a lead only reads it
 AC-338	named	A team that owns active work is not archived
 AC-339	named	Work that closes withdraws its take requests
 AC-340	named	[e2e] A device CLI write that only a person may make waits for the person and lands once
-AC-341	open	A declined or late confirmation changes nothing
+AC-341	named	A declined or late confirmation changes nothing
 AC-342	open	A confirmation fits its one request, and agent tokens never reach one
 AC-343	open	Five pending at most, and the page shows baton's own words
 AC-344	open	A person's own actions renew their lock, with an hour's notice before it ends

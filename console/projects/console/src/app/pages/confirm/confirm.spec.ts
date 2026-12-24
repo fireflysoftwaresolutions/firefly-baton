@@ -104,6 +104,7 @@ describe('ConfirmPage', () => {
     expect(element.querySelector('a[href="/my-agents"]')).not.toBeNull();
   });
 
+  // AC-341 (R60.3): a confirmation that ran out, or is still pending past its end, reads "This request ran out"
   it.each([
     ['expired', view({state: 'expired', created_at: '2026-12-21T09:30:05Z', expires_at: '2026-12-21T09:35:05Z'}), 'This request ran out', 'It ended at 10:35, and nothing changed. Run the command again to ask once more.'],
     ['pending past its end', view({created_at: '2026-12-21T09:37:05Z', expires_at: '2026-12-21T09:42:00Z'}), 'This request ran out', 'It ended at 10:42, and nothing changed. Run the command again to ask once more.'],
