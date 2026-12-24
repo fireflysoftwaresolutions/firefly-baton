@@ -131,7 +131,7 @@ def test_who_does_a_plans_work_reads_as_on_the_console_for_lanes_teams_and_agent
     assert [re.split(r" {2,}", line)[2] for line in out.splitlines()[2:5]] == [
         "Ben Ortiz · Claude (lane review)",
         "Platform Team",
-        "Ben Ortiz · claude-code",
+        "Ben Ortiz · Claude Code",
     ]
 
 

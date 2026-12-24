@@ -73,16 +73,17 @@ def _pseudonym(stored: str) -> str:
 
 
 def holder(ref: object, *, in_text: bool = False) -> str:
-    """Who holds or did the work, in the console's words (DESIGN.md, People, agents and teams): "Ben Ortiz"; the
-    person first for an agent, "Ben Ortiz · Claude" (its host kind when it has no label); a lane after its agent, "Ben
-    Ortiz · Claude (lane review)"; "Payments team"; "Nobody yet". In a sentence (``in_text``) a team reads "the
-    Payments team" and nobody "nobody yet".
+    """Who holds or did the work, in the console's words (DESIGN.md, People, agents and teams; R46.5, R46.6): "Ben
+    Okafor"; the person first for an agent, by its label or else its product, "Ben Okafor · Claude Code", and where it
+    ran when the record says, "Ben Okafor · Claude Code on ben-xps"; a lane after that line, "Ben Okafor · Claude Code
+    on ben-xps (lane review)"; "Payments team"; "Nobody yet". The person herself, with no agent, reads as her name
+    alone (D943). In a sentence (``in_text``) a team reads "the Payments team" and nobody "nobody yet".
 
     It reads every shape that names one: an AssigneeRef, an item's or a step's assignee, a handoff's receiver, and an
-    Attribution (who did something), which can name a service account instead of a person. A handoff to an agent
-    names the person only inside the agent. A step names its lane by id only, so its line names the person and the
-    agent alone. On a Windows code page without "·" the CLI's output stream writes "?" in its place
-    (``baton_cli.main``)."""
+    Attribution (who did something, with its device and lane), which can name a service account instead of a person.
+    A handoff to an agent names the person only inside the agent. A step names its lane by id only, so its line names
+    the person and the agent alone. On a Windows code page without "·" the CLI's output stream writes "?" in its
+    place (``baton_cli.main``)."""
     who: Mapping[str, Any] = cast(Mapping[str, Any], ref) if isinstance(ref, Mapping) else {}
     if who.get("kind") == "team":
         return team(who.get("team"), in_text=in_text)
@@ -92,12 +93,49 @@ def holder(ref: object, *, in_text: bool = False) -> str:
     member, agent = who.get("member"), who.get("agent")
     member = member or dig(agent, "member")
     words = [_pseudonym(name(member)) if dig(member, "former") else name(member)] if member else []
-    if agent:
-        words.append(str(dig(agent, "label") or dig(agent, "host_kind")))
+    if agent and dig(agent, "host_kind") != DIRECT:
+        words.append(agent_where(agent, who.get("device") or dig(agent, "device")))
     if not words:
         return NOBODY.lower() if in_text else NOBODY
-    lane = dig(who, "lane", "label") if who.get("kind") == "lane" else None
+    lane = dig(who, "lane", "label")
     return " · ".join(words) + (f" (lane {lane})" if lane else "")
+
+
+DIRECT = "direct"
+"""The host kind of the person herself, in the console or a terminal: never named as an agent (D726)."""
+PRODUCTS = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "claude-agent-sdk": "Claude Agent SDK",
+    "openai-agents-sdk": "OpenAI Agents SDK",
+    "mcp:claude-ai": "Claude",
+    "mcp:claude-desktop": "Claude Desktop",
+    "mcp:chatgpt": "ChatGPT",
+    "mcp:claude-code": "Claude Code",
+    "mcp:codex": "Codex",
+    "mcp:vscode": "VS Code",
+}
+"""The product an agent runs in, by its host kind, as the console names it (D963)."""
+CHAT_APPS = {"mcp:claude-ai": "Claude in claude.ai", "mcp:claude-desktop": "Claude Desktop", "mcp:chatgpt": "ChatGPT"}
+"""A chat agent's app, where it runs for its person (D284)."""
+
+
+def agent_where(agent: object, device: object) -> str:
+    """An agent as the console's attribution line names it: by its label, else its product; with where it ran, "Claude
+    Code on ben-xps" on a device, "… on the web" in the cloud; a chat agent by its label when that says more than its
+    product, else by its app, "Claude Cowork", "Claude in claude.ai"."""
+    host = str(dig(agent, "host_kind") or "")
+    product = PRODUCTS.get(host, host or "an agent")
+    label = dig(agent, "label")
+    named = str(label) if label else product
+    kind, where = dig(device, "kind"), dig(device, "name")
+    if kind == "connector":
+        return str(label) if label and label != product else CHAT_APPS.get(host, named)
+    if kind == "cloud":
+        return f"{named} on the web"
+    if kind == "local" and where:
+        return f"{named} on {where}"
+    return named
 
 
 def counts(values: Mapping[str, object]) -> str:
