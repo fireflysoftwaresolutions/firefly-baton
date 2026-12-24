@@ -234,7 +234,7 @@ AC-234	open	Past sessions of others follow D51
 AC-235	named	The console's time control shows the past without actions
 AC-236	named	[e2e] A replica killed mid-transaction leaves one effect after the retry
 AC-237	named	[e2e] A step interrupted by a crash is resumed from its checkpoint
-AC-238	open	A replica shuts down without breaking requests
+AC-238	named	A replica shuts down without breaking requests
 AC-239	named	An open circuit breaker fails at once
 AC-240	open	A restore meets the recovery targets
 AC-241	named	A budget miss blocks the release
