@@ -10280,6 +10280,8 @@ export interface components {
             definition_key?: string | null;
             /** @description For a step with instances many: its number */
             instance?: number | null;
+            /** @description For a step with instances many started with parts: the part this instance works on, as the start named it (a document's section, a source, a document; D761); null for one instance. Shown to agents through sanitize_inline */
+            part?: string | null;
             performer?: {
                 role?: string;
                 capability?: string;
@@ -10394,6 +10396,8 @@ export interface components {
             base_version?: number;
             /** @description close: one of the step's outcomes (default done); the run follows its transition, and a transition to an earlier step reopens it (R49.4, R28.5) */
             outcome?: string;
+            /** @description start only, for a step whose playbook step has instances many and that has no other instance yet: one instance per part, this step the first and the others pending beside it with the same definition_key, numbered in this order, each with its part and this step's assignee (D761, ADR 0034). The step's transitions fire once every instance is closed or skipped, on the outcome they all closed with, else on the first of the step's declared outcomes that any of them chose. Omitted, the step stays one instance; with another event, or on a step of instances one, it answers 422 at /parts */
+            parts?: string[];
         };
         StepUpdate: {
             name?: string;
