@@ -26,6 +26,7 @@ from baton_server.identity.domain.sign_in_policy import (
     SecretField,
     SettingsUnderTest,
     Suspension,
+    provider_name,
     suspension,
 )
 from baton_server.identity.domain.teams import TeamRole
@@ -454,3 +455,11 @@ def test_an_identity_without_a_sign_in_counts_from_when_it_was_linked() -> None:
 def test_the_window_is_one_to_thirty_days(days: int) -> None:
     with pytest.raises(ValidationFailed):
         suspended(times(1), window_days=days)
+
+
+def test_a_providers_name_is_one_to_eighty_characters_once_its_white_space_is_collapsed() -> None:
+    assert provider_name("  Acme \t sign-in\n") == "Acme sign-in"
+    assert provider_name("A" * 80) == "A" * 80
+    for refused in ("A" * 81, " \t "):
+        with pytest.raises(ValidationFailed):
+            provider_name(refused)
