@@ -72,8 +72,11 @@ async def test_a_plan_refuses_a_run_of_another_project_and_one_it_does_not_hold_
         f"/v1/plans/{p7.human_id}/work", headers=bearer("ida"), json={"runs": runs(loose), "reason": TIDY}
     )
 
-    assert answer(adding, "addPlanWork", 422)["errors"] == [{"pointer": "/runs/0", "message": "other scope"}]
-    assert answer(removing, "removePlanWork", 422)["errors"] == [{"pointer": "/runs/0", "message": "not in the plan"}]
+    [outside], [elsewhere] = runs(u12), runs(u14)
+    refused_add, refused_remove = answer(adding, "addPlanWork", 422), answer(removing, "removePlanWork", 422)
+    assert refused_add["errors"] == [{"pointer": "/runs/0", "message": f"other scope: {outside}"}]
+    assert refused_remove["errors"] == [{"pointer": "/runs/0", "message": f"not in the plan: {elsewhere}"}]
+    assert (outside in refused_add["detail"], elsewhere in refused_remove["detail"]) == (True, True)
     assert answer(audited, "addPlanWork", 403)["slug"] == "forbidden"
     held = [run.id for run in launch.world.state.runs.values() if run.plan_id == p7.id]
     assert held == [u8.id]

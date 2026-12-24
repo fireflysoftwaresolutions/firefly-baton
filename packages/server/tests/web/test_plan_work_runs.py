@@ -303,8 +303,11 @@ def test_a_plan_holds_only_runs_of_its_member_projects_and_a_run_leaves_only_its
         f"/v1/plans/{launch.plan}/work:remove", headers=bearer("ana"), json={"runs": runs(elsewhere), "reason": WHY}
     )
 
-    assert answer(joining, "addPlanWork", 422)["errors"] == [{"pointer": "/runs/1", "message": "other scope"}]
-    assert answer(leaving, "removePlanWork", 422)["errors"] == [{"pointer": "/runs/0", "message": "not in the plan"}]
+    [_, other], [away] = runs(worked, outside), runs(elsewhere)
+    assert answer(joining, "addPlanWork", 422)["errors"] == [{"pointer": "/runs/1", "message": f"other scope: {other}"}]
+    assert answer(leaving, "removePlanWork", 422)["errors"] == [
+        {"pointer": "/runs/0", "message": f"not in the plan: {away}"}
+    ]
     assert (worked.plan_id, outside.plan_id) == (None, None)
     assert elsewhere.plan_id not in (None, launch.plan_id)
 

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_server.execution.application.ports import ProjectName
 from baton_server.execution.domain.work import ProgressRun, RunState, Step, StepState
 from baton_server.shared.kernel.assignment import Holder, Via
@@ -146,8 +147,11 @@ async def test_a_run_joins_only_a_plan_of_its_projects_and_leaves_only_the_plan_
             device_principal(), [ours.id, elsewhere.id], None, reason=reason, within=None, leaving=PLAN
         )
 
-    assert other_scope.value.extensions["errors"] == [{"pointer": "/runs/1", "message": "other scope"}]
-    assert not_in_the_plan.value.extensions["errors"] == [{"pointer": "/runs/0", "message": "not in the plan"}]
+    other, outside = encode("run", theirs.id), encode("run", ours.id)
+    assert other_scope.value.extensions["errors"] == [{"pointer": "/runs/1", "message": f"other scope: {other}"}]
+    assert not_in_the_plan.value.extensions["errors"] == [
+        {"pointer": "/runs/0", "message": f"not in the plan: {outside}"}
+    ]
     assert (ours.plan_id, theirs.plan_id, elsewhere.plan_id) == (None, None, OTHER_PLAN)
 
 
