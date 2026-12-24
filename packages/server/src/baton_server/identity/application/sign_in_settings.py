@@ -59,7 +59,13 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.application.window_notices import WindowNotices
 from baton_server.identity.domain.console import LoginAttempt, LoginPurpose
 from baton_server.identity.domain.organization import MemberKind, MemberStatus
-from baton_server.identity.domain.providers import GroupsFrom, ProviderKind, ProviderSettings, groups_claim
+from baton_server.identity.domain.providers import (
+    GroupsFrom,
+    ProviderKind,
+    ProviderSettings,
+    SecretNotice,
+    groups_claim,
+)
 from baton_server.identity.domain.sign_in_policy import (
     DEFAULT_SUSPEND_AFTER_DAYS,
     SUSPENSION_NOTICE,
@@ -344,32 +350,24 @@ def _midnight(day: dt.date) -> dt.datetime:
 
 
 def sign_in_notices(
-    provider: ProviderView | None, domains: Sequence[DomainView], journaled: Sequence[SignInNotice] = ()
+    provider: ProviderView | None,
+    domains: Sequence[DomainView],
+    journaled: Sequence[SignInNotice] = (),
+    *,
+    organization: str,
 ) -> list[SignInNotice]:
-    """The page's notices, newest first: the client secret within 30 days of its end date or past it, each failing
-    or lapsed domain (names are the admins' own, through ``sanitize_inline``), and the ``journaled`` ones."""
+    """The page's notices, newest first: the client secret within 30 days of its end date or past it, in R61.2's words
+    with ``organization``'s name, each failing or lapsed domain (names are the admins' own, through
+    ``sanitize_inline``), and the ``journaled`` ones."""
     found: list[SignInNotice] = list(journaled)
     live = provider.provider.live if provider is not None else None
     if provider is not None and live is not None and live.secret.ends_on is not None:
         ends_on = live.secret.ends_on
-        name = sanitize_inline(provider.provider.name)
+        words = SecretNotice(organization, live.settings.kind, provider.provider.name)
         if ends_on < provider.now.date():
-            found.append(
-                SignInNotice(
-                    "secret_ended",
-                    f"The client secret of {name} ended on {ends_on.isoformat()}. Sign-in through it stops until an "
-                    "admin enters a new one.",
-                    _midnight(ends_on + dt.timedelta(days=1)),
-                )
-            )
+            found.append(SignInNotice("secret_ended", words.ended(ends_on), _midnight(ends_on + dt.timedelta(days=1))))
         elif provider.ending(live.secret):
-            found.append(
-                SignInNotice(
-                    "secret_ending",
-                    f"The client secret of {name} ends on {ends_on.isoformat()}. Sign-in through it stops then.",
-                    _midnight(ends_on) - SECRET_NOTICE,
-                )
-            )
+            found.append(SignInNotice("secret_ending", words.ending(ends_on), _midnight(ends_on) - SECRET_NOTICE))
     for view in domains:
         domain = view.domain
         name = sanitize_inline(domain.domain)

@@ -52,12 +52,12 @@ from baton_server.identity.application.ports import (
 )
 from baton_server.identity.application.sign_in_settings import SignInSettingsService
 from baton_server.identity.application.window_notices import WindowNotices
+from baton_server.identity.domain.providers import SecretNotice
 from baton_server.identity.domain.sign_in_policy import SealedSecret, SecretUnreadable
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
-from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.maintenance import EndedIdentityLinks
 from baton_server.shared.persistence.retryable import sqlstate
@@ -251,6 +251,9 @@ class SecretEndingNotices:
             ended = False
         else:
             return 0
+        organization = await self._organizations.get(org_id)
+        if organization is None:
+            return 0
         provider = stored.provider
         await self._journal.record(
             org_id,
@@ -265,13 +268,8 @@ class SecretEndingNotices:
             ],
             Attribution.system(org_id),
         )
-        name = sanitize_inline(provider.name)
-        summary = (
-            f"The client secret of {name} ends today; sign-in through it stops tomorrow until an admin enters a new "
-            "one."
-            if ended
-            else f"The client secret of {name} ends on {ends_on.isoformat()}; enter a new one before then."
-        )
+        words = SecretNotice(organization.name, live.settings.kind, provider.name)
+        summary = words.ends_today() if ended else words.ending(ends_on)
         await self._notices.tell(
             org_id,
             await self._members.active_admin_ids(org_id),

@@ -6,8 +6,11 @@ mappings; the identity links, as an admin and as their member read them."""
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
 import uuid
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -21,7 +24,7 @@ from baton_server.identity.adapters.web.sign_in import (
     provider_body,
     provider_test_body,
 )
-from baton_server.identity.application.domains import DomainView
+from baton_server.identity.application.domains import DomainView, VerifiedDomainService
 from baton_server.identity.application.group_mappings import GOOGLE_NOTE, MappingsView
 from baton_server.identity.application.identity_links import LinksCreated, LinkView, MyLinkView
 from baton_server.identity.application.outbound import ProviderStep
@@ -31,6 +34,7 @@ from baton_server.identity.application.ports import (
     LinkedVia,
     LinkState,
     MemberIdentity,
+    OrganizationRepository,
     ProviderTest,
     ProviderTestState,
     SignInPolicy,
@@ -39,7 +43,14 @@ from baton_server.identity.application.ports import (
     VerifiedDomain,
 )
 from baton_server.identity.application.provider_tests import steps_until
-from baton_server.identity.application.sign_in_settings import ProviderView, sign_in_notices
+from baton_server.identity.application.sign_in_handlers import GetSignInSettingsHandler
+from baton_server.identity.application.sign_in_messages import GetSignInSettings
+from baton_server.identity.application.sign_in_settings import (
+    ProviderView,
+    SignInNotice,
+    SignInSettingsService,
+    sign_in_notices,
+)
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.providers import ProviderSettings
 from baton_server.identity.domain.sign_in_policy import (
@@ -51,6 +62,7 @@ from baton_server.identity.domain.sign_in_policy import (
     SettingsUnderTest,
 )
 from baton_server.identity.domain.teams import Team, TeamRole
+from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.identity.fakes import active_member
 from packages.server.tests.web.support import schema_named, validate
 
@@ -243,12 +255,70 @@ def test_the_settings_notices_are_the_contracts_newest_first() -> None:
     ending = view(provider(ProviderStatus.ON, turned_on_at=NOW))
     failing = domain_view(DomainStatus.FAILING, verified_at=NOW, failing_since=NOW - dt.timedelta(days=1))
 
-    notices = sign_in_notices(ending, [failing])
+    notices = sign_in_notices(ending, [failing], organization="Acme")
 
     # The secret's notice began 30 days before its end date (today), the domain's yesterday.
     assert [notice.kind for notice in notices] == ["domain_failing", "secret_ending"]
     for notice in notices:
         validate({"kind": notice.kind, "text": notice.text, "at": format_time(notice.at)}, schema_named("SignInNotice"))
+
+
+def test_the_page_says_the_secrets_end_in_the_words_of_r61_2() -> None:
+    """From 30 days before its end date the page says R61.2's words, naming the organization and the provider as the
+    Sign-in page does; after the date it says that sign-in through it has stopped."""
+    stored = StoredProvider(provider(ProviderStatus.ON, turned_on_at=NOW), ADMIN, NOW, 1, settings=entra())
+    after = ProviderView(stored, None, "https://baton.example/auth/callback", NOW + dt.timedelta(days=2))
+
+    ending = sign_in_notices(view(provider(ProviderStatus.ON, turned_on_at=NOW)), [], organization="Acme")
+    ended = sign_in_notices(after, [], organization="Acme")
+
+    assert [(notice.kind, notice.text) for notice in ending + ended] == [
+        ("secret_ending", "Acme's Entra ID secret ends Dec 22, 2026. Sign-in through Entra ID stops then."),
+        (
+            "secret_ended",
+            "Acme's Entra ID secret ended Dec 22, 2026. Sign-in through Entra ID stops until an admin enters a new "
+            "one.",
+        ),
+    ]
+
+
+class PageReads:
+    """The services the Sign-in page's query reads, as they stand for one Entra ID provider whose secret ends today."""
+
+    async def policy(self, principal: Any, *, moment: Any = None) -> None:
+        return None
+
+    async def current(self, principal: Any) -> ProviderView:
+        return view(provider(ProviderStatus.ON, turned_on_at=NOW))
+
+    async def journal_notices(self, principal: Any) -> list[SignInNotice]:
+        return []
+
+    async def first(self, org_id: uuid.UUID, *, moment: Any = None) -> list[DomainView]:
+        return []
+
+
+class Acme:
+    async def get(self, org_id: uuid.UUID, *, moment: Any = None) -> Organization:
+        acme, _ = Organization.found(org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=NOW)
+        return acme
+
+
+async def test_the_sign_in_page_names_the_organization_in_the_secrets_notice() -> None:
+    reads = PageReads()
+    handler = GetSignInSettingsHandler(
+        cast("SignInSettingsService", reads),
+        cast("VerifiedDomainService", reads),
+        cast("OrganizationRepository", Acme()),
+    )
+
+    # The handler's own body: its read-only transaction is pyfly's, and what it composes is under test.
+    body = inspect.unwrap(GetSignInSettingsHandler.do_handle)
+    page = await body(handler, GetSignInSettings(cast("Principal", SimpleNamespace(org_id=ORG))))
+
+    assert [notice.text for notice in page.notices] == [
+        "Acme's Entra ID secret ends Dec 22, 2026. Sign-in through Entra ID stops then."
+    ]
 
 
 def test_a_group_mappings_answer_is_the_contracts() -> None:

@@ -35,6 +35,7 @@ from typing import Any, cast
 from pyfly.domain import ValueObject
 
 from baton_server.shared.kernel.errors import Unauthorized, ValidationFailed
+from baton_server.shared.kernel.text import sanitize_inline
 
 ENTRA_AUTHORITY = "https://login.microsoftonline.com"
 GOOGLE_ISSUER = "https://accounts.google.com"
@@ -67,6 +68,15 @@ class ProviderKind(StrEnum):
             ProviderKind.GOOGLE_WORKSPACE: "Google Workspace",
             ProviderKind.OIDC: "The identity provider",
         }[self]
+
+    def word(self, name: str) -> str:
+        """The provider in a notice's fixed words, as the console's Sign-in page names it: its kind ("Entra ID",
+        "Google Workspace"), or ``name``, the one its admin gave another provider."""
+        if self is ProviderKind.ENTRA_ID:
+            return "Entra ID"
+        if self is ProviderKind.GOOGLE_WORKSPACE:
+            return "Google Workspace"
+        return name
 
     def check(
         self,
@@ -573,3 +583,36 @@ def second_factor(claims: Mapping[str, Any], *, amr_values: Sequence[str], acr_v
         return True
     acr = claims.get("acr")
     return isinstance(acr, str) and acr in acr_values
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def day_words(day: dt.date) -> str:
+    """A day as the console writes one in a sentence, with its year: "Mar 1, 2027"; never the locale's."""
+    return f"{_MONTHS[day.month - 1]} {day.day}, {day.year}"
+
+
+class SecretNotice:
+    """The client secret's notices to an organization's admins, on the Sign-in page and in their inbox (R61.2,
+    AC-374): "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." The organization's and
+    the provider's names pass through ``sanitize_inline``."""
+
+    def __init__(self, organization: str, kind: ProviderKind, name: str) -> None:
+        self._word = sanitize_inline(kind.word(name))
+        self._whose = f"{sanitize_inline(organization)}'s {self._word} secret"
+
+    def ending(self, ends_on: dt.date) -> str:
+        """From 30 days before the end date."""
+        return f"{self._whose} ends {day_words(ends_on)}. Sign-in through {self._word} stops then."
+
+    def ends_today(self) -> str:
+        """On the end date, the last day the secret works."""
+        return f"{self._whose} ends today. Sign-in through {self._word} stops tomorrow until an admin enters a new one."
+
+    def ended(self, ends_on: dt.date) -> str:
+        """After the end date."""
+        return (
+            f"{self._whose} ended {day_words(ends_on)}. Sign-in through {self._word} stops until an admin enters a "
+            "new one."
+        )

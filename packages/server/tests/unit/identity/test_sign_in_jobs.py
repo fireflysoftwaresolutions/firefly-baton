@@ -17,7 +17,7 @@ from typing import Any
 from baton_server.identity.application.ports import SignInPolicy, StoredProvider
 from baton_server.identity.application.sign_in_jobs import SecretEndingNotices
 from baton_server.identity.application.window_notices import WindowNotices
-from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.identity.domain.providers import ProviderKind, ProviderSettings
 from baton_server.identity.domain.sign_in_policy import (
     Connection,
@@ -89,6 +89,14 @@ class Members:
         return [ADMIN]
 
 
+class Organizations:
+    """Acme, whose name the secret's notices say."""
+
+    async def get(self, org_id: uuid.UUID, *, moment: Any = None) -> Organization | None:
+        acme, _ = Organization.found(org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=TURNED_ON)
+        return acme
+
+
 class Told:
     def __init__(self) -> None:
         self.notices: list[tuple[tuple[uuid.UUID, ...], str]] = []
@@ -117,7 +125,7 @@ class Jobs:
             self.clock,
         )
         self.secrets = SecretEndingNotices(
-            None,  # type: ignore[arg-type]
+            Organizations(),  # type: ignore[arg-type]
             self.providers,  # type: ignore[arg-type]
             Members(),  # type: ignore[arg-type]
             self.told,
@@ -212,4 +220,11 @@ async def test_the_secret_notice_goes_out_30_days_before_the_end_and_on_it_only(
         ("identity_provider.secret_ending", {"ends_on": "2027-03-01", "ended": False}),
         ("identity_provider.secret_ending", {"ends_on": "2027-03-01", "ended": True}),
     ]
-    assert [members for members, _ in jobs.told.notices] == [(ADMIN,), (ADMIN,)]
+    assert jobs.told.notices == [
+        ((ADMIN,), "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then."),
+        (
+            (ADMIN,),
+            "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new "
+            "one.",
+        ),
+    ]

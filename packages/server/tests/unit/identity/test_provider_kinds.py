@@ -382,3 +382,7 @@ def test_entra_settings_take_the_emulated_realm_under_its_authority() -> None:
     assert settings == ProviderSettings.entra(
         tenant_id=TENANT, client_id=CLIENT, emulated_authority="http://127.0.0.1:8080/realms"
     )
+
+
+def test_a_notice_names_entra_id_and_google_workspace_by_kind_and_another_provider_as_its_admin_did() -> None:
+    assert [kind.word("Okta") for kind in ProviderKind] == ["Entra ID", "Google Workspace", "Okta"]

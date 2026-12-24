@@ -20,7 +20,13 @@ from baton_server.identity.application.identity_links import (
     MyLinkView,
     PreparedLink,
 )
-from baton_server.identity.application.ports import MemberIdentity, ProviderTest, SignInPolicy, StoredProvider
+from baton_server.identity.application.ports import (
+    MemberIdentity,
+    OrganizationRepository,
+    ProviderTest,
+    SignInPolicy,
+    StoredProvider,
+)
 from baton_server.identity.application.sign_in_messages import (
     AddVerifiedDomain,
     ChangeIdentityProviderState,
@@ -60,16 +66,20 @@ from baton_server.identity.application.sign_in_settings import (
     sign_in_notices,
 )
 from baton_server.identity.domain.console import LoginStart
+from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.pagination import Page
 
 
 @query_handler
 @service
 class GetSignInSettingsHandler(QueryHandler[GetSignInSettings, SignInSettingsPage]):
-    def __init__(self, settings: SignInSettingsService, domains: VerifiedDomainService) -> None:
+    def __init__(
+        self, settings: SignInSettingsService, domains: VerifiedDomainService, organizations: OrganizationRepository
+    ) -> None:
         super().__init__()
         self._settings = settings
         self._domains = domains
+        self._organizations = organizations
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetSignInSettings) -> SignInSettingsPage:
@@ -77,7 +87,11 @@ class GetSignInSettingsHandler(QueryHandler[GetSignInSettings, SignInSettingsPag
         provider = await self._settings.current(query.principal)
         domains = await self._domains.first(query.principal.org_id, moment=query.moment)
         journaled = await self._settings.journal_notices(query.principal)
-        return SignInSettingsPage(policy, provider, domains, sign_in_notices(provider, domains, journaled))
+        organization = await self._organizations.get(query.principal.org_id)  # as the provider: as it is now
+        if organization is None:
+            raise NotFound("organization")
+        notices = sign_in_notices(provider, domains, journaled, organization=organization.name)
+        return SignInSettingsPage(policy, provider, domains, notices)
 
 
 @command_handler
