@@ -206,9 +206,12 @@ def _owner_only(target: Path) -> TextIO:
 
 
 def _standard_stream(descriptor: int) -> int | None:
-    """Stdout's or stderr's descriptor when ``descriptor`` is the same file, otherwise None."""
+    """Stdout's or stderr's descriptor when ``descriptor`` is the same file, otherwise None. With a stream closed
+    (``>&-``), the export's own file takes its number, which is then no stream at all."""
     opened = os.fstat(descriptor)
     for stream in (1, 2):
+        if stream == descriptor:
+            continue
         try:
             if os.path.samestat(opened, os.fstat(stream)):
                 return stream

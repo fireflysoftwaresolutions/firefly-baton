@@ -201,6 +201,31 @@ def test_an_export_to_the_file_stdout_appends_to_keeps_what_it_holds(
     assert stat.S_IMODE(log.stat().st_mode) == 0o644
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file descriptors")
+@pytest.mark.parametrize("closed", [1, 2], ids=["stdout closed", "stderr closed"])
+def test_an_export_with_a_standard_stream_closed_still_makes_the_file_the_owners_alone(
+    baton: Baton, api: ApiServer, tmp_path: Path, closed: int
+) -> None:
+    """With `>&-` or `2>&-` the export's file gets that stream's number: it is still no stream's file, so it is made
+    0600 and replaced whole."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    target = tmp_path / "acme.jsonl"
+    target.write_text("an older export, longer than this one\n" * 100, encoding="utf-8")
+    target.chmod(0o644)
+    kept = os.dup(closed)
+    os.close(closed)
+    try:
+        code, _, _ = baton("export", "--output", str(target))
+    finally:
+        os.dup2(kept, closed)
+        os.close(kept)
+
+    assert code == 0
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert target.read_text(encoding="utf-8").splitlines() == export_lines()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_an_empty_export_over_a_file_leaves_it_empty(baton: Baton, api: ApiServer, tmp_path: Path) -> None:
     """The file holds what the export holds, nothing of what was there before, even when the range is empty."""
