@@ -90,17 +90,28 @@ def test_a_server_that_does_not_say_who_invited_still_lists_the_invitations_and_
     )
 
 
-def test_a_past_moment_reads_the_invitations_and_their_team_names_as_of_that_moment(
-    baton: Baton, api: ApiServer
+def test_invite_ls_refuses_as_of_since_invitations_keep_no_history(
+    baton: Baton, api: ApiServer, capsys: pytest.CaptureFixture[str]
 ) -> None:
     api.answer("listInvitations", {"items": [BEN], "next_cursor": None})
     api.answer("listTeams", {"items": [RESEARCH], "next_cursor": None})
 
-    code, _, _ = baton.with_admin_token()("invite", "ls", "--as-of", "1204330")
+    code, out, _ = baton.with_admin_token()("invite", "ls", "--as-of", "1204330")
+
+    assert code == 2
+    assert out == ""
+    assert "unrecognized arguments: --as-of 1204330" in capsys.readouterr().err  # argparse writes to sys.stderr
+    assert api.calls("listInvitations") == []
+
+
+def test_invite_ls_reads_the_team_names_as_they_are_now(baton: Baton, api: ApiServer) -> None:
+    api.answer("listInvitations", {"items": [BEN], "next_cursor": None})
+    api.answer("listTeams", {"items": [RESEARCH], "next_cursor": None})
+
+    code, _, _ = baton.with_admin_token()("invite", "ls")
 
     assert code == 0
-    assert api.calls("listInvitations")[0].path == "/v1/invitations?as_of=1204330"
-    assert api.calls("listTeams")[0].path == "/v1/teams?as_of=1204330"
+    assert api.calls("listTeams")[0].path == "/v1/teams"
 
 
 def test_the_open_invitations_print_as_the_api_answers_them_with_json(baton: Baton, api: ApiServer) -> None:

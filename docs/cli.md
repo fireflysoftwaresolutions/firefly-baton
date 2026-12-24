@@ -3606,19 +3606,16 @@ examples:
 ### baton invite ls
 
 ```text
-usage: baton invite ls [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
+usage: baton invite ls [-h] [--json] [--debug] [--no-browser]
 
 the open invitations, newest first: email, role, team, who invited and when each expires
 
 options:
-  -h, --help            show this help message and exit
-  --json                print the API's fields as JSON
-  --debug               debug output on stderr, with tokens redacted
-  --no-browser          when a change needs your confirmation in the console, print its page
-                        without opening the browser
-  --as-of <position or time>
-                        read as of a past moment: a journal position such as 1204330, or a time
-                        such as 2026-12-20T17:00:00Z
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
 
 exit codes: 0 listed, also when none is open; 2 refused (not an admin, no admin token: baton login
 --admin, or inside an agent session)

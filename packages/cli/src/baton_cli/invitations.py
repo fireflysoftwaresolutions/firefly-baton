@@ -94,13 +94,13 @@ def _invited_by(invitation: Any) -> str:
 def invite_ls(context: Context, options: argparse.Namespace) -> int:
     with _admin_client(context, "ls") as client:
         try:
-            invitations = list(client.iterate(client.list_invitations, as_of=options.as_of))
+            invitations = list(client.iterate(client.list_invitations))
         except BatonProblemError as problem:
             if problem.slug != "forbidden":
                 raise
             return _not_admin(context, problem, "ls")
         named = any(invitation.get("team") for invitation in invitations)
-        teams = _team_names(client, as_of=options.as_of) if named else {}
+        teams = _team_names(client) if named else {}
     rows = [
         [
             invitation["id"],
@@ -116,9 +116,9 @@ def invite_ls(context: Context, options: argparse.Namespace) -> int:
     return DONE
 
 
-def _team_names(client: BatonClient, *, as_of: str | None) -> dict[str, str]:
-    """Team names at the moment the invitations are read."""
-    return {team["id"]: team["name"] for team in client.iterate(client.list_teams, as_of=as_of)}
+def _team_names(client: BatonClient) -> dict[str, str]:
+    """Team names as they are now: invitations keep no history, so they are always read now too."""
+    return {team["id"]: team["name"] for team in client.iterate(client.list_teams)}
 
 
 def invite_add(context: Context, options: argparse.Namespace) -> int:
@@ -243,7 +243,6 @@ def register(commands: Commands) -> None:
         "ls",
         "the open invitations, newest first: email, role, team, who invited and when each expires",
         invite_ls,
-        read=True,
     )
     listing.epilog = (
         "exit codes: 0 listed, also when none is open; 2 refused (not an admin, no admin token: baton login\n"
