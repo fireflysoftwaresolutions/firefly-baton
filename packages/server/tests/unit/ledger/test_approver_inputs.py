@@ -128,6 +128,23 @@ async def test_a_reader_who_cannot_see_the_project_gets_no_inputs(harness: Harne
     assert await harness.api.approver_inputs(principal(OUTSIDER), STEP, harness.project, BEN) is None
 
 
+PROJECTLESS = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000003")
+
+
+async def test_a_step_of_a_run_in_no_project_answers_its_inputs_to_any_member_of_the_organization(
+    harness: Harness,
+) -> None:
+    """A run need not be in a project, and nothing about its results then depends on a project role: Olga, who sees
+    none of the study's project, reads the inputs Ben wrote for a step of such a run in her own approval request."""
+    harness.execution.sites[PROJECTLESS] = dataclasses.replace(harness.execution.sites[STEP], project_id=None)
+    notes = await source(harness, "fees-notes.md", project=False)
+    summary = await source(harness, "summary.md", step=PROJECTLESS)
+    await derive(harness, summary, notes)
+    found = await harness.api.approver_inputs(principal(OUTSIDER), PROJECTLESS, None, BEN)
+    assert found is not None, "no project role decides what a run in no project shows"
+    assert (found["inputs"], found["wrote_count"]) == (1, 1)
+
+
 async def test_the_requester_wrote_none_of_the_inputs(harness: Harness, study: Study) -> None:
     assert await inputs_of(harness, LEA) == {"inputs": 2, "wrote_count": 0, "wrote": [], "produced": []}
 
