@@ -41,14 +41,14 @@ NO_MCP_SERVER = (
 )
 """Codex's helper without ``--url`` would follow the default login to another server after a logout or a login."""
 REFUSED_SESSION_TOKEN = frozenset({"session-ended", "token-expired", "token-revoked"})
+"""The server's answers to a session token that never works again: the session ended (409), or the token expired or
+was revoked (401)."""
 NO_MCP_SESSION_FROM_ENVIRONMENT = (
     "baton: mcp-headers prints no token while BATON_TOKEN is set; unset it where the agent host runs"
 )
 MCP_SESSIONS_LOCK = "mcp-sessions.lock"
 HOST_SESSION_WAIT = 10.0
 """How long a header helper run waits for another run's start of a host session: the client's own read timeout."""
-"""The server's answers to a session token that never works again: the session ended (409), or the token expired or
-was revoked (401)."""
 PRINTABLE, REFUSED, DIRECT = "printable", "refused", "direct"
 """What the check of a stored session token found (:func:`_check_token`)."""
 
