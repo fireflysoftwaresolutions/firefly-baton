@@ -83,12 +83,12 @@ from baton_server.coordination.domain.scope import (
     PathCheck,
     RequestDecision,
     auto_mode_for,
-    blocked,
     check_paths,
     check_resource,
     decide_request,
     due,
     lease_class_of,
+    promotions,
     scope_of,
 )
 from baton_server.coordination.domain.targets import (
@@ -537,29 +537,32 @@ class ClaimService:
         return [claim for claim, _ in found]
 
     async def _promote(self, scope: ClaimScope, anchor: Claim, work: _Work, freed: Sequence[Claim]) -> None:
-        """P8: every waiting claim of the scope in queue order. A waiter that overlaps a claim ended in this
-        transaction is decided on a fresh read of its own conflict candidates, the due ones expired first, never on
-        the candidates of the request or claim that ended; any other waiter is still blocked by what blocked it, so
-        it stays without a read. A waiter that stays blocks the later waiters it conflicts with (no overtaking)."""
+        """P8: every waiting claim of the scope in queue order, decided by the domain's ``promotions``. A waiter that
+        overlaps a claim ended in this transaction is decided on a fresh read of its own conflict candidates, the due
+        ones expired first, never on the candidates of the request or claim that ended; any other waiter is still
+        blocked by what blocked it, so it stays without a read. A waiter that stays blocks the later waiters it
+        conflicts with (no overtaking), and a waiter granted here blocks those it conflicts with."""
         now = scope.decided_at
         ended = list(freed)
-        still: list[Claim] = []
+        waiters: list[Claim] = []
+        held: dict[uuid.UUID, Claim] = {}
+        staying: set[uuid.UUID] = set()
         for waiter in await self._reader.queue(work.org_id, anchor):
             if waiter.state is not ClaimState.WAITING:
                 continue
             if expired := await self._expire_due(scope, [waiter], work):
                 ended.extend(expired)
                 continue
+            waiters.append(waiter)
             if not any(waiter.overlaps(claim) for claim in ended):
-                still.append(waiter)
+                staying.add(waiter.id)
                 continue
             candidates = await self._candidates(scope, waiter)
             others = [claim for claim in candidates if claim.id != waiter.id]
             ended.extend(await self._expire_due(scope, others, work))
             candidates.extend(claim for claim in others if claim not in candidates)  # a claim sent back (R35.7)
-            if blocked(waiter, candidates, still, now):
-                still.append(waiter)
-                continue
+            held.update((claim.id, claim) for claim in candidates if claim.state is not ClaimState.WAITING)
+        for waiter in promotions([*held.values(), *waiters], now, staying=staying):
             policy = await self._policy(work.org_id, waiter.project_id)
             token = await scope.next_fencing_token()
             work.add(

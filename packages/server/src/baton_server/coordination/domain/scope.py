@@ -8,7 +8,8 @@ the database, so the procedures are tested directly, including the mutual-exclus
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterable, Sequence
+import uuid
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -141,24 +142,22 @@ def queued_behind(claim: Claim, earlier: Claim) -> bool:
     return earlier.id != claim.id and earlier.overlaps(claim) and not compatible(claim.mode, earlier.mode)
 
 
-def blocked(waiter: Claim, candidates: Sequence[Claim], earlier: Sequence[Claim], now: dt.datetime) -> bool:
-    """P8 for one waiter: a live granted claim of another holder among the waiter's own conflict candidates
-    conflicts with it, or it queues behind an earlier waiter still waiting (no overtaking, R7.1, its own holder's
-    included); all its patterns must be free (R7.5)."""
-    held = (claim for claim in candidates if claim.id != waiter.id and claim.live(now))
-    return any(waiter.conflicts_with(claim) for claim in held) or any(queued_behind(waiter, other) for other in earlier)
-
-
-def promotions(candidates: Sequence[Claim], now: dt.datetime) -> list[Claim]:
+def promotions(
+    candidates: Sequence[Claim], now: dt.datetime, *, staying: Collection[uuid.UUID] = frozenset()
+) -> list[Claim]:
     """P8: waiters to grant, in order; a waiter that stays blocks later waiters that queue behind it (no
-    overtaking, its own holder's later waiters included)."""
+    overtaking, its own holder's later waiters included), and a granted one blocks those it conflicts with.
+    ``staying``: waiters that stay whatever ``candidates`` hold, since nothing near them ended and their blockers
+    were not read again; they still block the waiters behind them."""
     granted, waiting = _active(candidates, now)
     held = list(granted)
     still_waiting: list[Claim] = []
     chosen: list[Claim] = []
     for waiter in waiting:
-        blocked = any(waiter.conflicts_with(claim) for claim in held) or any(
-            queued_behind(waiter, earlier) for earlier in still_waiting
+        blocked = (
+            waiter.id in staying
+            or any(waiter.conflicts_with(claim) for claim in held)
+            or any(queued_behind(waiter, earlier) for earlier in still_waiting)
         )
         if blocked:
             still_waiting.append(waiter)
