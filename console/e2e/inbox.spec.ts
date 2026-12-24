@@ -24,6 +24,52 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');
   });
 
+  test('keeps the side column and an open sheet whole while a long inbox scrolls to its end', async ({page, world, isMobile}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_handoff');
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeVisible();
+    const viewport = page.viewportSize()!;
+    // The inbox is longer than the screen, so the page itself scrolls.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(viewport.height);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    if (!isMobile) {
+      // The side column fills the screen below the header at the end of the page, as at its top.
+      const header = (await page.locator('header.top').boundingBox())!;
+      const side = (await page.locator('.app > nav.side').boundingBox())!;
+      expect(Math.abs(side.y - (header.y + header.height))).toBeLessThanOrEqual(1);
+      expect(side.y + side.height).toBeGreaterThanOrEqual(viewport.height - 1);
+    }
+    // The sheet's actions stay on screen.
+    await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeInViewport({ratio: 1});
+    await expect(sheet.getByRole('button', {name: 'Decline…'})).toBeInViewport({ratio: 1});
+  });
+
+  test('paints the side column the whole height of a full-page capture, as the screen shows it while scrolling', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A phone has no side column.');
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    await expect(page.getByRole('region', {name: 'Waiting for you'})).toBeVisible();
+    const shot = await page.screenshot({fullPage: true});
+    // The picture's pixel near its bottom, inside the side column, read in the page (no image library needed).
+    const {height, below} = await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const [r, g, b] = context.getImageData(40, image.height - 20, 1, 1).data;
+      return {height: image.height, below: `rgb(${r}, ${g}, ${b})`};
+    }, shot.toString('base64'));
+    expect(height).toBeGreaterThan(page.viewportSize()!.height);
+    const column = await page.evaluate(() => getComputedStyle(document.querySelector('.app > nav.side')!).backgroundColor);
+    expect(below).toBe(column);
+  });
+
   test('names who sent each row whole, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');

@@ -38,6 +38,9 @@ bt-icon{flex:none;vertical-align:-3px}
 
 /* ------------------------------------------------------------ shell: header, sidebar, rail */
 .app{display:grid;grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:var(--layout-header) auto 1fr;min-height:100vh}
+/* The side column's ground and edge, drawn on the shell the page's whole height: the sticky column covers it while
+   scrolling, and a full-page capture, which paints sticky parts at the top only, still shows one column. */
+.app{background:linear-gradient(to right,var(--sunken) calc(var(--side) - 1px),var(--line) calc(var(--side) - 1px) var(--side),transparent var(--side)) no-repeat}
 :root[data-as-of] .app{grid-template-rows:var(--layout-header) auto 1fr}
 .top{grid-column:1/-1;grid-row:1;position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:var(--space-3);height:var(--layout-header);padding:0 var(--space-4);background:var(--surface);border-bottom:1px solid var(--line)}
 .asof{grid-row:2}
@@ -321,7 +324,11 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 .sheet-body{display:grid;gap:var(--space-6);padding:var(--space-6)}
 .sheet-body h3{font:var(--type-label);color:var(--muted);margin-bottom:var(--space-2)}
 .sheet-foot{position:sticky;bottom:0;display:flex;gap:var(--space-2);justify-content:flex-end;padding:var(--space-3) var(--space-6);background:var(--raised);border-top:1px solid var(--line)}
-@media (min-width:1100px){.app.sheet-beside main{margin-right:var(--layout-sheet)}}
+@media (min-width:1100px){
+  .app.sheet-beside main{margin-right:var(--layout-sheet)}
+  /* A sheet beside the content is fixed: its ground and edge run the page's whole height too, for full-page captures. */
+  .app.sheet-beside{background:linear-gradient(to right,var(--sunken) calc(var(--side) - 1px),var(--line) calc(var(--side) - 1px) var(--side),transparent var(--side)) no-repeat,linear-gradient(to left,var(--raised) calc(var(--layout-sheet) - 1px),var(--border) calc(var(--layout-sheet) - 1px) var(--layout-sheet),transparent var(--layout-sheet)) no-repeat}
+}
 .palette{margin:var(--space-16) auto auto;width:min(40rem,calc(100vw - 32px));max-height:min(32rem,76dvh);overflow:hidden;display:none}
 .palette[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 .palette:modal{max-height:min(32rem,76dvh)}
