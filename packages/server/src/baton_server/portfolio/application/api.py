@@ -293,7 +293,7 @@ class PortfolioApi:
     ) -> frozenset[uuid.UUID]:
         """The active members who lead the project's owning team, restricted to ``among`` when given: who gives an
         approval by lead (D881). A grant, even of maintainer, never makes a lead."""
-        return await self._service.access.team_leads(org_id, project_id, among)
+        return await self._service.access.project_leads(org_id, project_id, among)
 
     async def audience(
         self,

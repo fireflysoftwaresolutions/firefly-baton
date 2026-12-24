@@ -320,6 +320,21 @@ async def test_the_holders_of_a_project_role_are_its_teams_people_and_its_grants
     assert await api.members_with_role(ORG, uuid.UUID(int=1), ProjectRole.VIEWER) == frozenset()
 
 
+async def test_the_leads_of_a_project_are_its_teams_active_leads_never_a_granted_maintainer(harness: Harness) -> None:
+    """Who gives an approval by lead (D881): Ana leads the payments team, Carl maintains its project by a grant, and
+    Dana led the team until she left the organization."""
+    project_id = await harness.register(visibility="team")
+    await harness.service.put_grant(principal(ANA), project_id, CARL, role="maintainer", reason=REASON)
+    dana = uuid.UUID(int=0xDA)
+    harness.directory.person(dana, "Dana")
+    harness.directory.people[dana] = dataclasses.replace(harness.directory.people[dana], former=True)
+    harness.directory.join(dana, PAYMENTS_TEAM, "lead")
+    api = PortfolioApi(harness.service)
+    assert await api.leads_of(ORG, project_id) == {ANA}
+    assert await api.leads_of(ORG, project_id, among=[BEN, CARL, dana]) == frozenset()
+    assert await api.leads_of(ORG, uuid.UUID(int=1)) == frozenset()
+
+
 async def test_the_audience_of_projects_is_who_may_see_one_of_them_without_auditors(harness: Harness) -> None:
     team_project = await harness.register(visibility="team")
     open_project = await harness.register(key="acme/ledger", visibility="organization")

@@ -124,7 +124,7 @@ class ProjectAccess:
                 held.add(member_id)
         return frozenset(held)
 
-    async def team_leads(
+    async def project_leads(
         self, org_id: uuid.UUID, project_id: uuid.UUID, among: Collection[uuid.UUID] | None
     ) -> frozenset[uuid.UUID]:
         """The active members who lead the project's owning team (R2.11, R2.12), restricted to ``among`` when given:
