@@ -236,6 +236,16 @@ test.describe('Live', () => {
     await expect(page.getByRole('heading', {name: 'How sessions get here'})).toBeVisible();
   });
 
+  test('offers Connect in your chats once on an empty Live, as its one amber action', async ({page, world}) => {
+    await world('empty', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    await expect(page.getByRole('heading', {name: 'How sessions get here'})).toBeVisible();
+    await expect(page.locator('bt-banner').filter({hasText: 'yet'})).toContainText('Connect Claude in your chats');
+    const connect = page.getByRole('main').getByRole('link', {name: 'Connect in your chats'});
+    await expect(connect).toHaveCount(1);
+    await expect(connect).toHaveClass(/primary/);
+  });
+
   test('loads in the people cards’ skeleton, with no headings in it', async ({page, world}) => {
     await world('slow', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

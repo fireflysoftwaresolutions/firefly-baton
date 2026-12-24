@@ -109,7 +109,10 @@
   @if (report() && !time.active() && needsLoaded() && noAgent()) {
     <bt-banner class="region" tone="info" icon="plug" live="none" [heading]="'You have no agent in ' + scopeName() + ' yet'">
       Connect Claude in your chats to see who works here and take your part of the work from a chat or Cowork. Nothing to install.
-      <a actions class="btn" routerLink="/my-agents" [queryParams]="{connect: 'chats'}">Connect in your chats</a>
+      <!-- An empty Live has the action, in amber, under How sessions get here: one Connect in your chats a view. -->
+      @if (rows().length || people().length) {
+        <a actions class="btn" routerLink="/my-agents" [queryParams]="{connect: 'chats'}">Connect in your chats</a>
+      }
     </bt-banner>
   }
 
