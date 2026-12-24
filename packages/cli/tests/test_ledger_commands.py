@@ -145,27 +145,73 @@ def test_the_export_file_is_the_owners_alone_under_the_usual_umask(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+@pytest.mark.parametrize(
+    "refusal",
+    [errno.EPERM, errno.ENOTSUP, errno.EINVAL],
+    ids=["a file of another owner", "a file system without modes", "a file system that refuses the mode"],
+)
 def test_an_export_over_a_file_that_cannot_be_made_the_owners_alone_leaves_it_as_it_was(
-    baton: Baton, api: ApiServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    baton: Baton, api: ApiServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: int
 ) -> None:
-    """A file the user can write but does not own refuses fchmod with EPERM: the export stops before it empties it."""
+    """A file the user can write but does not own refuses fchmod with EPERM, and a network or FUSE file system with
+    ENOTSUP or EINVAL: the export stops before it empties the file, and says so in place of a traceback."""
     api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
     api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
     target = tmp_path / "shared.jsonl"
     target.write_text("a colleague's export\n", encoding="utf-8")
 
-    def not_the_owner(descriptor: int, mode: int) -> None:
-        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+    def refused(descriptor: int, mode: int) -> None:
+        raise OSError(refusal, os.strerror(refusal))
 
-    monkeypatch.setattr(os, "fchmod", not_the_owner)
+    monkeypatch.setattr(os, "fchmod", refused)
 
     code, _, err = baton("export", "--output", str(target))
 
     assert (code, target.read_text(encoding="utf-8")) == (2, "a colleague's export\n")
     assert err == (
-        f"baton: cannot make {target} readable by you only ({os.strerror(errno.EPERM)}), so it is left as it was: "
+        f"baton: cannot make {target} readable by you only ({os.strerror(refusal)}), so it is left as it was: "
         "write the export to a file of your own\n"
     )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file descriptors")
+@pytest.mark.parametrize("output", ["/dev/stdout", "the file stdout is redirected to"])
+def test_an_export_to_the_file_stdout_appends_to_keeps_what_it_holds(
+    baton: Baton, api: ApiServer, tmp_path: Path, output: str
+) -> None:
+    """`baton journal export --output /dev/stdout >> export.log` appends, as the shell's redirect says: the export
+    neither empties the log nor changes its mode, whichever name it is given."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    log = tmp_path / "export.log"
+    log.write_text("earlier log line\n", encoding="utf-8")
+    log.chmod(0o644)
+    target = "/dev/stdout" if output == "/dev/stdout" else str(log)
+    stdout = os.dup(1)
+    with log.open("a", encoding="utf-8") as appended:
+        os.dup2(appended.fileno(), 1)
+        try:
+            code, _, _ = baton("export", "--output", target)
+        finally:
+            os.dup2(stdout, 1)
+            os.close(stdout)
+
+    assert code == 0
+    assert log.read_text(encoding="utf-8").splitlines() == ["earlier log line", *export_lines()]
+    assert stat.S_IMODE(log.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_an_empty_export_over_a_file_leaves_it_empty(baton: Baton, api: ApiServer, tmp_path: Path) -> None:
+    """The file holds what the export holds, nothing of what was there before, even when the range is empty."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "", raw=True)
+    target = tmp_path / "acme.jsonl"
+    target.write_text("an older export\n", encoding="utf-8")
+
+    code, _, _ = baton("export", "--output", str(target))
+
+    assert (code, target.read_bytes()) == (0, b"")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX devices")

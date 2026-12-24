@@ -175,19 +175,25 @@ def _owner_only(target: Path) -> TextIO:
     """``target``, emptied and open to write, that only its owner can read, whatever the umask: an export can hold
     reasons members wrote. A new file is created 0600, never changed after, so no other account can open it even while
     it is empty and keep reading it; a file there before keeps its own mode on open, so it is made 0600 before the
-    first line, and emptied only then: a file the user can write but does not own refuses the mode (EPERM) and is left
-    as it was. A pipe or a device, such as ``/dev/stdout``, keeps its mode."""
+    first line, and emptied only then: a file whose mode cannot be set (EPERM for another owner's file, ENOTSUP or
+    EINVAL on some network and FUSE file systems) is left as it was. A pipe or a device keeps its mode. The file stdout
+    or stderr already writes, as ``--output /dev/stdout >> export.log`` makes it, is written through that stream's own
+    descriptor, as the shell's redirect says (appending after what it holds), and keeps its mode."""
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
     try:
         descriptor, existed = os.open(target, flags | os.O_EXCL, 0o600), False
     except FileExistsError:
         descriptor, existed = os.open(target, flags, 0o600), True
     try:
-        if existed and stat.S_ISREG(os.fstat(descriptor).st_mode):
+        if existed and (stream := _standard_stream(descriptor)) is not None:
+            shared = os.dup(stream)  # /dev/stdout opens the file anew on Linux, at its start and without O_APPEND
+            os.close(descriptor)
+            descriptor = shared
+        elif existed and stat.S_ISREG(os.fstat(descriptor).st_mode):
             if os.name == "posix":
                 try:
                     os.fchmod(descriptor, 0o600)
-                except PermissionError as refused:
+                except OSError as refused:
                     raise CommandError(
                         f"cannot make {target} readable by you only ({refused.strerror}), so it is left as it was: "
                         "write the export to a file of your own"
@@ -197,6 +203,18 @@ def _owner_only(target: Path) -> TextIO:
     except BaseException:
         os.close(descriptor)
         raise
+
+
+def _standard_stream(descriptor: int) -> int | None:
+    """Stdout's or stderr's descriptor when ``descriptor`` is the same file, otherwise None."""
+    opened = os.fstat(descriptor)
+    for stream in (1, 2):
+        try:
+            if os.path.samestat(opened, os.fstat(stream)):
+                return stream
+        except OSError:  # that stream is closed
+            continue
+    return None
 
 
 def verify_state(context: Context, options: argparse.Namespace) -> int:
