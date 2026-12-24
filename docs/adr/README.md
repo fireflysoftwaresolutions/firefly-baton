@@ -27,7 +27,7 @@ its options and mark the old one superseded.
 | [0019](0019-packaging-for-agent-hosts.md) | v1 host packages: Claude Code and Codex plugins, one skill, the ChatGPT app, SDK helpers; no Desktop extension | Accepted, amended by 0050 |
 | [0020](0020-identifiers.md) | TypeID-style ids for platform records, devkit short ids for items, plans and lessons | Accepted |
 | [0021](0021-search-on-postgresql.md) | Search on PostgreSQL full-text and trigram indexes | Accepted |
-| [0022](0022-client-platforms.md) | Client platforms macOS, Windows and Linux | Accepted |
+| [0022](0022-client-platforms.md) | Client platforms macOS, Windows and Linux | Accepted, amended by 0039 and 0054 |
 | [0023](0023-individual-plans-only.md) | v1 runs on individual Claude and ChatGPT plans only | Accepted |
 | [0024](0024-agent-held-tokens-and-step-up.md) | Tokens agents hold never carry admin; connector header tokens; rotation reuse; replay re-issues | Accepted, amended by 0049 |
 | [0025](0025-others-history-and-personal-data-in-shared-records.md) | Others' activity history, personal data out of hashed records, the member's export | Accepted, amended by decision record P-iicxjj155ime (export coverage) |
@@ -59,3 +59,4 @@ its options and mark the old one superseded.
 | [0051](0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md) | Refused sign-ins in the journal; http issuers only for the emulation's hosts; requiring a provider moves no suspension deadline; `item.lock_changed` keeps state verification true; one 2,000-character limit and cut order for the session-start text | Accepted, amended by 0052 |
 | [0052](0052-what-a-revocation-ends-and-a-members-email-at-a-join.md) | A revocation ends the revoked credential's sessions and every claim they hold, carried ones included, while parked claims and locks stay with the member; the receiver of a handoff that lost claims gets one notice; an identity with an active member's email joins nobody and is pointed to a link | Accepted |
 | [0053](0053-the-broker-signs-es256-until-a-post-quantum-signature-is-usable.md) | The broker's ID tokens stay ES256 on P-256 in v1; ES384 is no step on the way, and the move goes to ML-DSA once JOSE, the signer library and Keycloak all accept it | Accepted |
+| [0054](0054-clients-ship-from-the-github-release-never-an-index.md) | The clients ship from the GitHub release and never from a package index: wheels that name each other by URL and hash, install scripts that check every file's hash, cloud setups and programs on the same files, attested releases that cannot change | Accepted |

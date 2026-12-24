@@ -1,6 +1,6 @@
 # ADR 0022: Client platforms macOS, Windows and Linux
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0039 and 0054
 - **Date:** 2026-12-21
 - **Deciders:** Software architect (The Architect); approved by the tech lead (Morpheus); DevEx engineer (Kid) and Release engineer (Link) consulted
 - **Applies:** R39 (spec v5, D33), D34; settles OQ-37 and, with the Release engineer, OQ-38
@@ -61,8 +61,9 @@ process and shared by cloned machines. GitHub-hosted macOS and Windows runners h
    required (the Microsoft Store Python virtualizes `AppData`).
 9. **Repository identity** is the project and the normalized remote, never an absolute path (one repository can be
    `C:\src\repo`, `/mnt/c/src/repo` and `\\wsl.localhost\Ubuntu\home\u\repo`).
-10. **Distribution:** PyPI with trusted publishing and attestations, installed with `uv tool install
-    firefly-baton-cli` (or pipx) on all three systems, plus a Homebrew tap. winget, Scoop and frozen binaries wait.
+10. **Distribution:** replaced by [ADR 0054](0054-clients-ship-from-the-github-release-never-an-index.md): the
+    clients ship from the GitHub release, never from a package index, and the CLI installs with the release's install
+    scripts on all three systems, plus a Homebrew tap. winget, Scoop and frozen binaries wait.
 11. **Background heartbeat** started detached (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` on Windows, a new
     session elsewhere), watching the host process by id; Codex kills a hook's process tree on timeout, so the
     heartbeat is started through a process that leaves the hook's job object (`CREATE_BREAKAWAY_FROM_JOB`, falling
@@ -95,3 +96,5 @@ process and shared by cloned machines. GitHub-hosted macOS and Windows runners h
 - macOS runner minutes cost about ten times Linux minutes; the nightly split keeps the bill bounded.
 
 > **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): `baton watch` runs on macOS, Windows and Linux as a per-user agent.
+>
+> **Amended by [ADR 0054](0054-clients-ship-from-the-github-release-never-an-index.md)** (2026-12-24): decision 10, distribution from the GitHub release instead of PyPI.

@@ -1,8 +1,10 @@
 # Packaging for agent hosts
 
-What baton ships for each surface in v1 (D25), and where it lives in the repository. Decisions:
-[ADR 0019](../docs/adr/0019-packaging-for-agent-hosts.md), [ADR 0022](../docs/adr/0022-client-platforms.md).
-Implementer: DevEx engineer (Kid), the `packaging` step; files under `integrations/`.
+What baton ships for each surface in v1 (D25), where it lives in the repository, and how the clients reach people and
+programs: from the GitHub release, never from a package index ([Distribution](#distribution)). Decisions:
+[ADR 0019](../docs/adr/0019-packaging-for-agent-hosts.md), [ADR 0022](../docs/adr/0022-client-platforms.md),
+[ADR 0054](../docs/adr/0054-clients-ship-from-the-github-release-never-an-index.md). Implementers: the DevEx engineer
+(Kid) for the files under `integrations/` and the CLI, the Release engineer (Link) for the release files.
 
 ## Artifacts
 
@@ -10,10 +12,10 @@ Implementer: DevEx engineer (Kid), the `packaging` step; files under `integratio
 | --- | --- | --- |
 | Claude Code plugin `baton` | `integrations/claude-code-plugin/` | `.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`, `skills/baton/SKILL.md`, `commands/` |
 | Claude Code marketplace | `integrations/claude-code-marketplace/.claude-plugin/marketplace.json` | One entry: the plugin, pinned to a release tag |
-| Claude Code web and cloud | `integrations/claude-code-cloud/` | `.claude/settings.json` hooks and `.mcp.json` to commit in a repository, the connector-token note (no runner identity in v1, ADR 0041), the network allowlist entry |
+| Claude Code web and cloud | `integrations/claude-code-cloud/` | `setup.sh`, the environment's setup script ([cloud environments](#cloud-environments)); `.claude/settings.json` hooks and `.mcp.json` to commit in a repository, the connector-token note (no runner identity in v1, ADR 0041), the network allowlist |
 | Codex plugin `baton` | `integrations/codex-plugin/` | `.codex-plugin/plugin.json` (the legacy layout: the Agent Plugins format's `mcp.json` takes only `url` and `headers`, D301), `skills/baton/SKILL.md`, an AGENTS.md snippet; no hooks and no MCP server, which `baton hooks install --codex` writes (D312) |
 | Codex marketplace | `integrations/codex-marketplace/.agents/plugins/marketplace.json` | One entry: the plugin |
-| Codex cloud setup | `integrations/codex-cloud/setup.sh` | Installs the CLI and the git hooks in the environment |
+| Codex cloud setup | `integrations/codex-cloud/setup.sh` | Runs the release's `install.sh` of its tag, checked by hash ([cloud environments](#cloud-environments)), and installs the git hooks |
 | Portable skill | `integrations/skill/baton/SKILL.md` (+ `references/`) | The one source of the skill; copied into both plugins at build time |
 | ChatGPT app definition | `integrations/chatgpt-app/` | App metadata (name, description, icons from `brand/`), the MCP URL, auth notes, tool list check |
 | Claude connector guide | `integrations/claude-connector/README.md` | How a member adds the connector to their own Claude account (R40): OAuth with dynamic registration by default, `baton-claude` as the public fallback client (D48), or a connector token from the console sent as a fixed bearer header (D45); and how they upload the skill |
@@ -202,7 +204,243 @@ request. The summary and the annotations never print the head branch's name. `--
 (`unreachable` or `no_token`), `on_unreachable` and `fork` to `decision`, `text` and `results`; `decision` is `null`
 when baton gave no answer. [ADR 0027](../docs/adr/0027-pull-request-check.md) has the rules.
 
+## Distribution
+
+The clients are never published to PyPI or any other index ([ADR 0054](../docs/adr/0054-clients-ship-from-the-github-release-never-an-index.md)).
+Every client file is a file of the GitHub release, and no installer ever resolves `firefly-baton-protocol`,
+`firefly-baton-sdk`, `firefly-baton-devkit-import` or `firefly-baton-cli` by name: anyone could register those names
+on an index. Third-party packages come from PyPI, each pinned by hash from uv.lock. `<V>` is the release's version
+(`26.12.0`) and `<base>` is `https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v<V>`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/diagrams/client-install-chain-dark.svg">
+  <img src="../docs/images/diagrams/client-install-chain-light.svg" alt="The paste command fetches the release's install script, which checks the pinned uv and the release's requirements file by SHA-256, then installs baton's four wheels from the release and third-party wheels from PyPI, every file by hash; no index is asked for baton's names." width="100%">
+</picture>
+
+### Release files
+
+| File | What it is |
+| --- | --- |
+| `firefly_baton_<name>-<V>-py3-none-any.whl`, `firefly_baton_<name>-<V>.tar.gz` | The four distributions (`protocol`, `sdk`, `devkit_import`, `cli`) as wheel and sdist |
+| `firefly-baton-cli-requirements.txt` | Every package an install of the CLI holds, each with its hashes ([the requirements file](#the-requirements-file)) |
+| `install.sh`, `install.ps1` | The CLI's installers for macOS and Linux, and for Windows 11 ([the install scripts](#the-install-scripts)) |
+| `<integration>-<V>.zip` | The integrations people install from a file, as today; the two cloud zips carry stamped setup scripts ([cloud environments](#cloud-environments)) |
+| `firefly-baton-server-<V>.spdx.json`, `firefly-baton-server-<V>.image.txt` | The server image's SBOM and its digest reference on ghcr.io, as today |
+| `SHA256SUMS`, `SHA256SUMS.sigstore.json` | The SHA-256 of every file above, and its keyless cosign signature by the release workflow at the tag |
+
+Every file also has a build provenance attestation in the repository's attestation store
+(`gh attestation verify <file> --repo fireflysoftwaresolutions/firefly-baton`). The release is created as a draft,
+filled, attested and then published; the repository has immutable releases on, so no published file and no release
+tag can change. A wrong release is followed by a new patch release.
+
+### Wheel metadata
+
+In each wheel and sdist of a release, a dependency on another of the four is a direct reference to that file on the
+same release, with its SHA-256 as a fragment:
+
+```text
+Requires-Dist: firefly-baton-protocol @ <base>/firefly_baton_protocol-<V>-py3-none-any.whl#sha256=<64 hex>
+```
+
+| Distribution | Its references |
+| --- | --- |
+| `firefly-baton-protocol` | none |
+| `firefly-baton-sdk` | protocol |
+| `firefly-baton-devkit-import` | protocol, SDK |
+| `firefly-baton-cli` | protocol, SDK; the `devkit` extra: devkit importer |
+
+Each `pyproject.toml` keeps `==<V>` pins, which the workspace resolves to its members. The release build writes the
+references in the build's copy of the source, in the order of the table, each with the SHA-256 of the wheel it has
+just built. The check of a release refuses a distribution whose reference to one of the four is an `==` pin, another
+URL, or a hash other than that of the release's wheel.
+
+### The requirements file
+
+`firefly-baton-cli-requirements.txt` has the same name in every release. It lists:
+
+- the four distributions by URL, each with the SHA-256 of its wheel:
+  `firefly-baton-cli @ <base>/firefly_baton_cli-<V>-py3-none-any.whl --hash=sha256:<64 hex>`;
+- every package the CLI and both its extras (`devkit`, `watch`) install on macOS, Windows and Linux, from uv.lock
+  with `uv export`: `name==version`, the marker of a package only some systems need, and the hash of each of its
+  files.
+
+It is installed only with `--require-hashes --only-binary :all:` (`uv pip install`, or `pip install` for a person
+without uv), so a file whose hash is not listed, and any sdist, never installs. `--find-links`, `--constraints`,
+`uv tool install` and pipx are no install paths: uv 0.13.7's `uv tool install` checks no hash, and pip in hash mode
+refuses the CLI's URL beside a constraints file.
+
+### The install scripts
+
+The paste commands, the same for every release:
+
+| System | Install, and upgrade to the newest release |
+| --- | --- |
+| macOS, Linux | `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh \| sh` |
+| Windows 11 (PowerShell) | `irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 \| iex` |
+
+A given release: `releases/download/v<V>/` instead of `releases/latest/download/`. Organizations that check the
+script first download it with `gh release download v<V> --repo fireflysoftwaresolutions/firefly-baton --pattern
+install.sh`, run `gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton`, then run it.
+
+Each script is written for one release and embeds three things: `<V>`, the SHA-256 of that release's
+`firefly-baton-cli-requirements.txt`, and the SHA-256 of uv 0.13.7's archive for each platform it serves:
+
+| Platform | uv archive | SHA-256 |
+| --- | --- | --- |
+| macOS arm64 | `uv-aarch64-apple-darwin.tar.gz` | `81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731` |
+| macOS x86_64 | `uv-x86_64-apple-darwin.tar.gz` | `20c47e4c1f630b8abaff8c291fa9b9aa300fef92c4fbff95adf198b55287cda7` |
+| Linux x86_64 (glibc 2.31 or later) | `uv-x86_64-unknown-linux-gnu.tar.gz` | `c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83` |
+| Linux arm64 (glibc 2.31 or later) | `uv-aarch64-unknown-linux-gnu.tar.gz` | `71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc` |
+| Windows x86_64 | `uv-x86_64-pc-windows-msvc.zip` | `0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021` |
+| Windows arm64 | `uv-aarch64-pc-windows-msvc.zip` | `505d9e65e7692bac3ddf98c66754aa26c5050c409c184af30a881a0a72cc85e3` |
+
+The archives come from `https://github.com/astral-sh/uv/releases/download/0.13.7/`. The script never runs another uv,
+and it has no setting that changes where it downloads from.
+
+What a script does, in this order. Its body is one function (one script block in `install.ps1`) called on its last
+line, so a truncated download runs nothing:
+
+1. For its own calls it drops every `UV_*` and `PIP_*` variable, and it runs uv with `--no-config`, so no setting of
+   the person's or an agent's can turn off hashes, allow an sdist, or name another index.
+2. It refuses a platform outside the table (exit 3).
+3. It downloads uv's archive for the platform into `<root>/uv/0.13.7/`, unless the archive there has the embedded
+   hash, checks the hash (exit 4 on a difference) and unpacks it.
+4. It downloads `<base>/firefly-baton-cli-requirements.txt` and checks its SHA-256 against the embedded value (exit
+   4).
+5. With that release installed and running already, it stops here (exit 0, "baton `<V>` is installed").
+6. It creates `<root>/cli/<V>/`, a virtual environment of uv-managed CPython 3.13 (`--managed-python`, kept in
+   `<root>/python/`), and runs `uv pip install --require-hashes --only-binary :all: -r <the checked file>` into it.
+   With `BATON_PYPI_MIRROR` set, that URL is the index for third-party packages (`--default-index`).
+7. It runs the new environment's Python, which must print `<V>` for `importlib.metadata.version("firefly-baton-cli")`,
+   and its `baton --help`. When step 6 or 7 fails, it removes `<root>/cli/<V>/` and leaves the current install as it
+   was (exit 5).
+8. It points `<root>/cli/current` at `<V>`: a symbolic link replaced by a rename on macOS and Linux, a directory
+   junction on Windows.
+9. It writes the launcher: on macOS and Linux a symbolic link `<bin>/baton` to `<root>/cli/current/bin/baton`; on
+   Windows a copy of `<root>\cli\<V>\Scripts\baton.exe` as `<bin>\baton.exe`, the old copy renamed aside first when a
+   running process holds it. A `baton` in `<bin>` that the script did not write (one from `uv tool` or pipx) stops
+   it before any change to `<bin>`, with the command that removes that one (exit 6).
+10. When `<bin>` is not on the `PATH`, it adds it: once, to the profile of the login shell (`~/.zshrc`, `~/.bashrc`
+    or `~/.profile`) on macOS and Linux, to the user's `Path` on Windows; never with `BATON_NO_MODIFY_PATH=1`.
+11. It keeps the current and the previous version under `<root>/cli/` and removes older ones.
+12. It prints the version, the launcher's path, and `baton doctor` as the next command.
+
+Folders (`<root>`, `<bin>`):
+
+| | macOS, Linux | Windows |
+| --- | --- | --- |
+| `<root>` | `${XDG_DATA_HOME:-$HOME/.local/share}/firefly-baton` | `%LOCALAPPDATA%\firefly-baton` |
+| `<bin>` | `$HOME/.local/bin` | `%USERPROFILE%\.local\bin` |
+
+`<root>` holds the installation only (`cli/`, `uv/`, `python/`). The CLI's state, its outage buffer and session
+cache, stays in the data directories of [ADR 0022](../docs/adr/0022-client-platforms.md) decision 8, and the
+credentials in the credential store; neither an upgrade nor an uninstall touches them.
+
+Settings, all optional:
+
+| Variable | Effect |
+| --- | --- |
+| `BATON_INSTALL_DIR` | `<root>` instead of the default (cloud setups use `/opt/firefly-baton`) |
+| `BATON_BIN_DIR` | `<bin>` instead of the default (cloud setups use `/usr/local/bin`) |
+| `BATON_NO_MODIFY_PATH=1` | Never changes a profile or the user's `Path` |
+| `BATON_PYPI_MIRROR` | An `https://` index URL for third-party packages, for organizations that mirror PyPI; every file is still checked by hash, and baton's own files still come from the release. Another scheme is refused (exit 2) |
+| `BATON_ACTION=uninstall` | Runs `baton hooks uninstall` with the current CLI (a failure is reported and the uninstall goes on), then removes `<root>/cli`, `<root>/uv`, `<root>/python` and the launcher, if the script wrote it |
+
+| Exit | When |
+| --- | --- |
+| 0 | Installed, already installed, or uninstalled |
+| 1 | A download failed; the message names the host to allow |
+| 2 | A setting has a wrong value |
+| 3 | The platform is not in the table |
+| 4 | The hash of uv's archive or of the requirements file differs; nothing changed |
+| 5 | The install or its check failed; the current install is kept |
+| 6 | `<bin>` holds a `baton` the script did not write |
+
+The hooks keep a stable launcher (C-DX-01): `baton hooks install` writes the path through `<root>/cli/current/` for a
+launcher inside `<root>/cli/<V>/` when `current` leads to that same file, as it writes a Homebrew keg's path through
+its `opt` link. An upgrade therefore never changes a hook.
+
+`baton doctor` reports how the CLI was installed, from the `direct_url.json` of `firefly-baton-cli`'s installed
+metadata and the installation's path: the install script (the release's wheel URL, under `<root>/cli/`), Homebrew (a
+keg), or a development checkout (editable). It prints the upgrade command of that way: the paste command of the
+system, or `brew upgrade firefly-baton-cli`. An installation with no `direct_url.json`, or one that names no file of
+the release, came from an index by name: doctor reports it as a failure (baton was installed from a package index,
+where anyone can publish its name) with the command that removes it (`uv tool uninstall firefly-baton-cli`,
+`pipx uninstall firefly-baton-cli`, or `pip uninstall`) and the paste command. Messages that tell a person to install
+part of the CLI, such as the devkit importer's, give the paste command, never an index install.
+
+### Programs and the SDK
+
+A program depends on the SDK wheel of a release by URL, with its hash from the release's `SHA256SUMS`; extras go
+before the `@`:
+
+```toml
+[project]
+dependencies = [
+    "firefly-baton-sdk[claude-agent-sdk] @ https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.12.0/firefly_baton_sdk-26.12.0-py3-none-any.whl#sha256=<64 hex>",
+]
+```
+
+The SDK's metadata brings the protocol by URL and hash ([wheel metadata](#wheel-metadata)), and `uv lock` records the
+SHA-256 of both files, which `uv sync --locked` checks. A program on pip lists both wheels by URL with `--hash` and
+installs with `pip install --require-hashes -r`. An upgrade changes the version in the URL, in both places (the tag
+and the file name), and the hash, then locks again. The git tag with `#subdirectory=packages/sdk` is no supported
+source: it builds from source, and its `==` pins would ask an index for the protocol.
+
+### Cloud environments
+
+Both cloud setups run the same `install.sh`. Each release's zip carries a stamped setup script: `BATON_REF` defaults
+to the release's tag and `BATON_INSTALL_SHA256` to the SHA-256 of that tag's `install.sh`. A setup script:
+
+1. refuses a `BATON_REF` that is not a release tag (`vYY.MM.PATCH`), and a `BATON_REF` other than the stamped one
+   without its own `BATON_INSTALL_SHA256`, taken from that release's `SHA256SUMS`;
+2. downloads `https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/<BATON_REF>/install.sh`,
+   checks its SHA-256 and runs it with `BATON_NO_MODIFY_PATH=1`;
+3. Codex cloud (`integrations/codex-cloud/setup.sh`): puts `<bin>` on the `PATH` of later shells and installs the git
+   hooks, as today; Claude Code cloud (`integrations/claude-code-cloud/setup.sh`, run as root before Claude Code
+   starts): sets `BATON_INSTALL_DIR=/opt/firefly-baton` and `BATON_BIN_DIR=/usr/local/bin`, and installs no hooks,
+   which the repository's committed `.claude/settings.json` carries.
+
+The copies under `integrations/` in the repository carry no hash and refuse to run without `BATON_INSTALL_SHA256`;
+people use the release's zip. The network allowlist of a cloud environment:
+
+| Host | For |
+| --- | --- |
+| `github.com` | the release's and uv's download URLs, which redirect |
+| `release-assets.githubusercontent.com` | the release files, uv's archive, and uv's managed CPython (python-build-standalone) |
+| `pypi.org`, `files.pythonhosted.org` | third-party packages, each by hash; or the host of `BATON_PYPI_MIRROR` instead |
+| your baton host | the CLI's calls |
+
+### Homebrew
+
+`packaging/homebrew/formula.py` takes baton's wheels from `--url-base <base>` (the tag's release URL, the default for
+a release) with the SHA-256 of each wheel, and every other package from `files.pythonhosted.org` at the version
+uv.lock pins, as before. Homebrew installs every resource by URL and hash with `--no-deps`, so the formula never asks
+an index for a name. The formula's jobs stay off until the `HOMEBREW_TAP` variable names the tap, and run after the
+release is published and its install checks passed.
+
+### Verification of a release
+
+Before the release is published, each install script, written for a local copy of the release's files (the
+generator's `--url-base`, never a setting of the shipped script), installs the CLI and runs it on Linux, macOS and
+Windows runners; a changed hash of the CLI's wheel, of httpx, or of the requirements file stops it. After it is
+published, a job on each of the three runners runs the system's paste command with the tag's URL in a new home folder
+and checks that `baton` runs at `<V>`; on Linux it also downloads every file and checks it with `gh attestation
+verify`, `SHA256SUMS` and the cosign signature.
+
 ## Changelog
+
+### 2026-12-24: the clients ship from the GitHub release, never from an index
+
+- **Changed:** nothing goes to PyPI ([ADR 0054](../docs/adr/0054-clients-ship-from-the-github-release-never-an-index.md),
+  which replaces ADR 0022 decision 10). The four distributions name each other by the release's wheel URL with its
+  SHA-256; the requirements file names them by URL with `--hash` and is installed only with `--require-hashes`.
+- **Added:** [Distribution](#distribution): the release's files, `install.sh` and `install.ps1` with their paste
+  commands, steps, folders, settings and exit codes; how a program depends on the SDK; the cloud setups' stamped
+  scripts and their network allowlist; the Homebrew formula's wheel URLs; the checks of a release before and after it
+  is published.
+- **Removed:** `uv tool install`, pipx and `--find-links` as install paths; `BATON_CLI_SRC` in the Codex cloud setup,
+  whose local folder install resolved the other three distributions by name.
 
 ### 2026-12-24: the Codex helper never sends `BATON_TOKEN` to another server
 
