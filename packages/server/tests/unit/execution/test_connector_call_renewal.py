@@ -7,6 +7,7 @@ renewal is journaled with, and the work whose locks it was asked to renew.
 """
 
 import dataclasses
+import uuid
 from typing import Any
 
 from baton_server.coordination.application.api import LockCause
@@ -14,6 +15,7 @@ from baton_server.execution.application.commands import TouchSession
 from baton_server.execution.application.handlers import TouchSessionHandler
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.sessions import Liveness
+from baton_server.execution.domain.work import RunMode, Step
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import Principal, Surface
 from packages.server.tests.unit.execution.world import PROJECT, World, device_principal
@@ -61,3 +63,31 @@ async def test_a_cowork_sessions_call_renews_the_lock_of_the_item_its_activity_r
 
     assert world.coordination.worked == [{item: LockCause.ACTIVITY}]
     assert [step[0] for step in units] == ["commit"]
+
+
+async def test_a_cowork_sessions_call_renews_the_lock_of_the_item_whose_run_step_it_runs_with_no_activity() -> None:
+    """Ana's Cowork session runs a step of the item's run and has no activity and no branch: its work is that step
+    alone, and each call still renews the item's lock (cause step)."""
+    world = World()
+    cowork = chat_principal()
+    request = SessionStartRequest(host_kind="mcp:claude-ai", project_id=PROJECT.project_id)
+    session = (await world.sessions.start(cowork, request)).session
+    calling = dataclasses.replace(cowork, session_id=session.id)
+    run = await world.runs.start_run(
+        calling,
+        goal="EU pricing readout",
+        mode=RunMode.AUTO,
+        kind_of_work="market-research",
+        estimate_minutes=60,
+        project_id=PROJECT.project_id,
+        session_id=session.id,
+        steps=(Step(uuid.uuid4(), 0, "Collect the sources"),),
+    )
+    item = world.items.add("RS-ihu5cyodam75")
+    world.state.runs[run.id].item_id = item
+    await world.runs.transition_step(calling, run.id, run.steps[0].id, "start")
+
+    with memory_transactions():
+        await TouchSessionHandler(world.sessions, world.clock).do_handle(TouchSession(calling, session.id))
+
+    assert (session.branch, world.coordination.worked) == (None, [{item: LockCause.STEP}])

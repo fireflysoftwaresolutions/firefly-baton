@@ -19,6 +19,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.api import LedgerApi
+from baton_server.ledger.domain.refs import NodeRef, source_key
 from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_execution_services import device_principal
@@ -190,3 +191,27 @@ async def test_the_results_a_report_counts_since_a_time_are_those_recorded_by_th
     now = await in_unit(settings, lambda: read(None), snapshot=True)
     ids = (first.json()["result"]["id"], second.json()["result"]["id"])
     assert (past, now >= set(ids)) == ({ids[0]}, True)
+
+
+async def test_a_walk_from_a_cited_address_as_of_a_moment_before_its_first_citation_finds_no_such_node(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """R44.6, ADR 0036: a cited source starts a walk only as of a moment when a citation of it already existed."""
+    url = application.url
+    walk = {"node": f"uri:{SOURCE}", "direction": "down"}
+    async with http(await issue(organization)) as rest:
+        before = (await rest.get(f"{url}/v1/findings")).headers["Baton-Journal-Position"]
+        cited = await rest.post(
+            f"{url}/v1/findings",
+            json=finding(organization, "Heat pump sales in Europe grew by about a tenth in 2025."),
+            headers=once("cite the source"),
+        )
+        assert cited.status_code == 201, cited.text
+        past = await rest.get(f"{url}/v1/trace", params={**walk, "as_of": before})
+        present = await rest.get(f"{url}/v1/trace", params=walk)
+    assert past.status_code == 404, past.text
+    assert past.json()["detail"] == "No such node."
+    assert present.status_code == 200, present.text
+    assert present.json()["start"]["ref"] == str(NodeRef.source(source_key(uri=SOURCE)))

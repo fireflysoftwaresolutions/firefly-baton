@@ -15,9 +15,10 @@ from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.access import LedgerAccess
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.findings import FindingService
-from baton_server.ledger.application.ports import Execution
+from baton_server.ledger.application.ports import Execution, TraceEdge
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
+from baton_server.ledger.domain.refs import NodeRef, Relation
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.shared.kernel.references import References
@@ -136,3 +137,25 @@ async def test_a_walk_from_an_item_of_an_initiative_the_reader_cannot_see_answer
     same_problem(hidden, walk(traced, f"item:{UNKNOWN_ITEM}", "outsider", 404))
     assert ITEM_TITLE not in str(hidden)
     assert walk(traced, f"item:{ITEM}", "ana", 200)["start"]["label"] == ITEM_TITLE
+
+
+async def test_an_edge_into_a_hidden_plan_starts_no_walk_from_it_and_a_visible_one_keeps_its_title(traced: Web) -> None:
+    """Only a cited source (a ``uri`` node) starts a walk because an edge leads to it: the item that implements the
+    plan, an edge with no project, neither opens the plan to Olga nor turns Ana's start into a bare id."""
+    plan = NodeRef.parse(f"plan:{PLAN}")
+    edge = TraceEdge(
+        uuid.UUID(int=0xED6E),
+        ORG,
+        NodeRef.parse(f"item:{ITEM}"),
+        Relation.IMPLEMENTS,
+        plan,
+        uuid.UUID(int=0xE47),
+        traced.harness.clock.current,
+    )
+    await traced.harness.graph.add([edge])
+    down = f"plan:{PLAN}&direction=down"
+    hidden = walk(traced, down, "outsider", 404)
+    same_problem(hidden, walk(traced, f"plan:{UNKNOWN_PLAN}&direction=down", "outsider", 404))
+    seen = walk(traced, down, "ana", 200)
+    assert (seen["start"]["ref"], seen["start"]["label"]) == (str(plan), PLAN_TITLE)
+    assert [(e["from"], e["to"]) for e in seen["edges"]] == [(f"item:{ITEM}", str(plan))]

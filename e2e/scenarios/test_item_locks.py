@@ -107,8 +107,6 @@ async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_acti
             )
         )
         renewed = ana_cowork.member.api.call("getItem", path={"itemId": item}).expect(200).json()["lock"]
-    if renewed["renewed_by"] is None:
-        raise FeatureMissingError("a chat or Cowork session's calls do not renew the locks of the items it works on")
     assert renewed["renewed_by"] == "activity"
     assert renewed["lease_end"]["seconds_remaining"] >= LOCK_HOURS * 3600 - 60
     assert renewed["claim"] == taken["claim"], "the same lock, renewed"
