@@ -40,6 +40,7 @@ After you answer one, the sheet opens the next item that waits for you.
 | An approval of a step | A run's step that needs your approval | **Approve** against the evidence you keep selected, or **Reject…**. baton never asks it of whoever produced what the step approves; in this release the request does not list which of the step's inputs you wrote |
 | Agent lessons to confirm | An agent's lessons, which reach only their author until a person confirms them | **Open Agent lessons**; the item leaves the Inbox when no lesson waits |
 | Work given to your team | An item given to your team, not to a person | **Take it** |
+| A lock of yours that ends | A claim or item lock you hold that ends soon; it counts in the header until you answer | **Renew** keeps it for another lease; **Let it go** releases it so whoever waits can have it |
 | A notice | A mention, a claim of yours that was broken, a session of yours that an admin ended, a conflict in your work, a change not applied, a new device or connector of yours, a connector token that ends soon, a result of yours that was rejected | A link to what it is about, such as **Open the item**, and **Mark done**, which moves it to **Done** |
 
 Under **Sent by you**, open a handoff or a request and select **Withdraw…** to take it back.
