@@ -24,9 +24,9 @@ def column_of(web: Web, who: str, item: str) -> str:
 
 
 def test_a_move_based_on_the_card_before_another_persons_move_is_refused_as_stale(web: Web) -> None:
-    """AC-314 (in part: the refusal carries no current card, and the board's live update within a second is not proved
-    here): Ana's and Ben's boards both show DOC-3 in Ready; Ana moves it to Blocked with a reason; Ben's
-    move to In progress, based on the version his board showed, is refused as stale naming the version now, and every
+    """AC-314 (in part: the board's live update within a second is not proved here): Ana's and Ben's boards both show
+    DOC-3 in Ready; Ana moves it to Blocked with a reason; Ben's move to In progress, based on the version his board
+    showed, is refused as stale naming the version now and carrying the item and its card as they are now, and every
     reader's board shows DOC-3 blocked."""
     doc3 = answer(create(web, who="ana", title="Draft the pricing section"), "createItem", 201)
     board = {"kind": "project", "id": encode("prj", web.harness.project)}
@@ -47,4 +47,7 @@ def test_a_move_based_on_the_card_before_another_persons_move_is_refused_as_stal
     problem = stale.json()
     assert (stale.status_code, problem["type"].rsplit("/", 1)[-1]) == (412, "stale-version")
     assert problem["detail"] == f"The record is at version {now['version']}; reload it and apply the change again."
+    current = problem.get("current") or {}
+    assert (current.get("item", {}).get("version"), current.get("item", {}).get("state")) == (now["version"], "blocked")
+    assert (current.get("card", {}).get("id"), current.get("card", {}).get("state")) == (doc3["id"], "blocked")
     assert [column_of(web, reader, doc3["id"]) for reader in ("ana", "ben")] == ["blocked", "blocked"]

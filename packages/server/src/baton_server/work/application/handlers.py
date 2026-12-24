@@ -616,10 +616,27 @@ class ListBoardCardsHandler(_BoardHandler, QueryHandler[ListBoardCards, Body]):
 @command_handler
 @service
 class MoveItemHandler(_BoardHandler, CommandHandler[MoveItem, Body]):
+    def __init__(self, board: BoardService, plans: PlanService, bodies: WorkBodies, work: WorkService) -> None:
+        super().__init__(board, plans, bodies)
+        self._work = work
+
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: MoveItem) -> Body:
-        outcome = await self._board.move(m.principal, m.ref, m.move)
         org_id = m.principal.org_id
+        try:
+            outcome = await self._board.move(m.principal, m.ref, m.move)
+        except StaleVersion as stale:
+            # A move based on an old version is refused with the current item and its card, as the board shows them
+            # now (R23.4, R57.10), so the mover sees where the card went before moving it again.
+            if "current" not in stale.extensions:
+                view = await self._work.item(m.principal, m.ref)
+                moves = await self._board.moves_of(m.principal, view)
+                visible = await self._board.visible(m.principal)
+                stale.extensions["current"] = {
+                    "item": await self._bodies.item(view),
+                    "card": await self._bodies.card(org_id, view, moves, visible),
+                }
+            raise
         moves = await self._board.moves_of(m.principal, outcome.view)
         request = None
         if outcome.take is not None and outcome.take.request is not None:
