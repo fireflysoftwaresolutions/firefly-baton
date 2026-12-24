@@ -291,7 +291,7 @@ AC-291	open	Who does what lists every unit with its roles and the totals
 AC-292	open	The accountable is one person
 AC-293	open	The consulted and the informed are told, and nothing waits for them
 AC-294	named	[e2e] Replacing a responsible needs a reason, is journaled and tells everyone involved
-AC-296	open	Work in progress changes hands only by handing it over
+AC-296	named	Work in progress changes hands only by handing it over
 AC-297	named	An agent assigns the steps of its own run, and no one else's
 AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
 AC-299	open	A stale preview is refused and nothing applies

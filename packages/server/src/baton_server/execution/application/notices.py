@@ -16,9 +16,17 @@ from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
-from baton_server.coordination.domain.events import ClaimGranted
-from baton_server.execution.application.ports import IdentityGateway, NoticeQueue, ProjectResolver
+from baton_server.coordination.domain.events import ClaimGranted, ItemLockChanged
+from baton_server.execution.application.ports import (
+    IdentityGateway,
+    ItemDirectory,
+    NoticeQueue,
+    ProjectResolver,
+    SessionRepository,
+)
 from baton_server.execution.domain.work import Notice
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.shared.kernel.text import sanitize_inline
 
@@ -122,3 +130,43 @@ class OverlapNotices:
             },
             ref=encode("clm", fact.claim_id),
         )
+
+
+def lock_released_text(item: str | None) -> str:
+    """What the holder's sessions hear when another member released their work item lock: baton's words, the item's
+    id cleaned into its slot; a lock whose item has no readable id names none."""
+    what = sanitize_inline(item) if item else "a work item"
+    return f"baton: another member released your lock on {what}; check who works on it now before you go on"
+
+
+@service
+class LockReleaseNotices:
+    """R54.7 and R24.4: when another member releases a member's work item lock (a delegation, or closing the item),
+    each live session of the holder hears it once, at its next answer, as a lost claim naming the item. The lock is
+    the member's, held by no session, so every live session of theirs hears it; the holder's own release tells none.
+    """
+
+    def __init__(
+        self, sessions: SessionRepository, notices: NoticeQueue, items: ItemDirectory, clock: DatabaseClock
+    ) -> None:
+        self._sessions = sessions
+        self._notices = notices
+        self._items = items
+        self._clock = clock
+
+    @app_event_listener
+    async def on_item_lock_changed(self, fact: ItemLockChanged) -> None:
+        holder = fact.holder_member_id
+        by = fact.attribution.member_id if fact.attribution is not None else None
+        if fact.cause != "released" or holder is None or by == holder:
+            return
+        sessions = await self._sessions.live_of_member(fact.org_id, holder)
+        if not sessions:
+            return
+        names = await self._items.human_ids(fact.org_id, [fact.item_id])
+        text = lock_released_text(names.get(fact.item_id))
+        now = await self._clock.now()
+        for session_id in sessions:
+            await self._notices.add(
+                Notice(fact.org_id, uuid7(), session_id, "claim_lost", text, now, encode("clm", fact.claim_id))
+            )

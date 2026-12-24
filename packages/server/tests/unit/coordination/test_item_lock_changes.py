@@ -65,6 +65,25 @@ async def test_a_released_item_lock_is_changed() -> None:
     assert changes(world) == [(item, claim, "released", BEN.member_id, None)]
 
 
+async def test_a_lock_a_maintainer_releases_names_the_maintainer_as_who_ended_it() -> None:
+    """AC-296 (R54.7): Ana, a maintainer, releases Ben's lock as delegating his item does; the change names Ana as
+    who ended it, so Ben's sessions hear that another member released his lock."""
+    world = World()
+    item, claim = await a_lock(world)
+    world.store.roles[ANA.member_id] = ProjectRole.MAINTAINER  # type: ignore[index]
+
+    await world.service.release_item_lock(ANA, item_id=item, reason="released")
+
+    (change,) = [fact for fact in world.seen if isinstance(fact, ItemLockChanged)]
+    assert change.attribution is not None
+    assert (change.claim_id, change.cause, change.holder_member_id, change.attribution.member_id) == (
+        claim,
+        "released",
+        BEN.member_id,
+        ANA.member_id,
+    )
+
+
 async def test_an_accepted_handoff_moves_the_item_lock_to_its_successor() -> None:
     world = World()
     item, claim = await a_lock(world)
