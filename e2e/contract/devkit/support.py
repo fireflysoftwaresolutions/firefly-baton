@@ -4,7 +4,7 @@ reads that compare what baton serves with what the fixture repository holds."""
 from __future__ import annotations
 
 import shutil
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +15,20 @@ from e2e.harness.paths import REPO_ROOT
 FIXTURE = REPO_ROOT / "packages" / "devkit-import" / "tests" / "fixtures" / "handoff"
 
 
+class ProblemAnswer(Exception):  # noqa: N818 (named for what it carries, as the SDK's BatonProblemError)
+    """A problem answer the contract allows, raised as ``baton_sdk.BatonProblemError`` would be: the importer reads its
+    ``status`` and ``problem`` (an ``import-open`` it resumes or abandons, R3)."""
+
+    def __init__(self, answer: Answer) -> None:
+        super().__init__(f"{answer.operation} answered {answer.status}: {answer.body!r}")
+        self.status = answer.status
+        self.problem: dict[str, Any] = answer.body if isinstance(answer.body, dict) else {}
+
+
 class ContractClient:
     """``baton_import``'s view of a client (``request(method, path, json=, idempotency_key=)``) over ``Api.call``:
-    each request becomes its contract operation, and an answer the contract does not allow fails the test."""
+    each request becomes its contract operation, and every answer is checked against the contract. A problem answer
+    raises ``ProblemAnswer``, so the importer handles it as it handles the SDK's."""
 
     def __init__(self, api: Api) -> None:
         self.api = api
@@ -36,15 +47,26 @@ class ContractClient:
         elif path.endswith(":complete"):
             import_id = path.split("/")[3].removesuffix(":complete")
             answer = self.api.call("completeImport", path={"importId": import_id}, idempotency_key=idempotency_key)
+        elif path.endswith(":abandon"):
+            import_id = path.split("/")[3].removesuffix(":abandon")
+            answer = self.api.call("abandonImport", path={"importId": import_id}, idempotency_key=idempotency_key)
         else:
             raise AssertionError(f"the importer called {method} {path}, which is not an import operation")
         self.answers.append(answer)
+        if answer.problem is not None:
+            raise ProblemAnswer(answer)
         answer.expect(200, 201)
         return answer
 
 
-def copy_fixture(target: Path) -> Path:
+def copy_fixture(target: Path, *, machines: Collection[str] | None = None) -> Path:
+    """The fixture repository at ``target``: the team's shared repository, with every machine's audit trail; with
+    ``machines``, only those machines' trails (``audit/<user@machine>``), as one member's own copy holds them."""
     shutil.copytree(FIXTURE, target)
+    if machines is not None:
+        for trail in (target / "audit").iterdir():
+            if trail.is_dir() and trail.name not in machines:
+                shutil.rmtree(trail)
     return target
 
 

@@ -7,8 +7,9 @@ is redirected: ``BATON_URL`` at the local server, ``BATON_TOKEN`` with the simul
 
 - Claude Code: ``claude -p`` with ``--plugin-dir integrations/claude-code-plugin``, ``--setting-sources project`` (no
   user settings or other plugins), ``--permission-mode bypassPermissions`` and a small model.
-- Codex: ``codex exec`` with the plugin's hooks passed inline (``-c hooks.<Event>=…``) and
-  ``--dangerously-bypass-hook-trust``, as the hosts research ran it; stdin is closed, or ``codex exec`` waits on it.
+- Codex: ``codex exec`` with the hooks ``baton hooks install --codex`` writes, passed inline (``-c hooks.<Event>=…``,
+  the Codex plugin ships none, D312), and ``--dangerously-bypass-hook-trust``, as the hosts research ran it; stdin is
+  closed, or ``codex exec`` waits on it.
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from typing import Any
 from e2e.harness import processes
 from e2e.harness.cli import scripts_directory
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.paths import CLAUDE_CODE_PLUGIN, CODEX_PLUGIN
+from e2e.harness.hosts import codex_install_document
+from e2e.harness.paths import CLAUDE_CODE_PLUGIN
 from e2e.harness.world import Seat
 
 RUN_SECONDS = 240.0
@@ -100,10 +102,7 @@ def toml_value(value: Any) -> str:
 
 
 def run_codex(seat: Seat, server_url: str, prompt: str) -> processes.Completed:
-    manifest = CODEX_PLUGIN / "hooks.json"
-    if not manifest.is_file():
-        raise FeatureMissingError("integrations/codex-plugin is not built yet")
-    hooks: dict[str, Any] = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+    hooks: dict[str, Any] = codex_install_document()["hooks"]
     argv = [program("codex") or "codex", "exec", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
     for event, groups in hooks.items():
         argv += ["-c", f"hooks.{event}={toml_value(groups)}"]

@@ -4,9 +4,10 @@ Every call goes through ``contracts/openapi.yaml`` (``contract.Contract``): the 
 template, a mutating operation that declares ``Idempotency-Key`` gets a fresh key unless the scenario passes its own
 (to test replays), and every answer is validated against the schema of its status code.
 
-A route the server does not serve yet answers the framework's own 404, 405 or 501 without a baton problem type; that
-is the one answer that becomes ``FeatureMissingError``. A 404 with a baton problem (``session-not-found``) is a real
-answer and stays one.
+A route the server does not serve yet answers either the framework's own 404, 405 or 501 without a baton problem
+type, or the server's unmatched route, 404 ``not-found`` with the detail "No such operation."; those are the answers
+that become ``FeatureMissingError``. Any other 404 with a baton problem (``session-not-found``, or ``not-found`` for a
+missing record, "No such team.") is a real answer and stays one.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from e2e.harness.errors import FeatureMissingError
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 NDJSON_MEDIA_TYPE = "application/x-ndjson"
 _NOT_SERVED = frozenset({404, 405, 501})
+_UNMATCHED_DETAIL = "No such operation."
 
 
 class _Auto:
@@ -57,6 +59,13 @@ class Answer:
             return None
         kind = str(self.body.get("type", ""))
         return kind.rsplit("/", 1)[-1] if kind else None
+
+    @property
+    def unmatched_route(self) -> bool:
+        """The server's own answer for a route it does not have: 404 ``not-found``, "No such operation." (pyfly's
+        unmatched route). A missing record names its kind instead ("No such team."), so it stays a real answer."""
+        detail = self.body.get("detail") if isinstance(self.body, dict) else None
+        return self.status == 404 and self.problem == "not-found" and detail == _UNMATCHED_DETAIL
 
     def expect(self, *statuses: int) -> Self:
         if self.status not in statuses:
@@ -131,7 +140,7 @@ class Api:
             headers=sent,
         )
         answer = _answer(operation_id, response)
-        if answer.status in _NOT_SERVED and answer.problem not in problem_slugs():
+        if answer.unmatched_route or (answer.status in _NOT_SERVED and answer.problem not in problem_slugs()):
             raise FeatureMissingError(f"{operation_id} ({operation.method.upper()} {operation.path}) is not served yet")
         # The contract types an NDJSON answer as one string (its text); the scenarios read it as its parsed lines.
         checked = response.text if answer.media_type == NDJSON_MEDIA_TYPE else answer.body

@@ -9,16 +9,24 @@ from pathlib import Path
 from e2e.harness.paths import REPO_ROOT
 
 STRATEGY = REPO_ROOT / "docs" / "testing" / "strategy.md"
+# Organization sign-in keeps its own map of AC-373 to AC-411, every level (unit, integration, console, end to end).
+SIGN_IN_MAP = REPO_ROOT / "e2e" / "org_sign_in" / "acceptance.md"
+SIGN_IN_CRITERIA = frozenset(f"AC-{number}" for number in range(373, 412))
 ABUSE_CASES = REPO_ROOT / "docs" / "security" / "abuse-cases.md"
+# The strategy's own map of AC-452 to AC-468, criteria without [e2e] that unit and integration tests prove first.
+LOWER_LEVEL_SECTION = "## Run, session, briefing and import criteria"
+LOWER_LEVEL_CRITERIA = frozenset(f"AC-{number}" for number in range(452, 469))
 # Criteria without [e2e] that the scenarios prove too; the strategy names them in one sentence.
-ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24"})
+ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24", "AC-423", "AC-444", "AC-445", "AC-447", "AC-449", "AC-451"})
 _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
 _REFERENCE = re.compile(r"`(e2e/[^`:]+\.py)::(\w+)`")
+# Any test the sign-in map names: a file, with ``::name`` for a Python test function.
+_ANY_TEST = re.compile(r"`((?:packages|console|e2e)/[^`:]+)(?:::(\w+))?`")
 
 
-def mapped() -> dict[str, list[tuple[str, str]]]:
+def mapped(document: Path = STRATEGY) -> dict[str, list[tuple[str, str]]]:
     rows: dict[str, list[tuple[str, str]]] = {}
-    for line in STRATEGY.read_text(encoding="utf-8").splitlines():
+    for line in document.read_text(encoding="utf-8").splitlines():
         found = _ROW.match(line)
         if found:
             rows.setdefault(found.group(1), []).extend(_REFERENCE.findall(found.group(2)))
@@ -44,7 +52,7 @@ def criteria_of(path: Path) -> dict[str, set[str]]:
 
 def test_every_mapped_test_exists_and_names_its_id() -> None:
     problems = []
-    for identifier, references in mapped().items():
+    for identifier, references in [*mapped().items(), *mapped(SIGN_IN_MAP).items()]:
         for file, name in references:
             tests = criteria_of(REPO_ROOT / file) if (REPO_ROOT / file).is_file() else {}
             if identifier not in tests.get(name, set()):
@@ -54,6 +62,8 @@ def test_every_mapped_test_exists_and_names_its_id() -> None:
 
 def test_every_id_a_test_proves_is_in_the_map() -> None:
     rows = mapped()
+    for identifier, references in mapped(SIGN_IN_MAP).items():
+        rows.setdefault(identifier, []).extend(references)
     unmapped = [
         f"{path.relative_to(REPO_ROOT)}::{name} {identifier}"
         for path in sorted((REPO_ROOT / "e2e").rglob("test_*.py"))
@@ -73,5 +83,54 @@ def test_every_end_to_end_abuse_case_has_a_row() -> None:
     assert sorted(cases - set(mapped())) == []
 
 
-def test_the_map_lists_the_39_end_to_end_criteria() -> None:
-    assert len([identifier for identifier in mapped() if identifier.startswith("AC-")]) == 39
+def test_the_map_lists_as_many_end_to_end_criteria_as_it_says() -> None:
+    """The map's opening names its count ("The 43 criteria marked `[e2e]`"); a row added or lost must change it."""
+    stated = re.search(r"^The (\d+) criteria marked `\[e2e\]`", STRATEGY.read_text(encoding="utf-8"), re.MULTILINE)
+    assert stated is not None
+    end_to_end = [key for key in mapped() if key.startswith("AC-") and key not in LOWER_LEVEL_CRITERIA]
+    assert len(end_to_end) == int(stated.group(1))
+
+
+def lower_level_rows() -> list[str]:
+    """The rows of the strategy's section for AC-452 to AC-464, up to the next section."""
+    text = STRATEGY.read_text(encoding="utf-8")
+    assert LOWER_LEVEL_SECTION in text
+    section = text.split(LOWER_LEVEL_SECTION, 1)[1].split("\n## ", 1)[0]
+    return [line for line in section.splitlines() if _ROW.match(line)]
+
+
+def test_the_lower_level_map_has_one_row_per_criterion_from_452_to_468() -> None:
+    rows = [found.group(1) for line in lower_level_rows() if (found := _ROW.match(line))]
+    assert sorted(rows) == sorted(LOWER_LEVEL_CRITERIA)  # each once, none missing, none from elsewhere
+
+
+def test_every_test_the_lower_level_map_names_exists() -> None:
+    missing = []
+    for line in lower_level_rows():
+        named = _ANY_TEST.findall(line)
+        if not named:
+            missing.append(f"{line.split(' |', 2)[0]} names no test")
+        for file, name in named:
+            path = REPO_ROOT / file
+            if not path.is_file() or (name and not re.search(rf"\bdef {name}\(", path.read_text(encoding="utf-8"))):
+                missing.append(f"{file}::{name}" if name else file)
+    assert missing == []
+
+
+def test_the_sign_in_map_has_one_row_per_criterion_from_373_to_411() -> None:
+    rows = [
+        found.group(1) for line in SIGN_IN_MAP.read_text(encoding="utf-8").splitlines() if (found := _ROW.match(line))
+    ]
+    assert sorted(rows) == sorted(SIGN_IN_CRITERIA)  # each once, none missing, none from elsewhere
+
+
+def test_every_test_the_sign_in_map_names_exists() -> None:
+    missing = []
+    for line in SIGN_IN_MAP.read_text(encoding="utf-8").splitlines():
+        if not _ROW.match(line):
+            continue
+        for file, name in _ANY_TEST.findall(line):
+            path = REPO_ROOT / file
+            if not path.is_file() or (name and not re.search(rf"\bdef {name}\(", path.read_text(encoding="utf-8"))):
+                missing.append(f"{file}::{name}" if name else file)
+    assert missing == []

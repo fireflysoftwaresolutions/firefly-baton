@@ -36,15 +36,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
 from e2e.harness.api import Answer, Api
 from e2e.harness.console import Console, Platform, device_login
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.keycloak import PLACEHOLDER_ORIGIN, Keycloak, Person, realm_with_values
-from e2e.harness.paths import KEYCLOAK_REALM, REPO_ROOT
+from e2e.harness.keycloak import Keycloak, Person
+from e2e.harness.paths import REPO_ROOT
 from e2e.harness.postgres import BatonDatabase, PostgresEndpoint
+from e2e.harness.processes import free_port
 from e2e.harness.server import BatonServer, ServerSettings, base_environment, bootstrap
 
 OrgRole = Literal["admin", "auditor", "member"]
@@ -53,7 +55,6 @@ Outcome = Literal["created", "exists", "refused"]
 ORGANIZATION = ("acme", "Acme")
 EMAIL_DOMAIN = "acme.example"
 ADMIN = "omar"
-CONSOLE_CLIENT = "baton-console"
 
 
 @dataclass(frozen=True)
@@ -608,8 +609,10 @@ class DemoPasswords:
         return self._kept().get(realm, {}).get(username)
 
     def new(self, realm: str, username: str) -> str:
+        return self.keep(realm, username, f"Demo-{secrets.token_urlsafe(18)}")
+
+    def keep(self, realm: str, username: str, password: str) -> str:
         kept = self._kept()
-        password = f"Demo-{secrets.token_urlsafe(18)}"
         kept.setdefault(realm, {})[username] = password
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         written = self.path.with_name(self.path.name + ".new")
@@ -662,6 +665,9 @@ class Target:
     keycloak: Keycloak
     realm: str
     passwords: DemoPasswords
+    # The password of the accounts the realm's own file created, such as the compose stack's operator realm
+    # (``BATON_EMULATION_PASSWORD``): the seed signs those people in with it.
+    realm_password: str | None = field(default=None, repr=False)
 
 
 def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line: None) -> DemoWorld:
@@ -671,7 +677,7 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
         world.report.note(outcome, what, detail)
         log(f"{outcome:8} {what}{': ' + detail if detail else ''}")
 
-    people = _people(target, step)
+    people = demo_accounts(target, step)
     _organization(target, people, world, step)
     _teams(world, step)
     _work_profiles(world, step)
@@ -695,18 +701,22 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
 Step = Callable[..., None]
 
 
-def _people(target: Target, step: Step) -> dict[str, Person]:
-    """Each person's Keycloak account, created once with the fixed demo password."""
+def demo_accounts(target: Target, step: Step) -> dict[str, Person]:
+    """Each person's Keycloak account in the target's realm: created once with a random password the seed keeps, or,
+    when the realm already holds it, signed in with the password an earlier run kept, else the realm's own."""
     people: dict[str, Person] = {}
     for key, seed in PEOPLE.items():
         kept = target.passwords.known(target.realm, key)
         subject = target.keycloak.find_person(target.realm, key)
         if subject is not None:
             # The account of an earlier run: its password is the one that run kept.
+            if kept is None and target.realm_password is not None:
+                kept = target.passwords.keep(target.realm, key, target.realm_password)
             if kept is None:
                 raise RuntimeError(
                     f"{seed.name} has an account in realm {target.realm}, but {target.passwords.path} keeps no "
-                    "password for it: restore that file, or delete the realm's demo accounts and run again"
+                    "password for it: pass the realm's own with --realm-password, restore that file, or delete the "
+                    "realm's demo accounts and run again"
                 )
             people[key] = Person(key, seed.name, seed.email(), kept, subject=subject)
             step("exists", f"person {seed.name}")
@@ -1458,6 +1468,11 @@ def _claims(world: DemoWorld, step: Step) -> None:
         held = list(every(world.api(person), "listClaims", project=world.projects[session_seed.project], live="true"))
         resource = _resource(world, seed)
         mine = next((one for one in held if _same_claim(one, session, resource)), None)
+        if mine is None:
+            # A session that ends keeps the claims a pending handoff carries (claims.md P10 and P13): Ana's drafts
+            # claim waits in her handoff to Lea, held by an earlier session of the same agent, so it is the seed's.
+            agent = world.agents.get(session_seed.agent)
+            mine = next((one for one in held if _carried_by_a_handoff(one, agent, resource)), None)
         if mine is not None:
             world.claims[seed.key] = str(mine["id"])
             world.claim_tokens[seed.key] = int(mine.get("fencing_token") or 0)
@@ -1495,10 +1510,25 @@ def _resource(world: DemoWorld, seed: ClaimSeed) -> dict[str, Any]:
 
 def _same_claim(claim: Mapping[str, Any], session: str, resource: Mapping[str, Any]) -> bool:
     holder = (claim.get("holder") or {}).get("session") or {}
+    return holder.get("id") == session and _same_resource(claim, resource)
+
+
+def _carried_by_a_handoff(claim: Mapping[str, Any], agent: str | None, resource: Mapping[str, Any]) -> bool:
+    """The claim a pending handoff carries, held by a session of ``agent`` that may have ended since."""
+    holder = (claim.get("holder") or {}).get("agent") or {}
+    return (
+        bool(claim.get("carried_by"))
+        and agent is not None
+        and holder.get("id") == agent
+        and _same_resource(claim, resource)
+    )
+
+
+def _same_resource(claim: Mapping[str, Any], resource: Mapping[str, Any]) -> bool:
     held = claim.get("resource") or {}
     same_part = (held.get("part") or {}).get("label") == (resource.get("part") or {}).get("label")
     same_place = held.get("patterns") == resource.get("patterns") and held.get("document") == resource.get("document")
-    return holder.get("id") == session and held.get("kind") == resource["kind"] and same_part and same_place
+    return held.get("kind") == resource["kind"] and same_part and same_place
 
 
 def _handoff(world: DemoWorld, step: Step) -> None:
@@ -1636,43 +1666,59 @@ def demo_server(postgres: PostgresEndpoint, keycloak: Keycloak, log_dir: Path) -
     """A server of its own, on a database and a Keycloak realm of its own, so the demo world's Acme (with the
     console's names and emails) never meets the Acme of the scenarios (``world.py``)."""
     database = BatonDatabase.prepare(postgres, environment=base_environment(), log=log_dir / "demo-migrations.log")
+    realm: str | None = None
     try:
-        document = realm_with_values(json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8")), PLACEHOLDER_ORIGIN)
-        realm = keycloak.create_realm({**document, "realm": f"demo-{secrets.token_hex(3)}"})
+        port = free_port()
+        console = keycloak.import_console_realm(f"demo-{secrets.token_hex(3)}", f"http://127.0.0.1:{port}")
+        realm = console.name
         settings = ServerSettings(
             database_url=database.app_url,
+            port=port,
             oidc_issuer=keycloak.issuer(realm),
-            oidc_client_id=CONSOLE_CLIENT,
-            oidc_client_secret=keycloak.regenerate_secret(realm, CONSOLE_CLIENT),
+            oidc_client_id=console.client_id,
+            oidc_client_secret=console.client_secret,
         )
-        keycloak.point_realm_at(realm, settings.public_url)
         with BatonServer(settings, log=log_dir / "demo-server.log"):
             yield Target(settings, keycloak, realm, DemoPasswords(log_dir / "demo-passwords.json"))
     finally:
         database.drop()
+        if realm is not None:
+            keycloak.delete_realm(realm)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The command.
 
 
-# The realm deploy/keycloak/realm-baton.json creates: the deployment's own people, never the demo's.
-DEPLOYMENT_REALM = "baton"
+# The realm deploy/keycloak/realm-baton.json creates: it holds no people and signs only the chat connectors in, through
+# baton's broker (ADR 0049 decision 13).
+CONNECTORS_REALM = "baton"
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# The role deploy/postgres/install.sql gives the migrations (BATON_OWNER_URL); the server connects as baton_app.
+OWNER_ROLE = "baton_owner"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m e2e.harness.seed", description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--server-url", required=True, help="the baton server, e.g. http://127.0.0.1:8080")
-    parser.add_argument("--database-url", required=True, help="the server's database URL, for baton-server bootstrap")
+    parser.add_argument(
+        "--database-url",
+        required=True,
+        help="the URL the server connects with (PYFLY_DATA_RELATIONAL_URL in the compose stack, never "
+        "BATON_OWNER_URL), for baton-server bootstrap",
+    )
     parser.add_argument("--keycloak-url", required=True)
     parser.add_argument("--keycloak-admin", default="admin")
     parser.add_argument("--keycloak-admin-password", required=True)
-    parser.add_argument("--realm", default="demo", help="the Keycloak realm of the demo people (default: demo)")
     parser.add_argument(
-        "--allow-deployment-realm",
-        action="store_true",
-        help="seed the deployment's own realm (baton) with the demo people and their passwords",
+        "--realm",
+        default="demo",
+        help="the Keycloak realm the server's console signs in at, which holds the demo people (default: demo; "
+        "operator in the compose stack)",
+    )
+    parser.add_argument(
+        "--realm-password",
+        help="the password of the accounts the realm's own file created (the compose stack's BATON_EMULATION_PASSWORD)",
     )
     parser.add_argument(
         "--passwords-file",
@@ -1682,10 +1728,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--quiet", action="store_true", help="print only the summary")
     arguments = parser.parse_args(argv)
-    if arguments.realm == DEPLOYMENT_REALM and not arguments.allow_deployment_realm:
+    if arguments.realm == CONNECTORS_REALM:
         sys.stderr.write(
-            f"--realm {DEPLOYMENT_REALM} is the deployment's own realm; seed a realm of its own "
-            "or pass --allow-deployment-realm\n"
+            f"the {CONNECTORS_REALM} realm holds no people: it signs chat connectors in through baton's broker; seed "
+            "the realm the server's console signs in at (--realm=operator in the compose stack)\n"
         )
         return 2
     server = httpx.URL(arguments.server_url)
@@ -1695,6 +1741,13 @@ def main(argv: list[str] | None = None) -> int:
             "it bootstraps the organization through the server's own database\n"
         )
         return 2
+    if urlsplit(arguments.database_url).username == OWNER_ROLE:
+        sys.stderr.write(
+            f"--database-url connects as {OWNER_ROLE}, which runs the migrations and whose search path has no pyfly "
+            "schema, so baton-server bootstrap cannot find the framework's tables; pass the URL the server connects "
+            "with: PYFLY_DATA_RELATIONAL_URL from deploy/compose/.runtime/database.env\n"
+        )
+        return 2
     keycloak = Keycloak(arguments.keycloak_url, arguments.keycloak_admin, arguments.keycloak_admin_password)
     settings = ServerSettings(database_url=arguments.database_url, port=server.port or 80)
 
@@ -1702,7 +1755,13 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(line + "\n")
 
     try:
-        target = Target(settings, keycloak, arguments.realm, DemoPasswords(arguments.passwords_file))
+        target = Target(
+            settings,
+            keycloak,
+            arguments.realm,
+            DemoPasswords(arguments.passwords_file),
+            realm_password=arguments.realm_password,
+        )
         world = seed_demo_world(target, log=(lambda _l: None) if arguments.quiet else say)
     except FeatureMissingError as missing:
         sys.stderr.write(f"the server does not serve what the seed needs yet: {missing}\n")

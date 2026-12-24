@@ -257,6 +257,12 @@ class BatonDatabase(Database):
         )
         _run(_tamper(self.endpoint, self.name, update, chain_id, seq, key, json.dumps(value)))
 
+    def change_by_hand(self, update: str, *arguments: object) -> None:
+        """Change one state row behind the server's back, with no trigger, so no history row, entry or position: an
+        operator's script that the journal never hears of (``baton verify state`` must find it). It must change
+        exactly one row."""
+        _run(_tamper(self.endpoint, self.name, update, *arguments))
+
 
 async def _tamper(endpoint: PostgresEndpoint, database: str, update: str, *arguments: object) -> None:
     connection = await asyncpg.connect(endpoint.dsn(database=database))

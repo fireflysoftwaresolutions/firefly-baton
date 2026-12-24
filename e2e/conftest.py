@@ -26,13 +26,13 @@ from typing import Any
 import pytest
 
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.keycloak import Keycloak, keycloak
+from e2e.harness.keycloak import ConsoleRealm, Keycloak, keycloak
 from e2e.harness.postgres import BatonDatabase, PostgresEndpoint, postgres_17
+from e2e.harness.processes import free_port
 from e2e.harness.server import BatonServer, ServerSettings, base_environment
 from e2e.harness.world import Acme, Seat, build_acme, revoke, seat
 
 PLATFORM = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
-CONSOLE_CLIENT = "baton-console"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -101,24 +101,34 @@ def baton_database(postgres: PostgresEndpoint, artifacts: Path) -> Iterator[Bato
 
 
 @pytest.fixture(scope="session")
-def baton_realm(keycloak_server: Keycloak) -> str:
-    return keycloak_server.import_baton_realm()
+def console_port() -> int:
+    """The suite server's port, chosen first so the console realm registers its callback."""
+    return free_port()
+
+
+@pytest.fixture(scope="session")
+def console_realm(keycloak_server: Keycloak, console_port: int) -> ConsoleRealm:
+    """The deployment provider the suite's people sign in to the console at: a realm of its own, built from the
+    operator realm, without its people (the ``baton`` realm holds none and signs only the connectors in)."""
+    return keycloak_server.import_console_realm("acme-people", f"http://127.0.0.1:{console_port}")
 
 
 @pytest.fixture(scope="session")
 def baton_settings(
-    baton_database: BatonDatabase, keycloak_server: Keycloak, baton_realm: str, artifacts: Path
+    baton_database: BatonDatabase,
+    console_realm: ConsoleRealm,
+    console_port: int,
+    keycloak_server: Keycloak,
+    artifacts: Path,
 ) -> ServerSettings:
-    secret = keycloak_server.regenerate_secret(baton_realm, CONSOLE_CLIENT)
-    settings = ServerSettings(
+    return ServerSettings(
         database_url=baton_database.app_url,
-        oidc_issuer=keycloak_server.issuer(baton_realm),
-        oidc_client_id=CONSOLE_CLIENT,
-        oidc_client_secret=secret,
+        port=console_port,
+        oidc_issuer=keycloak_server.issuer(console_realm.name),
+        oidc_client_id=console_realm.client_id,
+        oidc_client_secret=console_realm.client_secret,
         checkpoint_sink=artifacts / "checkpoints",
     )
-    keycloak_server.point_realm_at(baton_realm, settings.public_url)
-    return settings
 
 
 @pytest.fixture(scope="session")
@@ -129,9 +139,9 @@ def baton_server(baton_settings: ServerSettings, artifacts: Path) -> Iterator[Ba
 
 @pytest.fixture(scope="session")
 def acme(
-    baton_server: BatonServer, baton_settings: ServerSettings, keycloak_server: Keycloak, baton_realm: str
+    baton_server: BatonServer, baton_settings: ServerSettings, keycloak_server: Keycloak, console_realm: ConsoleRealm
 ) -> Acme:
-    return build_acme(baton_settings, keycloak_server, baton_realm)
+    return build_acme(baton_settings, keycloak_server, console_realm.name)
 
 
 @pytest.fixture

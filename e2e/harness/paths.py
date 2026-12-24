@@ -22,10 +22,13 @@ COMPOSE_FILE = REPO_ROOT / "deploy" / "compose" / "compose.yaml"
 POSTGRES_INSTALLATION = REPO_ROOT / "deploy" / "postgres" / "install.sql"
 # The baton realm, shipped by the Security engineer (contracts/mcp-auth.md, "Keycloak realm settings").
 KEYCLOAK_REALM = REPO_ROOT / "deploy" / "keycloak" / "realm-baton.json"
+# The deployment provider of the compose stack, which the console signs in at (ADR 0049 decision 15).
+OPERATOR_REALM = REPO_ROOT / "deploy" / "keycloak" / "realm-operator.json"
 
 # Recorded host payloads (contracts/hooks.md, "Fixtures and tests"), owned by the DevEx engineer.
 HOST_FIXTURES = REPO_ROOT / "packages" / "cli" / "tests" / "fixtures" / "hosts"
-# Plugin manifests (contracts/packaging.md): the hook commands and timeouts each host runs.
+# The plugins (contracts/packaging.md): Claude Code's declares the hook commands and timeouts it runs; Codex's ships
+# only the skill and the AGENTS.md snippet, and `baton hooks install --codex` writes its hooks (D312).
 CLAUDE_CODE_PLUGIN = REPO_ROOT / "integrations" / "claude-code-plugin"
 CODEX_PLUGIN = REPO_ROOT / "integrations" / "codex-plugin"
 

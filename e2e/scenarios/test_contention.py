@@ -15,7 +15,6 @@ from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, names_the_holder, only, release, session_handle
 
-HOOKED = ("identity", "portfolio", "coordination", "execution", "journal", "hooks-endpoint-and-live", "packaging")
 ANA = "Ana María López"
 
 
@@ -24,7 +23,6 @@ def _time(value: str) -> datetime:
 
 
 @pytest.mark.criteria("AC-1")
-@pytest.mark.waits_for(*HOOKED)
 def test_every_claim_carries_the_attribution_chain(acme: Acme, ana: Seat) -> None:
     session = session_handle(ana.host("claude-code").start())
     before = _time(ana.api.call("getMeta").expect(200).json()["time"])
@@ -39,7 +37,6 @@ def test_every_claim_carries_the_attribution_chain(acme: Acme, ana: Seat) -> Non
 
 
 @pytest.mark.criteria("AC-16")
-@pytest.mark.waits_for(*HOOKED)
 def test_a_directory_claim_covers_its_files_and_new_ones(acme: Acme, ana: Seat, ben: Seat) -> None:
     session = session_handle(ana.host("claude-code").start())
     claim(ana.api, acme.project(), ["src/api"], session=session, reason="refund refactor")
@@ -56,16 +53,16 @@ def test_a_directory_claim_covers_its_files_and_new_ones(acme: Acme, ana: Seat, 
 
 
 @pytest.mark.criteria("AC-22")
-@pytest.mark.waits_for(*HOOKED)
 def test_an_enforced_conflict_denies_each_host_with_a_useful_answer(acme: Acme, ana: Seat, ben: Seat) -> None:
     session = session_handle(ana.host("claude-code").start())
     held = claim(ana.api, acme.project(), ["src/api/**"], session=session, reason="refund refactor")["claim"]
     granted_at, lease_end = _time(held["granted_at"]), _time(held["lease_end"]["at"])
 
     answers = {}
+    bens_sessions: set[str] = set()
     for kind in ("claude-code", "codex"):
         agent = ben.host(kind)
-        agent.start()
+        bens_sessions.add(session_handle(agent.start()))
         answers[kind] = agent.edit("src/api/users.py", "return 0", "return 1")
 
     for kind, call in answers.items():
@@ -81,13 +78,14 @@ def test_an_enforced_conflict_denies_each_host_with_a_useful_answer(acme: Acme, 
         assert call.pre[0].ascii_only
     recorded = journal(ana.api, project=acme.project().id, path="src/api/users.py", type="edit.inside_foreign_claim")
     decisions = sorted(
-        (entry["attribution"]["session"]["host_kind"], entry["payload"]["decision"]) for entry in recorded
+        (entry["attribution"]["session"]["host_kind"], entry["payload"]["decision"])
+        for entry in recorded
+        if entry["subject"]["id"] in bens_sessions  # the project is shared: earlier scenarios' entries are there too
     )
     assert decisions == [("claude-code", "denied"), ("codex", "denied")]
 
 
 @pytest.mark.criteria("AC-24", "AC-19", "AC-51")
-@pytest.mark.waits_for(*HOOKED)
 def test_three_agents_queue_in_arrival_order_with_growing_tokens(acme: Acme, ana: Seat, ben: Seat) -> None:
     ana_session = session_handle(ana.host("claude-code").start())
     ben_claude = ben.host("claude-code")

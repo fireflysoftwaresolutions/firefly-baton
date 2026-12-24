@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import datetime as dt
 from typing import Any
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from e2e.harness.journal import GENESIS, canonical, entry_hash, verify
+from e2e.harness.journal import GENESIS, ScenarioStart, canonical, entry_hash, verify
 
 # Worked out with `printf 'baton-journal-v1\n<canonical>\n<64 zeros>' | shasum -a 256`, not with this module.
 KNOWN_ENTRY = {
@@ -91,3 +93,37 @@ def test_a_link_that_names_another_previous_hash_is_altered(chain: list[dict[str
     tampered[index]["prev_hash"] = "f" * 64
     verdict = verify(tampered)
     assert (verdict.failure, verdict.at_seq) == ("altered", index)
+
+
+# -- a scenario keeps only its own entries of the shared world's journal ------------------------------------------
+
+START = ScenarioStart(since=dt.datetime(2026, 12, 22, 9, 0, 0, tzinfo=dt.UTC), earlier=frozenset({"jre_before"}))
+
+
+def recorded(identifier: str, at: str) -> dict[str, Any]:
+    return {"id": identifier, "type": "claim.granted", "recorded_at": at}
+
+
+def test_a_scenario_keeps_the_entries_recorded_from_its_start_in_order() -> None:
+    """``from`` is inclusive: an entry recorded at the start's very instant belongs to the scenario."""
+    entries = [recorded("jre_a", "2026-12-22T09:00:00Z"), recorded("jre_b", "2026-12-22T09:00:03Z")]
+
+    assert START.own(entries) == entries
+
+
+def test_an_entry_of_the_second_the_scenario_started_in_but_before_it_is_dropped() -> None:
+    entries = [recorded("jre_before", "2026-12-22T09:00:00.2Z"), recorded("jre_mine", "2026-12-22T09:00:00.7Z")]
+
+    assert [entry["id"] for entry in START.own(entries)] == ["jre_mine"]
+
+
+def test_an_entry_from_before_the_start_fails_the_read_instead_of_joining_it() -> None:
+    """The server answered an entry older than ``from``: the scenario would read another scenario's entry."""
+    entries = [recorded("jre_old", "2026-12-22T08:59:59.999Z"), recorded("jre_mine", "2026-12-22T09:00:01Z")]
+
+    with pytest.raises(AssertionError, match="jre_old"):
+        START.own(entries)
+
+
+def test_the_start_is_given_to_the_server_as_the_from_filter() -> None:
+    assert START.query() == {"from": "2026-12-22T09:00:00Z"}

@@ -19,7 +19,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.cookiejar import Cookie, CookieJar, DefaultCookiePolicy
@@ -31,10 +31,12 @@ from urllib.request import Request
 import httpx
 
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.paths import KEYCLOAK_REALM, compose_image
+from e2e.harness.paths import KEYCLOAK_REALM, OPERATOR_REALM, compose_image
 from e2e.harness.waiting import eventually
 
 EXTERNAL_URL_VARIABLE = "BATON_E2E_KEYCLOAK_URL"
+# The host as Keycloak's container reaches it.
+DOCKER_HOST_NAME = "host.docker.internal"
 STARTUP_SECONDS = 180.0
 _FORM = re.compile(r'<form[^>]*\bid="kc-form-login"[^>]*\baction="([^"]+)"', re.IGNORECASE | re.DOTALL)
 
@@ -63,6 +65,15 @@ class Tokens:
         return decode_jwt_claims(self.access_token)
 
 
+@dataclass(frozen=True)
+class ConsoleRealm:
+    """A deployment provider the console signs in at: the realm's name and its console client."""
+
+    name: str
+    client_id: str
+    client_secret: str = field(repr=False)
+
+
 def decode_jwt_claims(token: str) -> dict[str, Any]:
     payload = token.split(".")[1]
     claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
@@ -79,25 +90,31 @@ def pkce_pair() -> tuple[str, str]:
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 # The origin an imported realm names until ``point_realm_at`` gives it the server's own.
 PLACEHOLDER_ORIGIN = "http://127.0.0.1:9"
-_PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
+# ``${NAME}``, or ``${FIRST,FALLBACK,…}``, of which Keycloak's import takes the first name that is set. Keycloak's own
+# message keys (``${username}``) and mapper templates (``${CLAIM.sub}``) do not match.
+PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*(?:,[A-Z][A-Z0-9_]*)*)\}")
 
 
-def realm_with_values(document: Any, public_url: str) -> Any:
-    """``document`` with ``${BATON_PUBLIC_URL}`` replaced by ``public_url`` and each ``${NAME_SECRET}`` by one random
-    secret per name, in every string; any other placeholder is an error (the realm would name it literally)."""
-    secrets_by_name: dict[str, str] = {}
+def placeholder_names(document: Any) -> set[str]:
+    """Every name a placeholder of ``document`` reads, each name of a composite placeholder included."""
+    return {name for found in PLACEHOLDER.findall(json.dumps(document)) for name in found.split(",")}
+
+
+def fill_realm(document: Any, value_of: Callable[[str], str | None], *, what: str = "the realm") -> Any:
+    """``document`` with every placeholder in every string replaced, as ``kc.sh import`` replaces it: by the value of
+    the first of its names that ``value_of`` gives one. A placeholder none of whose names has a value is an error,
+    because Keycloak would keep it literally (a secret or a URL that is the placeholder text itself)."""
 
     def value(found: re.Match[str]) -> str:
-        name = found.group(1)
-        if name == "BATON_PUBLIC_URL":
-            return public_url.rstrip("/")
-        if name.endswith("_SECRET"):
-            return secrets_by_name.setdefault(name, secrets.token_urlsafe(32))
-        raise ValueError(f"realm-baton.json names ${{{name}}}, which the harness does not fill")
+        for name in found.group(1).split(","):
+            given = value_of(name)
+            if given is not None:
+                return given
+        raise ValueError(f"{what} names ${{{found.group(1)}}}, which the harness does not fill")
 
     def fill(node: Any) -> Any:
         if isinstance(node, str):
-            return _PLACEHOLDER.sub(value, node)
+            return PLACEHOLDER.sub(value, node)
         if isinstance(node, list):
             return [fill(item) for item in node]
         if isinstance(node, dict):
@@ -105,6 +122,26 @@ def realm_with_values(document: Any, public_url: str) -> Any:
         return node
 
     return fill(document)
+
+
+def realm_with_values(
+    document: Any, public_url: str, *, values: Mapping[str, str] | None = None, what: str = "realm-baton.json"
+) -> Any:
+    """``document`` with its placeholders filled: a name in ``values`` by its value, ``${BATON_PUBLIC_URL}`` by
+    ``public_url`` and each other ``${NAME_SECRET}`` by one random secret per name; any other name has no value (so
+    ``${BATON_BACK_CHANNEL_URL,BATON_PUBLIC_URL}`` is the public URL unless ``values`` names a back channel)."""
+    known = dict(values or {})
+
+    def value_of(name: str) -> str | None:
+        if name in known:
+            return known[name]
+        if name == "BATON_PUBLIC_URL":
+            return public_url.rstrip("/")
+        if name.endswith("_SECRET"):
+            return known.setdefault(name, secrets.token_urlsafe(32))
+        return None
+
+    return fill_realm(document, value_of, what=what)
 
 
 class _LoopbackIsSecure(DefaultCookiePolicy):
@@ -152,6 +189,16 @@ def browser(**options: Any) -> httpx.Client:
     return client
 
 
+def plant_cookie(client: httpx.Client, cookie: Cookie) -> None:
+    """Put ``cookie`` in the jar ``client``'s requests are sent from, as an attacker who sets a cookie in someone
+    else's browser does. ``client.cookies`` is a copy of that jar: a cookie set there never reaches the server."""
+    transport = client._transport
+    if not isinstance(transport, _BrowserCookies):
+        raise TypeError("plant_cookie needs a client made by browser()")
+    transport.jar.set_cookie(cookie)
+    client.cookies.jar.set_cookie(cookie)
+
+
 def submit_login_form(client: httpx.Client, page: httpx.Response, person: Person) -> httpx.Response:
     """Fill Keycloak's login form on ``page`` as ``person`` and return the answer to the POST (not followed)."""
     found = _FORM.search(page.text)
@@ -172,6 +219,41 @@ def follow_until(client: httpx.Client, response: httpx.Response, *, stop_at: str
             return response
         response = client.get(target)
     raise AssertionError(f"more than 10 redirects before {stop_at}")
+
+
+_CONSENT = re.compile(r'<form[^>]*\baction="([^"]+)"[^>]*>(?=.*?\bname="accept")', re.IGNORECASE | re.DOTALL)
+_HIDDEN = re.compile(r'<input[^>]*\bname="([^"]+)"[^>]*\bvalue="([^"]*)"', re.IGNORECASE)
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def sign_in(client: httpx.Client, url: str, person: Person, *, stop_at: str, steps: int = 24) -> httpx.Response:
+    """Follow ``url`` in ``client`` as a browser does, through every hop of a federated sign-in (a realm that sends
+    it to baton's broker, the console's own sign-in at the person's provider, and back): the login form is filled as
+    ``person`` wherever it appears and a consent screen is accepted, until a redirect points at ``stop_at``. That
+    redirect is returned, not followed; a page that is neither a form nor a redirect is returned as it is, and so is a
+    login form that comes back right after it was filled (the password was refused)."""
+    response = client.get(url)
+    submitted = False
+    for _ in range(steps):
+        location = response.headers.get("location")
+        if response.status_code in REDIRECT_STATUSES and location is not None:
+            target = urljoin(str(response.url), location)
+            if target.startswith(stop_at):
+                return response
+            response = client.get(target)
+            submitted = False
+        elif _FORM.search(response.text):
+            if submitted:
+                return response
+            response = submit_login_form(client, response, person)
+            submitted = True
+        elif (consent := _CONSENT.search(response.text)) is not None:
+            fields = dict(_HIDDEN.findall(response.text))
+            action = urljoin(str(response.url), html.unescape(consent.group(1)))
+            response = client.post(action, data={"session_code": fields.get("session_code", ""), "accept": "Yes"})
+        else:
+            return response
+    raise AssertionError(f"more than {steps} steps before {stop_at}")
 
 
 class Keycloak:
@@ -207,17 +289,37 @@ class Keycloak:
             admin.post("", json=dict(representation)).raise_for_status()
         return str(representation["realm"])
 
-    def import_baton_realm(self, public_url: str = PLACEHOLDER_ORIGIN) -> str:
-        """Create the realm of ``deploy/keycloak/realm-baton.json`` with its placeholders filled, as ``kc.sh import``
-        fills them from the environment (the admin API takes the file literally): ``${BATON_PUBLIC_URL}`` is
-        ``public_url`` and every ``${…_SECRET}`` a fresh random secret. Returns the realm's name."""
+    def import_baton_realm(
+        self, public_url: str = PLACEHOLDER_ORIGIN, *, name: str = "baton", values: Mapping[str, str] | None = None
+    ) -> str:
+        """Create the realm of ``deploy/keycloak/realm-baton.json`` as ``name``, with its placeholders filled as
+        ``kc.sh import`` fills them from the environment (the admin API takes the file literally): the names in
+        ``values`` by their values (``BATON_BACK_CHANNEL_URL``, the secrets the server must know), then
+        ``${BATON_PUBLIC_URL}`` by ``public_url`` and every other ``${…_SECRET}`` by a fresh random secret. Returns the
+        realm's name."""
         if not KEYCLOAK_REALM.is_file():
             raise FeatureMissingError("deploy/keycloak/realm-baton.json: the baton realm is not built yet")
-        return self.create_realm(realm_with_values(json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8")), public_url))
+        document = realm_with_values(json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8")), public_url, values=values)
+        return self.create_realm({**document, "realm": name})
+
+    def import_console_realm(self, name: str, public_url: str) -> ConsoleRealm:
+        """A deployment provider of the console's own, named ``name``: the realm of
+        ``deploy/keycloak/realm-operator.json`` with its console client registered for ``public_url`` and none of its
+        people (the scenario creates its own). The ``baton`` realm holds no people and has no console client: the
+        console signs in at the deployment's provider (ADR 0049 decision 13)."""
+        document = json.loads(OPERATOR_REALM.read_text(encoding="utf-8"))
+        document.pop("users", None)
+        filled = realm_with_values(document, public_url, what=OPERATOR_REALM.name)
+        (client,) = filled["clients"]
+        self.create_realm({**filled, "realm": name})
+        return ConsoleRealm(name, str(client["clientId"]), str(client["secret"]))
+
+    def delete_realm(self, realm: str) -> None:
+        with self._admin_client() as admin:
+            admin.delete(f"/{realm}").raise_for_status()
 
     def point_realm_at(self, realm: str, public_url: str) -> None:
-        """Make the realm serve the baton server at ``public_url``: the audience of the ``baton-mcp`` scope, and the
-        console client's redirect and web origin."""
+        """Make the baton realm serve the baton server at ``public_url``: the audience of the ``baton-mcp`` scope."""
         with self._admin_client() as admin:
             scopes = admin.get(f"/{realm}/client-scopes").raise_for_status().json()
             scope = next(item for item in scopes if item["name"] == "baton-mcp")
@@ -227,9 +329,6 @@ class Keycloak:
                     admin.put(
                         f"/{realm}/client-scopes/{scope['id']}/protocol-mappers/models/{mapper['id']}", json=mapper
                     ).raise_for_status()
-        self.update_client(
-            realm, "baton-console", {"redirectUris": [f"{public_url}/auth/callback"], "webOrigins": [public_url]}
-        )
 
     def create_client(self, realm: str, representation: Mapping[str, Any]) -> str:
         with self._admin_client() as admin:
@@ -298,8 +397,11 @@ class Keycloak:
         scope: str = "openid",
         client_secret: str | None = None,
         extra: Mapping[str, str] | None = None,
+        forwarded_for: str | None = None,
     ) -> Tokens:
-        """The authorization code flow with PKCE (S256) through the real login form, then the code exchange."""
+        """The authorization code flow with PKCE (S256) through the real login form (wherever the realm sends the
+        sign-in) and its consent screen, then the code exchange. ``forwarded_for`` is the browser's address as a
+        proxy the server trusts names it (``X-Forwarded-For``), for a server that limits sign-ins per address."""
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(16)
         query = {
@@ -313,9 +415,9 @@ class Keycloak:
             **(extra or {}),
         }
         endpoint = f"{self.issuer(realm)}/protocol/openid-connect"
-        with browser() as client:
-            page = client.get(f"{endpoint}/auth?{urlencode(query)}")
-            arrival = follow_until(client, submit_login_form(client, page, person), stop_at=redirect_uri)
+        headers = {"X-Forwarded-For": forwarded_for} if forwarded_for is not None else {}
+        with browser(headers=headers) as client:
+            arrival = sign_in(client, f"{endpoint}/auth?{urlencode(query)}", person, stop_at=redirect_uri)
         location = arrival.headers.get("location", "")
         parameters = parse_qs(urlsplit(location).query)
         if parameters.get("state") != [state] or "code" not in parameters:
@@ -357,6 +459,9 @@ def keycloak(log_dir: Path) -> Iterator[Keycloak]:
         .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", admin_password)
         .with_env("KC_HEALTH_ENABLED", "true")
         .with_exposed_ports(8080, 9000)
+        # Keycloak calls the broker's token and key endpoints itself: the host's servers, under the name the realm's
+        # back channel uses (as deploy/compose/compose.yaml maps it).
+        .with_kwargs(extra_hosts={DOCKER_HOST_NAME: "host-gateway"})
     )
     with container:
         host = container.get_container_host_ip()

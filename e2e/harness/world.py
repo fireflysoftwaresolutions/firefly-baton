@@ -10,6 +10,8 @@ two members (Ana, Ben), three agents (Ana's Claude Code, Ben's Claude Code and C
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +22,7 @@ from e2e.harness.console import Console, DeviceLogin, Platform, device_login
 from e2e.harness.gitrepo import GitRepository
 from e2e.harness.hosts import HostKind, SimulatedHost
 from e2e.harness.keycloak import Keycloak, Person
+from e2e.harness.mcp_client import McpReference, ProtocolVersion, connect
 from e2e.harness.server import ServerSettings, bootstrap
 from e2e.harness.waiting import eventually
 
@@ -40,6 +43,12 @@ PROJECTS: dict[str, tuple[str, str, Literal["enforce", "advise"]]] = {
     # key: project name, remote, enforcement
     "acme/payments": ("Payments", "https://github.com/acme/payments.git", "enforce"),
     "acme/ledger": ("Ledger", "https://github.com/acme/ledger.git", "advise"),
+}
+
+# A project whose work is a document library, not a repository: the EU fee report of the README's quick start.
+DOCUMENT_PROJECTS: dict[str, tuple[str, str]] = {
+    # key: project name, the documents source's base URI
+    "acme/eu-fee-launch": ("EU fee launch", "https://acme.sharepoint.com/sites/eu-fee/Shared%20Documents"),
 }
 
 
@@ -77,7 +86,7 @@ class Device:
 class Project:
     key: str
     id: str
-    remote: str
+    remote: str  # the git remote, or a documents source's base URI
 
 
 @dataclass
@@ -88,6 +97,7 @@ class Acme:
     team_id: str
     members: dict[str, Member] = field(default_factory=dict[str, Member])
     projects: dict[str, Project] = field(default_factory=dict[str, Project])
+    hosts: list[SimulatedHost] = field(default_factory=list[SimulatedHost])  # closed with their device (close_hosts)
 
     @property
     def admin(self) -> Member:
@@ -97,10 +107,15 @@ class Acme:
         return self.projects[key]
 
     def device(self, owner: str, name: str, *, platform: Platform, root: Path, client_url: str | None = None) -> Device:
-        """A new device of ``owner``: device login approved in their console, and a client machine using its token."""
+        """A new device of ``owner``: device login approved in their console, and a client machine using its token.
+
+        The machine keeps the installation id the login registered, as ``baton login`` does: the CLI's replays carry
+        its hash, and the server refuses a replay from another installation.
+        """
         member = self.members[owner]
         login = device_login(member.console, name=name, platform=platform)
         machine = ClientMachine(root=root, server_url=client_url or self.server_url, device_token=login.token)
+        (machine.data_dir / "installation-id").write_text(f"{login.install_id}\n", encoding="utf-8")
         return Device(member, login, machine)
 
     def checkout(self, device: Device, root: Path, project: str = "acme/payments") -> GitRepository:
@@ -108,7 +123,15 @@ class Acme:
         return GitRepository.create(root, device.machine, remote=self.projects[project].remote, author=(name, email))
 
     def host(self, kind: HostKind, device: Device, repository: GitRepository) -> SimulatedHost:
-        return SimulatedHost(kind, device.machine, repository.root)
+        host = SimulatedHost(kind, device.machine, repository.root)
+        self.hosts.append(host)
+        return host
+
+    def close_hosts(self, device: Device) -> None:
+        """The device's agents quit (``SimulatedHost.close``): their sessions end, and their heartbeats with them."""
+        for host in [host for host in self.hosts if host.machine is device.machine]:
+            host.close()
+            self.hosts.remove(host)
 
     def set_policy(self, project: str, *, reason: str, **changes: Any) -> dict[str, Any]:
         """Change a project's policy as its maintainer (Lea), keeping every other field of the current document."""
@@ -145,6 +168,35 @@ class Seat:
         return self.acme.host(kind, self.device, self.checkout)
 
 
+@dataclass
+class DocumentSeat:
+    """One person at a chat or Cowork connector, working on a project's documents: no device, no checkout.
+
+    The connector token is the one the person issues in the console for Claude (``createConnectorToken``); the
+    agent reaches baton only through ``/mcp``, as Claude Cowork and claude.ai do.
+    """
+
+    acme: Acme
+    member: Member
+    token: str
+    token_id: str
+    project: Project
+
+    @asynccontextmanager
+    async def connector(self, version: ProtocolVersion = "2025-11-25") -> AsyncIterator[McpReference]:
+        async with connect(f"{self.acme.server_url}/mcp", version=version, token=self.token) as client:
+            yield client
+
+
+def document_seat(acme: Acme, owner: str, surface: str, project: str = "acme/eu-fee-launch") -> DocumentSeat:
+    """``owner``'s Claude connector (``surface`` names it, such as "Claude Cowork"), limited to the document project."""
+    member = acme.members[owner]
+    chosen = acme.projects[project]
+    body = {"name": surface, "scopes": ["read", "claims", "work", "handoffs", "inbox"], "project_ids": [chosen.id]}
+    issued = member.api.call("createConnectorToken", body=body).expect(201).json()
+    return DocumentSeat(acme, member, str(issued["token"]), str(issued["token_info"]["id"]), chosen)
+
+
 # R17.4: a revoked device's sessions end and its claims are released within 5 seconds.
 REVOCATION_SECONDS = 5.0
 
@@ -163,12 +215,16 @@ def seat(acme: Acme, root: Path, owner: str, name: str, platform: Platform, proj
 
 
 def revoke(seat: Seat) -> None:
-    """The owner revokes the device: its sessions end and its claims are released (R17.4).
+    """The device's agents quit, then the owner revokes the device: its sessions end and its claims are released
+    (R17.4).
 
-    The sessions end within 5 seconds of the revocation, not inside it, so the teardown waits for them: otherwise the
-    next scenario meets this one's claims. A revocation that fails, or sessions that outlive the bound, fail this
-    scenario's teardown; a device the scenario already revoked (a lost device) is only waited for.
+    The agents quit first because the revocation alone does not stop their heartbeats: a heartbeat hears of it only
+    at its next beat, and the run may be over and its server gone by then, so it retries forever. The sessions end
+    within 5 seconds of the revocation, not inside it, so the teardown waits for them: otherwise the next scenario
+    meets this one's claims. A revocation that fails, or sessions that outlive the bound, fail this scenario's
+    teardown; a device the scenario already revoked (a lost device) is only waited for.
     """
+    seat.acme.close_hosts(seat.device)
     owner = seat.device.owner.api
     device = seat.device.login.device_id
     answer = owner.call("revokeDevice", path={"deviceId": device}, body={"reason": "end of the scenario"})
@@ -214,6 +270,14 @@ def build_acme(settings: ServerSettings, keycloak: Keycloak, realm: str) -> Acme
         lead.call("bindSource", path={"projectId": project["id"]}, body={"url": remote, "kind": "git"}).expect(201)
         acme.projects[key] = Project(key, project["id"], remote)
         acme.set_policy(key, reason=f"the end-to-end suite runs {key} in {enforcement} mode", enforcement=enforcement)
+    for key, (name, library) in DOCUMENT_PROJECTS.items():
+        project = lead.call("createProject", body={"key": key, "name": name, "team": team["id"]}).expect(201).json()
+        lead.call(
+            "bindSource",
+            path={"projectId": project["id"]},
+            body={"url": library, "kind": "documents", "provider": "sharepoint"},
+        ).expect(201)
+        acme.projects[key] = Project(key, project["id"], library)
     return acme
 
 

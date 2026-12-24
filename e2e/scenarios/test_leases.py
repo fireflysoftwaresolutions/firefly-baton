@@ -20,7 +20,6 @@ from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, kept_alive, only, session_handle, start_session
 
-SESSIONS = ("identity", "portfolio", "coordination", "execution", "journal")
 SHORTEST_LEASE_MINUTES = 2
 STALE_AFTER_SECONDS = 90
 
@@ -128,7 +127,6 @@ def test_a_lead_breaks_a_stale_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
 
 
 @pytest.mark.criteria("AC-61")
-@pytest.mark.waits_for(*SESSIONS, "hooks-endpoint-and-live", "packaging")
 def test_session_end_releases_the_sessions_claims(acme: Acme, ana: Seat, ben: Seat) -> None:
     codex = ana.host("codex")
     session = session_handle(codex.start())

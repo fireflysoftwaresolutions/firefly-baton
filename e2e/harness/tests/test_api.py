@@ -38,6 +38,29 @@ def test_a_baton_404_problem_is_a_real_answer() -> None:
     assert (answer.status, answer.problem) == (404, "not-found")
 
 
+def test_the_servers_unmatched_route_means_the_route_is_not_built() -> None:
+    unmatched = {
+        "type": "https://baton.firefly.dev/problems/not-found",
+        "title": "Not found",
+        "status": 404,
+        "detail": "No such operation.",
+    }
+    api = api_answering(404, unmatched, PROBLEM)
+    with pytest.raises(FeatureMissingError, match=r"createClaim \(POST /v1/claims\)"):
+        api.call("createClaim", body={"resource": {"kind": "path"}, "mode": "exclusive"})
+
+
+def test_a_missing_record_is_a_real_answer_even_with_the_same_problem() -> None:
+    missing = {
+        "type": "https://baton.firefly.dev/problems/not-found",
+        "title": "Not found",
+        "status": 404,
+        "detail": "No such team.",
+    }
+    answer = api_answering(404, missing, PROBLEM).call("getSession", path={"sessionId": "ses_x"})
+    assert (answer.status, answer.problem) == (404, "not-found")
+
+
 def test_a_mutation_carries_a_fresh_idempotency_key_and_the_csrf_echo() -> None:
     seen: list[httpx.Request] = []
     api = api_answering(404, {"detail": "Not Found"}, "application/json", seen=seen)

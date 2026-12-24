@@ -8,6 +8,7 @@ read the world back through the API as its people and check what a second run do
 from __future__ import annotations
 
 import os
+import secrets
 import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.keycloak import Keycloak
+from e2e.harness.keycloak import Keycloak, Person
 from e2e.harness.postgres import NATIVE_URL_VARIABLE, postgres_17
 from e2e.harness.seed import (
     AGENTS,
@@ -37,11 +38,13 @@ from e2e.harness.seed import (
     DemoWorld,
     SeedReport,
     Target,
+    demo_accounts,
     demo_server,
     every,
     main,
     seed_demo_world,
 )
+from e2e.harness.server import ServerSettings
 
 HALFWAY = "project EU fee launch"
 
@@ -285,11 +288,13 @@ def test_demo_passwords_are_random_kept_private_and_read_again(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("arguments", "refusal"),
     [
-        (["--realm", "baton"], "--realm baton is the deployment's own realm"),
+        (["--realm", "baton"], "the baton realm holds no people"),
         (["--server-url", "https://baton.example"], "seeds only a server on this machine"),
+        # The owner role's search path has no pyfly schema, so bootstrap would stop at a missing framework table.
+        (["--database-url", "postgresql+asyncpg://baton_owner:secret@127.0.0.1:1/baton"], "PYFLY_DATA_RELATIONAL_URL"),
     ],
 )
-def test_the_command_refuses_the_deployments_realm_and_a_remote_server(
+def test_the_command_refuses_the_connectors_realm_and_a_remote_server(
     arguments: list[str], refusal: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     required = {
@@ -303,3 +308,39 @@ def test_the_command_refuses_the_deployments_realm_and_a_remote_server(
     argv = [part for name, value in {**required, **given}.items() for part in (name, value)]
     assert main(argv) == 2
     assert refusal in capsys.readouterr().err
+
+
+def test_the_accounts_of_the_realms_own_file_sign_in_with_its_password_and_are_kept(
+    keycloak_server: Keycloak, tmp_path: Path
+) -> None:
+    """The compose stack's operator realm already holds Omar, Lea, Ana, Ben and Cara with one shared password
+    (``BATON_EMULATION_PASSWORD``): the seed takes those accounts with that password and keeps it for the next run."""
+    realm = keycloak_server.import_console_realm(f"demo-{secrets.token_hex(3)}", "http://127.0.0.1:9").name
+    try:
+        shared = secrets.token_urlsafe(18)
+        lea = keycloak_server.create_person(realm, Person("lea", "Lea Park", "lea@acme.example", shared))
+        passwords = DemoPasswords(tmp_path / "passwords.json")
+        target = Target(ServerSettings(database_url="unused"), keycloak_server, realm, passwords, realm_password=shared)
+
+        people = demo_accounts(target, lambda *_: None)
+
+        assert (people["lea"].subject, people["lea"].password) == (lea.subject, shared)
+        assert passwords.known(realm, "lea") == shared
+        assert people["raj"].password not in (shared, "")  # an account the seed creates gets a password of its own
+        assert keycloak_server.find_person(realm, "raj") == people["raj"].subject
+    finally:
+        keycloak_server.delete_realm(realm)
+
+
+def test_an_account_whose_password_the_seed_does_not_know_stops_it(keycloak_server: Keycloak, tmp_path: Path) -> None:
+    realm = keycloak_server.import_console_realm(f"demo-{secrets.token_hex(3)}", "http://127.0.0.1:9").name
+    try:
+        keycloak_server.create_person(realm, Person("lea", "Lea Park", "lea@acme.example"))
+        target = Target(
+            ServerSettings(database_url="unused"), keycloak_server, realm, DemoPasswords(tmp_path / "p.json")
+        )
+
+        with pytest.raises(RuntimeError, match="--realm-password"):
+            demo_accounts(target, lambda *_: None)
+    finally:
+        keycloak_server.delete_realm(realm)

@@ -95,7 +95,10 @@ def test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone(
     for told in (ana, ben, cara):
         about = inbox_about(told.api, item["id"])
         assert about, f"{told.name} was not told about the new responsible"
-        assert any(REASON in entry["summary"] for entry in about), f"{told.name} was not given the reason"
+        # The reason is Lea's text: it comes beside baton's own summary, with its author, never inside it (D258).
+        given = [entry["reason"] for entry in about if entry["reason"] is not None]
+        assert any(r["text"] == REASON and r["author"]["id"] == lea.id for r in given), f"{told.name}: {about}"
+        assert not any(REASON in entry["summary"] for entry in about)
     assert any(entry["kind"] == "assignment" for entry in inbox_about(ana.api, item["id"]))
 
 
@@ -387,7 +390,7 @@ def test_a_distribution_by_capability_and_load_is_previewed_before_it_applies(ac
         assert (screen["proposed"]["member"]["id"], screen["why"]) == (ana.id, "has research; free capacity 2")
         assert (price["proposed"], price["why"]) == (
             None,
-            f"No available agent has code: {cara.name} is away until {back.strftime('%b')} {back.day}.",
+            f"No one with code has free capacity: {cara.name} is away until {back.strftime('%b')} {back.day}.",
         )
         for unit in units:  # the preview changed nothing
             assert lea.api.call("getItem", path={"itemId": unit["id"]}).expect(200).json()["assignee"] is None

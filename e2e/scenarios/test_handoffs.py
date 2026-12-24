@@ -7,7 +7,6 @@ import pytest
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, only, session_handle, start_session
 
-HANDOFFS = ("identity", "portfolio", "coordination", "execution", "journal", "ledger-handoffs")
 NOTE = "refund tests are half done"
 
 
@@ -52,11 +51,12 @@ def test_an_accepted_handoff_moves_the_claim_with_a_new_token(acme: Acme, ana: S
 
 
 @pytest.mark.criteria("AC-128")
-@pytest.mark.waits_for(*HANDOFFS, "work", "hooks-endpoint-and-live", "packaging")
 def test_handing_off_to_ones_own_next_session(acme: Acme, ana: Seat) -> None:
     evening = ana.host("claude-code")
     evening_session = session_handle(evening.start())
-    item = ana.api.call("createItem", body={"project": acme.project().id, "title": "Fix refund rounding"}).expect(201)
+    item = ana.api.call(
+        "createItem", body={"project": acme.project().id, "type": "bug", "title": "Fix refund rounding"}
+    ).expect(201)
     run = ana.api.call("startRun", body={"session": evening_session, "goal": "refund rounding"}).expect(201).json()
     held = claim(ana.api, acme.project(), ["src/api/**"], session=evening_session)["claim"]
     ana.api.call(

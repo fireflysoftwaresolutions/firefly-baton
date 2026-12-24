@@ -7,11 +7,14 @@ import threading
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from e2e.harness.api import Api
 from e2e.harness.contract import Contract
 from e2e.harness.hosts import HookRun
+from e2e.harness.journal import ScenarioStart
 from e2e.harness.world import Project, Seat
 
 # The briefing names the session handle (contracts/hooks.md, "Answers": "baton session: ses_…").
@@ -107,12 +110,34 @@ def get_claim(api: Api, claim_id: str) -> dict[str, Any]:
     return api.call("getClaim", path={"claimId": claim_id}).expect(200).json()
 
 
+# The running scenario's start in the shared journal (e2e/scenarios/conftest.py sets it for each scenario).
+SCENARIO_START: ContextVar[ScenarioStart | None] = ContextVar("SCENARIO_START", default=None)
+
+
 def journal(api: Api, **filters: str) -> list[dict[str, Any]]:
-    """Every journal entry matching the filters of ``listJournalEntries``, following the cursor to the end."""
+    """The running scenario's own journal entries matching the filters of ``listJournalEntries``, following the
+    cursor to the end: entries earlier scenarios of the shared world recorded are never among them."""
+    start = SCENARIO_START.get()
+    entries = _journal_pages(api, {**filters, **(start.query() if start is not None else {})})
+    return start.own(entries) if start is not None else entries
+
+
+def scenario_start(api: Api) -> ScenarioStart:
+    """Mark where a scenario's journal begins: the server's clock now (its ``Date`` header, to the second) and the
+    entries already recorded within that second."""
+    answer = api.call("getMe").expect(200)
+    since = parsedate_to_datetime(answer.headers["date"])
+    marked = ScenarioStart(since=since, earlier=frozenset())
+    return ScenarioStart(
+        since=since, earlier=frozenset(str(entry["id"]) for entry in _journal_pages(api, marked.query()))
+    )
+
+
+def _journal_pages(api: Api, query: dict[str, str]) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
-        page = api.call("listJournalEntries", query={**filters, "cursor": cursor, "limit": 200}).expect(200).json()
+        page = api.call("listJournalEntries", query={**query, "cursor": cursor, "limit": 200}).expect(200).json()
         entries.extend(page["items"])
         cursor = page["next_cursor"]
         if cursor is None:

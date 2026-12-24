@@ -15,7 +15,6 @@ from e2e.harness.hosts import HookTable
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, journal, names_the_holder, only, session_handle, start_session
 
-GIT = ("identity", "portfolio", "coordination", "execution", "journal", "hooks-endpoint-and-live", "cli-sdk-hooks")
 ANA = "Ana María López"
 
 
@@ -61,7 +60,6 @@ def test_a_commit_under_a_foreign_exclusive_claim_is_stopped_or_warned(
 
 
 @pytest.mark.criteria("AC-66")
-@pytest.mark.waits_for(*GIT, "packaging", "ledger-handoffs")
 def test_a_commit_is_recorded_with_its_session(acme: Acme, ben: Seat) -> None:
     codex = ben.host("codex")
     session = session_handle(codex.start())  # the only live session in Ben's checkout
@@ -87,7 +85,6 @@ def test_a_commit_is_recorded_with_its_session(acme: Acme, ben: Seat) -> None:
 
 
 @pytest.mark.criteria("AC-144")
-@pytest.mark.waits_for(*GIT, "packaging")
 def test_enforcement_holds_when_a_host_hook_fails(acme: Acme, ana: Seat, ben: Seat) -> None:
     claim(ana.api, acme.project(), ["src/api/**"], session=start_session(ana), reason="refund refactor")
     codex = ben.host("codex")

@@ -34,15 +34,21 @@ _seats = itertools.count()
 
 
 def seat_address() -> str:
-    """The client address of the next seat that enrolls a device."""
+    """The client address of the next seat that enrolls a device, or of the next browser."""
     return f"127.0.0.{2 + next(_seats) % SEAT_ADDRESSES}"
+
+
+def own_browser() -> httpx.Client:
+    """A browser at a loopback address of its own (``X-Forwarded-For``): the server limits sign-in starts per client
+    address (D478), so each person's browser comes from their own address, as on their own machines."""
+    return browser(headers={"X-Forwarded-For": seat_address()})
 
 
 @dataclass
 class Console:
     server_url: str
     person: Person
-    client: httpx.Client = field(default_factory=browser)
+    client: httpx.Client = field(default_factory=own_browser)
     csrf: str | None = None
 
     def sign_in(self) -> Self:

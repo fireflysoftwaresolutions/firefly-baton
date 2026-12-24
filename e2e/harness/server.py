@@ -142,6 +142,18 @@ class BatonServer:
         self.stop()
 
 
+def run_job(settings: ServerSettings, name: str, *, command: Sequence[str] | None = None) -> processes.Completed:
+    """``baton-server job run <name>``: one scheduled job once, as the scheduler runs it, on the deployment's database
+    (``baton-server job ls`` lists the names). A scenario runs an hourly or daily job now instead of waiting for it."""
+    argv = [*(command or (processes.uv(), "run", "--frozen", "--no-sync", "baton-server")), "job", "run", name]
+    completed = processes.run(argv, cwd=REPO_ROOT, env=settings.environment(), timeout=COMMAND_SECONDS)
+    output = completed.stdout_text + completed.stderr_text
+    _raise_if_not_built(output, f"baton-server job run {name}")
+    if completed.timed_out or completed.returncode != 0:
+        raise RuntimeError(f"baton-server job run {name} failed (exit {completed.returncode}): {output[-2000:]}")
+    return completed
+
+
 def bootstrap(
     settings: ServerSettings,
     *,

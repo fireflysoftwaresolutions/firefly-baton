@@ -5,8 +5,9 @@ A simulated host does what the real one does around each tool call, and nothing 
 1. It takes the recorded payload of the event (``packages/cli/tests/fixtures/hosts/<host>-<version>/``) and rebinds
    only what differs on this machine: the repository root, the home folder, the session, turn and tool-use ids, and
    the tool input of the edit. Every other recorded field reaches the hook unchanged.
-2. It runs the hook commands its plugin manifest declares for that event and tool (``integrations/*-plugin``), with
-   the manifest's timeout: Claude Code in exec form with no shell (ADR 0022, decision 4), Codex through a shell.
+2. It runs the hook commands baton ships for that host, event and tool, with their timeout: Claude Code those of
+   its plugin manifest (``integrations/claude-code-plugin``) in exec form with no shell (ADR 0022, decision 4);
+   Codex, whose plugin ships no hooks (D312), those ``baton hooks install --codex`` writes, through a shell.
    The payload goes to stdin as UTF-8 bytes, with the host's own environment markers.
 3. It reads the answer as the host does: ``permissionDecision: deny`` (or exit code 2) blocks the tool; a timeout or
    another failure lets the tool run (``onFailure: continue``); ``additionalContext`` and deny reasons are what the
@@ -19,10 +20,12 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import secrets
 import shutil
 import string
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -31,9 +34,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from e2e.harness import processes
-from e2e.harness.cli import ClientMachine
+from e2e.harness.cli import ClientMachine, scripts_directory
 from e2e.harness.errors import FeatureMissingError
-from e2e.harness.paths import CLAUDE_CODE_PLUGIN, CODEX_PLUGIN, HOST_FIXTURES
+from e2e.harness.paths import CLAUDE_CODE_PLUGIN, HOST_FIXTURES
 
 HostKind = Literal["claude-code", "codex"]
 Shell = Literal["bash", "sh", "powershell", "pwsh", "cmd"]
@@ -100,6 +103,30 @@ class HookCommand:
     windows_command: str | None = None
 
 
+def codex_install_document() -> dict[str, Any]:
+    """The ``hooks.json`` that ``baton hooks install --codex`` writes, from a throwaway home (never this machine's).
+
+    The Codex plugin ships no hooks (packaging.md, D312): the CLI writes the eight user entries, each its absolute
+    launcher path and ``hook codex <event>``, which Codex trusts by the entry alone. The home, Codex's home and the
+    CLI's data directory are all the throwaway folder's, so the install reads no login or setting of this machine.
+    """
+    launcher = shutil.which("baton", path=str(scripts_directory()))
+    if launcher is None:
+        raise FeatureMissingError("the baton command is not installed in the workspace (uv sync)")
+    with tempfile.TemporaryDirectory(prefix="baton-codex-home-") as scratch:
+        home = Path(scratch)
+        environment = {"PATH": str(scripts_directory()), "HOME": str(home), "USERPROFILE": str(home)}
+        environment.update(CODEX_HOME=str(home / ".codex"), BATON_DATA_DIR=str(home / "baton-data"))
+        for name in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP"):  # Windows needs these to start a process
+            if name in os.environ:
+                environment[name] = os.environ[name]
+        done = processes.run([launcher, "hooks", "install", "--codex"], cwd=home, env=environment, timeout=60)
+        manifest = home / ".codex" / "hooks.json"
+        if done.returncode != 0 or not manifest.is_file():
+            raise FeatureMissingError(f"baton hooks install --codex wrote no hooks: {done.stderr_text.strip()}")
+        return json.loads(manifest.read_text(encoding="utf-8"))
+
+
 @dataclass(frozen=True)
 class HookTable:
     host: HostKind
@@ -107,10 +134,18 @@ class HookTable:
 
     @classmethod
     def from_plugin(cls, host: HostKind) -> HookTable:
-        manifest = CLAUDE_CODE_PLUGIN / "hooks" / "hooks.json" if host == "claude-code" else CODEX_PLUGIN / "hooks.json"
+        """The hooks baton ships for ``host``: the Claude Code plugin's manifest; for Codex, what the CLI installs."""
+        if host == "codex":
+            return cls.from_codex_install()
+        manifest = CLAUDE_CODE_PLUGIN / "hooks" / "hooks.json"
         if not manifest.is_file():
             raise FeatureMissingError(f"the {host} plugin's hook manifest ({manifest.name}) is not built yet")
         return cls.from_document(host, json.loads(manifest.read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_codex_install(cls) -> HookTable:
+        """What ``baton hooks install --codex`` writes (``codex_install_document``), as commands to run."""
+        return cls.from_document("codex", codex_install_document())
 
     @classmethod
     def from_document(cls, host: HostKind, document: Mapping[str, Any]) -> HookTable:
@@ -245,10 +280,12 @@ class SimulatedHost:
         self.session_id = self.session_id or (str(uuid.uuid4()) if self.kind == "claude-code" else _uuid7())
         self._turn_id = _uuid7()
         self._env_file = self.machine.root / f"claude-env-{self.session_id}.sh"
+        self._open = False
 
     # The events a host session goes through.
 
     def start(self, source: str = "startup") -> list[HookRun]:
+        self._open = True
         return self._fire("SessionStart", self._payload("SessionStart", source=source))
 
     def prompt(self, text: str = "Continue with the task.") -> list[HookRun]:
@@ -259,7 +296,17 @@ class SimulatedHost:
         return self._fire("Stop", self._payload("Stop"))
 
     def end(self) -> list[HookRun]:
+        self._open = False
         return self._fire("SessionEnd", self._payload("SessionEnd"))
+
+    def close(self) -> list[HookRun]:
+        """Quit the host, as a person closing it does: ``SessionEnd`` when its session is still open, else nothing.
+
+        The session end stops the session's heartbeat. A real host's heartbeat also stops when the host's process
+        ends, but the suite's host process is pytest, a Python process the heartbeat takes for a launcher of the
+        hook and walks past, so a simulated host left open keeps its heartbeat beating after the scenario.
+        """
+        return self.end() if self._open else []
 
     def edit(self, path: str, old: str, new: str) -> ToolCall:
         """Change ``old`` to ``new`` in the repository file ``path``: Claude Code's Edit, Codex's apply_patch update."""

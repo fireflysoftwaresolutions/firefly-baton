@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import pytest
 
 from e2e.harness.console import Console
-from e2e.harness.keycloak import Keycloak, Person
+from e2e.harness.keycloak import ConsoleRealm, Keycloak, Person
 from e2e.harness.server import ServerSettings, bootstrap
 from e2e.harness.world import Acme, Seat
 
@@ -24,13 +24,15 @@ class Initech:
 
 
 @pytest.fixture(scope="module")
-def initech(acme: Acme, baton_settings: ServerSettings, keycloak_server: Keycloak, baton_realm: str) -> Initech:
-    irene = keycloak_server.create_person(baton_realm, Person("irene", "Irene Adler", "irene@initech.example"))
+def initech(
+    acme: Acme, baton_settings: ServerSettings, keycloak_server: Keycloak, console_realm: ConsoleRealm
+) -> Initech:
+    irene = keycloak_server.create_person(console_realm.name, Person("irene", "Irene Adler", "irene@initech.example"))
     bootstrap(
         baton_settings,
         slug="initech",
         name="Initech",
-        admin_issuer=keycloak_server.issuer(baton_realm),
+        admin_issuer=keycloak_server.issuer(console_realm.name),
         admin_subject=irene.subject,
         allow_additional=True,
     )

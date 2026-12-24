@@ -12,14 +12,16 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.ids import decode
 from e2e.harness.hosts import SimulatedHost
 from e2e.harness.proxy import FaultProxy
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, session_handle, start_session
 
-OUTAGE = ("identity", "portfolio", "coordination", "execution", "journal", "hooks-endpoint-and-live", "packaging")
 UNREACHABLE = "baton unreachable: working uncoordinated"
+ANSWERED = "baton debug: answered in "  # the hook's own clock under BATON_DEBUG, from its process's start
+DECISION_SECONDS = 0.05
 NETWORK_SKIP_SECONDS = 30  # after a failure the CLI skips the network for 30 s, then probes once
 REPLAY_SECONDS = NETWORK_SKIP_SECONDS + 30
 
@@ -36,16 +38,17 @@ def cut_off(acme: Acme, tmp_path: Path) -> Iterator[tuple[Seat, FaultProxy]]:
         checkout.git("commit", "--no-verify", "--message", "chore: a file to edit")
         seat = Seat(acme, device, checkout)
         yield seat, proxy
+        acme.close_hosts(device)  # while the proxy runs: her heartbeats reach baton only through it
     device.owner.api.call(
         "revokeDevice", path={"deviceId": device.login.device_id}, body={"reason": "end of the scenario"}
     )
 
 
 @pytest.mark.criteria("AC-40")
-@pytest.mark.waits_for(*OUTAGE)
 def test_fail_open_allows_warns_once_and_replays_in_order(acme: Acme, cut_off: tuple[Seat, FaultProxy]) -> None:
     ana, proxy = cut_off
     agent = ana.host("claude-code")
+    agent.machine.extra["BATON_DEBUG"] = "1"
     session = session_handle(agent.start())  # reachable: the CLI caches the project's policy (fail open)
 
     proxy.blackhole()
@@ -54,7 +57,13 @@ def test_fail_open_allows_warns_once_and_replays_in_order(acme: Acme, cut_off: t
 
     assert all(call.applied for call in calls)
     assert calls[0].pre[0].completed.seconds <= 1.5
-    assert [call.pre[0].completed.seconds <= 0.05 for call in calls[1:]] == [True, True]
+    # The criterion bounds the hook's decision from its own start, on top of the process start budget that the CLI's
+    # start-time tests hold; the wall time here also counts the host's shell and this machine's load.
+    decisions = [decision_seconds(call.pre[0].completed.stderr_text) for call in calls[1:]]
+    assert [seconds <= DECISION_SECONDS for seconds in decisions] == [True, True], (
+        f"decisions {[round(s * 1000, 1) for s in decisions]} ms from the hook's start; whole processes "
+        f"{[round(call.pre[0].completed.seconds * 1000) for call in calls[1:]]} ms"
+    )
     assert proxy.connections == connections_after_first  # the next two never touched the network
     assert sum(text.count(UNREACHABLE) for text in agent.model_context) == 1
 
@@ -70,6 +79,13 @@ def test_fail_open_allows_warns_once_and_replays_in_order(acme: Acme, cut_off: t
     assert client_order == sorted(client_order)  # recorded in the order the session made them
     assert all(entry["client"]["outage"] for entry in replayed)  # flagged "recorded during an outage"
     assert {entry["attribution"]["trust"] for entry in replayed} == {"replayed"}
+
+
+def decision_seconds(stderr: str) -> float:
+    """When the hook answered, in seconds from its process's start, as it says under BATON_DEBUG."""
+    answered = [line for line in stderr.splitlines() if line.startswith(ANSWERED)]
+    assert answered, f"the hook did not say when it answered: {stderr!r}"
+    return float(answered[-1].removeprefix(ANSWERED).split()[0]) / 1000
 
 
 def drive_replay(
@@ -92,7 +108,6 @@ def drive_replay(
 
 
 @pytest.mark.criteria("AC-41", "AB-30")
-@pytest.mark.waits_for(*OUTAGE)
 def test_a_replay_never_grants_back_in_time(acme: Acme, cut_off: tuple[Seat, FaultProxy], ben: Seat) -> None:
     ana, proxy = cut_off
     agent = ana.host("claude-code")
@@ -110,7 +125,7 @@ def test_a_replay_never_grants_back_in_time(acme: Acme, cut_off: tuple[Seat, Fau
         return journal(ben.api, project=acme.project().id, path="src/a.py", type="conflict.after_outage") or None
 
     conflicts = eventually(conflict_found, timeout=REPLAY_SECONDS, interval=2.0, what="conflict.after_outage")
-    assert bens["id"] in conflicts[0]["payload"]["claims"]
+    assert str(decode(bens["id"], "clm")) in conflicts[0]["payload"]["claims"]  # payload ids are UUIDs (events.md)
     assert get_claim(ben.api, bens["id"])["state"] == "granted"  # Ben still holds it
     inbox = ben.device.owner.api.call("listInbox").expect(200).json()["items"]
     assert any("src/a.py" in str(item) for item in inbox), "Ben was not told of the edit made during the outage"
