@@ -311,13 +311,13 @@ class HookRun:
     def _restart_and_resend(self, cache: SessionCache, event: HookEvent, selection: Selection) -> Response | None:
         """The session ended (stale for 60 minutes, or ended elsewhere) or its token expired: start it again with the
         device token and its own heartbeat, then send the event again (ADR 0037 decision 3). A session still live on
-        the server resumes under the same id with a new token and keeps the claims it holds."""
+        the server resumes under the same id with a new token and keeps the claims it holds. The cache keeps the
+        session until a new one arrives, so a restart that fails leaves the heartbeat beating it and the next event
+        tries again."""
         origin = cast(str, selection.origin)
         token = selection.environment_token or read_secret(device_item(origin), self.environment)
         if not token:
             return None
-        previous = cache.session
-        cache.update(lambda data: data.update(session=None))
         start = replace(
             event,
             event="session.start",
@@ -339,7 +339,7 @@ class HookRun:
         if not isinstance(session_id, str):
             return None
         answer = _field(fields, "answer")
-        cache.update(lambda data: self._remember_start(data, session_id, None, answer, previous=previous))
+        cache.update(lambda data: self._remember_start(data, session_id, None, answer))
         cache.update(lambda data: (data.update(ended=False), data.pop("server_ended", None)))
         secret = _field(fields, "session_token").get("token")
         if isinstance(secret, str) and not selection.environment_token:
@@ -537,10 +537,8 @@ class HookRun:
         project: object,
         answer: dict[str, object],
         adopted: object = None,
-        *,
-        previous: str | None = None,
     ) -> None:
-        if (data.get("session") or previous) != session:
+        if data.get("session") != session:
             data["held"] = []
         data["session"] = session
         data["started_at"] = data.get("started_at", self.now())

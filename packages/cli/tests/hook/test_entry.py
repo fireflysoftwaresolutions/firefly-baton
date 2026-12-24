@@ -629,6 +629,31 @@ def test_a_session_resumed_after_its_token_expired_keeps_presenting_its_held_cla
     assert after[0].body["held_tokens"] == [{"claim": CLAIM, "fencing_token": 30}]
 
 
+def test_a_restart_the_server_could_not_answer_keeps_the_session_and_the_next_edit_is_decided(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """A restart that fails once (503) leaves the session as it was: after the outage window the next edit reaches
+    the server, starts the session again and is decided, instead of passing unchecked until the host restarts."""
+    _start(server, repository, signed_in)
+    _expiring_session_routes(server)
+    server.routes[("POST", "/v1/sessions")] = Reply(503, {"type": PROBLEMS + "unavailable", "status": 503})
+    server.routes[("GET", "/v1/meta")] = Reply(200, {"service": "firefly-baton"})
+    clock = Clock()
+    edit = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)
+    _hook("claude-code", edit, signed_in, clock=clock)
+    _expiring_session_routes(server)  # the server answers again
+    clock.value += 31  # past the outage window: a probe, then the event
+
+    out = _hook("claude-code", {**edit, "tool_use_id": "toolu_01AfterAFailedRestart00"}, signed_in, clock=clock)
+
+    assert server.paths()[-3:] == [
+        f"POST /v1/sessions/{SESSION}/events",
+        "POST /v1/sessions",
+        f"POST /v1/sessions/{SESSION}/events",
+    ]
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 @pytest.mark.parametrize("slug", ["token-revoked", "unauthorized"])
 def test_no_other_401_ever_starts_a_new_session(
     server: FakeServer, repository: Path, signed_in: dict[str, str], slug: str
