@@ -377,3 +377,47 @@ async def test_a_device_token_naming_its_direct_session_to_receive_a_handoffs_cl
             "SELECT state FROM handoffs WHERE org_id = $1 AND id = $2", organization.id, decode(handoff, "hof")
         )
     assert state == "proposed"
+
+
+async def test_another_members_direct_session_named_as_claims_session_answers_as_an_unknown_session(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """Only the device's own direct session is refused as the person's: Ben's direct session named by Ana's agent
+    answers exactly as a session id nobody has, so the refusal tells nobody which ids are someone's direct session."""
+    ana = await issue(organization)
+    ben_member = await add_member(baton, organization, "Ben")
+    ben = await issue(organization, member=ben_member)
+    bens_direct = encode(
+        "ses", await start_session(ben, organization, host_kind="direct", project_id=organization.project_id)
+    )
+    ben_session = encode("ses", await start_session(ben, organization))
+    async with connected(application.url, ben, MODERN) as client:
+        held = await client.call_tool(
+            "baton_claim", {**path_claim(organization, "study/costs/**"), "session": ben_session}
+        )
+        claim = (held.structured_content or {})["claim"]
+        handed = await client.call_tool(
+            "baton_handoff",
+            {
+                "session": ben_session,
+                "receiver": {"kind": "member", "member": encode("mbr", organization.member_id)},
+                "claims": [{"claim": claim["id"], "fencing_token": claim["fencing_token"]}],
+                "context": {"current_state": "Drafted the costs.", "next_steps": "Check the 2025 survey figures."},
+            },
+        )
+    handoff = (handed.structured_content or {})["id"]
+    nobodys = encode("ses", uuid.uuid4())
+    async with connected(application.url, ana, MODERN) as client:
+        named = [
+            await client.call_tool(
+                "baton_handoff_respond", {"handoff": handoff, "action": "accept", "claims_session": s}
+            )
+            for s in (bens_direct, nobodys)
+        ]
+    answers = [(problem(answer)["slug"], problem(answer)["status"]) for answer in named]
+    assert answers[0] == answers[1]
+    assert answers[0][0] != "forbidden"

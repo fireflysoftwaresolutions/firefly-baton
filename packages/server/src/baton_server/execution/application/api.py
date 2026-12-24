@@ -755,9 +755,11 @@ class ExecutionApi:
     async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:
         """403 when an MCP call with a device token names its person's direct session for another context's write
         (a handoff's ``claims_session``), as ``SessionService.refuse_direct_at_mcp`` refuses it for a session
-        argument (contracts/mcp.md "Sessions"); any other session, an unknown one included, passes."""
+        argument (contracts/mcp.md "Sessions"). Only the caller's own device's session is refused: any other, another
+        member's direct session and an unknown one included, passes to the answer an unknown session gets, so the
+        refusal tells nobody which ids are someone's direct session."""
         session = await self._session_rows.get(principal.org_id, session_id)
-        if session is not None:
+        if session is not None and principal.device_id is not None and session.device_id == principal.device_id:
             SessionService.refuse_direct_at_mcp(principal, session)
 
     async def own_session(self, principal: Principal, session_id: uuid.UUID) -> OwnSession | None:
