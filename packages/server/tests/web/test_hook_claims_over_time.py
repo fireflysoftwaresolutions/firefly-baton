@@ -242,7 +242,7 @@ async def test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_an
     expired_at = world.claims_store.rows[held.claim.id].ended_at
     assert expired_at is not None
     assert (
-        f"your claim {encode('clm', held.claim.id)} expired at {expired_at:%H:%M} "
+        f"your claim on src/api/** ({encode('clm', held.claim.id)}) expired at {expired_at:%H:%M} "
         "and is held by Ben (Claude Code on ben-mbp) now"
     ) in denied["text"]
 
