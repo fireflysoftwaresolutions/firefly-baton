@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from baton_protocol import ids
-from e2e.harness.errors import FeatureMissingError
 from e2e.harness.postgres import BatonDatabase
 from e2e.harness.world import Acme, DocumentSeat, Seat, document_seat
 from e2e.scenarios.steps import session_handle
@@ -109,6 +108,6 @@ async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_acti
     assert renewed["renewed_by"] == "activity"
     assert renewed["lease_end"]["seconds_remaining"] >= LOCK_HOURS * 3600 - 60
     assert renewed["claim"] == taken["claim"], "the same lock, renewed"
-    if "last_renewed_at" not in renewed:
-        raise FeatureMissingError("a work item lock does not say when it was last renewed")
-    assert taken.get("last_renewed_at") is None or _time(renewed["last_renewed_at"]) > _time(taken["last_renewed_at"])
+    assert renewed["last_renewed_at"] is not None, renewed
+    # A renewal counts the new lease end from the moment it renews, so the two lie exactly the lock time apart.
+    assert _time(renewed["lease_end"]["at"]) - _time(renewed["last_renewed_at"]) == timedelta(hours=LOCK_HOURS), renewed

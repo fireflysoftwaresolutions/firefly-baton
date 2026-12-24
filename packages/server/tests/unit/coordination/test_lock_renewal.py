@@ -16,6 +16,7 @@ from baton_server.coordination.application.api import CoordinationApi
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import ClaimState, LockCause, ResourceKind
 from baton_server.coordination.domain.events import ItemLockExpiring, ItemLockRenewed
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import DomainError
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
@@ -257,3 +258,18 @@ async def test_ended_claims_leave_after_thirty_days_in_journaled_batches() -> No
     remaining = [claim.id for claim in world.store.rows.values()]
     assert remaining == [live.claim.id]
     assert all(claim.state is ClaimState.GRANTED for claim in world.store.rows.values())
+
+
+async def test_a_lock_read_as_of_a_moment_counts_the_seconds_it_had_left_from_then() -> None:
+    """Ana took the lock at the start for the eight hours of the lock time; read seven hours on, it has one hour left,
+    and read as of a moment two hours after the start, it had six then, whatever the clock says now."""
+    world = World()
+    item = await locked(world)
+    world.clock.advance(hours=7)
+    api = CoordinationApi(world.service, world.store, world.clock)
+
+    then = await api.item_locks(ORG, [item], moment=AsOf(3, START + dt.timedelta(hours=2), 9))
+    now = await api.item_locks(ORG, [item])
+
+    assert then[item].seconds_remaining == 6 * 3600
+    assert now[item].seconds_remaining == 3600
