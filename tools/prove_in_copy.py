@@ -486,20 +486,27 @@ def _build(root: Path, copy: Path, named: set[str]) -> None:
 
 def _build_from_head(root: Path, copy: Path) -> None:
     """``copy`` as the HEAD commit's whole tree, read from ``git archive`` as it streams: nothing of the working tree,
-    linked or copied. A link of the tree that leads out of the copy is refused (:func:`_links_out`)."""
+    linked or copied. tarfile's ``data`` filter refuses a member or a link that leads out of the copy, an absolute
+    link and a device file, so no test can write the real tree through one."""
     copy.mkdir()
     archive = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE)
     stream = cast(IO[bytes], archive.stdout)  # stdout=PIPE gives one
     try:
+        # The archive is this checkout's own HEAD, and the data filter refuses members and links outside the copy.
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
         with tarfile.open(fileobj=stream, mode="r|") as tree:
-            tree.extractall(copy, filter="tar")
+            tree.extractall(copy, filter="data")
+    except tarfile.FilterError as refused:  # git archive holds files and links only, so a refusal is of a link
+        member = refused.tarinfo
+        raise ProveError(
+            f"{member.name} in HEAD links out of the copy, to {member.linkname}: a test that writes "
+            "through it would write there; commit the file or folder it leads to instead, or prove without --from-head"
+        ) from None
     finally:
         stream.close()
         made = archive.wait()
     if made != 0:
         raise ProveError(f"git archive HEAD failed in {root} (exit {made})")
-    for target in sorted(copy.iterdir()):
-        _links_out(copy, target)
 
 
 def _copy(entry: Path, target: Path) -> None:

@@ -4,6 +4,7 @@ and check what it reports, its exit code, and that the tree it copies is never c
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import sys
@@ -625,17 +626,21 @@ def test_a_tree_that_is_no_git_checkout_gives_no_warning(tree: Path, capsys: pyt
     assert "warning:" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("form", ["absolute", "relative"])
 def test_from_head_refuses_a_committed_link_that_leads_out_of_the_copy(
-    tree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], form: str
 ) -> None:
+    """The archive is this checkout's own HEAD, yet a link in it must never lead a test's write out of the copy."""
     outside = tmp_path / "outside.txt"
     outside.write_text("not the copy's\n", encoding="utf-8")
-    (tree / "packages/demo/src/demo/outside.txt").symlink_to(outside)
+    link = tree / "packages/demo/src/demo/outside.txt"
+    target = str(outside) if form == "absolute" else os.path.relpath(outside, link.parent)
+    link.symlink_to(target)
     _commit(tree)
 
     code = _prove(tree, "--from-head", "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
 
     out = capsys.readouterr().out
     assert code == 2
-    assert f"packages/demo/src/demo/outside.txt links out of the copy, to {outside.resolve()}" in out
+    assert f"packages/demo/src/demo/outside.txt in HEAD links out of the copy, to {target}" in out
     assert "baseline" not in out
