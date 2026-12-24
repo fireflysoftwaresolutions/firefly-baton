@@ -1,10 +1,10 @@
 <header bt-page-header heading="Work types" [trail]="orgTrail()" [context]="context()" [busy]="!loaded() && !failure()"></header>
 <bt-definition-tabs [current]="tab()" [types]="types()?.length ?? null" [playbooks]="playbooks()?.length ?? null" />
 
-@if (failure() && !loaded()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load types and playbooks">
+@if (tab() === 'registry' ? !!registryFailure() && !registry() : failure() && !loaded()) {
+  <bt-banner tone="danger" live="alert" [heading]="tab() === 'registry' ? 'baton could not load the registry' : 'baton could not load types and playbooks'">
     Types and playbooks in use keep working. Try again in a moment.
-    <button actions type="button" class="btn" (click)="load()">Retry</button>
+    <button actions type="button" class="btn" (click)="retry()">Retry</button>
   </bt-banner>
 } @else if (!loaded()) {
   <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" [class.defs-reg]="tab() === 'registry'" btSkeleton>
@@ -67,8 +67,11 @@
           <option value="org">{{ organization() }}</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" [checked]="latestOnly()" (change)="latestOnly.set($any($event.target).checked)" />Only the latest version</label>
+      <label class="check"><input #latestBox type="checkbox" [checked]="latestOnly()" (change)="toggleLatest($any($event.target).checked)" />Only the latest version</label>
     </div>
+    @if (registryNotice(); as notice) {
+      <bt-banner class="reg-failed" tone="danger" live="alert" [heading]="notice">The list shows what it showed before. Try again in a moment.</bt-banner>
+    }
     <section class="card list defs-reg" aria-label="Registry" [attr.aria-busy]="registryBusy() ? 'true' : null">
       <div class="row-head" aria-hidden="true"><span>Definition</span><span>Kind</span><span>From</span><span>Version</span><span></span></div>
       <div class="row-list lined" btRows>

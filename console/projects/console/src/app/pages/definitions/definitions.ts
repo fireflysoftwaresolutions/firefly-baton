@@ -1,4 +1,4 @@
-import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, Rows, Skeleton, Tip, Toasts, type ItemType, type PlaybookSummary, type SchemaVersion, type Trail} from 'baton-ui';
@@ -55,20 +55,27 @@ export class DefinitionsPage {
   protected readonly latestOnly = signal(true);
   /** True while the other list loads: the one shown stays, so the filters and the reader's focus stay put. */
   protected readonly registryBusy = signal(false);
+  /** The registry's own first read failed: its tab says so and its Retry reads it again. */
+  protected readonly registryFailure = signal<ApiError | null>(null);
+  /** A change of Only the latest version could not load: the list shown stays, and this says so. */
+  protected readonly registryNotice = signal<string | null>(null);
+  private readonly latestBox = viewChild<ElementRef<HTMLInputElement>>('latestBox');
   protected readonly kindFilter = signal<RegistryKind | null>(null);
   protected readonly fromFilter = signal<'baton' | 'org' | null>(null);
 
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'Your organization');
   protected readonly loaded = computed(() => (this.tab() === 'types' ? this.types() : this.tab() === 'playbooks' ? this.playbooks() : this.registry()) !== null);
   protected readonly context = computed(() => {
+    // The Registry answers for its own read, whatever the types and playbooks did.
+    if (this.tab() === 'registry') {
+      const registry = this.registry();
+      if (registry) return registryContext(registry, this.organization());
+      return this.registryFailure() ? 'The registry could not load' : 'Loading the registry…';
+    }
     if (this.failure() && !this.loaded()) return 'Types and playbooks could not load';
     if (this.tab() === 'types') {
       const types = this.types();
       return types ? typesContext(types, this.organization()) : 'Loading types and playbooks…';
-    }
-    if (this.tab() === 'registry') {
-      const registry = this.registry();
-      return registry ? registryContext(registry, this.organization()) : 'Loading the registry…';
     }
     const playbooks = this.playbooks();
     return playbooks ? playbooksContext(playbooks, this.organization()) : 'Loading types and playbooks…';
@@ -100,9 +107,8 @@ export class DefinitionsPage {
       untracked(() => void this.load());
     });
     effect(() => {
-      // The Registry loads on its tab, again when Only the latest version changes.
-      const latest = this.latestOnly();
-      if (this.tab() === 'registry') untracked(() => void this.loadRegistry(latest));
+      // The Registry loads on its tab; Only the latest version reads it again (toggleLatest).
+      if (this.tab() === 'registry') untracked(() => void this.loadRegistry(this.latestOnly()));
     });
   }
 
@@ -116,9 +122,22 @@ export class DefinitionsPage {
     }
   }
 
+  /** Retry reads what failed: the registry on its tab, the types and playbooks on theirs. */
+  protected retry(): void {
+    if (this.tab() === 'registry') void this.loadRegistry(this.latestOnly());
+    else void this.load();
+  }
+
+  /** Only the latest version, or every version: the list shown stays until the other one loads. */
+  protected toggleLatest(latest: boolean): void {
+    this.latestOnly.set(latest);
+    void this.loadRegistry(latest);
+  }
+
   /** Every page of listSchemas: the registry holds a bounded set of documents, so the page counts them all. */
   private async loadRegistry(latest: boolean): Promise<void> {
     this.registryBusy.set(true);
+    this.registryNotice.set(null);
     try {
       const all: SchemaVersion[] = [];
       let cursor: string | null = null;
@@ -129,9 +148,23 @@ export class DefinitionsPage {
         all.push(...page.items);
         cursor = page.next_cursor;
       } while (cursor);
-      if (this.latestOnly() === latest) this.registry.set(all);
+      // An answer to an earlier choice never replaces the list of the last one.
+      if (this.latestOnly() === latest) {
+        this.registry.set(all);
+        this.registryFailure.set(null);
+      }
     } catch (error) {
-      this.failure.set(toApiError(error));
+      if (this.latestOnly() !== latest) return;
+      if (this.registry()) {
+        // The list shown stays, and so does the choice it answers.
+        this.latestOnly.set(!latest);
+        // The box may not have rendered the reader's click yet, so its binding sees no change: set it back too.
+        const box = this.latestBox()?.nativeElement;
+        if (box) box.checked = !latest;
+        this.registryNotice.set(latest ? 'baton could not load the latest versions' : 'baton could not load every version');
+      } else {
+        this.registryFailure.set(toApiError(error));
+      }
     } finally {
       if (this.latestOnly() === latest) this.registryBusy.set(false);
     }

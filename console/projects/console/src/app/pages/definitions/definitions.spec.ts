@@ -175,6 +175,84 @@ describe('Types and playbooks', () => {
       }
     });
 
+    /** Answers every read but listSchemas, which the test answers itself, then lets the page settle. */
+    async function settleAll(fixture: ComponentFixture<unknown>) {
+      for (let round = 0; round < 4; round++) {
+        for (const request of http().match((one) => one.url !== '/v1/schemas') as TestRequest[]) request.flush(((lists as Record<string, unknown>)[request.request.url] ?? {items: [], next_cursor: null}) as object);
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    }
+    const schemaReads = () => http().match((one) => one.url === '/v1/schemas') as TestRequest[];
+    const unavailable = (request: TestRequest) => request.flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: 503}, {status: 503, statusText: 'Unavailable'});
+
+    it('says the registry could not load, and its Retry reads the registry again, not the types and playbooks', async () => {
+      await signIn('member');
+      const fixture = TestBed.createComponent(DefinitionsPage);
+      fixture.componentRef.setInput('tab', 'registry');
+      await settleAll(fixture);
+      schemaReads().forEach(unavailable);
+      await settleAll(fixture);
+      const element = fixture.nativeElement as HTMLElement;
+      const banner = element.querySelector('bt-banner') as HTMLElement;
+      expect(visibleText(banner.querySelector('.heading'))).toBe('baton could not load the registry');
+      expect(visibleText(element.querySelector('.page-head .context'))).toBe('The registry could not load');
+      expect(visibleText(banner)).toContain('Types and playbooks in use keep working.');
+      (banner.querySelector('button') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      const again = schemaReads();
+      expect(again.map((one) => one.request.urlWithParams)).toEqual(['/v1/schemas?latest=true&limit=500']);
+      again.forEach((one) => one.flush({items: latest, next_cursor: null}));
+      await settleAll(fixture);
+      expect(element.querySelectorAll('.defs-reg .row-item').length).toBe(5);
+      expect(element.querySelector('bt-banner[tone="danger"]')).toBeNull();
+    });
+
+    it('says on its tab that the registry could not load, even when the types and playbooks failed too', async () => {
+      await signIn('member');
+      const fixture = TestBed.createComponent(DefinitionsPage);
+      fixture.componentRef.setInput('tab', 'registry');
+      for (let round = 0; round < 4; round++) {
+        (http().match(() => true) as TestRequest[]).forEach(unavailable);
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      const element = fixture.nativeElement as HTMLElement;
+      expect(visibleText(element.querySelector('.page-head .context'))).toBe('The registry could not load');
+      expect(visibleText(element.querySelector('bt-banner .heading'))).toBe('baton could not load the registry');
+    });
+
+    it('keeps the list and sets Only the latest version back when every version cannot load, and says so', async () => {
+      const {fixture, element, rows} = await openRegistry();
+      const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
+      only().click();
+      // baton refuses before the page renders the click: the box must still go back.
+      schemaReads().forEach(unavailable);
+      await settleAll(fixture);
+      expect(only().checked).toBe(true);
+      expect(rows().length).toBe(5);
+      expect(visibleText(element.querySelector('.reg-failed .heading'))).toBe('baton could not load every version');
+    });
+
+    it('shows the list of the last choice when two answers arrive out of order', async () => {
+      const {fixture, element, rows} = await openRegistry();
+      const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
+      only().click();
+      await fixture.whenStable();
+      only().click();
+      await fixture.whenStable();
+      const [all, newest] = schemaReads();
+      expect([all.request.params.get('latest'), newest.request.params.get('latest')]).toEqual(['false', 'true']);
+      // The answer to the last choice comes first; the older one, every version, comes after and must not show.
+      newest.flush({items: latest, next_cursor: null});
+      await settleAll(fixture);
+      all.flush({items: [...latest, withdrawn], next_cursor: null});
+      await settleAll(fixture);
+      expect(only().checked).toBe(true);
+      expect(rows().map((row) => row[0])).not.toContain('org:item-type/market-brief@2');
+      expect(rows().length).toBe(5);
+    });
+
     it('narrows the list by kind and by where a document comes from, and says when nothing matches', async () => {
       const {fixture, element, rows} = await openRegistry();
       const pick = async (label: string, value: string) => {
