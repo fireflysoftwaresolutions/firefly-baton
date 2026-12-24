@@ -70,6 +70,18 @@ async def test_only_an_admin_asks_for_another_members_data(world: World) -> None
     assert (request.member_id, request.requested_by_member_id) == (member("ana"), member("ada"))
 
 
+async def test_an_agent_holding_an_admins_token_cannot_ask_for_another_members_export(world: World) -> None:
+    """Asking for another member's data is the admin's own act; refused before the open request is read, the 403
+    tells the agent nothing of who already asked."""
+    await service(world).ask(ANA, RequestKind.EXPORT, None, None)
+    for kind in (RequestKind.EXPORT, RequestKind.ERASURE):
+        with pytest.raises(PersonRequired):
+            await service(world).ask(ADMIN_AGENT, kind, member("ana"), None)
+    assert len(world.requests.rows) == 1
+    own = await service(world).ask(ADMIN_AGENT, RequestKind.EXPORT, None, None)
+    assert own.member_id == member("ada")
+
+
 async def test_an_unknown_member_answers_404(world: World) -> None:
     with pytest.raises(NotFound):
         await service(world).ask(ADA, RequestKind.EXPORT, member("nobody"), None)

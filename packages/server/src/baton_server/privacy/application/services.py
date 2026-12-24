@@ -3,8 +3,9 @@ one-time link and the one download.
 
 Who may do what (``x-baton-authorization`` of each operation):
 
-- **ask**: a member for their own data; an admin for anyone's. An erasure is the person's own decision: a token an
-  agent holds answers 403 ``person-required``. A member has at most one open request of each kind (409).
+- **ask**: a member for their own data; an admin for anyone's, as the person. An erasure, and any request for another
+  member's data, is the person's own decision: a token an agent holds answers 403 ``person-required``, before the
+  other member or their open requests are read. A member has at most one open request of each kind (409).
 - **read and list**: the member their own requests; admins and auditors every request of the organization, as the
   person only: a token an agent holds reads its member's own requests, whatever the member's role, as another
   member's history is read only by the person (D135). Anyone else's request answers 404, as an unknown one does.
@@ -91,6 +92,9 @@ class DataRequestService:
         target = member_id or caller
         if target != caller and not principal.is_admin():
             raise Forbidden("Only an admin asks for another member's data.")
+        if target != caller:
+            # before the member and their open request are read, so an agent learns nothing of who asked already
+            _as_the_person(principal, "ask for another member's data")
         if kind is RequestKind.ERASURE:
             _as_the_person(principal, "ask for an erasure")
         known = await self._people.members(principal.org_id, [target])
