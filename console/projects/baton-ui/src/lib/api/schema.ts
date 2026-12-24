@@ -3132,7 +3132,7 @@ export interface paths {
         };
         /**
          * Read a run with its steps
-         * @description ETag is the run's own version (D313): a step's change leaves it as it is and moves that step's version; Baton-Journal-Position tells whether a read is newer than another.
+         * @description ETag is the run's own version (D313): a step's change leaves it as it is and moves that step's version; Baton-Journal-Position tells whether a read is newer than another. With as_of, the run and its steps are as they stood, but each step's details are read as they are now: its last checkpoint, and for a step its playbook defines, its needs, result marks and results; listStepCheckpoints with as_of lists the checkpoints of that moment (ADR 0036).
          */
         get: operations["getRun"];
         put?: never;
@@ -6735,6 +6735,7 @@ export interface components {
             };
             /** @enum {string} */
             state: "proposed" | "acknowledged" | "accepted" | "declined" | "expired" | "withdrawn";
+            /** @description The claims the handoff carries, then those a revocation (a lost device or a revoked token) released while it was pending, each in its state as Claim, each group in id order; only claims of projects the reader may see. An accept, a decline, a withdrawal and an expiry act on the carried ones only; the released ones stay named so the receiver's Inbox row counts them among all the handoff carried (D356, D901, AC-391) */
             claims: components["schemas"]["Claim"][];
             items: string[];
             runs: string[];
