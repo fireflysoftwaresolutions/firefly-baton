@@ -351,7 +351,7 @@ AC-352	open	The place block is the only scope control, and Give to takes 2 actio
 AC-353	open	Live names what people hold in plain words
 AC-354	open	All projects lists Live and History, and My agents offers two equal ways to connect
 AC-355	open	The inbox lists first what waits on you
-AC-356	open	A teammate's reason reaches the agent as their own text
+AC-356	named	A teammate's reason reaches the agent as their own text
 AC-357	named	A viewer reads and never writes
 AC-358	open	Revoking a grant hands the work over
 AC-359	open	A chat saves a new plan, and chat hosts list the core set
@@ -360,8 +360,8 @@ AC-361	open	An import with a broken audit chain says so and exits 3
 AC-362	named	A server failure says whether to run the command again
 AC-363	named	A team move names every handoff it creates
 AC-364	named	A person in several organizations chooses one
-AC-365	open	Waits of a project you may not see stay hidden
-AC-366	open	A run ends when nothing waits, and only a passing close opens the next step
+AC-365	named	Waits of a project you may not see stay hidden
+AC-366	named	A run ends when nothing waits, and only a passing close opens the next step
 AC-368	open	The module journeys hold on the prototype before the build
 AC-369	open	The CLI finds the source of a claim
 AC-370	open	The import keeps devkit's lesson prevention and says what it does not keep
