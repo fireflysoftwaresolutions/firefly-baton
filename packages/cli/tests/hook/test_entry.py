@@ -556,7 +556,64 @@ def test_a_revoked_token_of_a_session_the_cli_saw_end_starts_a_new_session(
     assert server.paths()[-2:] == ["POST /v1/sessions", f"POST /v1/sessions/{NEW_SESSION}/events"]
 
 
-@pytest.mark.parametrize("slug", ["token-revoked", "unauthorized", "token-expired"])
+def _expiring_session_routes(server: FakeServer) -> list[Recorded]:
+    """The session's first token past its 12 hours answers 401 token-expired; a start with the device token resumes
+    the same live session with a new token (the server's resume of a known host session)."""
+    seen: list[Recorded] = []
+
+    def events(request: Recorded) -> Reply:
+        seen.append(request)
+        if request.headers["authorization"] == "Bearer btn_ses_secret":
+            return Reply(401, {"type": PROBLEMS + "token-expired", "status": 401})
+        return Reply(200, _answer("deny", "baton: notes.txt is held by Ana"))
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = events
+    resumed = {**_started(), "session_token": {"token": "btn_ses_renewed", "token_info": {}}, "resumed": True}
+    server.routes[("POST", "/v1/sessions")] = Reply(200, resumed)
+    return seen
+
+
+def test_a_session_token_past_its_12_hours_resumes_the_session_and_sends_the_event_again(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """macOS and Windows keep a session token past its 12 hours: its 401 token-expired starts the session again with
+    the device token, and the event is checked with the new session token instead of passing unchecked."""
+    _start(server, repository, signed_in)
+    seen = _expiring_session_routes(server)
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in)
+
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert server.paths()[-3:] == [
+        f"POST /v1/sessions/{SESSION}/events",
+        "POST /v1/sessions",
+        f"POST /v1/sessions/{SESSION}/events",
+    ]
+    assert server.requests[-2].headers["authorization"] == "Bearer btn_dev_secret"
+    assert [request.headers["authorization"] for request in seen] == ["Bearer btn_ses_secret", "Bearer btn_ses_renewed"]
+    assert read_secret(session_item(server.origin, SESSION), signed_in) == "btn_ses_renewed"
+
+
+def test_a_session_resumed_after_its_token_expired_keeps_presenting_its_held_claims(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """The resumed session is the same session: the claims it holds stay its, and its next edit presents them."""
+    _start(server, repository, signed_in)
+    granted = [{"path": "notes.txt", "claim": CLAIM, "fencing_token": 30, "mode": "exclusive"}]
+    _route_event(server, _answer(granted=granted))
+    edit = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)
+    _hook("claude-code", edit, signed_in)
+    _expiring_session_routes(server)
+    _hook("claude-code", {**edit, "tool_use_id": "toolu_01PastTwelveHours000000"}, signed_in)
+    after = _route_event(server, _answer())
+
+    _hook("claude-code", {**edit, "tool_use_id": "toolu_01AfterTheResume000000"}, signed_in)
+
+    assert after[0].headers["authorization"] == "Bearer btn_ses_renewed"
+    assert after[0].body["held_tokens"] == [{"claim": CLAIM, "fencing_token": 30}]
+
+
+@pytest.mark.parametrize("slug", ["token-revoked", "unauthorized"])
 def test_no_other_401_ever_starts_a_new_session(
     server: FakeServer, repository: Path, signed_in: dict[str, str], slug: str
 ) -> None:

@@ -309,12 +309,14 @@ class HookRun:
         return self._render(event, decision, text)
 
     def _restart_and_resend(self, cache: SessionCache, event: HookEvent, selection: Selection) -> Response | None:
-        """The session ended (stale for 60 minutes, or ended elsewhere): start a new one with its own heartbeat, then
-        send the event again (ADR 0037 decision 3)."""
+        """The session ended (stale for 60 minutes, or ended elsewhere) or its token expired: start it again with the
+        device token and its own heartbeat, then send the event again (ADR 0037 decision 3). A session still live on
+        the server resumes under the same id with a new token and keeps the claims it holds."""
         origin = cast(str, selection.origin)
         token = selection.environment_token or read_secret(device_item(origin), self.environment)
         if not token:
             return None
+        previous = cache.session
         cache.update(lambda data: data.update(session=None))
         start = replace(
             event,
@@ -337,7 +339,7 @@ class HookRun:
         if not isinstance(session_id, str):
             return None
         answer = _field(fields, "answer")
-        cache.update(lambda data: self._remember_start(data, session_id, None, answer))
+        cache.update(lambda data: self._remember_start(data, session_id, None, answer, previous=previous))
         cache.update(lambda data: (data.update(ended=False), data.pop("server_ended", None)))
         secret = _field(fields, "session_token").get("token")
         if isinstance(secret, str) and not selection.environment_token:
@@ -535,8 +537,10 @@ class HookRun:
         project: object,
         answer: dict[str, object],
         adopted: object = None,
+        *,
+        previous: str | None = None,
     ) -> None:
-        if data.get("session") != session:
+        if (data.get("session") or previous) != session:
             data["held"] = []
         data["session"] = session
         data["started_at"] = data.get("started_at", self.now())
@@ -602,14 +606,17 @@ def problem_slug(response: Response) -> str:
 
 
 def _session_over(cache: SessionCache, session: str, response: Response) -> bool:
-    """Whether an answer means the session is over and a new one starts (ADR 0037 decision 3): 409 ``session-ended``
-    (the ended session's own token), 404 (the device token standing in names a session no longer live), or 401
+    """Whether an answer means the session starts again (ADR 0037 decision 3): 409 ``session-ended`` (the ended
+    session's own token), 404 (the device token standing in names a session no longer live), 401 ``token-expired``
+    (a session token past its 12 hours, which macOS and Windows keep; the start resumes a live session), or 401
     ``token-revoked`` for a session this device already saw end. Any other 401 is a revoked or lost credential."""
     if response.status == 404:
         return True
     slug = problem_slug(response)
     if response.status == 409:
         return slug == "session-ended"
+    if response.status == 401 and slug == "token-expired":
+        return True
     if response.status == 401 and slug == "token-revoked":
         return cache.data.get("ended") is True or cache.data.get("server_ended") == session
     return False
