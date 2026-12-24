@@ -15,6 +15,7 @@ from typing import Any
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import LockCause
 from baton_server.execution.application.ports import (
+    GitSource,
     PlanTakeFacts,
     ProjectName,
     RunsSeen,
@@ -695,9 +696,30 @@ class Projects:
         """Other projects of the organization, by id, with their key and name; visible as ``also_visible`` says."""
         self.hidden: dict[uuid.UUID, set[uuid.UUID]] = {}
         """Projects one member may not see, by member."""
+        self.prefixes: dict[str, uuid.UUID] = {}
+        """Path prefixes that split the one project's source between projects (a monorepo, R2.3); with any, nothing
+        binds the source whole, so its remote alone resolves to no project, as the portfolio's does."""
 
     async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
+        if self.prefixes and path is None:
+            return None
         return self.project
+
+    async def git_source(self, principal: Principal, remote_url: str, paths: Sequence[str]) -> GitSource | None:
+        """The one project's source, bound whole or by ``prefixes``; each path's project by the longest prefix that
+        covers it, when the caller may see that project."""
+        if self.project is None or self.project.source_id is None:
+            return None
+        visible = await self.visible(principal)
+        bindings = self.prefixes or {"": self.project.project_id}
+        if not visible & set(bindings.values()):
+            return None
+        found: dict[str, uuid.UUID] = {}
+        for path in paths:
+            covering = [prefix for prefix in bindings if not prefix or path == prefix or path.startswith(f"{prefix}/")]
+            if covering and bindings[max(covering, key=len)] in visible:
+                found[path] = bindings[max(covering, key=len)]
+        return GitSource(self.project.source_id, None if self.prefixes else self.project.project_id, found)
 
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta:
         self.lease_reads.append(project_id)

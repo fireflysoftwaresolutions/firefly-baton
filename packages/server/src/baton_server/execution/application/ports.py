@@ -519,6 +519,18 @@ class SessionProject:
 
 
 @dataclass(frozen=True, slots=True)
+class GitSource:
+    """The git source a repository remote names, whatever its bindings: bound whole or split between projects by path
+    prefixes (R2.3). ``project_id`` is the project that binds it whole, None when prefixes split it; ``path_projects``
+    gives each asked path a live binding covers, in a project the caller may see, that project (the longest prefix
+    wins); a path no such binding covers is absent."""
+
+    source_id: uuid.UUID
+    project_id: uuid.UUID | None
+    path_projects: Mapping[str, uuid.UUID]
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectName:
     """A project as a refusal names it: its key (``acme/eu-fee-launch``) and its name (``EU fee launch``)."""
 
@@ -531,6 +543,11 @@ class ProjectResolver(Protocol):
 
     async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
         """The project the repository is bound to, or None when it is not coordinated."""
+        ...
+
+    async def git_source(self, principal: Principal, remote_url: str, paths: Sequence[str]) -> GitSource | None:
+        """The git source of a remote with the project of each of ``paths``; None when no source has that remote or
+        none of its live bindings names a project the caller may see (not coordinated, R2.4)."""
         ...
 
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta: ...

@@ -25,6 +25,7 @@ from baton_server.execution.application.notices import OVERLAP, rendered
 from baton_server.execution.application.ports import (
     ActivityRepository,
     CoordinationGateway,
+    GitSource,
     IdentityGateway,
     InboxGateway,
     LaneRepository,
@@ -709,9 +710,10 @@ class SessionService(ConsoleSessionStarter):
             raise NotFound("step")
         await self.require_run_project(principal, run, session)
 
-    async def resolve_project(self, principal: Principal, remote: str) -> SessionProject | None:
-        """The project a repository remote is bound to, or None when it is not coordinated (R2.2)."""
-        return await self._projects.resolve(principal, remote, None)
+    async def git_source(self, principal: Principal, remote: str, paths: Sequence[str]) -> GitSource | None:
+        """The git source of a repository remote whatever its bindings, with the project of each of ``paths``; None
+        when it is not coordinated (R2.3, R2.4, hooks.md "Git hooks")."""
+        return await self._projects.git_source(principal, remote, paths)
 
     # -- heartbeat, branch and hooks state --------------------------------------------------------------------------
 

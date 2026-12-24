@@ -43,9 +43,9 @@ from baton_server.execution.application.api import (
 )
 from baton_server.execution.application.ports import (
     ClientEventLog,
+    GitSource,
     IdentityGateway,
     KnowledgeGateway,
-    SessionProject,
     SessionRepository,
 )
 from baton_server.integration.hooks.answers import (
@@ -593,32 +593,33 @@ class HookService:
 
     async def git_event(self, principal: Principal, event: Mapping[str, Any]) -> HookAnswer:
         """``commit.intent`` and ``push.intent``: the paths against others' claims (R13.3), the caller's own claims
-        counting only through its own session (C-BE-13); ``commit.done`` records the commit (R13.5)."""
+        counting only through its own session (C-BE-13); ``commit.done`` records the commit (R13.5). The remote finds
+        the commit's source whatever its bindings, whole or by path prefixes (R2.3); it is not coordinated only when
+        no source has that remote or none of its live bindings names a project the caller may see (R2.4)."""
         name = str(event.get("event", ""))
         remote = str((event.get("repo") or {}).get("remote", ""))
         branch = branch_of(event)
-        resolved = await self._sessions.resolve_project(principal, remote) if remote else None
-        found = await self._git_session(principal, event, resolved.source_id if resolved is not None else None)
-        session = found.session
-        project = self._sessions_project(session, resolved)
-        answer = HookAnswer(coordinated=project is not None)
-        if project is None:
+        names = committed_names(event)
+        source = await self._sessions.git_source(principal, remote, names) if remote else None
+        answer = HookAnswer(coordinated=source is not None)
+        if source is None:
             answer.lines.append(UNCOORDINATED)
             return answer
-        project_id, source_id = project
+        found = await self._git_session(principal, event, source.source_id)
+        session = found.session
         if name == "commit.done":
-            await self._commit_done(principal, found, event, project_id, source_id, branch or "")
+            await self._commit_done(principal, found, event, source, branch or "")
             return answer
         if found.resolution is SessionResolution.AMBIGUOUS:
             answer.lines.append(
                 f"baton: {len(found.candidates)} live sessions of yours match this repository and branch; "
                 "set BATON_SESSION to say which one is committing."
             )
-        policy = await self._coordination.policy_for(principal.org_id, project_id)
+        policy = await self._coordination.policy_for(principal.org_id, _policy_project(session, source, names))
         checker = self._session_principal(principal, session)
         result = await self._coordination.check(
             checker,
-            source_id=source_id,
+            source_id=source.source_id,
             branch=branch or (session.branch if session else None),
             paths=wire_paths(event),
             held_tokens=held_tokens(event.get("held_tokens") or []),
@@ -672,29 +673,17 @@ class HookService:
         return GitSession(None, SessionResolution.AMBIGUOUS, tuple(candidates))
 
     @staticmethod
-    def _sessions_project(
-        session: Session | None, resolved: SessionProject | None
-    ) -> tuple[uuid.UUID, uuid.UUID] | None:
-        if session is not None and session.project_id is not None and session.source_id is not None:
-            return session.project_id, session.source_id
-        if resolved is None or resolved.source_id is None:
-            return None
-        return resolved.project_id, resolved.source_id
-
-    @staticmethod
     def _session_principal(principal: Principal, session: Session | None) -> Principal:
         """The check runs as the session, so its own claims count as its own (C-BE-13)."""
         return principal if session is None else SessionService.acting_in(principal, session)
 
     async def _commit_done(
-        self,
-        principal: Principal,
-        found: GitSession,
-        event: Mapping[str, Any],
-        project_id: uuid.UUID,
-        source_id: uuid.UUID,
-        branch: str,
+        self, principal: Principal, found: GitSession, event: Mapping[str, Any], source: GitSource, branch: str
     ) -> None:
+        """One commit result per project the commit belongs to (hooks.md "Git hooks"): the session's, naming every
+        path a binding covers in a project the caller may see; without a session, the project that binds the source
+        whole, or in a source split by prefixes one unattributed result per covering project naming only its paths,
+        none for a path no binding covers (D950)."""
         commit = event.get("commit") or {}
         sha = commit.get("sha")
         if not isinstance(sha, str):
@@ -702,29 +691,37 @@ class HookService:
         digest = commit.get("author_email_sha256")
         author = await self._authors.member_of(principal.org_id, digest) if isinstance(digest, str) else None
         entries: list[Any] = event.get("paths") or []
-        names = [str(entry.get("path", "")) for entry in entries if isinstance(entry, Mapping)]
-        policy = await self._coordination.policy_for(principal.org_id, project_id)
-        # One mention per path key, the first name kept: where case does not count, README.md and readme.md are one
-        # path, and the journal holds a path once per entry and role.
-        by_key: dict[str, str] = {}
-        for path in names:
-            if _is_wire_path(path):
+        covered = [path for path in committed_names(event) if path in source.path_projects]
+        session = found.session
+        whole = session.project_id if session is not None and session.project_id is not None else source.project_id
+        groups: dict[uuid.UUID, list[str]] = {}
+        if whole is not None:
+            groups[whole] = covered
+        else:
+            for path in covered:
+                groups.setdefault(source.path_projects[path], []).append(path)
+        for project_id, paths in groups.items():
+            policy = await self._coordination.policy_for(principal.org_id, project_id)
+            # One mention per path key, the first name kept: where case does not count, README.md and readme.md are
+            # one path, and the journal holds a path once per entry and role.
+            by_key: dict[str, str] = {}
+            for path in paths:
                 by_key.setdefault("/".join(path_key(path, case_sensitive=policy.case_sensitive)), path)
-        committed = tuple(PathMention(source_id, path, key, "committed") for key, path in by_key.items())
-        await self._ledger.record_commit(
-            principal,
-            session=found.session,
-            project_id=project_id,
-            source_id=source_id,
-            branch=branch,
-            sha=sha,
-            parents=[str(parent) for parent in commit.get("parents") or []],
-            paths_changed=len(entries),
-            author_member_id=author,
-            session_resolution=found.resolution.value,
-            session_candidates=[candidate.id for candidate in found.candidates[-CANDIDATE_LIMIT:]],
-            committed=committed,
-        )
+            committed = tuple(PathMention(source.source_id, path, key, "committed") for key, path in by_key.items())
+            await self._ledger.record_commit(
+                principal,
+                session=session if whole is not None else None,
+                project_id=project_id,
+                source_id=source.source_id,
+                branch=branch,
+                sha=sha,
+                parents=[str(parent) for parent in commit.get("parents") or []],
+                paths_changed=len(entries) if whole is not None else len(committed),
+                author_member_id=author,
+                session_resolution=found.resolution.value,
+                session_candidates=[candidate.id for candidate in found.candidates[-CANDIDATE_LIMIT:]],
+                committed=committed,
+            )
 
     # -- outage replay -------------------------------------------------------------------------------------------
 
@@ -919,6 +916,27 @@ def replay_notice(paths: Sequence[str]) -> str:
         if len(listed) <= room:
             break
     return _REPLAY_NOTICE.format(listed=listed)
+
+
+def committed_names(event: Mapping[str, Any]) -> list[str]:
+    """The event's paths that are wire paths, each once, in the order sent; an odd one is left out, never refused,
+    so a remote baton does not coordinate answers before any path is validated (R2.4)."""
+    entries: list[Any] = event.get("paths") or []
+    if len(entries) > MAX_PATHS:
+        raise ValidationFailed("At most 10,000 paths per event.", slug=ProblemType.TOO_MANY_PATHS)
+    names = (str(entry.get("path", "")) for entry in entries if isinstance(entry, Mapping))
+    return list(dict.fromkeys(name for name in names if _is_wire_path(name)))
+
+
+def _policy_project(session: Session | None, source: GitSource, paths: Sequence[str]) -> uuid.UUID | None:
+    """The project whose policy a git event's answer gives: the session's; without one, the project that binds the
+    source whole, else the project of the first path, in the order sent, that a binding covers; None, the
+    organization's policy, when no binding covers any."""
+    if session is not None and session.project_id is not None:
+        return session.project_id
+    if source.project_id is not None:
+        return source.project_id
+    return next((source.path_projects[path] for path in paths if path in source.path_projects), None)
 
 
 def _is_wire_path(path: str) -> bool:

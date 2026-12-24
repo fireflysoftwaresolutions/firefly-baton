@@ -189,3 +189,106 @@ async def test_a_commit_in_a_repository_baton_does_not_coordinate_records_nothin
     assert wire["coordinated"] is False
     assert world.records.commits == []
     assert world.types() == before
+
+
+WEB = uuid.uuid5(uuid.NAMESPACE_URL, "project:web")
+
+
+def monorepo(world: World) -> None:
+    """Payments' repository becomes a monorepo (R2.3): payments binds ``services/pay``, web binds ``web``, nothing
+    binds it whole. The sessions already started keep the project and source their start resolved."""
+    projects = world.sessions._projects
+    assert isinstance(projects, Projects)
+    projects.prefixes = {"services/pay": PROJECT, "web": WEB}
+    projects.also_visible.add(WEB)
+
+
+def results_of(world: World) -> list[tuple[uuid.UUID, uuid.UUID | None, int, list[str]]]:
+    """Each commit result the hooks record, in order: its project, its session, ``paths_changed`` and the paths it
+    names."""
+    found: list[tuple[uuid.UUID, uuid.UUID | None, int, list[str]]] = []
+    record = world.records.record_commit
+
+    async def recorded(principal: Any, **fields: Any) -> None:
+        session = fields["session"]
+        names = [mention.path for mention in fields["committed"]]
+        found.append((fields["project_id"], session.id if session else None, fields["paths_changed"], names))
+        await record(principal, **fields)
+
+    world.records.record_commit = recorded
+    return found
+
+
+def monorepo_commit(hint: str | None, *paths: str) -> dict[str, object]:
+    done = commit_done(hint)
+    done["paths"] = [{"path": path, "op": "modify"} for path in paths]
+    return done
+
+
+async def test_a_commit_in_a_prefix_bound_repository_with_its_own_sessions_hint_is_checked_there() -> None:
+    """In enforce, Ben holds services/pay/** exclusively. Ana's commit from her session in the monorepo, the hint
+    naming that session, is denied: the remote finds the source though nothing binds it whole."""
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("services/pay/**",), mode=Mode.EXCLUSIVE)
+    )
+    ana = (await world.session_of("ana")).session_id
+    assert ana is not None
+    monorepo(world)
+    commit = monorepo_commit(encode("ses", ana), "services/pay/a.py")
+    commit["event"] = "commit.intent"
+
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+
+    assert wire["coordinated"] is True
+    assert wire["decision"] == "deny"
+    assert "is held by Ben" in wire["text"]
+
+
+async def test_a_named_commit_in_a_prefix_bound_repository_is_recorded_in_the_sessions_project() -> None:
+    """The result is the session's, in its project, and names the paths a binding covers; README.md at the root lies
+    outside every prefix."""
+    world = World(CoordinationPolicy())
+    ana = (await world.session_of("ana")).session_id
+    assert ana is not None
+    monorepo(world)
+    found = results_of(world)
+
+    commit = monorepo_commit(encode("ses", ana), "services/pay/a.py", "web/b.ts", "README.md")
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+
+    assert wire["coordinated"] is True
+    assert found == [(PROJECT, ana, 3, ["services/pay/a.py", "web/b.ts"])]
+    assert world.records.resolutions == [("named", ())]
+
+
+async def test_an_unattributed_commit_in_a_prefix_bound_repository_is_recorded_once_per_covering_project() -> None:
+    """With no live session, each project whose prefix covers some of the commit's paths gets its own result naming
+    only its paths; README.md, which no prefix covers, is recorded in none."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    await world.sessions.end(device_principal("ana"), ana.session_id, reason=EndReason.CLI)
+    monorepo(world)
+    found = results_of(world)
+
+    commit = monorepo_commit(None, "web/b.ts", "services/pay/a.py", "README.md", "web/c.ts")
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+
+    assert wire["coordinated"] is True
+    assert found == [(WEB, None, 2, ["web/b.ts", "web/c.ts"]), (PROJECT, None, 1, ["services/pay/a.py"])]
+    assert world.records.resolutions == [("none", ()), ("none", ())]
+
+
+async def test_an_unattributed_commit_no_prefix_covers_records_nothing() -> None:
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    await world.sessions.end(device_principal("ana"), ana.session_id, reason=EndReason.CLI)
+    monorepo(world)
+
+    wire = (await world.hooks.git_event(device_principal("ana"), monorepo_commit(None, "README.md"))).wire()
+
+    assert wire["coordinated"] is True
+    assert world.records.commits == []

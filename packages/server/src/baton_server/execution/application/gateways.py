@@ -20,6 +20,7 @@ from baton_server.coordination.application.api import ClaimFilter, ClaimState, C
 from baton_server.execution.application.ports import (
     ActivityWork,
     CoordinationGateway,
+    GitSource,
     IdentityGateway,
     InboxGateway,
     ItemDirectory,
@@ -86,6 +87,26 @@ class PortfolioProjects(ProjectResolver):
         project = resolution.project.project
         return SessionProject(
             project.id, resolution.source.id, project.key, await self.lease_time(principal.org_id, project.id)
+        )
+
+    async def git_source(self, principal: Principal, remote_url: str, paths: Sequence[str]) -> GitSource | None:
+        """The source a remote names, found whatever its bindings (R2.3); coordinated when a live binding of it names
+        a project the caller may see (R2.4); each path's project read with the source's bindings once, never one read
+        per path (a push checks up to 10,000)."""
+        portfolio = self._portfolio.get()
+        resolution = await portfolio.resolve(principal, remote=remote_url, path=None)
+        if resolution.source is None:
+            return None
+        source_id = resolution.source.id
+        visible = await portfolio.visible_projects(principal)
+        bound = (await portfolio.source_refs(principal.org_id, [source_id])).get(source_id)
+        if bound is None or not bound.project_ids & visible:
+            return None
+        covering = await portfolio.projects_of_paths(principal.org_id, source_id, paths)
+        return GitSource(
+            source_id,
+            resolution.project.project.id if resolution.project is not None else None,
+            {path: binding.project_id for path, binding in covering.items() if binding.project_id in visible},
         )
 
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta:
