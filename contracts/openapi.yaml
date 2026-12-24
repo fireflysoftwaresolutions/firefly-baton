@@ -342,7 +342,10 @@ paths:
         member of the organization holds joins nobody and ends at /sign-in?problem=link-required, which the console
         shows as "Ask an Acme admin for a link." (D342, D353, ADR 0052); a test records its result, signs nobody in
         and redirects to /org/sign-in/tested?test=<ipt_ id>, or to /org/sign-in/tested?problem=<slug> when its state
-        names no live attempt (D346); a link records the identity on its member (ADR 0049).'
+        names no live attempt (D346); a link records the identity on its member (ADR 0049). A step-up sign-in from a
+        live console session of the same member ends that console session and the direct session its sign-in opened,
+        end_reason console_replaced, journaled session.ended, then opens a new one of each, so one browser keeps one
+        console session and one direct session.'
       parameters:
       - name: iss
         in: query
@@ -573,6 +576,8 @@ paths:
       operationId: consoleLogout
       tags: [auth]
       summary: End the console session
+      description: Ends the console session and the direct session its sign-in opened (R1.2), end_reason
+        console_logout, journaled session.ended; a direct session that already ended stays as it is.
       responses:
         '204': {description: Success}
         '401': {$ref: '#/components/responses/Unauthorized'}

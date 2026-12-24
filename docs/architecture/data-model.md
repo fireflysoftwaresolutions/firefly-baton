@@ -1490,7 +1490,8 @@ CREATE TABLE sessions (
   stale_since         timestamptz,
   turn_started_at     timestamptz,
   ended_at            timestamptz,
-  end_reason          text CHECK (end_reason IN ('host_end', 'cli', 'admin', 'stale_timeout', 'token_revoked', 'device_lost', 'member_removed', 'console_logout')),
+  end_reason          text CHECK (end_reason IN ('host_end', 'cli', 'admin', 'stale_timeout', 'token_revoked', 'device_lost', 'member_removed', 'console_logout', 'console_replaced')),
+                                               -- console_logout: consoleLogout; console_replaced: a step-up sign-in replaced the console session
   forked_from_session_id uuid,
   client_seq_high     bigint NOT NULL DEFAULT 0,  -- highest replayed client sequence
   outage_from         timestamptz CONSTRAINT sessions_outage_from_ck CHECK (outage_from <= started_at),
@@ -3861,6 +3862,14 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a console sign-in's direct session ends with it
+
+- **Changed:** `sessions.end_reason` admits `console_replaced`: a step-up sign-in that replaces a live console
+  session ends the direct session the replaced sign-in opened with it, as `consoleLogout` ends it with
+  `console_logout` (D828), so one console sign-in never leaves a live direct session behind. Expand only: a revision
+  replaces the unnamed check of revision 0006 with `sessions_end_reason_ck`, added `NOT VALID` under a `NOWAIT` lock
+  retried every 50 ms for at most 30 seconds, and validated after the commit; every existing row already passes it.
 
 ### 2026-12-24: a connector claim's own end, and no policy cache
 
