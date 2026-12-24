@@ -4726,6 +4726,38 @@ class StandupReport(TypedDict):
     since: str
     time_zone: str
     entries: list[StandupReportEntriesItem]
+    titles: NotRequired[dict[str, object]]
+
+
+class StandupTitle(TypedDict):
+    """One id of a StandupReport as a reader sees it (StandupReport.titles): its kind, its title, and the facts a st..."""
+
+    kind: Literal["item", "result", "handoff"]
+    title: str | None
+    item_type: NotRequired[str]
+    item_state: NotRequired[Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]]
+    result_kind: NotRequired[
+        Literal[
+            "commit",
+            "pull_request",
+            "ci_run",
+            "release_tag",
+            "deployment",
+            "document_version",
+            "file",
+            "test_report",
+            "dataset_version",
+            "analysis",
+            "finding",
+            "decision",
+            "report",
+            "deck",
+        ]
+    ]
+    handoff_state: NotRequired[Literal["proposed", "acknowledged", "accepted", "declined", "expired", "withdrawn"]]
+    sender: NotRequired[MemberRef | None]
+    receiver: NotRequired[MemberRef | None]
+    receiver_team: NotRequired[TeamRef | None]
 
 
 class StateVerificationRequest(TypedDict):

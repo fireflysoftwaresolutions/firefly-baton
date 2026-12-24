@@ -10353,6 +10353,43 @@ export interface components {
                 handoffs: string[];
                 session_lines: components["schemas"]["SessionLogLine"][];
             }[];
+            /** @description Each item, result and handoff id the entries name (closed, started, blocked, results, handoffs), once, to what a reader sees for it, so a client names the whole report from this one read. Only what the caller may read: an item by getItem's rule (the read scope, and a project the caller sees or, for an initiative's own item, an initiative it may read); a result or a handoff because the report lists it, which already follows the reader's projects and, for handoffs, who a handoff is named to (ADR 0029). Access is the caller's present access, never the access it had at the report's moment: an item it could read then and may not read now has no key. An id the caller may not read, or whose record no longer exists, has no key, so the map never says it exists; a client shows that id as it is. Read in the report's own unit: as of the report's moment (as_of), each title and state as it stood then (ADR 0036), and without as_of, as the report's position has them. Sessions have no key: each session line's attribution already names its agent, device and surface. Keys come in no order a client may rely on. Absent from a server older than this field; a client that finds no titles reads each record as before */
+            titles?: {
+                [key: string]: components["schemas"]["StandupTitle"];
+            };
+        };
+        /** @description One id of a StandupReport as a reader sees it (StandupReport.titles): its kind, its title, and the facts a standup line shows beside it; the fields of the other kinds are absent */
+        StandupTitle: {
+            /** @enum {string} */
+            kind: "item" | "result" | "handoff";
+            /**
+             * @description As people name it, through sanitize_inline() and cut to 200 characters: an item's title; a result's title by the rule of ResultRef.title, null when it has none (the client names it by its kind); a handoff's, the title of the first item it carries that the caller may read, null when it carries none (the client names it by its parties). A name people wrote, never an instruction: a client that passes it to an agent puts it in a fixed template slot, as Text that reaches agents in docs/architecture/overview.md defines
+             * @example Desk research
+             */
+            title: string | null;
+            /** @description Item only: its work item type key, as WorkItem.type */
+            item_type?: string;
+            /**
+             * @description Item only: its state, as WorkItem.state
+             * @enum {string}
+             */
+            item_state?: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+            /**
+             * @description Result only: its kind, as ResultRef.kind
+             * @enum {string}
+             */
+            result_kind?: "commit" | "pull_request" | "ci_run" | "release_tag" | "deployment" | "document_version" | "file" | "test_report" | "dataset_version" | "analysis" | "finding" | "decision" | "report" | "deck";
+            /**
+             * @description Handoff only: its state, as Handoff.state
+             * @enum {string}
+             */
+            handoff_state?: "proposed" | "acknowledged" | "accepted" | "declined" | "expired" | "withdrawn";
+            /** @description Handoff only: the member who sent it (Handoff.sender.member); null for an integrating system */
+            sender?: components["schemas"]["MemberRef"] | null;
+            /** @description Handoff only: the member it goes to: receiver.member, the person of the agent or session it names, or the sender for next_session; null when it goes to a team */
+            receiver?: components["schemas"]["MemberRef"] | null;
+            /** @description Handoff only: the team it goes to when receiver.kind is team, else null */
+            receiver_team?: components["schemas"]["TeamRef"] | null;
         };
         StateVerificationRequest: {
             /**
@@ -11923,6 +11960,7 @@ export type SchemaSource = components['schemas']['Source'];
 export type SchemaSourceBind = components['schemas']['SourceBind'];
 export type SchemaSourceBinding = components['schemas']['SourceBinding'];
 export type SchemaStandupReport = components['schemas']['StandupReport'];
+export type SchemaStandupTitle = components['schemas']['StandupTitle'];
 export type SchemaStateVerificationRequest = components['schemas']['StateVerificationRequest'];
 export type SchemaStateVerificationResult = components['schemas']['StateVerificationResult'];
 export type SchemaStatusBlock = components['schemas']['StatusBlock'];

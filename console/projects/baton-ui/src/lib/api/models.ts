@@ -351,6 +351,7 @@ export type Source = components['schemas']['Source'];
 export type SourceBind = components['schemas']['SourceBind'];
 export type SourceBinding = components['schemas']['SourceBinding'];
 export type StandupReport = components['schemas']['StandupReport'];
+export type StandupTitle = components['schemas']['StandupTitle'];
 export type StateVerificationRequest = components['schemas']['StateVerificationRequest'];
 export type StateVerificationResult = components['schemas']['StateVerificationResult'];
 export type StatusBlock = components['schemas']['StatusBlock'];
