@@ -5,6 +5,13 @@ import axe from 'axe-core';
  * Rules that need a whole page (landmarks, a page heading, the document title) are left to the end-to-end checks.
  */
 export async function expectNoAxeViolations(element: Element, options: {skip?: readonly string[]} = {}): Promise<void> {
+  // A transition still running, such as a reveal link fading in under a pointer an earlier test left over the page,
+  // is measured mid-way and fails color contrast at random: check the element as it settles. Endless animations (a
+  // busy skeleton's breathing, a spinner) never finish, so they are not waited for.
+  const settling = element
+    .getAnimations({subtree: true})
+    .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
+  await Promise.all(settling.map((animation) => animation.finished.catch(() => undefined)));
   const skipped = Object.fromEntries((options.skip ?? []).map((rule) => [rule, {enabled: false}]));
   const results = await axe.run(element, {
     resultTypes: ['violations'],

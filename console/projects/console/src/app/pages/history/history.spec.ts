@@ -177,6 +177,22 @@ describe('HistoryPage', () => {
     await expectNoAxeViolations(element, {skip: ['label-content-name-mismatch']});
   });
 
+  it('checks contrast once the reveal links have faded in under a pointer left over the trace', async () => {
+    const {element} = await open('item:DLV-ii8vx3n5p7rs', report);
+    const row = element.querySelector<HTMLElement>('[role=treeitem] [role=group] [role=treeitem] > .node')!;
+    // A slow fade, so the check starts while the links are still mostly transparent.
+    document.documentElement.style.setProperty('--motion-fast', '1.5s');
+    try {
+      await userEvent.hover(row);
+      await expect.poll(() => Number(getComputedStyle(row.querySelector('.reveal')!).opacity)).toBeGreaterThan(0);
+      expect(Number(getComputedStyle(row.querySelector('.reveal')!).opacity)).toBeLessThan(1);
+      await expectNoAxeViolations(element, {skip: ['label-content-name-mismatch']});
+    } finally {
+      await userEvent.unhover(row);
+      document.documentElement.style.removeProperty('--motion-fast');
+    }
+  });
+
   it('says in which step of which run a result was recorded, and opens the run at that step', async () => {
     const de = 'res_01jfb0q4z6x8n2m4k6h8g0f2de';
     const {fixture, element} = await open(`result:${de}`, {start: node(`result:${de}`, 'result', 'DE fees, by Ana Ruiz · Claude Code'), nodes: [], edges: [], next_cursor: null});
