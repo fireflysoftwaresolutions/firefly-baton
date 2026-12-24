@@ -526,3 +526,69 @@ async def test_a_take_that_finds_five_counted_tries_ends_the_export_failed(
     assert [row["summary"] for row in notices] == [
         "Your copy of your data could not be prepared: ask for a new one from Your data."
     ]
+
+
+async def held_for_a_moment(baton: Any, org_id: uuid.UUID, request_id: uuid.UUID, unit: Any) -> Any:
+    """``unit`` runs while another replica's unit holds the request's row: the holder commits once ``unit`` waits for
+    the lock (or has ended without waiting); answers what ``unit`` answered."""
+    async with baton.connect() as holder:
+        transaction = holder.transaction()
+        await transaction.start()
+        await holder.execute(
+            "SELECT 1 FROM baton.data_requests WHERE org_id = $1 AND id = $2 FOR UPDATE", org_id, request_id
+        )
+        running = asyncio.ensure_future(unit())
+        deadline = asyncio.get_running_loop().time() + 60
+        async with baton.connect() as observer:
+            while not running.done() and asyncio.get_running_loop().time() < deadline:
+                if await observer.fetchval(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND usename = 'baton_app' AND wait_event_type = 'Lock'"
+                ):
+                    break
+        await transaction.commit()
+    return await running
+
+
+async def test_a_read_export_waits_for_another_replicas_moment_on_its_row_and_is_stored(
+    baton: Any, application: Running, acme: Acme, client: httpx.AsyncClient
+) -> None:
+    """The finish waits for the row another replica's unit holds for a moment, then stores the document read, rather
+    than throwing it away and leaving the export to wait out its lease and use another try."""
+    request_id = await asked_export(baton, acme, client)
+    step = await take(application, acme.org_id, request_id)
+    assert isinstance(step, ExportDue)
+    jobs = application.bean(DataRequestJobs)
+    with bind_transaction_settings(TransactionSettings.system(acme.org_id, RUN_REQUEST_ID)):
+        document = await jobs._snapshot(acme.org_id, step.member_id)
+
+        async def finish() -> Outcome:
+            return await jobs._finish(acme.org_id, request_id, document)
+
+        finished = await held_for_a_moment(baton, acme.org_id, request_id, finish)
+
+    assert finished is Outcome.EXPORTED
+    done = await lease_of(baton, acme.org_id)
+    assert (done["state"], done["attempts"], done["lease_left"]) == ("completed", 1, None)
+
+
+async def test_a_failed_try_waits_for_another_replicas_moment_on_its_row_and_releases_the_lease(
+    baton: Any, application: Running, acme: Acme, client: httpx.AsyncClient
+) -> None:
+    """A failed try releases its lease once the row is free, so the next pass tries again at once rather than after
+    the lease's 11 minutes."""
+    request_id = await asked_export(baton, acme, client)
+    step = await take(application, acme.org_id, request_id)
+    assert isinstance(step, ExportDue)
+    jobs = application.bean(DataRequestJobs)
+    with bind_transaction_settings(TransactionSettings.system(acme.org_id, RUN_REQUEST_ID)):
+
+        async def failed() -> Outcome:
+            return await jobs._failed_try(acme.org_id, request_id, step.lease_end)
+
+        released = await held_for_a_moment(baton, acme.org_id, request_id, failed)
+
+    assert released is Outcome.RETRIED
+    after = await lease_of(baton, acme.org_id)
+    assert (after["state"], after["attempts"], after["lease_left"]) == ("requested", 1, None)
+    assert request_id in await due(application, acme.org_id)

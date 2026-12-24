@@ -157,15 +157,17 @@ async def test_an_export_whose_tries_fail_five_times_ends_failed_and_the_member_
     assert (again.state, again.attempts) == (RequestState.REQUESTED, 0)
 
 
-async def test_a_failed_try_leaves_an_export_another_unit_holds_alone(world: World) -> None:
+async def test_a_failed_try_waits_for_a_unit_that_holds_the_row_and_releases_the_lease(world: World) -> None:
+    """Another replica's unit holds the row for a moment: the failed try waits for it rather than skip it, so the
+    lease goes and the next pass tries again at once (test_data_requests_flow.py shows the wait on PostgreSQL)."""
     request = await service(world).ask(ANA, RequestKind.EXPORT, None, None)
     due = await work(world).process(ORG, request.id)
     assert isinstance(due, ExportDue), due
     world.requests.held.add(request.id)
 
-    assert await work(world).failed_try(ORG, request.id, due.lease_end) is Outcome.NOTHING
+    assert await work(world).failed_try(ORG, request.id, due.lease_end) is Outcome.RETRIED
     stored = world.requests.rows[request.id]
-    assert (stored.attempts, stored.lease_end) == (1, START + EXPORT_LEASE)
+    assert (stored.attempts, stored.lease_end) == (1, None)
 
 
 async def test_a_failed_try_past_its_lease_leaves_the_next_takes_lease_alone(world: World) -> None:

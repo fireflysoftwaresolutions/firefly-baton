@@ -190,8 +190,10 @@ class DataRequestWork:
         return encode_document(await self.assemble(org_id, member_id, await self._clock.now()))
 
     async def finish_export(self, org_id: uuid.UUID, request_id: uuid.UUID, document: bytes) -> Outcome:
-        """Store the document and complete the export, if no other unit holds the request and it is still due."""
-        request = await self._requests.lock(org_id, request_id, skip_locked=True)
+        """Store the document and complete the export, if it is still due. The row is locked waiting for a unit that
+        holds it for a moment (another replica's take that finds the lease held, a request's read): skipping it
+        would throw the document away and leave the export to wait out its lease."""
+        request = await self._requests.lock(org_id, request_id)
         if request is None or request.kind is not RequestKind.EXPORT or not request.due_for_work:
             return Outcome.NOTHING
         now = await self._clock.now()
@@ -204,10 +206,11 @@ class DataRequestWork:
         return Outcome.EXPORTED
 
     async def failed_try(self, org_id: uuid.UUID, request_id: uuid.UUID, lease_end: dt.datetime) -> Outcome:
-        """Release the export after its try failed, if no other unit holds the request, it is still due and the lease
-        is still the one that try's take set (a replica past its lease leaves the next take's alone): the next pass
-        tries again, and after the fifth try it ends ``failed``, journaled, with a notice in the member's inbox."""
-        request = await self._requests.lock(org_id, request_id, skip_locked=True)
+        """Release the export after its try failed, if it is still due and the lease is still the one that try's take
+        set (a replica past its lease leaves the next take's alone), its row locked waiting for a unit that holds it
+        for a moment: the next pass tries again, and after the fifth try it ends ``failed``, journaled, with a notice
+        in the member's inbox."""
+        request = await self._requests.lock(org_id, request_id)
         if request is None or request.kind is not RequestKind.EXPORT or not request.due_for_work:
             return Outcome.NOTHING
         if request.lease_end != lease_end:

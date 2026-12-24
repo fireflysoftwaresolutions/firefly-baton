@@ -12,6 +12,8 @@ unit of its own, one snapshot for every category, with its timeouts raised for t
 within its hour. A failure in one organization or request is logged and the next one goes on; the request stays
 due for the next pass. An export's failed read or store releases its lease in a fourth unit, which takes the row
 again, so the next pass tries again; a replica that dies during the read leaves its lease to end, its try counted.
+The third and the fourth unit wait for the row's lock, which another replica's take holds only for a moment: a
+skipped row would lose the document read, or keep the lease, and leave the export waiting out its lease.
 After the fifth try the export ends ``failed`` (D647): in the fourth unit when that try failed, or in the take that
 finds five tries counted when it never finished.
 
