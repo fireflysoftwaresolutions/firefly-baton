@@ -22,6 +22,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/csp-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a browser's report of a console style the stricter trial policy would block (D237)
+         * @description The report-uri of the console's Content-Security-Policy-Report-Only header, the trial of a style-src that allows only the origin and each index.html answer's nonce (ADR 0018 as amended). Public: a browser sends no token, CSRF header or Idempotency-Key, and a cookie it sends is never read. The body is a CSP Level 2 report (application/csp-report, also taken as application/json) of at most 8 KiB, else 413 bad-request; another media type answers 400 bad-request, and so does a body that is not one object whose csp-report member is an object. A report is never stored and never journaled: the server writes one log line csp_violation with effective-directive (one of the CSP directive names, else other), disposition, blocked-uri reduced to inline, eval, data, self (the console's origin) or the scheme and host of another origin, document-uri and source-file reduced to their path on the console's origin with query and fragment dropped and record ids redacted as request logs redact them (D310), line-number and column-number; each string cut at 200 characters with control characters removed. script-sample, original-policy, referrer and any other member are dropped unread, and the counts by directive and disposition go to the server's metrics. Limited per client address (baton.trusted-proxies): 30 at once, then one every 2 seconds; and per replica: 600 a minute; past either 429 rate-limited, the report dropped and counted.
+         */
+        post: operations["reportCspViolation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource": {
         parameters: {
             query?: never;
@@ -6099,6 +6119,22 @@ export interface components {
             text: string;
             checked?: boolean;
         };
+        /** @description A browser's report of a policy violation, as report-uri sends it (application/csp-report). Only the console's trial policy names a report-uri (reportCspViolation) */
+        CspReport: {
+            /** @description The members a CSP Level 2 report carries (CSP Level 3, section 5.4, the deprecated serialization); browsers add others, such as referrer, original-policy and script-sample, which the server reads none of. Every member is optional: browsers leave out what they do not know */
+            "csp-report": {
+                "document-uri"?: string;
+                "effective-directive"?: string;
+                "violated-directive"?: string;
+                /** @enum {string} */
+                disposition?: "enforce" | "report";
+                "blocked-uri"?: string;
+                "source-file"?: string;
+                "line-number"?: number;
+                "column-number"?: number;
+                "status-code"?: number;
+            };
+        };
         DataRequest: {
             /** @example dsr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -11476,6 +11512,7 @@ export type SchemaCorpusEntryCreate = components['schemas']['CorpusEntryCreate']
 export type SchemaCorpusEntryPage = components['schemas']['CorpusEntryPage'];
 export type SchemaCriterion = components['schemas']['Criterion'];
 export type SchemaCriterionWrite = components['schemas']['CriterionWrite'];
+export type SchemaCspReport = components['schemas']['CspReport'];
 export type SchemaDataRequest = components['schemas']['DataRequest'];
 export type SchemaDataRequestLink = components['schemas']['DataRequestLink'];
 export type SchemaDataRequestCreate = components['schemas']['DataRequestCreate'];
@@ -11919,6 +11956,40 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    reportCspViolation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/csp-report": components["schemas"]["CspReport"];
+                "application/json": components["schemas"]["CspReport"];
+            };
+        };
+        responses: {
+            /** @description Taken (logged and counted, never stored) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The body is larger than 8 KiB (bad-request) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getProtectedResourceMetadata: {

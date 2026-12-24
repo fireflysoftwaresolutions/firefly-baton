@@ -72,6 +72,7 @@ export type CorpusEntryCreate = components['schemas']['CorpusEntryCreate'];
 export type CorpusEntryPage = components['schemas']['CorpusEntryPage'];
 export type Criterion = components['schemas']['Criterion'];
 export type CriterionWrite = components['schemas']['CriterionWrite'];
+export type CspReport = components['schemas']['CspReport'];
 export type DataRequest = components['schemas']['DataRequest'];
 export type DataRequestLink = components['schemas']['DataRequestLink'];
 export type DataRequestCreate = components['schemas']['DataRequestCreate'];
