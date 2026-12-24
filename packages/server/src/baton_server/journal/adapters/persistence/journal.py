@@ -457,10 +457,24 @@ class ChainRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID]]
         )
         return _head(row) if row is not None else None
 
-    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> Entry | None:
-        row = await self._require_session().scalar(
-            select(JournalEntryModel).where(JournalEntryModel.org_id == org_id, JournalEntryModel.id == entry_id)
+    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID, *, position: int | None = None) -> Entry | None:
+        """The entry; as of ``position``, only once its transaction committed at or below it (an entry whose
+        position history retention removed was recorded before the oldest kept one, so it existed then)."""
+        statement = select(JournalEntryModel).where(
+            JournalEntryModel.org_id == org_id, JournalEntryModel.id == entry_id
         )
+        if position is not None:
+            committed = select(JournalTransactionModel.position).where(
+                JournalTransactionModel.org_id == JournalEntryModel.org_id,
+                JournalTransactionModel.txn_id == JournalEntryModel.txn_id,
+            )
+            statement = statement.where(
+                or_(
+                    committed.where(JournalTransactionModel.position <= position).exists(),
+                    and_(~committed.exists(), JournalEntryModel.recorded_at <= _committed_by(org_id, position)),
+                )
+            )
+        row = await self._require_session().scalar(statement)
         return _entry(row) if row is not None else None
 
     async def entries(
@@ -476,7 +490,7 @@ class ChainRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID]]
         keys: list[EntryKey] = []
         if after is None or after[0] > 0:
             keys = await self._positioned_keys(org_id, query, page.limit + 1, after, position)
-        if len(keys) <= page.limit and position is None:
+        if len(keys) <= page.limit:  # recorded before the oldest kept position: they existed at every moment kept
             keys.extend(await self._unpositioned_keys(org_id, query, page.limit + 1 - len(keys), after))
         kept = keys[: page.limit]
         rows: dict[tuple[uuid.UUID, int], JournalEntryModel] = {}
@@ -600,6 +614,34 @@ class ChainRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID]]
             .order_by(JournalHeadModel.chain_id)
         )
         return list(rows)
+
+
+def _checkpoints_of(root: Any, org_id: uuid.UUID, chain_id: uuid.UUID, position: int | None) -> list[Any]:
+    """The chain's checkpoints; as of ``position``, those issued by its commit that cover only entries the chain had
+    then."""
+    criteria: list[Any] = [root.org_id == org_id, root.chain_id == chain_id]
+    if position is None:
+        return criteria
+    covered = (
+        select(JournalEntryModel.seq)
+        .join(
+            JournalTransactionModel,
+            and_(
+                JournalTransactionModel.org_id == JournalEntryModel.org_id,
+                JournalTransactionModel.txn_id == JournalEntryModel.txn_id,
+            ),
+        )
+        .where(
+            JournalEntryModel.org_id == org_id,
+            JournalEntryModel.chain_id == chain_id,
+            JournalTransactionModel.position <= position,
+            JournalEntryModel.recorded_at <= _committed_by(org_id, position),
+        )
+        .order_by(JournalEntryModel.seq.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return [*criteria, root.issued_at <= _committed_by(org_id, position), root.last_seq <= covered]
 
 
 def _committed_by(org_id: uuid.UUID, position: int) -> Any:
@@ -841,11 +883,13 @@ class CheckpointRepository(Repository[JournalCheckpointModel, tuple[uuid.UUID, u
             )
         )
 
-    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> Checkpoint | None:
+    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID, *, position: int | None = None) -> Checkpoint | None:
+        """The checkpoint covering the most entries; as of ``position``, among those :meth:`list` reads then."""
+        root = JournalCheckpointModel
         row = await self._require_session().scalar(
-            select(JournalCheckpointModel)
-            .where(JournalCheckpointModel.org_id == org_id, JournalCheckpointModel.chain_id == chain_id)
-            .order_by(JournalCheckpointModel.last_seq.desc(), JournalCheckpointModel.issued_at.desc())
+            select(root)
+            .where(*_checkpoints_of(root, org_id, chain_id, position))
+            .order_by(root.last_seq.desc(), root.issued_at.desc())
             .limit(1)
         )
         return _checkpoint(row) if row is not None else None
@@ -857,30 +901,7 @@ class CheckpointRepository(Repository[JournalCheckpointModel, tuple[uuid.UUID, u
         after = keyset_after(page, JournalCheckpointModel, org_id=org_id, sort_property="last_seq")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id, root.chain_id == chain_id]
-            if position is not None:  # issued by the position's commit, covering only entries the chain had then
-                criteria.append(root.issued_at <= _committed_by(org_id, position))
-                covered = (
-                    select(JournalEntryModel.seq)
-                    .join(
-                        JournalTransactionModel,
-                        and_(
-                            JournalTransactionModel.org_id == JournalEntryModel.org_id,
-                            JournalTransactionModel.txn_id == JournalEntryModel.txn_id,
-                        ),
-                    )
-                    .where(
-                        JournalEntryModel.org_id == org_id,
-                        JournalEntryModel.chain_id == chain_id,
-                        JournalTransactionModel.position <= position,
-                        JournalEntryModel.recorded_at <= _committed_by(org_id, position),
-                    )
-                    .order_by(JournalEntryModel.seq.desc())
-                    .limit(1)
-                    .scalar_subquery()
-                )
-                criteria.append(root.last_seq <= covered)
-            return statement.where(*criteria)
+            return statement.where(*_checkpoints_of(root, org_id, chain_id, position))
 
         spec: Specification[JournalCheckpointModel] = Specification(apply)
         window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))

@@ -7,6 +7,7 @@ D51 gate on another member's history, are the service's to check.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from pyfly.container import rest_controller
@@ -14,7 +15,7 @@ from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import Body, Header, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from baton_server.journal.adapters.web.models import StateVerificationRequest, VerificationRequest
 from baton_server.journal.application.commands import (
@@ -27,6 +28,7 @@ from baton_server.journal.application.commands import (
     VerifyState,
 )
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import body_id, json_answer, path_id, query_id, query_time
@@ -62,9 +64,10 @@ def _sequence(value: int | None, name: str) -> int | None:
 @rest_controller
 @request_mapping("/v1/journal")
 class JournalController:
-    def __init__(self, queries: QueryBus, gateway: CommandGateway) -> None:
+    def __init__(self, queries: QueryBus, gateway: CommandGateway, reads: StateReads) -> None:
         self._queries = queries
         self._gateway = gateway
+        self._reads = reads
 
     @get_mapping("/entries")
     @pre_authorize(READ)
@@ -89,8 +92,9 @@ class JournalController:
         x_baton_access_reason: Header[str | None] = None,
     ) -> Response:
         params = request.query_params
+        principal = current_principal()
         query = ListJournalEntries(
-            current_principal(),
+            principal,
             limit=limit,
             cursor=cursor,
             project_id=query_id(project, "prj", "project"),
@@ -108,16 +112,25 @@ class JournalController:
             since=query_time(params.get("from"), "from"),
             until=query_time(params.get("to"), "to"),
             access_reason=x_baton_access_reason,
-            as_of=as_of,
             filters=tuple(name for name in ENTRY_FILTERS if name in params),
         )
-        return json_answer(await self._queries.query(query))
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(dataclasses.replace(query, moment=moment)),
+        )
+        return JSONResponse(found, headers=at.headers())
 
     @get_mapping("/entries/{entry_id}")
     @pre_authorize(READ)
     async def get_journal_entry(self, entry_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
-        query = GetJournalEntry(current_principal(), path_id(entry_id, "jre", "journal entry"), as_of)
-        return json_answer(await self._queries.query(query))
+        principal, wanted = current_principal(), path_id(entry_id, "jre", "journal entry")
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(GetJournalEntry(principal, wanted, moment)),
+        )
+        return JSONResponse(found, headers=at.headers())
 
     @get_mapping("/chains")
     @pre_authorize(READ)
@@ -127,8 +140,13 @@ class JournalController:
         limit: QueryParam[int | None] = None,
         as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListChains(current_principal(), limit=limit, cursor=cursor, as_of=as_of)
-        return json_answer(await self._queries.query(query))
+        principal = current_principal()
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ListChains(principal, limit=limit, cursor=cursor, moment=moment)),
+        )
+        return JSONResponse(found, headers=at.headers())
 
     @get_mapping("/chains/{chain_id}/checkpoints")
     @pre_authorize(READ)
@@ -139,10 +157,15 @@ class JournalController:
         limit: QueryParam[int | None] = None,
         as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListCheckpoints(
-            current_principal(), path_id(chain_id, "chn", "chain"), limit=limit, cursor=cursor, as_of=as_of
+        principal, chain = current_principal(), path_id(chain_id, "chn", "chain")
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(
+                ListCheckpoints(principal, chain, limit=limit, cursor=cursor, moment=moment)
+            ),
         )
-        return json_answer(await self._queries.query(query))
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/verifications")
     @pre_authorize(READ)

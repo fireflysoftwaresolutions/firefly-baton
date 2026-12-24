@@ -67,12 +67,22 @@ def second_of(entry: dict[str, Any]) -> dt.datetime:
     return dt.datetime.fromisoformat(str(entry["recorded_at"])).replace(microsecond=0)
 
 
+def spanning_pages(api: Api, project: str) -> None:
+    """Enough entries in the project for its journal to span pages, written back to back so several share a second,
+    whatever the scenarios before this one wrote."""
+    listed = api.call("listJournalEntries", query={"project": project, "limit": PAGE + 1}).expect(200)
+    held = len(listed.json()["items"])
+    for number in range(PAGE + 1 - held):
+        body = {"project": project, "type": "task", "title": f"Check retail churn source {number + 1}"}
+        api.call("createItem", body=body).expect(201)
+
+
 @pytest.mark.criteria("AC-228")
-@pytest.mark.waits_for("journal reads as_of a position")
 def test_two_replicas_answer_one_journal_list_alike(acme: Acme, lea: Seat, second_replica: BatonServer) -> None:
     project = acme.project().id
     first = Api(acme.server_url, token=lea.device.login.token)
     other = Api(second_replica.url, token=lea.device.login.token)
+    spanning_pages(first, project)
     at = position_of(first.call("listJournalEntries", query={"project": project, "limit": 1}))
 
     from_first, from_other = pages(first, project, at), pages(other, project, at)

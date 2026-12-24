@@ -82,7 +82,10 @@ class ChainReader(Protocol):
         self, org_id: uuid.UUID, chain_id: uuid.UUID, *, position: int | None = None
     ) -> ChainSummary | None: ...
     async def head(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead | None: ...
-    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> Entry | None: ...
+    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID, *, position: int | None = None) -> Entry | None:
+        """The entry; as of ``position``, only once its transaction committed at or below it."""
+        ...
+
     async def entries(
         self, org_id: uuid.UUID, query: EntryQuery, page: PageRequest, *, position: int | None = None
     ) -> Page[Entry]:
@@ -114,7 +117,10 @@ class TextStore(Protocol):
 
 class CheckpointStore(Protocol):
     async def add(self, checkpoint: Checkpoint) -> None: ...
-    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> Checkpoint | None: ...
+    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID, *, position: int | None = None) -> Checkpoint | None:
+        """The checkpoint covering the most entries; with ``position``, among those :meth:`list` reads then."""
+        ...
+
     async def list(
         self, org_id: uuid.UUID, chain_id: uuid.UUID, page: PageRequest, *, position: int | None = None
     ) -> Page[Checkpoint]:

@@ -24,6 +24,7 @@ from pyfly.container import service
 
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.ports import (
+    AsOf,
     ChainReader,
     ChainSummary,
     CheckpointSink,
@@ -70,6 +71,10 @@ times have microseconds)."""
 def require_journal_reader(principal: Principal) -> None:
     if not principal.has_scope(Scope.JOURNAL_READ):
         raise Forbidden("The journal:read scope is required.")
+
+
+def _position(moment: AsOf | None) -> int | None:
+    return moment.position if moment is not None else None
 
 
 def can_read_texts(principal: Principal) -> bool:
@@ -235,8 +240,10 @@ class JournalService:
         *,
         filters: Sequence[str] = (),
         reason_header: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Entry]:
-        """Newest first. ``filters`` names every filter of the request (recorded with a history read)."""
+        """Newest first. ``filters`` names every filter of the request (recorded with a history read). As of
+        ``moment``, the entries whose transaction committed at or below its position (ADR 0036)."""
         require_journal_reader(principal)
         await self._permit_history(principal, query, filters, reason_header)
         reader = await self.reader_of(principal)
@@ -245,7 +252,7 @@ class JournalService:
             readable_projects=None if reader.whole_organization else reader.projects,
             readable_member=None if reader.whole_organization else principal.member_id,
         )
-        found = await self._reader.entries(principal.org_id, scoped, page)
+        found = await self._reader.entries(principal.org_id, scoped, page, position=_position(moment))
         # The repository applies the same limits; checking each row again keeps a reader inside them whatever the
         # query did (a page may then hold fewer rows than its limit, with a cursor to the next one).
         kept = [
@@ -289,37 +296,54 @@ class JournalService:
                 principal, subject_member_id=member, filters=filters, reason_header=reason_header
             )
 
-    async def get_entry(self, principal: Principal, entry_id: uuid.UUID) -> Entry:
+    async def get_entry(self, principal: Principal, entry_id: uuid.UUID, moment: AsOf | None = None) -> Entry:
+        """The entry the caller may see today; as of ``moment``, 404 ``did_not_exist_as_of`` when its transaction
+        committed after it (an entry never changes, so the past answer is the entry)."""
         require_journal_reader(principal)
         entry = await self._reader.entry(principal.org_id, entry_id)
         reader = await self.reader_of(principal)
         if entry is None or not reader.sees_entry(project_id=entry.project_id, member_id=entry.attribution.member_id):
             raise NotFound("journal entry")
+        if moment is None:
+            return entry
+        if await self._reader.entry(principal.org_id, entry_id, position=moment.position) is None:
+            raise NotFound.did_not_exist("journal entry", moment.committed_at)
         return entry
 
-    async def list_chains(self, principal: Principal, page: PageRequest) -> Page[ChainSummary]:
+    async def list_chains(
+        self, principal: Principal, page: PageRequest, moment: AsOf | None = None
+    ) -> Page[ChainSummary]:
+        """In id order; as of ``moment``, the chains with an entry then, each head as it was."""
         require_journal_reader(principal)
         reader = await self.reader_of(principal)
-        found = await self._reader.chains(principal.org_id, page)
+        found = await self._reader.chains(principal.org_id, page, position=_position(moment))
         return Page([chain for chain in found.items if reader.sees_chain(chain.ref)], found.next_cursor)
 
     async def latest_checkpoints(
-        self, org_id: uuid.UUID, chain_ids: Sequence[uuid.UUID]
+        self, org_id: uuid.UUID, chain_ids: Sequence[uuid.UUID], moment: AsOf | None = None
     ) -> dict[uuid.UUID, Checkpoint]:
         found: dict[uuid.UUID, Checkpoint] = {}
         for chain_id in chain_ids:
-            latest = await self._checkpoints.latest(org_id, chain_id)
+            latest = await self._checkpoints.latest(org_id, chain_id, position=_position(moment))
             if latest is not None:
                 found[chain_id] = latest
         return found
 
-    async def visible_chain(self, principal: Principal, chain_id: uuid.UUID) -> ChainSummary:
-        """The chain, or 404 when it is unknown or the caller may not see it."""
+    async def visible_chain(
+        self, principal: Principal, chain_id: uuid.UUID, moment: AsOf | None = None
+    ) -> ChainSummary:
+        """The chain, or 404 when it is unknown or the caller may not see it; as of ``moment``, 404
+        ``did_not_exist_as_of`` when it had no entry then."""
         require_journal_reader(principal)
         summary = await self._reader.chain(principal.org_id, chain_id)
         if summary is None or not (await self.reader_of(principal)).sees_chain(summary.ref):
             raise NotFound("chain")
-        return summary
+        if moment is None:
+            return summary
+        then = await self._reader.chain(principal.org_id, chain_id, position=moment.position)
+        if then is None:
+            raise NotFound.did_not_exist("chain", moment.committed_at)
+        return then
 
     async def project_chain(self, principal: Principal, project_id: uuid.UUID) -> ChainSummary:
         """The project's chain, or 404 when the project has none or the caller may not see it."""
@@ -336,9 +360,12 @@ class JournalService:
                 raise NotFound("chain")
             page = PageRequest.of(CHAIN_SCAN_PAGE, chains.next_cursor)
 
-    async def list_checkpoints(self, principal: Principal, chain_id: uuid.UUID, page: PageRequest) -> Page[Checkpoint]:
-        await self.visible_chain(principal, chain_id)
-        return await self._checkpoints.list(principal.org_id, chain_id, page)
+    async def list_checkpoints(
+        self, principal: Principal, chain_id: uuid.UUID, page: PageRequest, moment: AsOf | None = None
+    ) -> Page[Checkpoint]:
+        """Newest first; as of ``moment``, the checkpoints issued by then over the entries the chain had then."""
+        await self.visible_chain(principal, chain_id, moment)
+        return await self._checkpoints.list(principal.org_id, chain_id, page, position=_position(moment))
 
     async def verify(
         self, principal: Principal, chain_id: uuid.UUID, *, to_seq: int | None = None

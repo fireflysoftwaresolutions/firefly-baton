@@ -107,7 +107,8 @@ class MemoryJournal:
     async def head(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> ChainHead | None:
         return self.heads.get(chain_id)
 
-    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> Entry | None:
+    async def entry(self, org_id: uuid.UUID, entry_id: uuid.UUID, *, position: int | None = None) -> Entry | None:
+        """The entry of the present: the memory journal keeps no history, so ``position`` reads the same."""
         for entries in self.entries_by_chain.values():
             for entry in entries:
                 if entry.id == entry_id:
@@ -149,7 +150,7 @@ class MemoryJournal:
         ]
 
     # CheckpointStore
-    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> Checkpoint | None:
+    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID, *, position: int | None = None) -> Checkpoint | None:
         mine = [checkpoint for checkpoint in self.checkpoints if checkpoint.chain_id == chain_id]
         return max(mine, key=lambda checkpoint: (checkpoint.last_seq, checkpoint.issued_at)) if mine else None
 
@@ -226,8 +227,8 @@ class CheckpointStoreView:
     async def add(self, checkpoint: Checkpoint) -> None:
         await self._journal.add_checkpoint(checkpoint)
 
-    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID) -> Checkpoint | None:
-        return await self._journal.latest(org_id, chain_id)
+    async def latest(self, org_id: uuid.UUID, chain_id: uuid.UUID, *, position: int | None = None) -> Checkpoint | None:
+        return await self._journal.latest(org_id, chain_id, position=position)
 
     async def list(
         self, org_id: uuid.UUID, chain_id: uuid.UUID, page: PageRequest, *, position: int | None = None

@@ -6,8 +6,8 @@ Each is one unit of work, but the export and the state verification. The list an
 reads every line in a snapshot taken after that commit (the stream is written after both units commit);
 ``verifyState`` walks in a snapshot of its own and records its entry in the command's unit after it.
 
-``as_of`` on the journal's reads is refused with 422 ``validation`` until the journal's positions answer it (ADR
-0036): a current answer to a past question would mislead.
+As of a past moment (ADR 0036), the journal reads its prefix at the moment's position: the entries whose
+transaction committed at or below it, each chain's head then, and the checkpoints issued by then.
 """
 
 from __future__ import annotations
@@ -48,15 +48,6 @@ NO_ITEM = uuid.UUID(int=0)
 """An item filter that names no item matches nothing: no record id is the nil UUID."""
 
 
-def refuse_as_of(as_of: str | None) -> None:
-    if as_of is not None:
-        raise ValidationFailed(
-            "as_of is not answered for the journal yet; read the current journal or export a chain by sequence.",
-            errors=[("/query/as_of", "not supported")],
-            slug=ProblemType.VALIDATION,
-        )
-
-
 def _trust(value: str | None) -> str | None:
     if value is None:
         return None
@@ -88,7 +79,6 @@ class ListJournalEntriesHandler(QueryHandler[ListJournalEntries, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListJournalEntries) -> Body:
-        refuse_as_of(query.as_of)
         page = PageRequest.of(query.limit, query.cursor)
         principal = query.principal
         keys = None
@@ -116,7 +106,12 @@ class ListJournalEntriesHandler(QueryHandler[ListJournalEntries, Body]):
             trust=_trust(query.trust),
         )
         found = await self._journal.list_entries(
-            principal, entry_query, page, filters=query.filters, reason_header=query.access_reason
+            principal,
+            entry_query,
+            page,
+            filters=query.filters,
+            reason_header=query.access_reason,
+            moment=query.moment,
         )
         return await self._bodies.entry_page(principal.org_id, found)
 
@@ -131,8 +126,7 @@ class GetJournalEntryHandler(QueryHandler[GetJournalEntry, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetJournalEntry) -> Body:
-        refuse_as_of(query.as_of)
-        entry = await self._journal.get_entry(query.principal, query.entry_id)
+        entry = await self._journal.get_entry(query.principal, query.entry_id, query.moment)
         return await self._bodies.entry(query.principal.org_id, entry)
 
 
@@ -145,10 +139,10 @@ class ListChainsHandler(QueryHandler[ListChains, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListChains) -> Body:
-        refuse_as_of(query.as_of)
         principal = query.principal
-        found = await self._journal.list_chains(principal, PageRequest.of(query.limit, query.cursor))
-        latest = await self._journal.latest_checkpoints(principal.org_id, [chain.id for chain in found.items])
+        found = await self._journal.list_chains(principal, PageRequest.of(query.limit, query.cursor), query.moment)
+        chain_ids = [chain.id for chain in found.items]
+        latest = await self._journal.latest_checkpoints(principal.org_id, chain_ids, query.moment)
         return {
             "items": [chain_body(chain, latest.get(chain.id)) for chain in found.items],
             "next_cursor": found.next_cursor,
@@ -164,9 +158,8 @@ class ListCheckpointsHandler(QueryHandler[ListCheckpoints, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListCheckpoints) -> Body:
-        refuse_as_of(query.as_of)
         found = await self._journal.list_checkpoints(
-            query.principal, query.chain_id, PageRequest.of(query.limit, query.cursor)
+            query.principal, query.chain_id, PageRequest.of(query.limit, query.cursor), query.moment
         )
         return {"items": [checkpoint_body(item) for item in found.items], "next_cursor": found.next_cursor}
 

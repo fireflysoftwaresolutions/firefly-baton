@@ -1,6 +1,7 @@
 """``/v1/journal`` over HTTP: each of the six operations answers in the contract's shape, the scopes of its
-``x-baton-authorization`` are enforced, another member's history needs the role and the reason (D51), ``as_of`` is
-refused while the journal cannot answer it, and the export streams NDJSON lines an auditor can re-hash."""
+``x-baton-authorization`` are enforced, another member's history needs the role and the reason (D51), every read
+answers its journal position (``as_of`` the position it resolved, with its commit time), and the export streams
+NDJSON lines an auditor can re-hash."""
 
 import datetime as dt
 import io
@@ -20,6 +21,7 @@ from baton_protocol.canonical import canonical_json, entry_hash
 from baton_protocol.ids import encode
 from baton_sdk import BatonClient
 from baton_server.journal.adapters.web.controller import JournalController
+from baton_server.journal.application.api import Journal
 from baton_server.journal.application.bodies import JournalBodies
 from baton_server.journal.application.handlers import (
     ExportJournalHandler,
@@ -39,6 +41,8 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.journal.test_journal import ANA, ORG, PROJECT, Harness
 from packages.server.tests.unit.journal.test_journal_access import BEN, IDA, team
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
@@ -89,7 +93,12 @@ async def web() -> AsyncIterator[Web]:
     references = FakeReferences()
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (IDA, "Ida")):
         references.person(member, name)
-    overrides = {JournalService: harness.service, References: references, TextStore: harness.memory}
+    overrides = {
+        JournalService: harness.service,
+        References: references,
+        TextStore: harness.memory,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions(head=12))),
+    }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)
 
@@ -138,9 +147,15 @@ def test_the_journal_read_scope_is_required(web: Web) -> None:
     assert answer(refused, "listJournalEntries", 403)["type"].endswith("/insufficient-scope")
 
 
-def test_as_of_is_refused_rather_than_answered_with_the_current_journal(web: Web) -> None:
-    refused = web.client.get("/v1/journal/chains?as_of=12", headers=bearer("ana"))
-    assert answer(refused, "listChains", 422)["errors"][0]["pointer"] == "/query/as_of"
+def test_a_read_answers_the_head_now_and_the_position_it_resolved_as_of_a_moment(web: Web) -> None:
+    now = web.client.get("/v1/journal/chains", headers=bearer("ana"))
+    then = web.client.get("/v1/journal/chains?as_of=7", headers=bearer("ana"))
+    future = web.client.get("/v1/journal/chains?as_of=13", headers=bearer("ana"))
+    answer(now, "listChains", 200)
+    answer(then, "listChains", 200)
+    assert (now.headers["baton-journal-position"], now.headers.get("baton-as-of")) == ("12", None)
+    assert (then.headers["baton-journal-position"], then.headers["baton-as-of"]) == ("7", "2026-12-21T10:07:00.000000Z")
+    assert answer(future, "listChains", 422)["slug"] == "as-of-in-future"
 
 
 async def test_chains_and_their_checkpoints_answer_in_the_contracts_shape(web: Web) -> None:
@@ -281,6 +296,7 @@ async def verifying() -> AsyncIterator[Verifying]:
         StateVerifier: verifier,
         References: FakeReferences(),
         TextStore: harness.memory,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions(head=12))),
     }
     async with web_client(*BEANS, VerifyStateHandler, callers=CALLERS, overrides=overrides) as client:
         yield Verifying(client, harness, fold, states)

@@ -583,6 +583,67 @@ async def test_a_cursor_walks_the_positions_one_by_one_then_the_entries_without_
     assert [entry.id for entry in everything.items] == walked
 
 
+async def test_as_of_a_position_lists_the_entries_whose_position_history_retention_removed(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    """History retention removes old ``journal_transactions`` rows while the chain keeps its entries: those entries
+    were recorded before the oldest kept position, so they existed at every moment as_of can still read."""
+    chain = await new_chain(baton, organization)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        kept = await label_entry(connection, organization, chain)
+    at_kept = await head_position(organization)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        later = await label_entry(connection, organization, chain)
+    async with baton.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        oldest = await connection.fetchval(
+            "SELECT committed_at FROM baton.journal_transactions WHERE org_id = $1 ORDER BY position LIMIT 1",
+            organization.id,
+        )
+        unpositioned = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, "
+            "subject_id, trust, payload, prev_hash, hash, txn_id) VALUES ($1, $2, 1, $3, $4, 'label.created', "
+            "'label', 'retained', 'imported', '{}', $5, $5, NULL)",
+            organization.id,
+            await new_chain(baton, organization),
+            oldest,
+            unpositioned,
+            bytes(32),
+        )
+
+    async def listed(position: int | None) -> list[uuid.UUID]:
+        page = await reader.entries(
+            organization.id, EntryQuery(subject_type="label"), PageRequest(limit=50), position=position
+        )
+        return [entry.id for entry in page.items]
+
+    then = await in_unit(settings(organization), lambda: listed(at_kept), read_only=True, snapshot=True)
+    now = await in_unit(settings(organization), lambda: listed(None), read_only=True, snapshot=True)
+    assert now == [later, kept, unpositioned]
+    assert then == [kept, unpositioned]
+
+
+async def test_an_entry_read_as_of_a_position_existed_only_once_its_transaction_committed(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    chain = await new_chain(baton, organization)
+    before = await head_position(organization)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        written = await label_entry(connection, organization, chain)
+    after = await head_position(organization)
+
+    async def read(position: int | None) -> uuid.UUID | None:
+        found = await reader.entry(organization.id, written, position=position)
+        return found.id if found is not None else None
+
+    found = [
+        await in_unit(settings(organization), lambda p=p: read(p), read_only=True, snapshot=True)
+        for p in (before, after, None)
+    ]
+    assert found == [None, written, written]
+
+
 async def test_an_entry_cursor_of_another_form_is_refused(journal: ApplicationContext, organization: Any) -> None:
     by_time = Cursor(("2026-12-21T09:00:00+00:00",), uuid.uuid4()).encode()
     with pytest.raises(ValidationFailed, match="cursor"):

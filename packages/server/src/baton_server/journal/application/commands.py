@@ -15,6 +15,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.ports import AsOf
 from baton_server.shared.kernel.principal import Principal
 
 type Body = dict[str, Any]
@@ -42,7 +43,8 @@ class ListJournalEntries(Query[Body]):
     until: dt.datetime | None = None
     access_reason: str | None = None
     """``X-Baton-Access-Reason``: why an admin or auditor reads another member's history (D51)."""
-    as_of: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
     filters: tuple[str, ...] = field(default_factory=tuple[str, ...])
     """The names of the filters the request set, as ``access.member_history_read`` records them."""
 
@@ -51,7 +53,7 @@ class ListJournalEntries(Query[Body]):
 class GetJournalEntry(Query[Body]):
     principal: Principal
     entry_id: uuid.UUID
-    as_of: str | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ class ListChains(Query[Body]):
     principal: Principal
     limit: int | None = None
     cursor: str | None = None
-    as_of: str | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ class ListCheckpoints(Query[Body]):
     chain_id: uuid.UUID
     limit: int | None = None
     cursor: str | None = None
-    as_of: str | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
