@@ -203,7 +203,7 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 | `decision` | `allow`, `warn` (allowed with text for the model), `deny` (enforce, or fail closed decided locally) |
 | `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2), except a `session.start` answer, whose whole text is the briefing with the session handle and the line on what is checked: at most 2,000 characters (R29.4, D330), cut as [the briefing](#the-briefing-and-how-it-is-cut) says; built by the server from fixed templates (C-BE-16); every person- or agent-written free text through `frame()` and every name, title, label, branch, path or key through `sanitize_inline()`, as [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3); ASCII-safe JSON escaping on the wire |
 | `notices` | Pending session notices, each delivered once (grant from the queue, break, lease and maximum-hold warnings, handoffs, requests, decisions for this person, claims lost, and others' claims that overlap the session's place) (R10.3). `claim_overlap`: since the session's last turn, another member's claim was granted (at once or from the queue; an outage replay never grants one) in the session's project on its source, and in a git source its branch scope covers the session's branch; one notice per claim per session live at the grant, never to the holder's own sessions or across projects that share the source (D185), delivered only while the member still holds a role in the project; the text `since your last turn: <holder> claimed <scope>` with the holder's name and the scope through `sanitize_inline()` and never the claim's reason, `ref` the claim (`clm_…`). A session started later sees the claim in its briefing instead |
-| `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3); another member's lesson only when it is `shared` (recorded through the console or the CLI, or confirmed by a person in the console, D47); each carries its author, `recorded_trust` and `confirmed_by`, its title through `sanitize_inline()` and its prevention framed |
+| `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3); another member's lesson only when it is `shared` (recorded through the console or the CLI, or confirmed by a person in the console, D47); each carries its author, `recorded_trust` and `confirmed_by`, its title through `sanitize_inline()` and its prevention framed; an imported lesson whose prevention is a kind, with no text (`prevention` null), shows `prevention_kind` and `prevention_ref` through `sanitize_inline()` instead (D223, D228) |
 | `policy` | The project's effective policy subset the CLI caches for fail-closed decisions and local filters; refreshed on each answer |
 | `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4) |
 
@@ -577,6 +577,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: an imported lesson's prevention kind
+
+- **Changed:** a recalled lesson in `lessons` may carry `prevention` null, for an imported lesson whose prevention
+  is a kind with no text; it then carries `prevention_kind` and `prevention_ref`, which the answer's text shows
+  through `sanitize_inline()` (D223, D228).
 
 ### 2026-12-24: three reads of the present take no `--as-of`
 

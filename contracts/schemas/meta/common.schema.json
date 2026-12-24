@@ -39,7 +39,7 @@
         "maintainer",
         "lead"
       ],
-      "description": "requester: the member who started the run or created the item; the others are project roles (R2.8 to R2.11)"
+      "description": "requester: the member who started the run or created the item; lead: a lead of the owning team of the run's project (R2.8, R2.11), whom R2.12 makes a maintainer of the team's projects, so an approval counts toward lead before maintainer (requester, lead, maintainer, contributor, viewer), and a member granted maintainer who leads no owning team cannot give it; contributor and maintainer: project roles on the run's project (R2.10, R2.12)"
     },
     "result_kind": {
       "$ref": "#/$defs/key",

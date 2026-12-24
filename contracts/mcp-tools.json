@@ -1886,7 +1886,7 @@
   {
    "name": "baton_step_approve",
    "title": "Approve or reject a run step",
-   "description": "Answers a run step's approval request addressed to you (subject step:<stp_ id>, from baton_inbox kind approval): approve true approves the step against evidence, the checks it relies on, or the results the step produced when it requires no check; approve false rejects it with text as the reason (10 to 2,000 characters). Read the step with baton_run first: its marks, results and approvals. Counts as your own answer only from your chat or Cowork session; a coding session answers session-not-eligible (R37.11, D122).",
+   "description": "Answers a run step's approval request addressed to you (subject step:<stp_ id>, from baton_inbox kind approval): approve true approves the step against evidence, the checks it relies on, or the results the step produced when it requires no check; approve false rejects it with text as the reason (10 to 2,000 characters). Read the step with baton_run first: its marks, results and approvals. Counts as your own answer only from your chat or Cowork session; a coding session answers session-not-eligible (R37.11, D122). An answer that would count toward none of the approvals the step still needs (you hold none of their roles now, or your approval counts already) answers forbidden with those approvals in missing, and nothing is recorded (D858, D861); a step that no longer waits answers transition-not-allowed.",
    "annotations": {
     "title": "Approve or reject a run step",
     "readOnlyHint": false,
@@ -7172,7 +7172,29 @@
      "type": "string"
     },
     "prevention": {
-     "$ref": "#/$defs/AuthoredText"
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The lesson's prevention as authored text; null only for an imported lesson whose prevention is a kind, named in prevention_kind (D223, D228)"
+    },
+    "prevention_kind": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "The kind of prevention an imported lesson names when it has no prevention text (D223, D228); null for a lesson whose prevention is a text. Text forms show it through sanitize_inline(), as a label"
+    },
+    "prevention_ref": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "The reference that kind comes with when the import has one (D228), else null; text forms show it through sanitize_inline(), as a label"
     },
     "anchor_kind": {
      "type": "string",
@@ -7223,6 +7245,8 @@
     "lesson",
     "title",
     "prevention",
+    "prevention_kind",
+    "prevention_ref",
     "anchor_kind",
     "anchor"
    ],
@@ -9728,13 +9752,15 @@
       "object",
       "null"
      ],
+     "description": "The item's work item lock while it is granted and its lease has not ended (R24); null otherwise. Read as_of, the lock as it stood then (D887): its holder, lease_end and last renewal at that moment, with seconds_remaining counted from that moment",
      "properties": {
       "last_renewed_at": {
        "type": [
         "string",
         "null"
        ],
-       "format": "date-time"
+       "format": "date-time",
+       "description": "The database time the lock's latest renewal counted lease_end from; null until the lock's first renewal"
       },
       "renewed_by": {
        "type": [

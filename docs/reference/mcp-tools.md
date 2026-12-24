@@ -504,7 +504,7 @@ REST: `answerRequest`, `declineRequest`, `decide`. Scopes: `inbox`.
 
 **Approve or reject a run step** · chat · confirmed
 
-Answers a run step's approval request addressed to you (subject step:&lt;stp\_ id&gt;, from baton\_inbox kind approval): approve true approves the step against evidence, the checks it relies on, or the results the step produced when it requires no check; approve false rejects it with text as the reason (10 to 2,000 characters). Read the step with baton\_run first: its marks, results and approvals. Counts as your own answer only from your chat or Cowork session; a coding session answers session-not-eligible.
+Answers a run step's approval request addressed to you (subject step:&lt;stp\_ id&gt;, from baton\_inbox kind approval): approve true approves the step against evidence, the checks it relies on, or the results the step produced when it requires no check; approve false rejects it with text as the reason (10 to 2,000 characters). Read the step with baton\_run first: its marks, results and approvals. Counts as your own answer only from your chat or Cowork session; a coding session answers session-not-eligible. An answer that would count toward none of the approvals the step still needs (you hold none of their roles now, or your approval counts already) answers forbidden with those approvals in missing, and nothing is recorded; a step that no longer waits answers transition-not-allowed.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |

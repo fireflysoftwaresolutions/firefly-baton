@@ -3262,7 +3262,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a step against named evidence
-         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). An approval meets one role only: it counts toward the most exclusive role its member holds that still lacks approvals (requester, then maintainer, contributor, viewer), so a step that needs the requester's and a maintainer's approval needs two members, even when the run's owner also maintains the project (D859). While the step waits for its approvals, an approval that would count toward none of those still needed answers 403 forbidden before anything is recorded, with the approvals still needed in missing (for example ["1 approval by maintainer"]): the caller holds none of their roles (requester: the run's owner; a project role: its holders on the run's project), or their approval counts already (D858, D861). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123). This operation is never through a token an agent holds (403 person-required; a chat approver uses baton_step_approve, which the host confirms); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). The approver may answer from a session of any project, or from the console: an approval is the approver's answer, not running the step, so run-in-another-project never applies to it (R54.12, D543).
+         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, the active leads of the owning team of the run's project when they name lead (a member granted maintainer who leads no owning team never gives it, D881), or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). An approval meets one role only: it counts toward the most exclusive role its member holds that still lacks approvals (requester, then lead, maintainer, contributor, viewer: R2.12 makes a team lead a maintainer of the team's projects), so a step that needs the requester's and a maintainer's approval needs two members, even when the run's owner also maintains the project (D859). While the step waits for its approvals, an approval that would count toward none of those still needed answers 403 forbidden before anything is recorded, with the approvals still needed in missing (for example ["1 approval by maintainer"]): the caller holds none of their roles (requester: the run's owner; lead: the leads of the owning team of the run's project; a project role: its holders on the run's project), or their approval counts already (D858, D861). An approval that leaves the step waiting, here or in the inbox, withdraws the step's open requests whose members can no longer give one that counts (reason approver_ineligible), opens one to each member who can give an approval still needed and has none open, and tells the run's owner, once for each set of roles, which roles no member can give now (D121, D861). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123). This operation is never through a token an agent holds (403 person-required; a chat approver uses baton_step_approve, which the host confirms); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). The approver may answer from a session of any project, or from the console: an approval is the approver's answer, not running the step, so run-in-another-project never applies to it (R54.12, D543).
          */
         post: operations["approveStep"];
         delete?: never;
@@ -3948,7 +3948,7 @@ export interface paths {
         put?: never;
         /**
          * Answer a request (an approval request only by its person: R37.7)
-         * @description A take request (kind take) is answered by its current decider with accept true: the requester becomes responsible through the assignment rule of ADR 0044, with the request as reason, and the unit's other open take requests are withdrawn (R56.4, R56.5); an agent answers only through baton_take_answer from its person's own chat or Cowork session (H6). text is required except when approving an approval request or accepting a take request. An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the results of a step that requires no check, D124), with text as its optional note; approve false records a rejected approval and needs text as the reason, 10 to 2,000 characters (422 reason-required), and closes the step with the outcome its definition gives a rejection (R37.10). The answer counts as the approver's from the console, or from the approver's own chat or Cowork session through baton_step_approve, which the host confirms (D122, ADR 0043); from any other caller, a coding session local or cloud included, 409 session-not-eligible and nothing changes. A producer of what the step approves answers 409 self-approval (R33.6). A withdrawn request (the step has its approvals or left running, or the approver lost the role) answers 409 transition-not-allowed and changes nothing.
+         * @description A take request (kind take) is answered by its current decider with accept true: the requester becomes responsible through the assignment rule of ADR 0044, with the request as reason, and the unit's other open take requests are withdrawn (R56.4, R56.5); an agent answers only through baton_take_answer from its person's own chat or Cowork session (H6). text is required except when approving an approval request or accepting a take request. An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the results of a step that requires no check, D124), with text as its optional note; approve false records a rejected approval and needs text as the reason, 10 to 2,000 characters (422 reason-required), and closes the step with the outcome its definition gives a rejection (R37.10). The answer counts as the approver's from the console, or from the approver's own chat or Cowork session through baton_step_approve, which the host confirms (D122, ADR 0043); from any other caller, a coding session local or cloud included, 409 session-not-eligible and nothing changes. A producer of what the step approves answers 409 self-approval (R33.6). While the step waits for its approvals, an answer, approve true or false, whose approval would count toward none of those still needed answers 403 forbidden before anything is recorded, with the approvals still needed in missing, through approveStep's own check: the caller holds none of their roles now, or their approval counts already (D858, D861). That check comes first, so a request baton withdrew because its approver lost the role or could no longer give an approval that counts (reason approver_ineligible) answers the same 403. A request of a step that no longer runs (it has its approvals or left running), or any other request no longer open, answers 409 transition-not-allowed and changes nothing.
          */
         post: operations["answerRequest"];
         delete?: never;
@@ -7550,7 +7550,10 @@ export interface components {
             }[];
             required_approvals: {
                 count: number;
-                /** @enum {string} */
+                /**
+                 * @description requester: the member who started the run or created the item; lead: a lead of the owning team of the run's project (R2.11), whom R2.12 makes a maintainer of the team's projects, so an approval counts toward lead before maintainer (requester, lead, maintainer, contributor, viewer), and a member granted maintainer who leads no owning team cannot give it; contributor and maintainer: project roles on the run's project (R2.10, R2.12)
+                 * @enum {string}
+                 */
                 role: "requester" | "contributor" | "maintainer" | "lead";
             }[];
             result_kinds: string[];
@@ -7799,7 +7802,12 @@ export interface components {
             /** @example L-gckzepqn7kw */
             lesson: string;
             title: string;
-            prevention: components["schemas"]["AuthoredText"];
+            /** @description The lesson's prevention as authored text; null only for an imported lesson whose prevention is a kind, named in prevention_kind (D223, D228) */
+            prevention: components["schemas"]["AuthoredText"] | null;
+            /** @description The kind of prevention an imported lesson names when it has no prevention text (D223, D228); null for a lesson whose prevention is a text. Text forms show it through sanitize_inline(), as a label */
+            prevention_kind: string | null;
+            /** @description The reference that kind comes with when the import has one (D228), else null; text forms show it through sanitize_inline(), as a label */
+            prevention_ref: string | null;
             /** @enum {string} */
             anchor_kind: "file" | "command" | "error" | "activity" | "stack" | "resource";
             anchor: string;
@@ -8970,7 +8978,7 @@ export interface components {
             criterion?: {
                 [key: string]: unknown;
             };
-            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing; forbidden from approveStep: the approvals the step still needs, none of which the caller's approval would count toward */
+            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing; forbidden from approveStep, or from answerRequest and baton_step_approve on a step approval request: the approvals the step still needs, none of which the caller's approval would count toward */
             missing?: string[];
             /** @description capability-missing: the capability the assignee lacks */
             capability?: string;
@@ -11028,8 +11036,12 @@ export interface components {
                 } | null;
                 agent?: components["schemas"]["AgentRef"] | null;
             } | null;
+            /** @description The item's work item lock while it is granted and its lease has not ended (R24); null otherwise. Read as_of, the lock as it stood then (D887): its holder, lease_end and last renewal at that moment, with seconds_remaining counted from that moment */
             lock?: {
-                /** Format: date-time */
+                /**
+                 * Format: date-time
+                 * @description The database time the lock's latest renewal counted lease_end from; null until the lock's first renewal
+                 */
                 last_renewed_at?: string | null;
                 /**
                  * @description What renewed it last (R24.2, D149)

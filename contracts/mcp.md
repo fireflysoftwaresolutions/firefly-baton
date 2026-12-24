@@ -110,7 +110,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_trace` | yes | no | `walkTrace` | — |
 | `baton_ask` | no | no | `createRequest`, `createDecision` | — |
 | `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7); a run step's approval request (`step:<stp_ id>`) answers `confirmation-required`: it goes through `baton_step_approve` (ADR 0043) |
-| `baton_step_approve` | no | yes | `answerRequest` (a step approval request) | Approves or rejects a run step against `evidence` (checks, or the step's results when it requires no check, D124); destructive so the host confirms it, since an injected chat agent could call it by itself; counts as the approver's own answer only from their chat or Cowork session, a coding session answers `session-not-eligible` (D115, D122, ADR 0043) |
+| `baton_step_approve` | no | yes | `answerRequest` (a step approval request) | Approves or rejects a run step against `evidence` (checks, or the step's results when it requires no check, D124); destructive so the host confirms it, since an injected chat agent could call it by itself; counts as the approver's own answer only from their chat or Cowork session, a coding session answers `session-not-eligible` (D115, D122, ADR 0043); an answer that would count toward none of the approvals still needed answers `forbidden` (403) with them in `missing` before anything is recorded, as `approveStep` does (D858, D861) |
 | `baton_inbox` | yes | no | `listInbox` | — |
 | `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | `baton_plan_get` returns plan bodies, which are content: through connectors only while that surface is on (D44) |
 | `baton_plan_new` | no | no | `createPlan` | Saves a new draft (version 1) owned by the caller, or by the agent's person (R26.8); it names no other owner, so it needs no person; a viewer's call answers `forbidden`; like every tool it answers `surface-disabled` while the connector's surface family is off (D31, D44, D241). Revising stays in the console and the CLI |
@@ -276,6 +276,21 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-24: a step approval that cannot count is forbidden
+
+- **Changed:** `baton_step_approve`, as `answerRequest` on a step approval request, answers `forbidden` (403) with
+  the approvals the step still needs in `missing` when the answer, approve or reject, would count toward none of
+  them (the caller holds none of their roles now, or their approval counts already), before anything is recorded,
+  through `approveStep`'s own check; it answered `transition-not-allowed` (409) before. A step that no longer waits
+  still answers `transition-not-allowed` (D858, D861).
+- **Changed:** an approval by `lead` is given by a lead of the owning team of the run's project, counted before
+  `maintainer`; a member granted maintainer who leads no owning team cannot give it (R2.11, R2.12, D881).
+- **Changed:** `$defs` `LessonRecall.prevention` may be null, for an imported lesson whose prevention is a kind with
+  no text, and `LessonRecall` gains the required `prevention_kind` and `prevention_ref`, as `Lesson` has them (D223,
+  D228); `baton_lessons_recall` and the briefing show them through `sanitize_inline()`.
+- **Changed:** `$defs` `WorkItem.lock` says it is the live lock, as it stood then when read `as_of` (D887), and
+  `lock.last_renewed_at` is null until the lock's first renewal.
 
 ### 2026-12-24: the inbox and the two reports read the present
 

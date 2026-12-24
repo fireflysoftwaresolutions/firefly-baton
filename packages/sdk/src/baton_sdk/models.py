@@ -2477,7 +2477,9 @@ class LessonPage(TypedDict):
 class LessonRecall(TypedDict):
     lesson: str
     title: str
-    prevention: AuthoredText
+    prevention: AuthoredText | None
+    prevention_kind: str | None
+    prevention_ref: str | None
     anchor_kind: Literal["file", "command", "error", "activity", "stack", "resource"]
     anchor: str
     recorded_trust: NotRequired[
@@ -5323,6 +5325,8 @@ class WorkItemAssignee(TypedDict):
 
 
 class WorkItemLock(TypedDict):
+    """The item's work item lock while it is granted and its lease has not ended (R24); null otherwise. Read as_of,..."""
+
     last_renewed_at: NotRequired[str | None]
     renewed_by: NotRequired[Literal["activity", "step", "claim", "branch", "action", "watch"] | None]
     claim: str

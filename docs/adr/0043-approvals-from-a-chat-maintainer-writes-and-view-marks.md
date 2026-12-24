@@ -151,7 +151,7 @@ Modeled with the Security engineer (2026-12-21); one change from the review (dec
 | `baton_answer` on a step approval request | Elevation by the unconfirmed path | Answers `confirmation-required`, changes nothing |
 | Claude Desktop's stored connector token (D170, ADR 0047) | Elevation: a local process reads the token and calls `baton_step_approve` without the host's confirmation | Accepted residual risk: `/mcp` only, consented scopes, never `admin`, revocation within 5 seconds, each call journaled with the connector's device |
 | `answerRequest`, `approveStep` | Elevation: a producer approves their own work | 409 `self-approval` for producers of what the step approves and their sessions (R33.6) |
-| An approver who loses the role | Elevation with a stale request | baton withdraws the request; the answer answers 409 `transition-not-allowed` |
+| An approver who loses the role | Elevation with a stale request | baton withdraws the request; while the step runs the answer answers 403 `forbidden` with `missing`, approveStep's own check, before anything is recorded (D861); once the step left running, 409 `transition-not-allowed` |
 | Evidence of results | Repudiation: an approval names results it never saw | One kind per approval; results only where the step requires no check; journaled with `evidence_kind` |
 | The fifteen writes | Tampering by cross-site request with the console cookie | `X-Baton-CSRF` on every mutating call, now in the contract and the generated clients |
 | `dismissHandoff` | Repudiation: no record of a dismissal | It hides an accepted handoff from the receiver's own briefing only; the accept is journaled |
@@ -182,3 +182,13 @@ Modeled with the Security engineer (2026-12-21); one change from the review (dec
 | Database engineer (Dozer) | A revision for `approvals.evidence_result_ids` and its check; `handoffs.dismissed_at` excluded from the handoff history when `baton_track_history` lands | data-model.md |
 
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21, D170): Claude Desktop stays a confirmed chat host for `baton_step_approve` and ADR 0044's three destructive tools. It may keep its OAuth tokens where another process of the same user can read them, and such a process could call those tools without the host's confirmation; the risk is accepted because the team works there, the token reaches only `/mcp` with the consented scopes and never `admin`, and a revocation ends it within 5 seconds. The threat model records it under accepted residual risks.
+
+> **Amended** (2026-12-24, D858, D861, D881): decision 9's refusal of a withdrawn request is now narrower. While
+> the step runs, an answer through `answerRequest` or `baton_step_approve`, approve or reject, goes through
+> `approveStep`'s check first: one whose approval would count toward none of the approvals still needed (the caller
+> holds none of their roles now, or their approval counts already) answers 403 `forbidden` with them in `missing`,
+> and nothing is recorded; a request of a step that left running, or any other request no longer open, still
+> answers 409 `transition-not-allowed`. An approval that leaves the step waiting withdraws the requests that can no
+> longer count (`approver_ineligible`), asks who can still give a missing role, and tells the run's owner once
+> which roles nobody can give. Decision 6 gains `lead`: a lead of the owning team of the run's project gives it
+> (R2.11, R2.12), counted before `maintainer`; a member granted maintainer who leads no owning team cannot.
