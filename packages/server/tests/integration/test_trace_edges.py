@@ -348,6 +348,34 @@ async def test_a_node_the_reader_sees_never_leads_to_the_edges_of_a_project_they
     }
 
 
+async def test_the_repository_walk_goes_no_further_than_a_node_it_is_told_to_stop_at(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """``WalkQuery.stop`` on PostgreSQL: the walk reads the edge that reaches a stopped node but none beyond it, so
+    a node reached only through that one is never read."""
+    commit, plan, beyond = ("commit", "1" * 40), ("plan", "P-iihidden0plan"), ("commit", "2" * 40)
+    await insert_edges(
+        baton,
+        organization,
+        [(*commit, "baton:partOf", *plan, None), (*plan, "baton:partOf", *beyond, None)],
+    )
+    graph = application.bean(SqlTraceGraph)
+    stopped = NodeRef.parse(f"{plan[0]}:{plan[1]}")
+
+    async def stop(reached: frozenset[NodeRef]) -> frozenset[NodeRef]:
+        return reached & {stopped}
+
+    query = WalkQuery((NodeRef.parse(f"{commit[0]}:{commit[1]}"),), Direction.UP, 3, stop=stop)
+    walked = await application.in_unit(
+        organization.id, organization.member_id, lambda: graph.walk(organization.id, query, PageRequest.of(50, None))
+    )
+    assert [(str(step.edge.from_ref), str(step.edge.to_ref)) for step in walked.items] == [
+        (f"{commit[0]}:{commit[1]}", f"{plan[0]}:{plan[1]}")
+    ]
+
+
 def node() -> tuple[str, str]:
     return ("activity", encode("act", uuid7()))
 

@@ -342,6 +342,8 @@ class MemoryGraph:
                 if other not in reached:
                     reached.add(other)
                     frontier.add(other)
+            if query.stop is not None and frontier:  # as the repository: never past a node the reader may not see
+                frontier -= await query.stop(frozenset(frontier))
         rows = list(steps)
         if page.after is not None:
             ids = [s.edge.id for s in rows]

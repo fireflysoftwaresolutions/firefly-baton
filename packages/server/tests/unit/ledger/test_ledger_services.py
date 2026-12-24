@@ -520,6 +520,52 @@ async def test_a_walk_leaves_out_a_plan_the_reader_may_not_see_and_the_edge_that
     assert f"item:{harness.item}" in {str(node.ref) for node in view.nodes}
 
 
+@pytest.mark.parametrize(
+    ("hidden", "from_hidden"),
+    [("initiative:ini_01jfb0q4z6x8n2m4k6h8g0f2d4", False), ("plan:P-iihidden0plan", True)],
+    ids=["an-initiative-it-may-not-read", "a-hidden-plan-on-the-edges-far-side"],
+)
+async def test_a_walk_leaves_out_every_hidden_record_whichever_side_of_the_edge_it_is_on(
+    harness: Harness, hidden: str, from_hidden: bool
+) -> None:
+    """An initiative is a record the reader may not see as a plan is; and a hidden node is left out with its edge
+    whether the edge leads to it or from it (a hidden plan that implements the commit)."""
+    await harness.commit(item=harness.item)
+    commit, node = NodeRef.parse(f"commit:{SHA}"), NodeRef.parse(hidden)
+    harness.graph.edges.append(
+        TraceEdge(
+            uuid.uuid4(),
+            ORG,
+            node if from_hidden else commit,
+            Relation.IMPLEMENTS if from_hidden else Relation.PART_OF,
+            commit if from_hidden else node,
+            uuid.uuid4(),
+            harness.clock.current,
+        )
+    )
+
+    view = await harness.trace.walk(WalkTrace(principal(LEA), f"commit:{SHA}", PageRequest.of(50, None)))
+
+    assert node not in {n.ref for n in view.nodes}
+    assert all(node not in (edge.edge.from_ref, edge.edge.to_ref) for edge in view.edges)
+
+
+async def test_a_walk_stops_at_a_hidden_record_so_nothing_reached_only_through_it_shows(harness: Harness) -> None:
+    """A walk does not go past a node the reader may not see: a commit that only a hidden plan leads to is not
+    shown, since it would tell the reader a path through that plan exists."""
+    await harness.commit(item=harness.item)
+    hidden, beyond = NodeRef.parse("plan:P-iihidden0plan"), NodeRef.parse("commit:" + "9" * 40)
+    for from_ref, to_ref in ((NodeRef.parse(f"commit:{SHA}"), hidden), (hidden, beyond)):
+        harness.graph.edges.append(
+            TraceEdge(uuid.uuid4(), ORG, from_ref, Relation.PART_OF, to_ref, uuid.uuid4(), harness.clock.current)
+        )
+
+    view = await harness.trace.walk(WalkTrace(principal(LEA), f"commit:{SHA}", PageRequest.of(50, None), hops=3))
+
+    assert {hidden, beyond}.isdisjoint({n.ref for n in view.nodes})
+    assert f"item:{harness.item}" in {str(n.ref) for n in view.nodes}
+
+
 async def test_a_walk_from_a_node_the_reader_cannot_see_is_not_found(harness: Harness) -> None:
     await harness.commit()
     with pytest.raises(NotFound):

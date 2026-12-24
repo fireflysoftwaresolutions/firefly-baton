@@ -277,9 +277,16 @@ class TraceService:
         if starts[0] not in start_views:
             raise NotFound("node")
         visible = frozenset(await self._access.roles(principal))
+
+        async def unseen(reached: frozenset[NodeRef]) -> frozenset[NodeRef]:
+            """The records of ``reached`` the reader may not see: the walk goes no further through them."""
+            records = [ref for ref in reached if ref.type in _SEEN_NODES]
+            seen = await self.describe(principal, records) if records else {}
+            return frozenset(ref for ref in records if ref not in seen)
+
         page = await self._graph.walk(
             principal.org_id,
-            WalkQuery(starts, direction, query.hops, relations, visible),
+            WalkQuery(starts, direction, query.hops, relations, visible, stop=unseen),
             query.page,
             moment=query.moment,
         )

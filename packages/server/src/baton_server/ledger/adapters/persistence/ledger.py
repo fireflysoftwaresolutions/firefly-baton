@@ -1082,6 +1082,9 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
             fresh.update(edge_id for _, _, edge_id in new)
             following = {(row.node_type, row.node_id) for row in rows if row.id in fresh} - reached
             reached |= following
+            if query.stop is not None and following:  # a node the reader may not see is never gone past
+                refs = {NodeRef(NodeType(kind), node_id): (kind, node_id) for kind, node_id in following}
+                following -= {refs[ref] for ref in await query.stop(frozenset(refs))}
             frontier = sorted(following)
         ordered = sorted(position for position in found if after is None or position > after)[: page.limit + 1]
         if not ordered:

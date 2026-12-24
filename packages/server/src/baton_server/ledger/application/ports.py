@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
@@ -213,6 +213,9 @@ class WalkQuery:
     """Empty: every relation."""
     visible_projects: frozenset[uuid.UUID] = frozenset()
     """Edges of other projects are not followed; edges without a project are."""
+    stop: Callable[[frozenset[NodeRef]], Awaitable[frozenset[NodeRef]]] | None = None
+    """Of the nodes a depth reaches, those the walk does not go past (the records the reader may not see): their edges
+    of that depth are read, but no edge beyond them."""
 
 
 class TraceGraph(Protocol):
