@@ -198,3 +198,37 @@ def test_a_title_only_revision_does_not_make_its_member_the_bodys_author() -> No
     spec.revise(body=body(SPEC, BEN), reason=reason("title", BEN), title="Export", based_on=1, member_id=BEN, now=NOW)
     spec.approve(version=2, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
     assert spec.approved_by_member_id == BEN
+
+
+def test_a_plan_belongs_to_exactly_one_project_or_one_initiative() -> None:
+    initiative = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-cccccccccccc")
+    for project_id, initiative_id in ((PROJECT, initiative), (None, None)):
+        with pytest.raises(ValidationFailed, match="one project or one initiative"):
+            Plan.create(
+                id=uuid.uuid4(),
+                org_id=ORG,
+                human_id="P-i1jk00abcdeg",
+                kind=PlanKind.SPEC,
+                project_id=project_id,
+                initiative_id=initiative_id,
+                title="Invoice export",
+                body=body(SPEC),
+                reason=reason(),
+                member_id=ANA,
+                now=NOW,
+            )
+
+
+def test_only_an_imported_plan_takes_an_approval_recorded_outside_baton() -> None:
+    draft = plan()
+    with pytest.raises(TransitionNotAllowed):
+        draft.record_imported_approval(approver=BEN, approval_id=uuid.uuid4(), now=NOW)
+    assert (draft.state, draft.approved_version) == (PlanState.DRAFT, None)
+
+
+def test_an_adr_holds_no_work() -> None:
+    decision = plan(PlanKind.ADR)
+    assert not decision.holds_work
+    with pytest.raises(ValidationFailed, match="holds no work"):
+        decision.require_work()
+    plan(PlanKind.SPEC).require_work()
