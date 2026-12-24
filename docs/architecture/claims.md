@@ -436,6 +436,10 @@ SELECT ... FROM claim_patterns cp JOIN claims c ON c.id = cp.claim_id
    AND cp.prefix_key = ANY($ancestor_keys)   -- every ancestor key of every checked path, deduplicated, '' included
 ```
 
+Each path is checked under the policy of its own project, the one whose binding covers it (ADR 0006 decision 8): in
+a source bound by path prefixes, one check can span more than one project. A path no live binding covers, or whose
+project the caller may not see (R1.5), answers `not_coordinated` and changes no other path's answer.
+
 For each path: kind test, exempt test, then `covers(pattern_key, path_key)` for each candidate, branch test, holder
 and mode test. The mode tested is the one the caller names; a check that names none tests each path in its
 automatic mode, `shared` for a path the policy shares by default (R8.7) and the policy's `auto_mode` otherwise. The
@@ -849,6 +853,10 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 - **Changed:** P2's automatic claim takes paths answered `listed` as well as `ok`, and where the project advises,
   paths answered `conflict` too, which P1 grants as intent claims; a check that names no mode tests a
   shared-by-default path in shared mode (R8.3, R8.7). The text said only paths answered `ok` were claimed.
+- **Clarified:** P2 checks each path under its own project's policy, from the binding that covers it, as P1 resolves
+  a request's. A path no binding covers, or in a project the caller may not see, answers `not_coordinated` alone
+  (D949). P2 did not say which project's policy a check spanning more than one project uses, and the server takes the
+  first path's for all of them, so an uncovered first path leaves every path unchecked.
 
 ### 2026-12-23: parked claim words, the project of an unplaced claim
 

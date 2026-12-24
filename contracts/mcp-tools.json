@@ -5177,7 +5177,7 @@
          "not_coordinated",
          "no_claim_required"
         ],
-        "description": "ok: nothing holds it; held: the caller holds a live claim that covers it; conflict: another holder, incompatible with the requested mode; listed: another holder, compatible; exempt: an exempt path of the policy (R8.6); not_coordinated: a source bound to no project (R2.4); no_claim_required: the project's policy does not list its kind (path for a path, the resource's kind otherwise) in kinds_needing_claims (R8.5): baton checks no claim for it, auto_claim claims none, and createClaim still claims it explicitly. Its decision is allow and it never conflicts"
+        "description": "ok: nothing holds it; held: the caller holds a live claim that covers it; conflict: another holder, incompatible with the requested mode; listed: another holder, compatible; exempt: an exempt path of the policy (R8.6); not_coordinated: a source bound to no project (R2.4), or a path no live binding covers or whose project the caller may not see (R1.5); no_claim_required: the project's policy does not list its kind (path for a path, the resource's kind otherwise) in kinds_needing_claims (R8.5): baton checks no claim for it, auto_claim claims none, and createClaim still claims it explicitly. Its decision is allow and it never conflicts"
        },
        "conflicts": {
         "type": "array",

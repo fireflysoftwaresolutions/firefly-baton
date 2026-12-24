@@ -205,7 +205,7 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 | `notices` | Pending session notices, each delivered once (grant from the queue, break, lease and maximum-hold warnings, handoffs, requests, decisions for this person, claims lost, and others' claims that overlap the session's place) (R10.3). `claim_overlap`: since the session's last turn, another member's claim was granted (at once or from the queue; an outage replay never grants one) in the session's project on its source, and in a git source its branch scope covers the session's branch; one notice per claim per session live at the grant, never to the holder's own sessions or across projects that share the source (D185), delivered only while the member still holds a role in the project; the text `since your last turn: <holder> claimed <scope>` with the holder's name and the scope through `sanitize_inline()` and never the claim's reason, `ref` the claim (`clm_…`). A session started later sees the claim in its briefing instead |
 | `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3); another member's lesson only when it is `shared` (recorded through the console or the CLI, or confirmed by a person in the console, D47); each carries its author, `recorded_trust` and `confirmed_by`, its title through `sanitize_inline()` and its prevention framed; an imported lesson whose prevention is a kind, with no text (`prevention` null), shows `prevention_kind` and `prevention_ref` through `sanitize_inline()` instead (D223, D228) |
 | `policy` | The project's effective policy subset the CLI caches for fail-closed decisions and local filters; refreshed on each answer |
-| `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4) |
+| `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4). For a git event, only when its remote has no source or no live binding to a project the caller may see ([Git hooks](#git-hooks)) |
 
 The briefing (in `SessionStarted.answer.text`) follows R29.4's order and limits: pending handoffs for this member,
 the member's unverified steps ("Your unverified steps"), the note's current state digest, the member's Now items, the
@@ -365,13 +365,44 @@ environment where the host passes it on) or the host's own session variable; oth
 live session of this member on this device whose repository and branch match; otherwise the result is "ambiguous"
 with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
 
+The CLI sends `held_tokens` only from the session cache its hint came from: the host session's cache when the hint
+is that cache's session, and none when `BATON_SESSION` names a session that cache does not hold. The server reads
+`held_tokens` only when the hint resolves `named`. With an ignored hint, or none, it drops them unread, so a commit
+never answers another session's live claim as lost or released.
+
+The rules below apply to all three hooks.
+
 The commit's own source decides where a git event belongs, never the hint. The server finds that source from
-`repo.remote`, as for every hook. A hinted session counts only when its source is the commit's own source.
-Otherwise baton ignores the hint, and the event resolves as if it had none, on its own source's sessions. A hint
-never moves a commit, its claims check or its paths to another source or project. A commit whose remote is bound to
-no project is not coordinated (R2.4): `commit.intent` and `push.intent` answer `allow` without checking, and
-`commit.done` records nothing and journals nothing, whatever the hint names. This rule applies to all three hooks.
-`commit.intent` and `push.intent` check the commit's paths against its own source's claims.
+`repo.remote`: the git source with that normalized remote, whatever its bindings. One binding may take the whole
+repository, or path-prefix bindings may split it between projects (a monorepo, R2.3); either way the remote alone
+finds the source. A remote with no source, or whose source has no live binding to a project the caller may see, is
+not coordinated (R2.4). There, `commit.intent` and `push.intent` answer `allow` and `coordinated: false` without
+checking, and `commit.done` records nothing and journals nothing, whatever the hint names.
+
+A hinted session counts only when its source is the commit's source, whichever prefix of it binds the session's
+project. Otherwise baton ignores the hint, and the event resolves as if it had none, on its source's sessions (the
+table below). A hint never moves a commit, its claims check or its paths to another source or project.
+
+The project of a git event:
+
+- **With a session** (`named` or `only_live`): the session's project, from the binding its start resolved.
+  `commit.done` records one commit result there, attributed to the session. It names the commit's paths that a
+  binding covers in a project the caller may see.
+- **Without one** (`ambiguous` or `none`): each path's own project, the one whose binding covers the path (ADR 0006
+  decision 8). A repository bound whole has one project. In a repository bound by prefixes, `commit.done` records
+  one unattributed commit result per project the caller may see whose bindings cover some of the commit's paths.
+  Each result has the same `sha`, `session_resolution` and `session_candidates`, names only its project's paths,
+  and has `paths_changed` the number of them. A path no binding covers belongs to no project and is recorded in
+  none, and a commit none of whose paths a binding covers records nothing.
+
+`commit.intent` and `push.intent` check every path against its source's claims, each under the policy of the
+project whose binding covers it ([P2](../docs/architecture/claims.md#p2-check-read-only)). A path no live binding
+covers, or whose project the caller may not see, answers `not_coordinated` and changes no other path's answer. The
+decision is `deny` when a path answers `conflict` in a project that enforces. The answer's `policy` is the
+session's project's; without a session, it is the policy of the project of the event's first path, in the order
+sent, that a binding covers. `coordinated` is `false` only for a remote baton does not coordinate, as the source
+rule says, never because the hint was ignored or a path lies outside every prefix. The CLI keeps
+`coordinated: false` for the checkout and stops calling baton from its git hooks there.
 
 The server records how it resolved the session on the commit result of `commit.done`, in its `details` (the
 `ResultDetails` of [openapi.yaml](openapi.yaml), registry document `baton:result-kind/commit@1`), and so in the
@@ -607,6 +638,19 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: a prefix-bound repository's commits
+
+- **Changed:** a git event finds its source from `repo.remote` whatever the source's bindings, path prefixes
+  included (R2.3). The hint is compared with that source, and a resolved session gives the event its project.
+  Without a session, each path belongs to the project whose binding covers it, and `commit.done` records one
+  unattributed result per such project, naming only its paths (D950). Every check tests each path under its own
+  project's policy; a path no binding covers, or in a project the caller may not see, answers `not_coordinated`
+  alone (D949). `coordinated: false` now means only a remote baton does not coordinate. Before this, a repository
+  bound only by prefixes found no source, so its own session's hint was ignored, an enforce `commit.intent` passed
+  another member's exclusive claim, `commit.done` recorded nothing, and the CLI stopped checking the checkout.
+- **Changed:** the CLI sends `held_tokens` only from the cache of the session its hint names, and the server reads
+  them only when the hint resolves `named`. Before this, an ignored hint's tokens came back as released claims.
 
 ### 2026-12-24: only baton names a commit's author
 
