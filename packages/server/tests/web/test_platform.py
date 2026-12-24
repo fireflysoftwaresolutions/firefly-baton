@@ -189,7 +189,7 @@ def test_an_organization_role_rule_refuses_a_member(client: PyFlyTestClient) -> 
 
 
 def test_a_refusal_in_the_controller_renders_the_contracts_problem(client: PyFlyTestClient) -> None:
-    """AC-71 (in part: an invalid pattern's 422): Errors are problem details."""
+    """AC-71 (in part: a 409, not an invalid pattern's 422): Errors are problem details."""
     response = client.post("/v1/claims", headers=bearer(DEVICE_TOKEN), json={"patterns": ["src/held/**"]})
     assert response.status_code == 409
     assert response.headers["content-type"].startswith("application/problem+json")

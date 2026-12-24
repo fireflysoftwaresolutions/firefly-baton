@@ -138,7 +138,7 @@ def _reported_compromised(web: Web, usable_from: str) -> Any:
 def test_a_compromised_tokens_usable_from_takes_any_rfc_3339_form_with_an_offset_and_journals_it_in_utc(
     web: Web, sent: str
 ) -> None:
-    """AC-63 (in part: session end and 5-second bound): A token reported compromised is revoked and annotated."""
+    """AC-63 (in part: the period's form only): A token reported compromised is revoked and annotated."""
     answer(_reported_compromised(web, sent), "revokeToken", 200)
     (reported,) = [
         entry

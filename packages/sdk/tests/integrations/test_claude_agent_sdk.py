@@ -86,7 +86,7 @@ async def test_the_first_prompt_brings_the_briefing_to_the_model(baton: Any, clo
 
 
 async def test_reads_and_shell_commands_send_nothing(baton: Any, clock: Any, workspace: Any) -> None:
-    """AC-57 (in part: the duration): Reads send nothing."""
+    """AC-57: Reads send nothing."""
     async with hooks_for(baton, clock, workspace) as hooks:
         read = await call(hooks, payload(workspace, "PreToolUse", "Read", tool_input={"file_path": "/etc/hosts"}))
         shell = await call(hooks, payload(workspace, "PreToolUse", "Bash", tool_input={"command": "rm -rf build"}))
@@ -96,7 +96,7 @@ async def test_reads_and_shell_commands_send_nothing(baton: Any, clock: Any, wor
 
 
 async def test_the_contents_an_agent_writes_never_reach_baton(baton: Any, clock: Any, workspace: Any) -> None:
-    """AC-47 (in part: commands, exports and database tables): Content an agent writes never reaches baton."""
+    """AC-47: Content an agent writes never reaches baton."""
     write = {"file_path": str(workspace / "chapters" / "3.md"), "content": SECRET_TEXT}
     async with hooks_for(baton, clock, workspace) as hooks:
         await call(hooks, payload(workspace, "PreToolUse", "Write", tool_input=write))

@@ -504,3 +504,42 @@ def test_a_start_without_hooks_tells_the_agent_to_claim_what_it_changes(client: 
         "changes are not checked automatically: claim the parts of shared work you will change; "
         "for files and folders, call baton_check first"
     ) in body["answer"]["text"].split("\n")
+
+
+async def test_the_clis_pre_edit_hook_sends_nothing_for_paths_git_ignores_and_nothing_is_claimed(
+    client: PyFlyTestClient, world: Slice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-39: .env and coverage/ are ignored by git in Ana's checkout; when her agent writes .env and
+    coverage/index.html, the CLI's pre-edit hook sends nothing to baton for them and no claim exists."""
+    bridge = Bridge(client)
+    monkeypatch.setattr(hook_entry, "call", bridge)
+    root = repository(tmp_path / "payments")
+    (root / ".gitignore").write_text(".env\ncoverage/\n", encoding="utf-8")
+    environment = {
+        "BATON_URL": "http://127.0.0.1:8080",
+        "BATON_TOKEN": "ana",
+        "BATON_DATA_DIR": str(tmp_path / "data"),
+        "HOME": str(tmp_path),
+        "CLAUDECODE": "1",
+    }
+
+    def hook(name: str, path: str | None = None, tool_use_id: str | None = None) -> dict[str, Any]:
+        payload = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+        payload["cwd"] = str(root)
+        if path is not None:
+            payload["tool_input"]["file_path"] = str(root / path)
+            payload["tool_use_id"] = tool_use_id
+        return json.loads(
+            hook_entry.run(["claude-code"], json.dumps(payload).encode(), environment, spawn=lambda _: None)
+        )
+
+    hook("SessionStart")
+    sent = len(bridge.paths)
+
+    written = [
+        hook("PreToolUse.Edit", path, f"toolu_ignored{n}") for n, path in enumerate((".env", "coverage/index.html"))
+    ]
+
+    assert written == [{}, {}]
+    assert bridge.paths[sent:] == []
+    assert world.claims_store.rows == {}

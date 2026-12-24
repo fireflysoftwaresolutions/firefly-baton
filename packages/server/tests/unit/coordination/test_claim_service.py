@@ -216,6 +216,28 @@ async def test_a_release_promotes_the_waiter_with_a_new_larger_token_and_a_notic
     assert world.types()[-2:] == ["claim.released", "claim.granted"]
 
 
+async def test_a_directory_claim_waits_first_behind_a_shared_file_claim_and_is_granted_at_its_release() -> None:
+    """AC-17: Ben shares src/api/users.py; Ana's exclusive claim on src/api/** with wait is at position 1 behind it,
+    and Ben's release grants it in the release's own unit, at the release's instant."""
+    world = World()
+    shared = await world.claim(BEN, "src/api/users.py", mode=Mode.SHARED)
+    waiting = await world.claim(ANA, "src/api/**", wait=True)
+    assert (waiting.outcome, waiting.position, [c.id for c in waiting.conflicts]) == (
+        Outcome.QUEUE,
+        1,
+        [shared.claim.id],
+    )
+    world.clock.advance(minutes=3)
+    released_at = world.clock.current
+
+    await world.service.release(BEN, shared.claim.id, shared.claim.fencing_token)
+
+    granted = world.store.rows[waiting.claim.id]
+    assert (granted.state, granted.mode) == (ClaimState.GRANTED, Mode.EXCLUSIVE)
+    assert granted.granted_at is not None
+    assert dt.timedelta(0) <= granted.granted_at - released_at <= dt.timedelta(seconds=1)
+
+
 async def test_a_release_with_a_stale_token_is_refused_and_journaled_after_the_rollback() -> None:
     world = World()
     held = await world.claim(BEN, "src/**")

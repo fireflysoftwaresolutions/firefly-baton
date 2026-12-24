@@ -81,7 +81,7 @@ async def test_the_hourly_pass_writes_no_second_checkpoint_for_the_organization_
 
 
 async def test_retention_journals_what_it_cut_from_each_chain_on_the_organization_chain() -> None:
-    """AC-49 (in part: verification after it): Retention records its removal with a checkpoint."""
+    """AC-49 (in part: the PostgreSQL retention run): Retention records its removal with a checkpoint."""
     harness = Journaled()
     await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(1), claim_event(2)], attribution())
     harness.clock.advance(days=400)

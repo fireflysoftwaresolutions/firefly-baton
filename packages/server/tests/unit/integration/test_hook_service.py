@@ -378,6 +378,35 @@ async def test_an_edit_record_holds_paths_and_hashes_and_a_move_extends_the_clai
     assert [p.text for p in world.claims_store.rows[claimed.claim.id].patterns] == ["src/api/**", "lib/new.py"]
 
 
+async def test_an_edit_is_journaled_with_its_tool_path_hash_outcome_and_duration_only() -> None:
+    """AC-57: the record of Ana's edit of src/a.py holds the tool name, the path, the content hash after the edit,
+    the outcome and the duration, and nothing of the tool's input or output."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    done = event(
+        "edit.done",
+        "src/a.py",
+        seq=2,
+        tool={"name": "Edit", "kind": "modify"},
+        done={"outcome": "error", "duration_ms": 37, "content_hashes": {"src/a.py": "b" * 40}, "moves": []},
+    )
+
+    await world.hooks.handle(ana, ana.session_id, done)
+
+    (recorded,) = world.entries("tool.recorded")
+    assert recorded.payload == {  # type: ignore[attr-defined]
+        "tool": "Edit",
+        "paths": ["src/a.py"],
+        "content_hashes": ["b" * 40],
+        "outcome": "error",
+        "duration_ms": 37,
+        "tool_use_id": None,
+        "moves": [],
+        "branch": "main",
+    }
+
+
 async def test_the_session_end_hook_ends_the_session() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")

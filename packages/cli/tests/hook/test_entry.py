@@ -304,7 +304,7 @@ def test_a_warn_is_shown_again_after_the_edit_so_the_model_sees_it(
 def test_the_post_tool_record_carries_the_git_blob_hash_and_never_ignored_paths(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
-    """AC-57 (in part: the duration): Post-tool records hold metadata."""
+    """AC-57: Post-tool records hold metadata."""
     _start(server, repository, signed_in)
     sent = _route_event(server, _answer())
     expected = subprocess.run(
@@ -319,6 +319,34 @@ def test_the_post_tool_record_carries_the_git_blob_hash_and_never_ignored_paths(
     assert sent[0].body["done"]["content_hashes"] == {"notes.txt": expected}
     assert out == {}
     assert len(sent) == 1
+
+
+def test_a_read_sends_nothing_and_the_edit_after_it_sends_only_its_metadata(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """AC-57: Ana's agent reads notes.txt, then edits it: the read sends nothing; the edit's record holds the tool
+    name, the path, the content hash after, the outcome and the duration, and none of the tool's input or output."""
+    _start(server, repository, signed_in)
+    sent = _route_event(server, _answer())
+    read = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository, tool_name="Read")
+    read["tool_input"] = {"file_path": str(repository / "notes.txt")}
+    edited = _payload("claude-code-2.1.353/PostToolUse.Edit.json", repository)
+    after = subprocess.run(
+        ["git", "hash-object", "notes.txt"], cwd=repository, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    assert _hook("claude-code", read, signed_in) == {}
+    assert sent == []
+    _hook("claude-code", edited, signed_in)
+
+    (record,) = sent
+    assert record.body["event"] == "edit.done"
+    assert record.body["tool"]["name"] == "Edit"
+    assert record.body["paths"] == [{"path": "notes.txt", "op": "modify", "is_dir": False}]
+    hashes = {"notes.txt": after}
+    assert record.body["done"] == {"outcome": "ok", "duration_ms": 2, "content_hashes": hashes, "moves": []}
+    wire = json.dumps(record.body)
+    assert not any(text in wire for text in ('"hello world"', '"hello"', "originalFile", "structuredPatch"))
 
 
 def test_whether_git_ignores_a_path_is_asked_again_only_after_ten_seconds(
@@ -393,6 +421,34 @@ def test_fail_closed_denies_offline_with_the_contact(
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "acme/demo requires a claim" in out["hookSpecificOutput"]["permissionDecisionReason"]
     assert "ops@acme.example" in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_fail_closed_pauses_a_covered_edit_within_the_budget_and_lets_an_exempt_one_through(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """AC-38: Payments fails closed and baton does not answer in time; the agent's edit of src/a.py is denied within
+    1.5 seconds saying baton is unreachable and the project requires a claim, and its edit of uv.lock proceeds."""
+    server.routes[("POST", "/v1/sessions")] = Reply(201, _started(_answer(policy=FAIL_CLOSED)))
+    _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", repository), signed_in)
+    server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = Reply(200, _answer(), delay=3.0)
+    covered = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)
+    covered["tool_input"]["file_path"] = str(repository / "src" / "a.py")
+    exempt = _payload(
+        "claude-code-2.1.353/PreToolUse.Edit.json", repository, tool_use_id="toolu_01Fixture0000000000000097"
+    )
+    exempt["tool_input"]["file_path"] = str(repository / "uv.lock")
+
+    started = time.monotonic()
+    denied = _hook("claude-code", covered, signed_in)
+    took = time.monotonic() - started
+    allowed = _hook("claude-code", exempt, signed_in)
+
+    assert took < 1.5
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert denied["hookSpecificOutput"]["permissionDecisionReason"].startswith(
+        "baton is unreachable and acme/demo requires a claim; edits are paused."
+    )
+    assert allowed.get("hookSpecificOutput", {}).get("permissionDecision", "allow") == "allow"
 
 
 def test_after_thirty_seconds_a_probe_ends_the_outage_and_starts_the_replay(

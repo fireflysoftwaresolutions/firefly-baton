@@ -3,7 +3,7 @@
 # open: no test names it yet. e2e/harness/tests/test_traceability.py keeps both columns true.
 # Regenerate with each requirements version; a criterion a test comes to name flips from open to named.
 AC-1	named	[e2e] Every claim carries the attribution chain
-AC-2	open	A console action is attributed as direct
+AC-2	named	A console action is attributed as direct
 AC-3	named	Another organization's data is invisible
 AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	open	An unbound repository is not coordinated
@@ -11,20 +11,20 @@ AC-6	open	Starting an activity starts its work item
 AC-7	open	A transition the state machine forbids is refused
 AC-8	open	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison
-AC-10	open	The default branch scope covers every branch
-AC-11	open	Heartbeats renew a lease without changing its token
+AC-10	named	The default branch scope covers every branch
+AC-11	named	Heartbeats renew a lease without changing its token
 AC-12	named	[e2e] An unrenewed lease expires and the next waiter is granted
 AC-13	named	An old fencing token is rejected
 AC-14	open	A returning session learns it lost its claim
 AC-15	open	Waking from sleep lists what was lost and reclaims what is free
 AC-16	named	[e2e] A directory claim covers its files, new files included
-AC-17	open	A shared file claim makes a directory exclusive claim wait
+AC-17	named	A shared file claim makes a directory exclusive claim wait
 AC-18	open	The maximum hold ends a claim even with heartbeats
 AC-19	named	Two sessions of one member conflict and are named as such
 AC-20	named	Two intent claims are both granted
-AC-21	open	The pattern language and the root are guarded
+AC-21	named	The pattern language and the root are guarded
 AC-22	named	[e2e] An enforced conflict denies the edit with a useful answer
-AC-23	open	Other people's text reaches agents only as framed data
+AC-23	named	Other people's text reaches agents only as framed data
 AC-24	named	Waiters are served in arrival order
 AC-25	named	A shared request does not overtake a waiting exclusive one
 AC-26	named	[e2e] An accepted handoff moves the claims with new tokens
@@ -39,16 +39,16 @@ AC-34	open	Advise warns, lets the edit through and grants only intent
 AC-35	named	Lockfiles are exempt
 AC-36	open	Shared-by-default files take shared automatic claims
 AC-37	open	A policy change waits for the next renewal
-AC-38	open	Fail closed pauses covered edits only
-AC-39	open	Ignored paths are never sent
+AC-38	named	Fail closed pauses covered edits only
+AC-39	named	Ignored paths are never sent
 AC-40	named	[e2e] Fail open allows, warns and replays
 AC-41	named	[e2e] Replay never grants back in time
 AC-42	open	Replay is idempotent and never overwrites newer records
 AC-43	named	[e2e] An altered entry breaks the chain at that entry
 AC-44	named	A deleted entry is detected
-AC-45	open	Erasure keeps the journal verifiable
+AC-45	named	Erasure keeps the journal verifiable
 AC-46	named	An unnamed commit with two live sessions is ambiguous
-AC-47	open	The journal holds no content
+AC-47	named	The journal holds no content
 AC-48	named	Queries by path match by overlap
 AC-49	open	Retention removes the oldest and the rest still verifies
 AC-50	open	Live events arrive and survive a reconnect
@@ -58,13 +58,13 @@ AC-53	named	[e2e] MCP and REST give the same conflict answer
 AC-54	named	An MCP client without a token is told how to authenticate
 AC-55	named	A retried claim with the same key changes nothing
 AC-56	open	[e2e] Session start registers and briefs
-AC-57	open	Post-tool records hold metadata; reads send nothing
+AC-57	named	Post-tool records hold metadata; reads send nothing
 AC-58	open	A move checks both paths
-AC-59	open	A rebase creates no claims
+AC-59	named	A rebase creates no claims
 AC-60	open	A very large push is checked in batches within budget
 AC-61	named	[e2e] Session end releases claims
 AC-62	named	[e2e] A lost device stops working within 5 seconds
-AC-63	open	A token reported compromised is revoked and annotated
+AC-63	named	A token reported compromised is revoked and annotated
 AC-64	named	A departing member's work goes to a successor
 AC-65	named	[e2e] Commits under a foreign exclusive claim are stopped or warned
 AC-66	named	[e2e] A commit is recorded with its session
@@ -72,15 +72,15 @@ AC-67	open	A change against an old version is refused
 AC-68	named	`baton who` answers in text and JSON with an exit code
 AC-69	named	Installing hooks twice changes nothing and keeps existing hooks
 AC-70	open	Two note sections change at once; one section never loses an update
-AC-71	open	Errors are problem details
-AC-72	open	Lists page by cursor
+AC-71	named	Errors are problem details
+AC-72	named	Lists page by cursor
 AC-73	open	The board shows live sessions
 AC-74	open	In use needs no file list
 AC-75	open	The console works by keyboard and passes automated checks
 AC-76	open	People sign in through Keycloak and firefly id
 AC-77	named	Tokens are stored only as hashes
 AC-78	open	A contributor cannot change policy
-AC-79	open	An agent never has more rights than its member
+AC-79	named	An agent never has more rights than its member
 AC-80	open	Self-approval is refused
 AC-81	open	[e2e] The end-to-end suite runs in CI
 AC-84	open	A standup respects the reader's time zone

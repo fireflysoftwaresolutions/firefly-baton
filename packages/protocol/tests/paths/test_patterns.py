@@ -73,7 +73,7 @@ def test_nfd_input_is_stored_in_nfc() -> None:
     ],
 )
 def test_invalid_patterns_are_refused_with_the_reason(written: str, reason: str) -> None:
-    """AC-21 (in part: no 422 over HTTP): The pattern language and the root are guarded."""
+    """AC-21: The pattern language and the root are guarded."""
     with pytest.raises(InvalidPatternError) as raised:
         parse_pattern(written)
     assert raised.value.reason == reason

@@ -350,6 +350,58 @@ def test_the_installed_config_hook_really_runs_baton_on_commit(
     assert events == ["commit.intent", "commit.done"]
 
 
+def test_a_rebase_onto_a_main_that_changed_300_files_sends_none_of_them_to_baton(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    """AC-59: with baton's git hooks installed, Ana's branch is rebased onto main, which changed 300 files; the rebase
+    sends baton nothing, so no claim is made and no edit is recorded for those files, while her next commit after it
+    is checked and recorded with its own file only."""
+    remember_login(
+        Path(sandbox["BATON_DATA_DIR"]),
+        Login(origin=server.origin, organization_id="org_1", organization_slug="acme", device_id="dev_1"),
+    )
+    CredentialStore(sandbox).set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    environment = {**os.environ, **sandbox}
+
+    def git(*arguments: str) -> str:
+        done = subprocess.run(["git", *arguments], cwd=repository, env=environment, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    git("config", "remote.origin.url", "https://github.com/acme/demo")
+    (repository / "README.md").write_text("demo\n", encoding="utf-8")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "initial")
+    git("checkout", "-q", "-b", "feat/refunds")
+    (repository / "refunds.py").write_text("refunds\n", encoding="utf-8")
+    git("add", "refunds.py")
+    git("commit", "-q", "-m", "refunds")
+    git("checkout", "-q", "main")
+    (repository / "lib").mkdir()
+    for index in range(300):
+        (repository / "lib" / f"{index:03}.py").write_text(f"{index}\n", encoding="utf-8")
+    git("add", "lib")
+    git("commit", "-q", "-m", "main moves on")
+    git("checkout", "-q", "feat/refunds")
+    server.routes[("POST", "/v1/git-events")] = Reply(200, {"decision": "allow", "text": "", "coordinated": True})
+    _baton(sandbox, repository, "hooks", "install", "--git", "--repo")
+
+    git("rebase", "-q", "main")
+    during = list(server.requests)
+    (repository / "refunds.py").write_text("refunds, again\n", encoding="utf-8")
+    git("commit", "-q", "-am", "refunds again")
+
+    assert git("rev-parse", "HEAD~2") == git("rev-parse", "main")
+    assert during == []
+    after = [
+        (request.path, request.body["event"], [e["path"] for e in request.body["paths"]]) for request in server.requests
+    ]
+    assert after == [
+        ("/v1/git-events", "commit.intent", ["refunds.py"]),
+        ("/v1/git-events", "commit.done", ["refunds.py"]),
+    ]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the shim is a POSIX sh script")
 def test_older_git_gets_an_lf_shim_that_runs_the_existing_hook_first(repository: Path, tmp_path: Path) -> None:
     hooks = repository / ".git" / "hooks"

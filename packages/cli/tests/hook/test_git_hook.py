@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -252,7 +253,7 @@ def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
 def test_a_very_large_push_is_sent_in_batches(
     server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
 ) -> None:
-    """AC-60 (in part: the scale and budget): A very large push is checked in batches."""
+    """AC-60: A very large push is checked in batches."""
     remote = tmp_path / "remote.git"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
     _git(repository, "remote", "add", "upstream", str(remote))
@@ -274,6 +275,38 @@ def test_a_very_large_push_is_sent_in_batches(
     assert [request.body["batch"] for request in sent] == [{"index": 0, "count": 2}, {"index": 1, "count": 2}]
     assert sum(len(request.body["paths"]) for request in sent) == PUSH_BATCH + 5
     assert all(len(request.body["paths"]) <= PUSH_BATCH for request in sent)
+
+
+def test_a_push_of_a_hundred_thousand_paths_is_checked_in_batches_of_ten_thousand_within_fifteen_seconds(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-60: a push whose commit changes 100,000 paths, none under a foreign claim, is checked over the loopback in
+    batches of at most 10,000 paths, every path checked, within 15 seconds."""
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    pushed = _git(repository, "rev-parse", "HEAD")
+    files = "".join(f"M 100644 :1 many/{index // 1000:03}/{index % 1000:03}.txt\n" for index in range(100_000))
+    stream = (
+        "blob\nmark :1\ndata 2\nx\n\n"
+        "commit refs/heads/feat/refunds\ncommitter Ben <ben@acme.example> 1766311200 +0000\ndata 4\nmany\n"
+        f"from {pushed}\n{files}\n"
+    )
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repository, input=stream, text=True, check=True)
+    sent = _events(server, _answer())
+    line = f"refs/heads/feat/refunds {_git(repository, 'rev-parse', 'feat/refunds')} refs/heads/feat/refunds {pushed}\n"
+
+    started = time.monotonic()
+    code = run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line)
+    took = time.monotonic() - started
+
+    assert code == 0
+    assert took < 15
+    assert [request.body["batch"] for request in sent] == [{"index": n, "count": 10} for n in range(10)]
+    assert all(len(request.body["paths"]) <= PUSH_BATCH == 10_000 for request in sent)
+    assert len({entry["path"] for request in sent for entry in request.body["paths"]}) == 100_000
+    assert capsys.readouterr().err == ""
 
 
 def test_outside_a_repository_the_hook_does_nothing(

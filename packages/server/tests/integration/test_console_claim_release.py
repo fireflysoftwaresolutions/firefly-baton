@@ -116,6 +116,49 @@ async def test_the_console_releases_a_claim_its_members_laptop_session_holds(
     assert await claim_state(baton, organization, claim_id) == ("released", ["claim.granted", "claim.released"])
 
 
+async def test_a_release_from_the_console_is_attributed_to_the_member_directly_from_the_web_console(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """AC-2: Ana, signed in to the console, releases her claim; its journal entry names member Ana, agent direct (no
+    agent acts: the entry's session is her console's session, whose host kind is direct), device web console and her
+    console session."""
+    device = await issue(organization)
+    claim_id, token = await laptop_claim(
+        application, organization, device, await laptop_session(application, device, organization)
+    )
+    headers = await console_headers(application, organization)
+
+    answer = await post(application, f"/v1/claims/{encode('clm', claim_id)}:release", {"fencing_token": token}, headers)
+
+    assert answer.status_code == 200, answer.text
+    async with baton.transaction("baton_app", organization.id) as connection:
+        entry = await connection.fetchrow(
+            "SELECT e.member_id, e.agent_id, s.host_kind, e.device_id, e.device_label, e.session_id, e.trust "
+            "FROM journal_entries e JOIN sessions s ON s.org_id = e.org_id AND s.id = e.session_id "
+            "WHERE e.org_id = $1 AND e.type = 'claim.released' AND e.subject_id = $2",
+            organization.id,
+            str(claim_id),
+        )
+        console_session = await connection.fetchval(
+            "SELECT baton_session_id FROM console_sessions WHERE org_id = $1 AND member_id = $2 AND ended_at IS NULL",
+            organization.id,
+            organization.member_id,
+        )
+    assert entry is not None
+    assert dict(entry) == {
+        "member_id": organization.member_id,
+        "agent_id": None,
+        "host_kind": "direct",
+        "device_id": None,
+        "device_label": "web_console",
+        "session_id": console_session,
+        "trust": "console",
+    }
+
+
 async def test_the_console_renews_a_claim_its_members_laptop_session_holds(
     application: Running,  # noqa: F811
     organization: Organization,  # noqa: F811

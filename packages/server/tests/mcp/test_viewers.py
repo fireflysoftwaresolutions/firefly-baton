@@ -8,6 +8,7 @@ accepting a handoff refuses a viewer, declining one does not.
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -26,7 +27,7 @@ from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.web.principal import BatonPermissionEvaluator, security_context_for
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import MODERN, caller, connected, problem, text_of
+from packages.server.tests.mcp.support import MODERN, caller, connected, http, problem, text_of
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 CATALOG = Catalog.load(CONTRACTS)
@@ -146,3 +147,36 @@ async def test_a_viewers_agent_reads_the_plans_but_cannot_save_one(
     assert problem(saved)["slug"] == "forbidden"
     assert not plans.is_error, text_of(plans)
     assert (plans.structured_content or {})["items"] == []
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_viewers_agent_is_refused_a_claim_with_403(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """AC-79: Lea views the project only; her agent, with the session token its session start gave it, claims a path
+    of the project's source and is refused with 403, and no claim is made."""
+    device = await as_viewer(baton, organization, issue)
+    start = {
+        "host_kind": "claude-code",
+        "host_session_id": uuid.uuid4().hex,
+        "project": encode("prj", organization.project_id),
+        "repo": {"remote": f"github.com/{organization.slug}/repo", "branch": "main"},
+    }
+    async with http(device, **{"Idempotency-Key": uuid.uuid4().hex}) as rest:
+        started = await rest.post(f"{application.url}/v1/sessions", json=start)
+    assert started.status_code == 201, started.text
+    agent = started.json()["session_token"]["token"]
+    source = encode("src", organization.source_id)
+    claim = {"resource": {"kind": "path", "source": source, "patterns": ["src/ledger/**"]}}
+
+    async with http(agent, **{"Idempotency-Key": uuid.uuid4().hex}) as rest:
+        refused = await rest.post(f"{application.url}/v1/claims", json={**claim, "mode": "exclusive"})
+
+    assert refused.status_code == 403, refused.text
+    assert refused.headers["content-type"].startswith("application/problem+json")
+    assert (refused.json()["slug"], refused.json()["detail"]) == (
+        "forbidden",
+        "You view this project, so you cannot claim in it.",
+    )
+    async with baton.transaction("baton_app", organization.id) as connection:
+        assert await connection.fetchval("SELECT count(*) FROM claims WHERE org_id = $1", organization.id) == 0

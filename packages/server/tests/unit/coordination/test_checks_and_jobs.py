@@ -105,6 +105,36 @@ async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> N
     assert [(fact.claim_id, fact.ends_at) for fact in warned] == [(held.claim.id, hold)]
 
 
+async def test_a_claim_renewed_every_thirty_seconds_ends_at_its_maximum_hold_and_is_granted_again_at_once() -> None:
+    """AC-18 (in part: the hook answer's "claim ends at … (maximum hold)" warning): a claim whose session renews its
+    lease every 30 seconds is still held 10 minutes before its 8-hour maximum hold, expired 5 seconds after it, and a
+    new claim on it with nobody waiting is granted at once with a new token."""
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    assert BEN.session_id is not None
+    hold = START + dt.timedelta(hours=8)
+    assert world.store.rows[held.claim.id].hold_until == hold
+    states: dict[dt.datetime, ClaimState] = {}
+    while world.clock.current < hold + dt.timedelta(seconds=5):
+        world.clock.advance(seconds=30 if world.clock.current < hold else 5)
+        if world.clock.current <= hold:
+            await world.store.extend(ORG, BEN.session_id, dt.timedelta(minutes=10), world.clock.current)
+        with memory_transactions():
+            await ClaimSweeper(world.service, world.clock).sweep()
+        states[world.clock.current] = world.store.rows[held.claim.id].state
+    again = await world.claim(BEN, "src/**")
+
+    assert states[hold - dt.timedelta(minutes=10)] is ClaimState.GRANTED
+    assert states[hold - dt.timedelta(seconds=30)] is ClaimState.GRANTED
+
+    ended = world.store.rows[held.claim.id]
+    assert (ended.state, ended.ended_reason) == (ClaimState.EXPIRED, "max_hold")
+    assert again.outcome.value == "granted"
+    assert again.claim.fencing_token is not None
+    assert held.claim.fencing_token is not None
+    assert again.claim.fencing_token > held.claim.fencing_token
+
+
 async def test_the_daily_cleanup_removes_claims_ended_over_thirty_days_ago_and_keeps_the_rest() -> None:
     world = World()
     old = await world.claim(BEN, "old.md")
