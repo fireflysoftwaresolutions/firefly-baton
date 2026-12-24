@@ -19,6 +19,8 @@ LEA = {"id": MEMBER, "display_name": "Lea Park"}
 ANA = {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0f2a0", "display_name": "Ana Ruiz"}
 CARA = {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0fca0", "display_name": "Cara Lind"}
 ANAS_AGENT = {"id": "agt_01jfb0q4z6x8n2m4k6h8g0fa9a", "host_kind": "claude-cowork", "label": "Claude Cowork agent"}
+BEN = {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0fbe0", "display_name": "Ben Okafor"}
+RESEARCH = {"id": "team_01jfb0q4z6x8n2m4k6h8g0f7e0", "name": "Research"}
 
 
 @pytest.fixture
@@ -41,6 +43,12 @@ WORK = {
             "in_progress",
             {"kind": "agent", "member": ANA, "team": None, "agent": {**ANAS_AGENT, "member": ANA}},
             due_date="2027-01-08",
+            consulted=[{"kind": "person", "member": BEN, "team": None, "agent": None}],
+            informed=[
+                {"kind": "team", "member": None, "team": RESEARCH, "agent": None},
+                {"kind": "person", "member": CARA, "team": None, "agent": None},
+            ],
+            capability="research",
         ),
         unit(
             "DAT-ii8bs0kpygy2",
@@ -64,10 +72,9 @@ WORK = {
 def test_who_does_what_lists_every_unit_with_its_roles_and_the_totals_and_the_json_holds_the_same_units(
     baton: Baton, api: ApiServer
 ) -> None:
-    """AC-291 (in part: the table names no consulted, informed or capability column): Lea runs ``baton plan work
-    P-7``: each unit is listed in the plan's order with its responsible as "Ana Ruiz · Claude Cowork agent", "Cara
-    Lind" or "Nobody yet", its accountable, state and due date, and the totals say 3 unassigned. ``--json`` holds the
-    same units in the same order."""
+    """AC-291: Lea runs ``baton plan work P-7``: each unit is listed in the plan's order with its responsible as "Ana
+    Ruiz · Claude Cowork agent", "Cara Lind" or "Nobody yet", its accountable, consulted and informed, state, due
+    date and capability, and the totals say 3 unassigned. ``--json`` holds the same units in the same order."""
     api.answer("getPlanWork", WORK)
     api.answer("getPlanWork", WORK)
 
@@ -75,7 +82,12 @@ def test_who_does_what_lists_every_unit_with_its_roles_and_the_totals_and_the_js
     as_json, data, _ = baton("plan", "work", PLAN, "--json")
 
     assert (code, err, as_json) == (0, "", 0)
-    rows = out.splitlines()[2:5]
+    head, rows = out.splitlines()[1], out.splitlines()[2:5]
+    columns = ["UNIT", "STATE", "RESPONSIBLE", "ACCOUNTABLE", "CONSULTED", "INFORMED", "DUE", "CAPABILITY", "TITLE"]
+    assert head.split() == columns
+    assert "Ben Okafor" in rows[0]
+    assert "Research team, Cara Lind" in rows[0]
+    assert " research " in rows[0]
     assert [row.split()[0] for row in rows] == [found["id"] for found in WORK["units"]]
     assert "Ana Ruiz · Claude Cowork agent" in rows[0]
     assert "Cara Lind" in rows[1]

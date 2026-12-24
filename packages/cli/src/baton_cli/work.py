@@ -255,6 +255,28 @@ def unit_rows(units: list[Any]) -> list[list[object]]:
     ]
 
 
+def plan_unit_rows(units: list[Any]) -> list[list[object]]:
+    """Who does what: each unit with all four roles, its state, due date and capability (R26.10, R31.8)."""
+
+    def holders(refs: list[Any] | None) -> str | None:
+        return ", ".join(render.holder(ref) for ref in refs or []) or None
+
+    return [
+        [
+            unit["id"],
+            unit["state"],
+            render.holder(unit.get("responsible")),
+            render.name(unit.get("accountable")),
+            holders(unit.get("consulted")),
+            holders(unit.get("informed")),
+            unit.get("due_date"),
+            unit.get("capability"),
+            unit["title"],
+        ]
+        for unit in units
+    ]
+
+
 def plan_work(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         if options.markdown and not context.as_json:
@@ -263,7 +285,8 @@ def plan_work(context: Context, options: argparse.Namespace) -> int:
         work = _units(client, options.plan, options.as_of)
     plan, totals = work["plan"], work["totals"]
     head = f"{plan['id']}  {plan['title']}  owner {render.name(plan.get('owner'))}"
-    rows = [["UNIT", "STATE", "RESPONSIBLE", "ACCOUNTABLE", "DUE", "TITLE"], *unit_rows(work["units"])]
+    columns = ["UNIT", "STATE", "RESPONSIBLE", "ACCOUNTABLE", "CONSULTED", "INFORMED", "DUE", "CAPABILITY", "TITLE"]
+    rows = [columns, *plan_unit_rows(work["units"])]
     summary = (
         f"{render.counts(totals.get('by_state') or {})} · unassigned {totals['unassigned']} · overdue "
         f"{totals['overdue']} · blocked {totals['blocked']} · take requests waiting {totals['take_requests_waiting']}"

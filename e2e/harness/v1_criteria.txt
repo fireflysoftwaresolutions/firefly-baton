@@ -287,7 +287,7 @@ AC-287	open	The work item and the board lead the approver to the request
 AC-288	named	A step nobody may approve says so
 AC-289	named	A plan holds its work, and only its owner or a maintainer changes it
 AC-290	named	An agent creates a plan that its person owns
-AC-291	open	Who does what lists every unit with its roles and the totals
+AC-291	named	Who does what lists every unit with its roles and the totals
 AC-292	named	The accountable is one person
 AC-293	open	The consulted and the informed are told, and nothing waits for them
 AC-294	named	[e2e] Replacing a responsible needs a reason, is journaled and tells everyone involved
