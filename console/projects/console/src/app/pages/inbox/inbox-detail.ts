@@ -55,7 +55,7 @@ import {shortDate} from '../work/work-model';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
-import {isWaiting, releasedLine} from './inbox-model';
+import {isWaiting, lockTitle, releasedLine} from './inbox-model';
 import {receiverName} from '../../sessions/end-words';
 import {inUseLink, settingsLink} from '../../core/routes';
 
@@ -70,6 +70,7 @@ type Loaded =
   | {readonly kind: 'approval'; readonly item: InboxItem; readonly result: Result}
   | {readonly kind: 'step-approval'; readonly item: InboxItem | null; readonly request: Request | null; readonly run: Run; readonly step: Step; readonly results: readonly Result[]; readonly playbook: string | null}
   | {readonly kind: 'team'; readonly item: InboxItem; readonly work: WorkItem | null}
+  | {readonly kind: 'lock'; readonly item: InboxItem; readonly work: WorkItem}
   | {readonly kind: 'notice'; readonly item: InboxItem};
 
 const CONTEXT: {readonly key: keyof Handoff['context']; readonly label: string}[] = [
@@ -286,6 +287,8 @@ export class InboxDetail {
         return `Approve ${stepOfRun(loaded.step, loaded.run)}?`;
       case 'team':
         return loaded.item.kind === 'team_assignment' ? 'Team assignment' : 'Delegated item';
+      case 'lock':
+        return lockTitle(loaded.work.title, loaded.item.ends_at, this.clock.now(), this.zone);
       case 'notice':
         return this.noticeTitle(loaded.item);
     }
@@ -394,6 +397,11 @@ export class InboxDetail {
       case 'delegated_item': {
         const work = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: item.ref}})).catch(() => null);
         return {kind: 'team', item, work};
+      }
+      case 'lock_expiring': {
+        // Without the item there is nothing to renew or let go: the plain notice, with Mark done.
+        const work = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: item.ref}})).catch(() => null);
+        return work ? {kind: 'lock', item, work} : {kind: 'notice', item};
       }
       default:
         return {kind: 'notice', item};
@@ -870,6 +878,45 @@ export class InboxDetail {
       () => firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:take', {path: {inboxItemId: loaded.item.id}, body: {}, idempotencyKey: this.actionKey})),
       `You took ${loaded.work?.title ?? 'the item'}; the others see it as taken.`,
       'baton did not answer, so it is not taken yet. Try again in a moment.',
+    );
+  }
+
+  /**
+   * Why the lock ends and what happens otherwise (console.md, Inbox, a lock that ends): how long nothing of the
+   * reader's touched the item, and when it goes back to Ready.
+   */
+  protected lockWhy(loaded: Extract<Loaded, {kind: 'lock'}>): string {
+    const since = loaded.work.lock?.last_renewed_at;
+    const hours = since ? Math.max(1, Math.round((this.clock.now().getTime() - new Date(since).getTime()) / 3_600_000)) : null;
+    const ends = loaded.item.ends_at ? ` at ${this.time(loaded.item.ends_at)}` : '';
+    return `${hours ? `Nothing of yours touched it for ${count(hours, 'hour')}. ` : ''}Renew it to keep it yours; otherwise it goes back to Ready${ends} and someone else can start it.`;
+  }
+
+  protected async renew(): Promise<void> {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'lock') return;
+    let until: string | null = null;
+    await this.act(
+      async () => {
+        const renewed = await firstValueFrom(this.api.post('/v1/items/{itemId}/lock:renew', {path: {itemId: loaded.work.id}, idempotencyKey: this.actionKey}));
+        until = renewed.lock?.lease_end.at ?? null;
+      },
+      () => `Renewed. ${loaded.work.title} stays yours${until ? ` until ${this.time(until)}` : ''}.`,
+      'baton did not answer, so the lock is not renewed yet. Try again in a moment.',
+    );
+  }
+
+  /** Let it go: the item goes back to Ready now, and the warning, which a release does not close, is done. */
+  protected async letGo(): Promise<void> {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'lock') return;
+    await this.act(
+      async () => {
+        await firstValueFrom(this.api.post('/v1/items/{itemId}/transitions', {path: {itemId: loaded.work.id}, body: {event: 'release'}, idempotencyKey: this.actionKey}));
+        await firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:done', {path: {inboxItemId: loaded.item.id}, idempotencyKey: newIdempotencyKey()})).catch(() => undefined);
+      },
+      `Let go. ${loaded.work.title} is back in Ready for anyone to start.`,
+      'baton did not answer, so the lock is still yours. Try again in a moment.',
     );
   }
 

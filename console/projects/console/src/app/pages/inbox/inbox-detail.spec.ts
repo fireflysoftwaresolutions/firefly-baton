@@ -133,7 +133,79 @@ async function serveTeam(fixture: ComponentFixture<Host>, posts: {url: string; b
   }
 }
 
+const lockItem: InboxItem = {id: 'inb_lock', kind: 'lock_expiring', ref: 'T-ihu5d1elast1', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Your lock on T-ihu5d1elast1 ends in an hour', created_at: '2026-12-21T09:30:00Z', ends_at: '2026-12-21T17:00:00Z', actions: ['open', 'renew', 'done']};
+const lockedWork = {
+  id: 'T-ihu5d1elast1',
+  title: 'Fee elasticity notes',
+  type: 'research',
+  state: 'in_progress',
+  project: {id: 'prj_payments', key: 'acme/payments'},
+  allowed_transitions: ['release', 'block', 'submit'],
+  lock: {claim: 'clm_lea_elast', holder: {id: 'mbr_lea', display_name: 'Lea Park'}, last_renewed_at: '2026-12-20T10:42:05Z', renewed_by: 'action', lease_end: {at: '2026-12-21T17:00:00Z', seconds_remaining: 26275}},
+};
+
+async function serveLock(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[]): Promise<void> {
+  for (let round = 0; round < 8; round++) {
+    for (const request of http().match(() => true) as TestRequest[]) {
+      const url = request.request.url;
+      if (request.request.method === 'POST') posts.push({url, body: request.request.body});
+      if (url === '/v1/items/T-ihu5d1elast1' && request.request.method === 'GET') request.flush(lockedWork);
+      else if (url === '/v1/items/T-ihu5d1elast1/lock:renew') request.flush({...lockedWork, lock: {...lockedWork.lock, last_renewed_at: '2026-12-21T09:42:05Z', lease_end: {at: '2026-12-22T09:42:05Z', seconds_remaining: 86400}}});
+      else if (url === '/v1/items/T-ihu5d1elast1/transitions') request.flush({...lockedWork, state: 'ready', lock: null});
+      else if (url === '/v1/inbox/inb_lock:done') request.flush({...lockItem, done_at: '2026-12-21T09:42:05Z'});
+      else request.flush({items: [], next_cursor: null});
+    }
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+async function openLock(posts: {url: string; body: unknown}[]) {
+  const {fixture} = await render(handoff([]), []);
+  fixture.componentInstance.selection.set({kind: 'item', item: lockItem});
+  await fixture.whenStable();
+  await serveLock(fixture, posts);
+  return {fixture, element: fixture.nativeElement as HTMLElement};
+}
+
+const button = (element: HTMLElement, name: string) => [...element.querySelectorAll('button')].find((one) => visibleText(one) === name) as HTMLButtonElement | undefined;
+
 describe('InboxDetail', () => {
+  it('asks the holder of a lock that ends to renew it or let it go, saying what happens otherwise and what else renews it', async () => {
+    const {fixture, element} = await openLock([]);
+    expect(fixture.componentInstance.detail().title()).toBe('Your lock on Fee elasticity notes ends at 18:00');
+    const link = element.querySelector('.work a') as HTMLAnchorElement;
+    expect(visibleText(link)).toBe('Fee elasticity notes');
+    expect(link.getAttribute('href')).toBe('/items/T-ihu5d1elast1');
+    expect(visibleText(element.querySelector('.lock-why'))).toBe('Nothing of yours touched it for 23 hours. Renew it to keep it yours; otherwise it goes back to Ready at 18:00 and someone else can start it.');
+    expect(visibleText(element.querySelector('.lock-also'))).toBe('A comment, a save in its source, or any change of yours on it renews it too.');
+    // Let it go and Renew, the one amber action last; no Mark done while the lock holds.
+    expect([...element.querySelectorAll('.detail .actions .btn')].map((one) => visibleText(one))).toEqual(['Let it go', 'Renew']);
+    expect(element.querySelector('.detail .actions .btn.primary')?.textContent?.trim()).toBe('Renew');
+    await expectNoAxeViolations(element);
+  });
+
+  it('renews the lock and says until when it stays the reader’s', async () => {
+    const posts: {url: string; body: unknown}[] = [];
+    const {fixture, element} = await openLock(posts);
+    button(element, 'Renew')!.click();
+    await serveLock(fixture, posts);
+    expect(posts.map((post) => post.url)).toEqual(['/v1/items/T-ihu5d1elast1/lock:renew']);
+    expect(fixture.componentInstance.answered()).toBe('Renewed. Fee elasticity notes stays yours until Dec 22, 10:42.');
+  });
+
+  it('lets the lock go: the item goes back to Ready and the warning is done', async () => {
+    const posts: {url: string; body: unknown}[] = [];
+    const {fixture, element} = await openLock(posts);
+    button(element, 'Let it go')!.click();
+    await serveLock(fixture, posts);
+    expect(posts).toEqual([
+      {url: '/v1/items/T-ihu5d1elast1/transitions', body: {event: 'release'}},
+      {url: '/v1/inbox/inb_lock:done', body: null},
+    ]);
+    expect(fixture.componentInstance.answered()).toBe('Let go. Fee elasticity notes is back in Ready for anyone to start.');
+  });
+
   it('shows a team assignment as the board card shows its item, never its id alone, and takes it by its title', async () => {
     const posts: {url: string; body: unknown}[] = [];
     const {fixture} = await render(handoff([]), []);

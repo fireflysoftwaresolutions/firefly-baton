@@ -1,6 +1,11 @@
 import {absoluteTime, capitalize, claimList, count, firstName, listOf, possessive, resourceWords, type Claim, type InboxItem, type Lesson} from 'baton-ui';
 import {asksReader} from '../../core/inbox-count';
 
+/** A lock that ends, as its row and its sheet name it: "Your lock on Fee elasticity notes ends at 18:00". */
+export function lockTitle(title: string, endsAt: string | null | undefined, now: Date, zone: string): string {
+  return `Your lock on ${title} ${endsAt ? `ends at ${absoluteTime(new Date(endsAt), now, zone)}` : 'ends soon'}`;
+}
+
 /** What the console read behind an inbox item, for its row: who it concerns and when it is due or expires. */
 export interface RowFacts {
   readonly who: string | null;

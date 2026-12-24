@@ -5,7 +5,7 @@ import {BatonApi} from './api';
 import {LiveStream} from './live-stream';
 
 /** Kinds that wait for the reader to act; the rest are for their information (console.md, Inbox). */
-export const WAITING_KINDS: ReadonlySet<InboxItem['kind']> = new Set(['handoff', 'request', 'decision', 'approval', 'team_assignment', 'delegated_item']);
+export const WAITING_KINDS: ReadonlySet<InboxItem['kind']> = new Set(['handoff', 'request', 'decision', 'approval', 'team_assignment', 'delegated_item', 'lock_expiring']);
 
 /**
  * What asks the reader for an action: the kinds above, the lessons a project's agents wait to have confirmed (D69),

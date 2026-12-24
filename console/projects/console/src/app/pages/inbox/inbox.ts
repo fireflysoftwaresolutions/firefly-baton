@@ -28,7 +28,7 @@ import {ConsoleSession} from '../../core/session';
 import {Shortcuts} from '../../shell/shortcuts';
 import {PageHead} from '../../ui/page-head';
 import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
-import {type InboxRowView, type RowFacts, askedToTake, decisionTitle, handoffTitle, inboxAnswer, isWaiting, lessonsLine, sortRows, waitTitle} from './inbox-model';
+import {type InboxRowView, type RowFacts, askedToTake, decisionTitle, handoffTitle, inboxAnswer, isWaiting, lessonsLine, lockTitle, sortRows, waitTitle} from './inbox-model';
 
 const RETRY_MS = 10_000;
 
@@ -244,6 +244,11 @@ export class InboxPage {
         }
         const result = await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}));
         return {who: result.attribution?.member?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Approval', noun: 'approval'};
+      }
+      case 'lock_expiring': {
+        // The reader's lock on a work item ends (R24.2): the item by its title, and when the lock ends.
+        const work = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: item.ref}}));
+        return {who: null, due: item.ends_at ?? null, dueWord: 'expires', label: 'Lock ends soon', noun: 'lock', title: lockTitle(work.title, item.ends_at, this.clock.now(), this.zone)};
       }
       case 'notice': {
         // Lessons a project's agents wait to have confirmed (D69): who wrote them, from the lessons that wait.

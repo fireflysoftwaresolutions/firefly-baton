@@ -40,6 +40,7 @@ async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 
       else if (url === '/v1/requests/req_export') open.flush(request);
       else if (url === '/v1/claims/clm_lea_export') open.flush(exportClaim);
       else if (url === '/v1/items/T-ihu5d1refund') open.flush({id: 'T-ihu5d1refund', title: 'Refunds API'});
+      else if (url === '/v1/items/T-ihu5d1elast1') open.flush({id: 'T-ihu5d1elast1', title: 'Fee elasticity notes'});
       else if (url === '/v1/decisions/dec_jpy') open.flush(decision);
       else if (url === '/v1/lessons' && open.request.params.get('recorded_trust') === 'imported') open.flush({items: waitingLessons.slice(2), next_cursor: null});
       else if (url === '/v1/lessons') open.flush({items: waitingLessons, next_cursor: null});
@@ -84,6 +85,15 @@ describe('InboxPage', () => {
     expect([...lists[0].querySelectorAll('.cell.end')].map((cell) => visibleText(cell))).toEqual(['10:20', '10:00']);
     expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_new', '/inbox/inb_old']);
     await expectNoAxeViolations(element);
+  });
+
+  it('lists a lock that ends under Waiting for you, by its item and when it ends, and counts it', async () => {
+    const lock = {...item('inb_lock', 'lock_expiring', 'T-ihu5d1elast1', 'Your lock on T-ihu5d1elast1 ends in an hour', '2026-12-21T09:30:00Z'), ends_at: '2026-12-21T17:00:00Z', actions: ['open', 'renew', 'done']} as InboxItem;
+    const {element} = await render([lock, ...items]);
+    const lists = [...element.querySelectorAll('.card.list .row-list')];
+    expect([...lists[0].querySelectorAll('a')].map((link) => visibleText(link))).toContain('Your lock on Fee elasticity notes ends at 18:00');
+    expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/inbox/inb_lock');
+    expect(visibleText(element.querySelector('.page-head .context'))).toMatch(/^3 things wait for you/);
   });
 
   it('keeps a step approval past its due time open and says it is overdue, in warning ink (D123)', async () => {

@@ -446,6 +446,33 @@
         }
       </section>
     }
+    @case ('lock') {
+      <!-- A lock that ends (console.md, Inbox): the item as its card shows it, why it ends and what happens
+           otherwise, what else renews it; Let it go and Renew. -->
+      <section class="detail">
+        <div class="work">
+          <a class="work-title" [routerLink]="['/items', loaded.work.id]">{{ loaded.work.title }}</a>
+          <p class="sub">{{ typeWord(loaded.work.type) }} · {{ projectName() }}</p>
+        </div>
+        @if (loaded.item.done_at) {
+          <bt-banner tone="info">Done. The lock was renewed or let go.</bt-banner>
+        } @else {
+          <p class="lock-why">{{ lockWhy(loaded) }}</p>
+          <p class="lock-also muted">A comment, a save in its source, or any change of yours on it renews it too.</p>
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          <div class="actions">
+            @if (loaded.work.allowed_transitions.includes('release')) {
+              <button type="button" class="btn" [disabled]="busy()" (click)="letGo()">Let it go</button>
+            }
+            @if (loaded.item.actions.includes('renew')) {
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="renew()">Renew</button>
+            }
+          </div>
+        }
+      </section>
+    }
     @case ('notice') {
       <section class="detail">
         <p dir="auto">{{ loaded.item.summary }}</p>
