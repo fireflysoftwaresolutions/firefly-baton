@@ -240,6 +240,12 @@ def _effective_end() -> ColumnElement[Any]:
     )
 
 
+def _connector_end() -> ColumnElement[Any]:
+    """A connector claim's own end, its lease or its maximum hold, whichever comes first: the expression
+    ``claims_connector_end_ix`` indexes, so the sweeper finds a claim past either."""
+    return func.least(ClaimModel.lease_end, ClaimModel.hold_until)
+
+
 def _with_liveness(statement: Select[*tuple[Any, ...]]) -> Select[*tuple[Any, ...]]:
     return statement.outerjoin(
         _sessions, and_(_sessions.c.org_id == ClaimModel.org_id, _sessions.c.id == ClaimModel.holder_session_id)
@@ -987,6 +993,16 @@ class ClaimRepository(
             .limit(limit),
             select(ClaimModel.scope)
             .where(
+                ClaimModel.org_id == org_id,
+                ClaimModel.state == ClaimState.GRANTED.value,
+                ClaimModel.lease_class == "connector",
+                _connector_end() <= now,
+            )
+            .order_by(_connector_end())
+            .with_for_update(skip_locked=True)
+            .limit(limit),
+            select(ClaimModel.scope)
+            .where(
                 ClaimModel.org_id == org_id, ClaimModel.state == ClaimState.WAITING.value, ClaimModel.wait_until <= now
             )
             .order_by(ClaimModel.wait_until)
@@ -1016,7 +1032,8 @@ class ClaimRepository(
     async def oldest_due(self, org_id: uuid.UUID) -> float:
         """Seconds since the earliest end among the granted claims ``due_scopes`` finds due, by ``now()``; 0.0 when
         none is. One statement of indexed minimums, one per sweep query: the holder session's lease
-        (``sessions_lease_due_ix``), the maximum hold, the lock and parked leases, the carrying handoff's expiry."""
+        (``sessions_lease_due_ix``), the maximum hold, the lock and parked leases, a connector claim's own end, the
+        carrying handoff's expiry."""
         now = func.now()
         granted = ClaimModel.state == ClaimState.GRANTED.value
         sessions = (
@@ -1043,6 +1060,7 @@ class ClaimRepository(
         holds = earliest(ClaimModel.hold_until, ClaimModel.lease_class == LeaseClass.SESSION.value).scalar_subquery()
         locks = earliest(ClaimModel.lease_end, ClaimModel.lease_class == LeaseClass.MEMBER.value).scalar_subquery()
         parked = earliest(ClaimModel.lease_end, ClaimModel.lease_class == LeaseClass.PARKED.value).scalar_subquery()
+        connector = earliest(_connector_end(), ClaimModel.lease_class == LeaseClass.CONNECTOR.value).scalar_subquery()
         carried = (
             select(func.min(_handoffs.c.expires_at))
             .select_from(ClaimModel)
@@ -1053,7 +1071,7 @@ class ClaimRepository(
             .where(ClaimModel.org_id == org_id, granted, _handoffs.c.expires_at <= now)
             .scalar_subquery()
         )
-        oldest = func.least(sessions, holds, locks, parked, carried)
+        oldest = func.least(sessions, holds, locks, parked, connector, carried)
         waited = func.coalesce(func.extract("epoch", now - oldest), 0)
         return float((await self._require_session().execute(select(func.greatest(waited, 0)))).scalar_one())
 

@@ -295,3 +295,35 @@ async def test_each_sessions_newest_claims_come_up_to_a_limit_with_every_session
     )
     assert counts == {first: 3, second: 1}
     assert oldest not in [claim.id for claim in limited]
+
+
+async def test_a_connector_claim_past_its_own_lease_is_due_for_the_sweeper_while_its_session_lives(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    chat = await session_in(baton, organization)  # the chat's session is live: its own lease does not end the claim
+    await path_claim(baton, organization, chat, "minutes/**", connector_lease=dt.timedelta(minutes=30))
+    nothing = await in_unit(settings(organization), lambda: claims.due_scopes(organization.id, 10))
+    assert nothing == []
+    await path_claim(baton, organization, chat, "agenda/**", connector_lease=dt.timedelta(seconds=-90))
+    due = await in_unit(settings(organization), lambda: claims.due_scopes(organization.id, 10))
+    assert due == [f"path:{organization.source_id}"]
+    waited = await in_unit(settings(organization), lambda: claims.oldest_due(organization.id))
+    assert 90.0 <= waited < 120.0, "the connector claim whose lease ended 90 seconds ago has waited that long"
+
+
+async def test_a_connector_claim_past_its_maximum_hold_is_due_while_its_lease_still_runs(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    chat = await session_in(baton, organization)
+    await path_claim(
+        baton,
+        organization,
+        chat,
+        "agenda/**",
+        hold=dt.timedelta(seconds=-60),
+        connector_lease=dt.timedelta(minutes=30),
+    )
+    due = await in_unit(settings(organization), lambda: claims.due_scopes(organization.id, 10))
+    assert due == [f"path:{organization.source_id}"]
+    waited = await in_unit(settings(organization), lambda: claims.oldest_due(organization.id))
+    assert 60.0 <= waited < 90.0, "the connector claim's maximum hold ended 60 seconds ago"

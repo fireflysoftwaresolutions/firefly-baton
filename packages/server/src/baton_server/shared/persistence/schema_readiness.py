@@ -24,7 +24,7 @@ from sqlalchemy import text
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.statements import unit_session
 
-SCHEMA_REVISION: Final = "0076"
+SCHEMA_REVISION: Final = "0077"
 """The head revision of ``packages/server/migrations`` this code was built with."""
 
 READ_TIMEOUT: Final = 1.0

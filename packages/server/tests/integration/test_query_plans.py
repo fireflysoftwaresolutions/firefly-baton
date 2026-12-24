@@ -139,6 +139,14 @@ SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'grant
         limit_ms=10,
     ),
     Hot(
+        "sweeper: connector claims past their own end",
+        """
+SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'granted' AND lease_class = 'connector'
+   AND least(lease_end, hold_until) <= now() ORDER BY least(lease_end, hold_until) FOR UPDATE SKIP LOCKED LIMIT 500""",
+        frozenset({"claims_connector_end_ix"}),
+        limit_ms=10,
+    ),
+    Hot(
         "adoption of parked claims (P16)",
         """
 SELECT id, scope FROM baton.claims WHERE org_id = '{org}' AND holder_member_id = '{some_member}'
@@ -838,8 +846,8 @@ async def test_the_due_organizations_probe_each_organizations_claims_on_an_index
     nfr6: Any, record_property: Callable[[str, object], None]
 ) -> None:
     """``baton_due_organizations`` as its owner runs it, while the data set's sessions are live: every probe of
-    claims reads an index, the maximum hold ``claims_hold_due_org_ix`` (org_id, hold_until) correlated on the
-    organization; the hold index on ``hold_until`` alone left a Seq Scan of the 650,000 claims, 96 to 104 ms a call,
+    claims reads an index, the maximum hold ``claims_hold_due_org_ix`` (org_id, hold_until) and a connector claim's
+    own end ``claims_connector_end_ix`` correlated on the organization; the hold index on ``hold_until`` alone left a Seq Scan of the 650,000 claims, 96 to 104 ms a call,
     the top statement of a measurement run."""
     database, _, large = nfr6
     async with database.connect() as connection, connection.transaction():
@@ -863,6 +871,7 @@ async def test_the_due_organizations_probe_each_organizations_claims_on_an_index
     hold = [node for node in claims if node.get("Index Name") == "claims_hold_due_org_ix"]
     assert hold, described
     assert hold[0]["Actual Loops"] >= 1, described  # the maximum-hold probe ran, on its index
+    assert [node for node in claims if node.get("Index Name") == "claims_connector_end_ix"], described
     record_property("execution_ms", round(plan["Execution Time"], 2))
     record_property("plan", plan_lines(plan["Plan"]))
     assert plan["Execution Time"] < 10, (plan["Execution Time"], described)
