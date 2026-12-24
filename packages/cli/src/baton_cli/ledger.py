@@ -175,15 +175,24 @@ def _owner_only(target: Path) -> TextIO:
     """``target``, emptied and open to write, that only its owner can read, whatever the umask: an export can hold
     reasons members wrote. A new file is created 0600, never changed after, so no other account can open it even while
     it is empty and keep reading it; a file there before keeps its own mode on open, so it is made 0600 before the
-    first line. A pipe or a device, such as ``/dev/stdout``, keeps its mode."""
+    first line, and emptied only then: a file the user can write but does not own refuses the mode (EPERM) and is left
+    as it was. A pipe or a device, such as ``/dev/stdout``, keeps its mode."""
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
     try:
         descriptor, existed = os.open(target, flags | os.O_EXCL, 0o600), False
     except FileExistsError:
-        descriptor, existed = os.open(target, flags | os.O_TRUNC, 0o600), True
+        descriptor, existed = os.open(target, flags, 0o600), True
     try:
-        if existed and os.name == "posix" and stat.S_ISREG(os.fstat(descriptor).st_mode):
-            os.fchmod(descriptor, 0o600)
+        if existed and stat.S_ISREG(os.fstat(descriptor).st_mode):
+            if os.name == "posix":
+                try:
+                    os.fchmod(descriptor, 0o600)
+                except PermissionError as refused:
+                    raise CommandError(
+                        f"cannot make {target} readable by you only ({refused.strerror}), so it is left as it was: "
+                        "write the export to a file of your own"
+                    ) from None
+            os.ftruncate(descriptor, 0)
         return os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
     except BaseException:
         os.close(descriptor)

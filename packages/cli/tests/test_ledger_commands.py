@@ -3,6 +3,7 @@ findings, the citation check and schema validation (UC-14, R9.4, R44, R48, R50.8
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -141,6 +142,30 @@ def test_the_export_file_is_the_owners_alone_under_the_usual_umask(
     assert code == 0
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8").splitlines() == export_lines()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_an_export_over_a_file_that_cannot_be_made_the_owners_alone_leaves_it_as_it_was(
+    baton: Baton, api: ApiServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file the user can write but does not own refuses fchmod with EPERM: the export stops before it empties it."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    target = tmp_path / "shared.jsonl"
+    target.write_text("a colleague's export\n", encoding="utf-8")
+
+    def not_the_owner(descriptor: int, mode: int) -> None:
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    monkeypatch.setattr(os, "fchmod", not_the_owner)
+
+    code, _, err = baton("export", "--output", str(target))
+
+    assert (code, target.read_text(encoding="utf-8")) == (2, "a colleague's export\n")
+    assert err == (
+        f"baton: cannot make {target} readable by you only ({os.strerror(errno.EPERM)}), so it is left as it was: "
+        "write the export to a file of your own\n"
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX devices")
