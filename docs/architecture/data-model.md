@@ -2162,7 +2162,7 @@ CREATE TABLE inbox_items (
   member_id   uuid NOT NULL,
   kind        text NOT NULL CHECK (kind IN ('request', 'decision', 'approval', 'mention', 'handoff', 'delegated_item', 'team_assignment', 'contention', 'break', 'session_ended', 'change_not_applied', 'notice')),
   ref_type    text NOT NULL,
-  ref_id      text NOT NULL,
+  ref_id      text NOT NULL,               -- InboxItem.ref as sent; a mention in a comment holds <item id>#<cmt_ id>
   project_id  uuid,
   group_key   text,                        -- team fan-out: one taker closes the others (R37.1)
   summary     text NOT NULL CHECK (char_length(summary) <= 300),   -- fixed words and ids; names resolved when read
@@ -3885,6 +3885,14 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a mention in a comment names the comment
+
+- **Changed, no revision:** the mention a comment writes is stored with `ref_type` `item` and `ref_id`
+  `<item id>#<cmt_ id>` instead of `<item id>`, so InboxItem.ref links to the comment (AC-99, R37.4) and the open
+  mention a member already has is looked up per comment (`inbox_items` by `ref_type` and `ref_id`, as today): a
+  second comment that mentions her gives her a second mention, an edit of the same comment none. Mentions written
+  before keep `<item id>`; nothing is rewritten.
 
 ### 2026-12-24: a handoff keeps the claims a revocation released
 

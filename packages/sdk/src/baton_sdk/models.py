@@ -758,7 +758,7 @@ class CheckRequest(TypedDict):
 class CheckResultResultsItem(TypedDict):
     path: NotRequired[str | None]
     resource: NotRequired[ResourceRef | None]
-    status: Literal["ok", "held", "conflict", "listed", "exempt", "not_coordinated"]
+    status: Literal["ok", "held", "conflict", "listed", "exempt", "not_coordinated", "no_claim_required"]
     conflicts: list[Conflict]
     granted: NotRequired[HeldToken | None]
 
@@ -1412,6 +1412,8 @@ class EstimatesReportRowsItem(TypedDict):
 
 
 class EstimatesReport(TypedDict):
+    """Estimates against actuals (R36.3). Rows, in this order: each step and each run that ended in the period, olde..."""
+
     scope: str
     rows: list[EstimatesReportRowsItem]
 

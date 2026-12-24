@@ -436,9 +436,13 @@ SELECT ... FROM claim_patterns cp JOIN claims c ON c.id = cp.claim_id
    AND cp.prefix_key = ANY($ancestor_keys)   -- every ancestor key of every checked path, deduplicated, '' included
 ```
 
-For each path: exempt test, then `covers(pattern_key, path_key)` for each candidate, branch test, holder and mode
-test. The answer per path is one of `ok` (nothing), `held` (the caller holds a covering live claim), `conflict`
-(another holder, incompatible with the requested mode), `listed` (another holder, compatible), `exempt`. Tokens the
+For each path: kind test, exempt test, then `covers(pattern_key, path_key)` for each candidate, branch test, holder
+and mode test. The answer per path is one of `ok` (nothing), `held` (the caller holds a covering live claim),
+`conflict` (another holder, incompatible with the requested mode), `listed` (another holder, compatible), `exempt`,
+and `no_claim_required`. The kind test comes first (R8.5): when the project's policy leaves `path` out of
+`kinds_needing_claims`, every path answers `no_claim_required` and no candidate is read; a resource whose kind the
+policy leaves out answers the same without reading its scope's claims. A `no_claim_required` answer never conflicts,
+counts as `allow`, and is never claimed by `auto_claim`; `createClaim` still claims it explicitly. Tokens the
 caller sent that are no longer current come back in `lost` with the reason (expired, broken, transferred) and the new
 holder (R4.9, R13.5). With `auto_claim`, paths answered `ok` then go through P1 in one transaction per scope.
 

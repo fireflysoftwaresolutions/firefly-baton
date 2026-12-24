@@ -5798,8 +5798,11 @@ export interface components {
             results: {
                 path?: string | null;
                 resource?: components["schemas"]["ResourceRef"] | null;
-                /** @enum {string} */
-                status: "ok" | "held" | "conflict" | "listed" | "exempt" | "not_coordinated";
+                /**
+                 * @description ok: nothing holds it; held: the caller holds a live claim that covers it; conflict: another holder, incompatible with the requested mode; listed: another holder, compatible; exempt: an exempt path of the policy (R8.6); not_coordinated: a source bound to no project (R2.4); no_claim_required: the project's policy does not list its kind (path for a path, the resource's kind otherwise) in kinds_needing_claims (R8.5): baton checks no claim for it, auto_claim claims none, and createClaim still claims it explicitly. Its decision is allow and it never conflicts
+                 * @enum {string}
+                 */
+                status: "ok" | "held" | "conflict" | "listed" | "exempt" | "not_coordinated" | "no_claim_required";
                 conflicts: components["schemas"]["Conflict"][];
                 granted?: components["schemas"]["HeldToken"] | null;
             }[];
@@ -6585,9 +6588,11 @@ export interface components {
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
         };
+        /** @description Estimates against actuals (R36.3). Rows, in this order: each step and each run that ended in the period, oldest first; then one row per work item that has a run row here, in the order of its first run row; then one row per kind of work, by name. An item's row covers the runs of that item in this report: its estimate is the sum of their estimates (null when none has one) and its actual time the time of their steps; the item's own estimate_minutes and spent_minutes stay on the work item. A row carries a number (actual_minutes and ratio) only when its time is the reader's alone or covers at least 3 people (R36.2), and, when other rows here are inside it (a run's steps, an item's runs and their steps, the steps and runs a kind of work counts), the part of its time outside every row inside it that carries a number is the reader's alone or covers at least 3 people. Rows are decided from the innermost out (steps, runs, items, kinds of work), so no difference between rows of one report shows the time of fewer than 3 other people. Any other row has suppressed "fewer than 3 people" and, as for every suppressed figure, the reader's own share in actual_minutes */
         EstimatesReport: {
             scope: string;
             rows: {
+                /** @description step:<stp_ id>, run:<run_ id>, item:<item id> (item:T-1) or kind_of_work:<name> */
                 ref: string;
                 kind_of_work?: string | null;
                 estimate_minutes?: number | null;
@@ -7337,7 +7342,7 @@ export interface components {
              * @enum {string}
              */
             kind: "request" | "decision" | "approval" | "mention" | "handoff" | "delegated_item" | "team_assignment" | "contention" | "break" | "session_ended" | "change_not_applied" | "notice" | "assignment" | "consulted" | "informed" | "lock_expiring";
-            /** @description What the item is about, such as step:<stp_ id> for a run step's approval. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either */
+            /** @description What the item is about, such as step:<stp_ id> for a run step's approval. A mention names where it was written: <item id> (T-1) for a mention in a work item's description, and <item id>#<cmt_ id> (T-1#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4) for a mention in a comment, whose part before # is the item, so a client that opens only the item keeps working; each comment that mentions a member gives that member its own mention, and an edit of the comment adds none while that mention is open. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either */
             ref: string;
             project?: {
                 /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -9582,11 +9587,11 @@ export interface components {
              */
             author?: string | null;
             /**
-             * @description Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation-failed)
+             * @description Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation)
              * @enum {string}
              */
             session_resolution?: "named" | "only_live" | "ambiguous" | "none";
-            /** @description Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation-failed) */
+            /** @description Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation) */
             session_candidates?: string[];
             /** Format: uri */
             url?: string;
@@ -11485,11 +11490,11 @@ export interface components {
         /** @description Opaque cursor from next_cursor */
         Cursor: string;
         Limit: number;
-        /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+        /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
         IdempotencyKey: string;
         /** @description The ETag (version) the change is based on; required unless base_version is in the body */
         IfMatch: string;
-        /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+        /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
         PersonConfirmation: string;
         P_teamId: string;
         P_confirmationId: string;
@@ -12544,7 +12549,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12604,7 +12609,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12636,7 +12641,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12721,7 +12726,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -12788,7 +12793,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12856,7 +12861,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -12931,7 +12936,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13038,7 +13043,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13111,7 +13116,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13153,7 +13158,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13215,7 +13220,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13257,7 +13262,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13299,7 +13304,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13378,7 +13383,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13457,7 +13462,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13493,7 +13498,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13535,7 +13540,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13568,7 +13573,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13642,7 +13647,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13677,7 +13682,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13747,7 +13752,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13819,7 +13824,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -13861,7 +13866,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13899,7 +13904,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14079,7 +14084,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -14121,9 +14126,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -14205,9 +14210,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -14244,9 +14249,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -14278,7 +14283,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14315,7 +14320,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14379,7 +14384,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14452,7 +14457,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14522,7 +14527,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14557,7 +14562,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14625,7 +14630,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14660,7 +14665,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -14702,7 +14707,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14776,7 +14781,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14811,7 +14816,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14844,7 +14849,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14916,9 +14921,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15037,7 +15042,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15079,7 +15084,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15155,7 +15160,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15192,7 +15197,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15223,7 +15228,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15294,7 +15299,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15329,7 +15334,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15412,9 +15417,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
@@ -15525,9 +15530,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15569,9 +15574,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15608,9 +15613,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15721,9 +15726,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15796,9 +15801,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15838,9 +15843,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15914,7 +15919,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15951,7 +15956,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16019,9 +16024,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -16059,9 +16064,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -16093,9 +16098,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -16203,7 +16208,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16284,7 +16289,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16400,7 +16405,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16477,7 +16482,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16589,7 +16594,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16626,7 +16631,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16661,7 +16666,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16732,7 +16737,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16804,7 +16809,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16846,7 +16851,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16883,7 +16888,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16915,7 +16920,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16958,7 +16963,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17002,7 +17007,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17039,7 +17044,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17082,7 +17087,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17119,7 +17124,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17199,7 +17204,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17309,7 +17314,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -17381,9 +17386,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17425,7 +17430,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17462,9 +17467,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -17501,9 +17506,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17543,9 +17548,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -17582,9 +17587,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -17622,7 +17627,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17733,7 +17738,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17770,7 +17775,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17880,7 +17885,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17917,7 +17922,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17948,7 +17953,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -17990,7 +17995,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -18021,7 +18026,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -18089,7 +18094,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -18261,9 +18266,9 @@ export interface operations {
                 team?: string;
             };
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
@@ -18342,7 +18347,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -18455,7 +18460,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -18539,9 +18544,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18578,9 +18583,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18617,9 +18622,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -18695,9 +18700,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18735,9 +18740,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18774,7 +18779,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -18847,7 +18852,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -18930,7 +18935,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -19013,7 +19018,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19083,7 +19088,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19150,7 +19155,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19187,7 +19192,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19225,7 +19230,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19306,7 +19311,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -19408,7 +19413,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -19483,7 +19488,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -19554,7 +19559,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19639,7 +19644,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -19711,7 +19716,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19748,7 +19753,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19785,7 +19790,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19820,9 +19825,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -19859,9 +19864,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -19904,7 +19909,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -19942,9 +19947,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -19982,9 +19987,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -20025,9 +20030,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -20106,7 +20111,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20143,7 +20148,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20248,7 +20253,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -20320,7 +20325,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -20362,7 +20367,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20448,7 +20453,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -20555,7 +20560,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20592,7 +20597,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20629,7 +20634,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20666,7 +20671,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20778,7 +20783,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -20850,7 +20855,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -20887,9 +20892,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -20927,9 +20932,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -21010,7 +21015,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -21194,7 +21199,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -21268,7 +21273,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21301,7 +21306,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21338,7 +21343,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21375,7 +21380,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21412,7 +21417,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21484,7 +21489,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -21556,9 +21561,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -21595,9 +21600,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -21634,7 +21639,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21709,7 +21714,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -21740,9 +21745,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -21878,7 +21883,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -21950,7 +21955,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -21992,7 +21997,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22029,7 +22034,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22066,7 +22071,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22103,7 +22108,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22142,7 +22147,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -22177,7 +22182,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -22809,7 +22814,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -22876,7 +22881,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -22918,7 +22923,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22955,7 +22960,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -22988,7 +22993,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23058,7 +23063,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -23129,7 +23134,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23173,7 +23178,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23318,7 +23323,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23400,7 +23405,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23506,7 +23511,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -23579,7 +23584,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -23622,7 +23627,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -23742,7 +23747,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23821,7 +23826,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23859,7 +23864,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -23897,9 +23902,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -23937,7 +23942,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -24019,7 +24024,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -24132,7 +24137,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -24170,7 +24175,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -24239,7 +24244,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -24308,7 +24313,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;

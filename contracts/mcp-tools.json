@@ -5174,8 +5174,10 @@
          "conflict",
          "listed",
          "exempt",
-         "not_coordinated"
-        ]
+         "not_coordinated",
+         "no_claim_required"
+        ],
+        "description": "ok: nothing holds it; held: the caller holds a live claim that covers it; conflict: another holder, incompatible with the requested mode; listed: another holder, compatible; exempt: an exempt path of the policy (R8.6); not_coordinated: a source bound to no project (R2.4); no_claim_required: the project's policy does not list its kind (path for a path, the resource's kind otherwise) in kinds_needing_claims (R8.5): baton checks no claim for it, auto_claim claims none, and createClaim still claims it explicitly. Its decision is allow and it never conflicts"
        },
        "conflicts": {
         "type": "array",
@@ -6413,7 +6415,7 @@
     },
     "ref": {
      "type": "string",
-     "description": "What the item is about, such as step:<stp_ id> for a run step's approval. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either"
+     "description": "What the item is about, such as step:<stp_ id> for a run step's approval. A mention names where it was written: <item id> (T-1) for a mention in a work item's description, and <item id>#<cmt_ id> (T-1#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4) for a mention in a comment, whose part before # is the item, so a client that opens only the item keeps working; each comment that mentions a member gives that member its own mention, and an edit of the comment adds none while that mention is open. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either"
     },
     "project": {
      "type": [
@@ -8518,7 +8520,7 @@
       "ambiguous",
       "none"
      ],
-     "description": "Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation-failed)"
+     "description": "Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation)"
     },
     "session_candidates": {
      "type": "array",
@@ -8531,7 +8533,7 @@
        "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
       ]
      },
-     "description": "Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation-failed)"
+     "description": "Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation)"
     },
     "url": {
      "type": "string",

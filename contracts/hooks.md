@@ -382,7 +382,7 @@ The server records how it resolved the session on the commit result of `commit.d
 - An ambiguous commit belongs to none of its candidates: it is not one of their commits, and it counts in the
   coverage metric of commits without a session (R13.7). The candidates are bare ids, with no names or device.
 - Only baton sets `session_resolution` and `session_candidates`: `GitEvent` has no field for them, and
-  `recordResult` and `baton_result_record` refuse either one in `details` (422 `validation-failed`).
+  `recordResult` and `baton_result_record` refuse either one in `details` (422 `validation`).
 - `commit.intent` and `push.intent` keep their answer line when no session resolves and two or more match ("set
   BATON_SESSION to say which one is committing"); `commit.done` answers no line.
 

@@ -100,3 +100,5 @@ Pending the Security engineer's review.
 > **Amended by [ADR 0051](0051-refused-sign-ins-emulated-issuers-the-requirement-start-lock-changes-and-the-session-start-text.md)** (2026-12-22): every transaction that changes a verified field journals its
 > subject's `after`, even when the subject's version does not move: an item's lock that ends or moves while nothing
 > else journals the item writes `item.lock_changed` (D329).
+>
+> **Amended by [ADR 0055](0055-request-digests-in-full-rfc-8785-estimates-per-item-mention-links-and-kinds-without-claims.md)** (2026-12-24): decision 3's request bodies (idempotency and person confirmation digests, MCP tool arguments) and registry documents hash in full RFC 8785 from `baton_protocol.canonical.jcs`: ECMAScript numbers, UTF-16 member order, any member names. A body without that form is compared by its bytes and is not confirmable. The journal, checkpoints and state verification keep the restricted domain.
