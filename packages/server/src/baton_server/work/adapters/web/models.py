@@ -150,7 +150,8 @@ class AssignmentChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     responsible: AssigneeWrite | None = None
-    accountable: MemberId | None = None
+    accountable: str | None = None
+    """One person's id; the controller refuses any other with "The accountable is one person." (R54.2)."""
     consulted_add: Annotated[list[AssigneeWrite], Field(max_length=20)] | None = None
     consulted_remove: Annotated[list[AssigneeWrite], Field(max_length=20)] | None = None
     informed_add: Annotated[list[AssigneeWrite], Field(max_length=50)] | None = None

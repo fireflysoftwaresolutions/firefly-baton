@@ -746,6 +746,7 @@ def test_the_scanned_application_builds_the_bodies_every_work_handler_writes(mon
 
 
 def test_assigning_changes_any_role_through_the_rule_and_answers_the_warnings(web: Web) -> None:
+    """Every role changes through the one rule; an item's accountable is one person, as a step's is (AC-292)."""
     created = answer(create(web, who="ana"), "createItem", 201)
     path = f"/v1/items/{created['id']}:assign"
     change = {"responsible": {"member": encode("mbr", BEN)}, "accountable": encode("mbr", ANA)}
@@ -755,6 +756,9 @@ def test_assigning_changes_any_role_through_the_rule_and_answers_the_warnings(we
     assert (item["accountable"]["id"], assigned["step"], assigned["warnings"]) == (encode("mbr", ANA), None, [])
     team = {"accountable": {"member": encode("mbr", ANA)}}
     assert answer(web.client.post(path, headers=bearer("ana"), json=team), "assignItem", 422)["slug"] == "validation"
+    a_team = {"accountable": encode("team", uuid.uuid4()), "reason": "Research answers for this item"}
+    refused = answer(web.client.post(path, headers=bearer("ana"), json=a_team), "assignItem", 422)
+    assert (refused["detail"], refused["errors"][0]["pointer"]) == ("The accountable is one person.", "/accountable")
     outsider = web.client.post(path, headers=bearer("carl"), json={"informed_add": [{"member": encode("mbr", CARL)}]})
     assert answer(outsider, "assignItem", 403)["slug"] == "forbidden"
     back = {"responsible": None, "reason": "I cannot take this one on"}

@@ -122,6 +122,17 @@ def body_id(value: str | None, prefix: str, pointer: str) -> uuid.UUID | None:
     return _id(value, prefix, pointer) if value is not None else None
 
 
+def accountable_id(value: str | None) -> uuid.UUID | None:
+    """The accountable a body names at ``/accountable``, or None when it is null: one person's ``mbr_`` id. A team's,
+    an agent's or any other value answers 422 "The accountable is one person." (R54.2)."""
+    if value is None:
+        return None
+    try:
+        return decode(value, "mbr")
+    except InvalidTypeIdError:
+        raise ValidationFailed("The accountable is one person.", errors=[("/accountable", "one person")]) from None
+
+
 def body_ids(values: Iterable[str], prefix: str, pointer: str) -> tuple[uuid.UUID, ...]:
     """The ids of a body array, in order; a bad one names its index (``/evidence/2``)."""
     return tuple(_id(value, prefix, f"{pointer}/{index}") for index, value in enumerate(values))

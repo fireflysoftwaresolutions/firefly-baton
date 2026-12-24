@@ -114,6 +114,7 @@ from baton_server.shared.web.as_of import AS_OF_PARAMETER, StateReads, parse_as_
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import (
+    accountable_id,
     based_on,
     body_id,
     body_ids,
@@ -163,7 +164,7 @@ def role_change(body: AssignmentChangeBody) -> RoleChange:
         responsible = assignee_spec(body.responsible, "/responsible") if body.responsible is not None else None
     accountable: uuid.UUID | Unchanged | None = UNCHANGED
     if "accountable" in given:
-        accountable = body_id(body.accountable, "mbr", "/accountable")
+        accountable = accountable_id(body.accountable)
 
     def specs(values: list[AssigneeWriteBody], pointer: str) -> tuple[AssigneeSpec, ...]:
         return tuple(assignee_spec(value, f"{pointer}/{index}") for index, value in enumerate(values))

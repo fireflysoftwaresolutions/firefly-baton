@@ -84,6 +84,7 @@ PART_LIMIT = 200
 ASSIGNED_TO_YOU = "baton: a run step was assigned to you"
 TAKEN_FROM_YOU = "baton: a run step you held is now someone else's"
 HANDS_CHANGED = "baton: a run step you follow changed hands"
+ANSWER_FOR_IT = "baton: you answer for a run step"
 NOT_REACHED = "Not reached: the run followed its end."
 STEP_LEFT_RUNNING = "step_left_running"
 STEP_APPROVED = "step_approved"
@@ -675,7 +676,8 @@ class RunService:
 
     async def _tell_from(self, acting: uuid.UUID | None, run: ProgressRun, step: Step, assignment: Assignment) -> None:
         """R54.6: the new responsible (each member of a team), the previous one, the accountable and the informed
-        people are told; an agent's person gets its entry, and nobody is told of their own change."""
+        people are told; a new accountable is told it answers for the step, once (R54.2); an agent's person gets its
+        entry, and nobody is told of their own change."""
         ref = encode("stp", step.id)
 
         async def notify(members: set[uuid.UUID], summary: str) -> None:
@@ -689,6 +691,9 @@ class RunService:
                 project_id=run.project_id,
             )
 
+        answers = assignment.accountable if assignment.accountable_changed else None
+        if answers is not None:
+            await notify({answers}, ANSWER_FOR_IT)
         if not assignment.responsible_changed:
             return
         new, old = assignment.responsible, assignment.previous_responsible
@@ -700,7 +705,7 @@ class RunService:
         await notify(receivers, ASSIGNED_TO_YOU)
         if old is not None and old.member_id is not None and old.member_id not in receivers:
             await notify({old.member_id}, TAKEN_FROM_YOU)
-        followers = {assignment.accountable} if assignment.accountable is not None else set[uuid.UUID]()
+        followers = {assignment.accountable} if assignment.accountable not in (None, answers) else set[uuid.UUID]()
         followers |= {h.member_id for h in assignment.informed if h.kind is HolderKind.PERSON and h.member_id}
         held = receivers | ({old.member_id} if old is not None and old.member_id else set[uuid.UUID]())
         await notify(followers - held, HANDS_CHANGED)
