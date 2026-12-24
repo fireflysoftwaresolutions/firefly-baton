@@ -15,7 +15,7 @@ from functools import cache
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from baton_protocol.paths import ancestor_keys, covers, keys_overlap, parse_pattern, path_key
+from baton_protocol.paths import ancestor_keys, covers, glob_matches, keys_overlap, parse_pattern, path_key
 
 SEGMENTS = ("a", "b", "*", "a*", "*b", "*.py", "**", "x.py", "ab", "*a*")
 WITNESSES = ("a", "b", "ab", ".py", "x.py", "a.py")
@@ -98,6 +98,26 @@ def test_coverage_is_monotonic(pattern: tuple[str, ...], path: list[str], child:
 def test_covers_agrees_with_the_oracle(pattern: tuple[str, ...], path: list[str]) -> None:
     closed = pattern if pattern[-1] == "**" else (*pattern, "**")
     assert covers(to_key(pattern), tuple(path)) is oracle_matches(closed, tuple(path))
+
+
+raw_globs = st.text(alphabet="ab*.", min_size=1, max_size=6).filter(lambda glob: glob != "**")
+raw_keys = st.lists(st.one_of(st.just("**"), raw_globs), min_size=0, max_size=6).map(tuple)
+"""Stored keys as ``covers`` meets them: with or without the closure, ``**`` anywhere and repeated, globs with
+several ``*``: path keys and branch keys alike."""
+literal_segments = st.text(alphabet="ab*.", min_size=0, max_size=6)
+"""Segments of a path or branch key: literal text, so a ``*`` in it is a character, never a wildcard."""
+
+
+@settings(max_examples=2000, deadline=None)
+@given(raw_keys, st.lists(literal_segments, min_size=0, max_size=6).map(tuple))
+def test_covers_agrees_with_the_oracle_on_any_stored_key(key: tuple[str, ...], path: tuple[str, ...]) -> None:
+    assert covers(key, path) is oracle_matches(key, path)
+
+
+@settings(max_examples=2000, deadline=None)
+@given(st.text(alphabet="ab*", min_size=1, max_size=10), st.text(alphabet="ab*", min_size=0, max_size=10))
+def test_a_glob_matches_a_literal_segment_as_fnmatch_does(glob: str, text: str) -> None:
+    assert glob_matches(glob, text) is fnmatch.fnmatchcase(text, glob)
 
 
 @given(patterns, st.lists(st.sampled_from(WITNESSES), min_size=1, max_size=4))
