@@ -100,7 +100,7 @@ from baton_server.coordination.domain.targets import (
     is_connector_host,
     resolve_targets,
 )
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, NotFound, ValidationFailed
@@ -2223,11 +2223,14 @@ class ClaimService:
         await self._flush(work, principal.attribution())
         return True
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Claim]:
-        now = await self._clock.now()
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, Claim]:
+        """The live lock of each item; as of ``moment``, the locks live at its commit time, each as it stood then."""
+        now = moment.committed_at if moment is not None else await self._clock.now()
         return {
             claim.item_id: claim
-            for claim in await self._reader.item_locks(org_id, item_ids)
+            for claim in await self._reader.item_locks(org_id, item_ids, moment=moment)
             if claim.item_id and claim.live(now)
         }
 

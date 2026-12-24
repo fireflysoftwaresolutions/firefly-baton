@@ -51,6 +51,7 @@ class ClaimModel(Base):
     granted_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     hold_until: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     lease_end: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_renewed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     linked_branch: Mapped[str | None] = mapped_column(Text, nullable=True)
     carried_by_handoff_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)

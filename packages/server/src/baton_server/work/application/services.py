@@ -611,13 +611,13 @@ class WorkService:
         moment: AsOf | None = None,
     ) -> list[ItemView]:
         """Resolve locks, people, labels, children, blockers, watching and spent time for a page in one pass. Items
-        read as of ``moment`` show their plan, whether they were overdue and their open take requests at that moment;
-        a past read shows no lock, and the rest (names, children, blockers, watching, spent time) as they are now."""
+        read as of ``moment`` show their plan, whether they were overdue, their open take requests and their lock at
+        that moment, and the rest (names, children, blockers, watching, spent time) as they are now."""
         if not items:
             return []
         org_id = principal.org_id
         ids = [item.id for item in items]
-        locks = await self._d.locks.item_locks(org_id, ids) if moment is None else {}
+        locks = await self._d.locks.item_locks(org_id, ids, moment=moment)
         member_ids = {m for item in items for m in (item.assignee_member_id, item.created_by_member_id) if m}
         member_ids |= {lock.holder_member_id for lock in locks.values()}
         member_ids |= {t.author_member_id for item in items for t in item.description.values() if t.author_member_id}

@@ -185,6 +185,8 @@ class Claim(AggregateRoot[uuid.UUID]):
     granted_at: dt.datetime | None = None
     hold_until: dt.datetime | None = None
     lease_end: dt.datetime | None = None
+    last_renewed_at: dt.datetime | None = None
+    """A member lock's latest renewal: the time its lease end counted from; None until the first renewal."""
     linked_branch: str | None = None
     carried_by_handoff_id: uuid.UUID | None = None
     parked_from_handoff_id: uuid.UUID | None = None
@@ -597,6 +599,7 @@ class Claim(AggregateRoot[uuid.UUID]):
         if self.lease_class is not LeaseClass.MEMBER or not self.live(now):
             raise TransitionNotAllowed("claim", self.state.value, "renew", _ALLOWED[self.state])
         self.lease_end = now + lock_time
+        self.last_renewed_at = now
         self.changed = True
         payload: dict[str, Any] = {"lease_end": self.lease_end, "via": "lock_work"}
         if cause is not None:

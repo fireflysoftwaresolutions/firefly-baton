@@ -63,7 +63,6 @@ def ana_cowork(acme: Acme, claude_connectors: None) -> Iterator[DocumentSeat]:
 
 
 @pytest.mark.criteria("AC-329")
-@pytest.mark.waits_for("work")
 async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_activities_of_anas_cowork_session(
     acme: Acme, ana_cowork: DocumentSeat, policy: Any, baton_database: BatonDatabase
 ) -> None:

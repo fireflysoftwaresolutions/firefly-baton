@@ -206,8 +206,7 @@ class WorkBodies:
             agents += [item.assignee_agent_id] if item.assignee_agent_id is not None else []
             agents += [h.agent_id for h in (*item.consulted, *item.informed) if h.agent_id is not None]
         book = await self._references.book(org_id, members=members, agents=agents)
-        now = await self._clock.now() if any(view.lock is not None for view in views) else None
-        return [self._item(view, book, now) for view in views]
+        return [self._item(view, book) for view in views]
 
     async def item(self, view: ItemView) -> Body:
         return (await self.items(view.item.org_id, [view]))[0]
@@ -575,7 +574,7 @@ class WorkBodies:
         return body
 
     @staticmethod
-    def _item(view: ItemView, book: ReferenceBook, now: dt.datetime | None) -> Body:
+    def _item(view: ItemView, book: ReferenceBook) -> Body:
         item = view.item
         team = item.assignee_team_id
         assignee = None
@@ -590,15 +589,18 @@ class WorkBodies:
                 "agent": book.agent(item.assignee_agent_id),
             }
         lock = None
-        if view.lock is not None and now is not None:
+        if view.lock is not None:
             holder = book.member(view.lock.holder_member_id)
             if holder is not None:
-                remaining = max(0, int((view.lock.lease_end - now).total_seconds()))
                 lock = {
                     "claim": encode("clm", view.lock.claim_id),
                     "holder": holder,
                     "linked_branch": view.lock.linked_branch,
-                    "lease_end": {"at": format_time(view.lock.lease_end), "seconds_remaining": remaining},
+                    "lease_end": {
+                        "at": format_time(view.lock.lease_end),
+                        "seconds_remaining": view.lock.seconds_remaining,
+                    },
+                    "last_renewed_at": _time(view.lock.last_renewed_at),
                     "renewed_by": item.lock_renewed_by,
                 }
         body: Body = {

@@ -461,15 +461,22 @@ class Lock:
     linked_branch: str | None
     lease_end: dt.datetime
     seconds_remaining: int
+    last_renewed_at: dt.datetime | None = None
 
 
 class FakeCoordination:
-    """Item locks as coordination grants them: one member at a time, ``item_locked`` for anyone else."""
+    """Item locks as coordination grants them: one member at a time, ``item_locked`` for anyone else. ``keep(position)``
+    keeps the locks as they stand, as the claims' history does; a read as of a moment answers the latest kept at or
+    before it (none before the first)."""
 
     def __init__(self) -> None:
         self.locks: dict[uuid.UUID, Lock] = {}
         self.released: list[tuple[uuid.UUID, str]] = []
         self.renewed: list[tuple[uuid.UUID, str]] = []
+        self._kept: dict[int, dict[uuid.UUID, Lock]] = {}
+
+    def keep(self, position: int) -> None:
+        self._kept[position] = dict(self.locks)
 
     async def lock_item(
         self, principal: Principal, *, item_id: uuid.UUID, project_id: uuid.UUID, branch: str | None
@@ -488,8 +495,15 @@ class FakeCoordination:
         self.released.append((item_id, reason))
         return self.locks.pop(item_id, None) is not None
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Lock]:
-        return {item_id: self.locks[item_id] for item_id in item_ids if item_id in self.locks}
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Lock]:
+        if moment is None:
+            locks = self.locks
+        else:
+            kept = [position for position in self._kept if position <= moment.position]
+            locks = self._kept[max(kept)] if kept else {}
+        return {item_id: locks[item_id] for item_id in item_ids if item_id in locks}
 
     async def renew_lock_by_action(self, principal: Principal, *, item_id: uuid.UUID) -> bool:
         """The holder's own action renews the lock (P4); anyone else's renews nothing."""

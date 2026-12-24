@@ -203,7 +203,12 @@ class ClaimReader(Protocol):
         ends in ``[start, end)``: the claims to warn 10 minutes ahead (R4.6, R38.24, R35.15)."""
         ...
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> list[Claim]: ...
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[Claim]:
+        """Granted and waiting claims of work items; as of ``moment``, each as it stood then."""
+        ...
+
     async def locks_on_branch(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, branch: str, renew_before: dt.datetime
     ) -> list[Claim]:

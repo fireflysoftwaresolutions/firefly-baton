@@ -2,6 +2,7 @@
 comments and mentions, watchers, labels, reconcile, merges, lock expiry, changelog and search."""
 
 import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -12,7 +13,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockChanged, ItemLockExpired
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
-from baton_server.journal.application.api import Entry
+from baton_server.journal.application.api import AsOf, Entry
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
@@ -21,6 +22,7 @@ from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Per
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
+from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.services import (
     ItemFilters,
     ItemUpdate,
@@ -64,6 +66,7 @@ from packages.server.tests.unit.work.fakes import (
     ReaderSpentTime,
     RecordingTakes,
 )
+from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -245,6 +248,60 @@ async def test_start_takes_the_lock_on_the_sessions_branch(harness: Harness) -> 
     assert view.lock.holder_member_id == BEN
 
 
+RENEWED_AT = dt.datetime(2026, 12, 21, 11, 30, tzinfo=dt.UTC)
+"""When coordination renewed Ben's lock, an hour and a half after he took it."""
+
+
+def renewed_lock(lock: Lock) -> Lock:
+    """The lock as coordination answers it once renewed at ``RENEWED_AT`` for the eight hours of the lock time."""
+    return dataclasses.replace(
+        lock, last_renewed_at=RENEWED_AT, lease_end=RENEWED_AT + dt.timedelta(hours=8), seconds_remaining=27000
+    )
+
+
+async def test_a_locks_body_says_when_it_was_last_renewed_and_null_before_the_first_renewal(harness: Harness) -> None:
+    human_id = await harness.new()
+    started = await harness.service.transition_item(
+        principal(BEN), human_id, TransitionInput("start", session_id=SESSION)
+    )
+    assert started.lock is not None
+    references = FakeReferences()
+    references.person(BEN, "Ben")
+    bodies = WorkBodies(references, harness.clock, harness.items)
+
+    taken = await bodies.item(started)
+    taken_lock = harness.locks.locks[started.item.id]
+    harness.locks.locks[started.item.id] = renewed_lock(taken_lock)
+    renewal = await bodies.item(await harness.service.item(principal(BEN), human_id))
+
+    validate(renewal, schema_named("WorkItem"))
+    assert (taken["lock"]["last_renewed_at"], renewal["lock"]["last_renewed_at"]) == (
+        None,
+        "2026-12-21T11:30:00.000000Z",
+    )
+    assert renewal["lock"]["lease_end"] == {"at": "2026-12-21T19:30:00.000000Z", "seconds_remaining": 27000}
+
+
+async def test_an_item_read_as_of_a_moment_shows_its_lock_as_it_stood_then(harness: Harness) -> None:
+    """Read as of the moment between Ben's start and the renewal, the lock is the one coordination kept then, renewed
+    never; read now, it is the renewed one."""
+    human_id = await harness.new()
+    started = await harness.service.transition_item(
+        principal(BEN), human_id, TransitionInput("start", session_id=SESSION)
+    )
+    assert started.lock is not None
+    harness.history.take(3)
+    harness.locks.keep(3)
+    taken_lock = harness.locks.locks[started.item.id]
+    harness.locks.locks[started.item.id] = renewed_lock(taken_lock)
+
+    then = await harness.service.item(principal(BEN), human_id, moment=AsOf(3, RENEWED_AT, 9))
+    now = await harness.service.item(principal(BEN), human_id)
+
+    assert then.lock == taken_lock
+    assert now.lock == renewed_lock(taken_lock)
+
+
 async def test_every_item_entry_carries_its_verified_state_with_the_lock_it_holds(harness: Harness) -> None:
     human_id = await harness.new()
     started = await harness.service.transition_item(
@@ -413,9 +470,11 @@ async def test_the_lock_changes_of_a_unit_read_the_locks_of_its_items_once(harne
     reads: list[list[uuid.UUID]] = []
     read_locks = harness.locks.item_locks
 
-    async def counted(org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Any]:
+    async def counted(
+        org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Any]:
         reads.append(list(item_ids))
-        return await read_locks(org_id, item_ids)
+        return await read_locks(org_id, item_ids, moment=moment)
 
     harness.locks.item_locks = counted  # counts the reads it passes on
     for fact in [*moved, renewed]:

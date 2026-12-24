@@ -199,6 +199,7 @@ def _row_values(claim: Claim) -> dict[str, Any]:
         "granted_at": claim.granted_at,
         "hold_until": claim.hold_until,
         "lease_end": claim.lease_end,
+        "last_renewed_at": claim.last_renewed_at,
         "linked_branch": claim.linked_branch,
         "carried_by_handoff_id": claim.carried_by_handoff_id,
         "ended_at": claim.ended_at,
@@ -1135,10 +1136,30 @@ class ClaimRepository(
         ).all()
         return await self._claims(rows)
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> list[Claim]:
-        """Granted and waiting claims of work items (``claims_item_ix``)."""
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: Moment | None = None
+    ) -> list[Claim]:
+        """Granted and waiting claims of work items (``claims_item_ix``); as of ``moment``, the versions valid then,
+        each as it stood then, found by each item's ``item:`` scope (``claims_history_scope_ix``, as state
+        verification reads them): the history keeps no index on ``item_id``."""
         if not item_ids:
             return []
+        if moment is not None:
+            wanted = list(dict.fromkeys(item_ids))
+            keys = [_scope_key(org_id, f"item:{item_id}") for item_id in wanted]
+            past = await AsOfReader(self._require_session()).models(
+                ClaimModel,
+                moment,
+                lambda t: and_(
+                    t.c.org_id == org_id,
+                    t.c.scope_key.in_(keys),
+                    t.c.kind == ResourceKind.ITEM.value,
+                    t.c.state.in_(LIVE_STATES),
+                    t.c.item_id.in_(wanted),
+                ),
+                order_by=lambda c: [c.item_id, c.id],
+            )
+            return await self._claims_as_of(org_id, past, moment)
         statement = _loaded().where(
             ClaimModel.org_id == org_id,
             ClaimModel.kind == ResourceKind.ITEM.value,

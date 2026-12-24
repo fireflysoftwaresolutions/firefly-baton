@@ -142,6 +142,8 @@ class ItemLockView:
     linked_branch: str | None
     lease_end: dt.datetime
     seconds_remaining: int
+    last_renewed_at: dt.datetime | None
+    """When the lock was last renewed; None until its first renewal."""
 
     @classmethod
     def of(cls, claim: Claim, now: dt.datetime) -> ItemLockView:
@@ -154,6 +156,7 @@ class ItemLockView:
             claim.linked_branch,
             claim.lease_end,
             claim.seconds_remaining(now),
+            claim.last_renewed_at,
         )
 
 
@@ -199,11 +202,15 @@ class CoordinationApi:
     async def release_item_lock(self, principal: Principal, *, item_id: uuid.UUID, reason: str) -> bool:
         return await self.claims.release_item_lock(principal, item_id=item_id, reason=reason)
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, ItemLockView]:
-        now = await self._clock.now()
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, ItemLockView]:
+        """The live lock of each item; as of ``moment``, the locks live at its commit time, each as it stood then,
+        its time remaining counted from then."""
+        now = moment.committed_at if moment is not None else await self._clock.now()
         return {
             item_id: ItemLockView.of(claim, now)
-            for item_id, claim in (await self.claims.item_locks(org_id, item_ids)).items()
+            for item_id, claim in (await self.claims.item_locks(org_id, item_ids, moment=moment)).items()
         }
 
     async def member_locks(

@@ -387,7 +387,9 @@ class MemoryClaims:
         now = self.clock.current
         return sorted({c.scope for c in self.rows.values() if self._hydrate(c).due_reason(now) is not None})[:limit]
 
-    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> list[Claim]:
+    async def item_locks(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[Claim]:
         return [self._hydrate(c) for c in self.rows.values() if c.item_id in item_ids and c.state is ClaimState.GRANTED]
 
     async def locks_on_branch(

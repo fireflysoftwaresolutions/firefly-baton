@@ -518,6 +518,12 @@ def own_claims_in_project(values: dict[str, Any]) -> Any:
     )
 
 
+def item_locks_as_of(values: dict[str, Any]) -> Any:
+    """The locks of a page of work items as of a past position, as an item list read ``as_of`` reads them
+    (``item_locks`` with a moment)."""
+    return sent_by(ClaimRepository, "item_locks", values["org_id"], values["page_items"], moment=values["moment"])
+
+
 def due_sessions(values: dict[str, Any]) -> Any:
     """The session sweeper's read of an organization's sessions whose timers can have run out, whole (``due``)."""
     return sent_by(SqlSessions, "due", values["org_id"], values["head_at"], 500)
@@ -659,6 +665,12 @@ BUILT = [
         limit_ms=10,
     ),
     Built(
+        "item locks as of: a page of work items' locks at a past position",
+        item_locks_as_of,
+        frozenset({"claims_history_scope_ix"}),
+        limit_ms=20,
+    ),
+    Built(
         "briefing: the member's own claims in the project held elsewhere",
         own_claims_in_project,
         frozenset({"claims_member_live_ix"}),
@@ -735,6 +747,11 @@ def nfr6(database_factory: Any) -> Any:
                 ORG,
                 uuid.UUID(mono["mono_src"]),
             )
+            page_items = await connection.fetch(  # a page of the monorepo project's work items, as a list reads them
+                "SELECT id FROM baton.work_items WHERE org_id = $1 AND project_id = $2 ORDER BY id LIMIT 50",
+                ORG,
+                mono_project,
+            )
             head = await connection.fetchrow(
                 "SELECT position, committed_at FROM baton.journal_transactions WHERE org_id = $1 "
                 "ORDER BY position DESC LIMIT 1",
@@ -764,6 +781,7 @@ def nfr6(database_factory: Any) -> Any:
             "mono_scope": str(scope),
             "some_chain": chain,
             "trace_item": trace_item,
+            "page_items": [row["id"] for row in page_items],
             "anc_1000": "{" + ",".join(f'"{a}"' for a in ancestors) + "}",
             "live_from": str(live_from),
             "org_id": uuid.UUID(ORG),
