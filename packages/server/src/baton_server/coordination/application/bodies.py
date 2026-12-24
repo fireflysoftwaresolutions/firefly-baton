@@ -170,6 +170,7 @@ def conflict_body(conflict: ConflictView) -> dict[str, Any]:
         "lease_class": claim.lease_class.value,  # parked: reserved for the holder member's next session (D65)
         "queue_length": view.queue_length,
         "parked_project": dict(view.parked_project) if view.parked_project is not None else None,
+        "carried_by": dict(view.carried_by) if view.carried_by is not None else None,
     }
     if conflict.overlap is Overlap.POSSIBLE:
         body["overlap"] = "possible"

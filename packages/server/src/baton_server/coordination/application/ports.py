@@ -412,6 +412,18 @@ class Projects(Protocol):
         ...
 
 
+class HandoffReceivers(Protocol):
+    """Who each pending handoff that carries a claim goes to (``Conflict.carried_by``): the handoffs context answers
+    for it, so a conflict on a carried claim names the handoff and its receiver, never the sending session."""
+
+    async def receivers(
+        self, principal: Principal, handoff_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, str | None]:
+        """Each handoff's receiver by name, as ``Handoff.receiver`` names it to the reader (a member's display
+        name, a team's name), None when the reader may not see it; an unknown handoff is absent."""
+        ...
+
+
 class Items(Protocol):
     """Work items by the human id the API names them with, adapted from ``work.application.api``."""
 

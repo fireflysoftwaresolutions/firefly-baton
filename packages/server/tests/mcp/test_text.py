@@ -833,3 +833,18 @@ def test_an_inbox_reason_and_its_author_stay_framed_whatever_they_hold(text: str
     item = {"id": "inb_1", "kind": "notice", "ref": "T-ihu5cyodam75", "summary": "Reassigned", "actions": []}
     rendered = inbox_text({"items": [{**item, "reason": authored(text, author)}]}, 6000)
     assert_safe(rendered, authored_texts=1, lines=2)
+
+
+def test_a_claim_a_pending_handoff_carries_reads_as_waiting_in_that_handoff_with_no_handoff_to_ask_for() -> None:
+    """Ben's first session handed the claim over and ended; his other session meets it waiting for Ana in that
+    handoff, not held by "your other session", and is not told to ask for a handoff that is already under way."""
+    conflict = held_by("Ben Okafor", 0, "docs/**")
+    conflict["holder"]["your_other_session"] = True
+    conflict["carried_by"] = {"handoff": "hof_01jfb0q4z6x8n2m4k6h8g0f2d4", "receiver": "Ana Ruiz"}
+    rendered = problem_text({"slug": "claim-conflict", "title": "Conflict", "detail": "", "conflicts": [conflict]})
+    assert rendered.split("\n") == [
+        "Refused (claim-conflict): Conflict.",
+        f"- docs/**: exclusive claim {CLAIM_ID}0 waits in handoff hof_01jfb0q4z6x8n2m4k6h8g0f2d4 to Ana Ruiz until "
+        "2026-12-22T14:31:00Z (in 10 min)",
+        "Wait for it (baton_claim with wait) or pick other work.",
+    ]

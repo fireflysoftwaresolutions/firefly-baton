@@ -104,6 +104,10 @@ class ConflictView:
     reason_author: str | None
     position_if_waiting: int
     overlap: str = "certain"
+    carried_by: uuid.UUID | None = None
+    """The pending handoff that carries the claim (``Conflict.carried_by``): the claim waits for its receiver."""
+    carried_to: str | None = None
+    """That handoff's receiver by name, None when the reader may not see it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,14 +213,22 @@ def holder_phrase(holder: HolderInfo) -> str:
 
 
 def conflict_sentence(conflict: ConflictView) -> str:
-    """claims.md "Conflict answers": one claim, with the options."""
+    """claims.md "Conflict answers": one claim, with the options. A claim a pending handoff carries waits for the
+    handoff's receiver: the sentence names the handoff and that receiver, and offers no handoff of it."""
+    minutes = max(1, conflict.seconds_remaining // 60) if conflict.seconds_remaining else 0
+    if conflict.carried_by is not None:
+        to = f" to {sanitize_inline(conflict.carried_to)}" if conflict.carried_to else ""
+        return (
+            f"baton: {sanitize_inline(conflict.path, 200)} waits in handoff {encode('hof', conflict.carried_by)}{to}, "
+            f"until {clock_time(conflict.lease_end)} (in {minutes} min). Options: wait (you would be "
+            f"{ordinal(conflict.position_if_waiting)}) or pick other work."
+        )
     holder = holder_phrase(conflict.holder)
     reason = (
         f" for {frame(conflict.reason, conflict.reason_author or conflict.holder.display_name, None, REASON_LIMIT)}"
         if conflict.reason
         else ""
     )
-    minutes = max(1, conflict.seconds_remaining // 60) if conflict.seconds_remaining else 0
     claim = encode("clm", conflict.claim_id)
     asker = (
         "your other session" if conflict.holder.your_other_session else sanitize_inline(conflict.holder.display_name)
@@ -268,6 +280,9 @@ def conflict_wire(conflict: ConflictView) -> dict[str, Any]:
         "lease_end": {"at": format_time(conflict.lease_end), "seconds_remaining": conflict.seconds_remaining},
         "queue_length": conflict.queue_length,
         "overlap": conflict.overlap,
+        "carried_by": {"handoff": encode("hof", conflict.carried_by), "receiver": conflict.carried_to}
+        if conflict.carried_by is not None
+        else None,
     }
 
 

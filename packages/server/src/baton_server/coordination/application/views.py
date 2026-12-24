@@ -18,7 +18,14 @@ from pyfly.container import service
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import VIEWER_REFUSAL, CheckResult, ClaimResult, LostToken
-from baton_server.coordination.application.ports import ClaimHistory, ClaimReader, Items, Projects, SourceInfo
+from baton_server.coordination.application.ports import (
+    ClaimHistory,
+    ClaimReader,
+    HandoffReceivers,
+    Items,
+    Projects,
+    SourceInfo,
+)
 from baton_server.coordination.application.visibility import readable, readable_projects
 from baton_server.coordination.domain.claims import Claim, ClaimEnforcement, ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import Enforcement
@@ -66,6 +73,9 @@ class ClaimView:
     parked_project: Mapping[str, str] | None = None
     """``Conflict.parked_project``: a parked claim's project, ``{id, name}``, whose next session of the receiver
     takes it (D413); None for any other claim, or when the project's name is not known."""
+    carried_by: Mapping[str, str | None] | None = None
+    """``Conflict.carried_by``: the pending handoff that carries the claim and its receiver's name,
+    ``{handoff, receiver}``; None for a claim no handoff carries."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,14 +293,18 @@ class ClaimViews:
         clock: DatabaseClock,
         history: ClaimHistory | None = None,
         projects: Projects | None = None,
+        handoffs: HandoffReceivers | None = None,
     ) -> None:
-        """``projects`` decides which waiters a reader may count (D185); every application slice has it."""
+        """``projects`` decides which waiters a reader may count (D185); every application slice has it.
+        ``handoffs`` names the receivers of the handoffs that carry claims; without it a carried claim names only
+        its handoff."""
         self._references = references
         self._reader = reader
         self._items = items
         self._clock = clock
         self._history = history
         self._projects = projects
+        self._handoffs = handoffs
 
     async def views(
         self,
@@ -314,12 +328,21 @@ class ClaimViews:
         )
         sources = await self._sources(principal.org_id, claims)
         parked_in = await self._parked_projects(principal, claims)
+        carried = await self._carried(principal, claims)
         indexed = {scope: WaitingQueue(queue) for scope, queue in queues.items()}
         empty = WaitingQueue(())
         return [
-            self._view(principal, claim, book, indexed.get(claim.scope, empty), humans, at, sources, parked_in)
+            self._view(principal, claim, book, indexed.get(claim.scope, empty), humans, at, sources, parked_in, carried)
             for claim in claims
         ]
+
+    async def _carried(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, dict[str, str | None]]:
+        """``Conflict.carried_by`` of each claim a pending handoff carries, its receivers named in one read."""
+        handoffs = {claim.carried_by_handoff_id for claim in claims if claim.carried_by_handoff_id is not None}
+        if not handoffs:
+            return {}
+        names = await self._handoffs.receivers(principal, handoffs) if self._handoffs is not None else {}
+        return {handoff: {"handoff": encode("hof", handoff), "receiver": names.get(handoff)} for handoff in handoffs}
 
     async def _parked_projects(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, dict[str, str]]:
         """The project of each parked claim, ``{id, name}``, read once per project: what others read a parked claim
@@ -406,6 +429,7 @@ class ClaimViews:
         now: dt.datetime,
         sources: Mapping[uuid.UUID, SourceInfo] | None = None,
         parked_in: Mapping[uuid.UUID, Mapping[str, str]] | None = None,
+        carried: Mapping[uuid.UUID, Mapping[str, str | None]] | None = None,
     ) -> ClaimView:
         overlapping = queue.overlapping(claim) if claim.state in _QUEUED else []
         position: int | None = None
@@ -431,6 +455,7 @@ class ClaimViews:
             show_parked_from=receiver or principal.org_role is OrgRole.ADMIN,
             source=_bound_source(claim, sources or {}),
             parked_project=(parked_in or {}).get(claim.project_id) if parked and claim.project_id else None,
+            carried_by=(carried or {}).get(claim.carried_by_handoff_id) if claim.carried_by_handoff_id else None,
         )
 
     @staticmethod
@@ -505,7 +530,8 @@ class ClaimViews:
             f" Options: wait (you would be {_ordinal(position or 1)}), ask {name} to hand it over "
             f"(baton handoff request {encode('clm', first.claim.id)}), or pick other work."
         )
-        if first.claim.lease_class is LeaseClass.PARKED:  # handed over already: it waits for its receiver (D413)
+        if first.claim.lease_class is LeaseClass.PARKED or first.carried_by is not None:
+            # Handed over already, or being handed over: it waits for its receiver (D413).
             options = f" Options: wait (you would be {_ordinal(position or 1)}) or pick other work."
         if outcome is Outcome.QUEUE:
             options = f" You are {_ordinal(position or 1)} in the queue until {_clock(mine.claim.wait_until)}."
@@ -521,6 +547,8 @@ class ClaimViews:
         if claim.lease_class is LeaseClass.PARKED:
             parked = parked_words(name, view.parked_project)
             return f"baton: {resource} is {parked}, until {_clock(claim.effective_end())}."
+        if view.carried_by is not None:
+            return f"baton: {resource} {carried_words(view.carried_by)}, until {_clock(claim.effective_end())}."
         agent = view.holder.get("agent") or {}
         device = view.holder.get("device") or {}
         where = ""
@@ -627,6 +655,14 @@ def parked_words(name: str, project: Mapping[str, str] | None) -> str:
     already cleaned; the project's name is cleaned here."""
     where = f" in {sanitize_inline(str(project['name']), 80)}" if project and project.get("name") else ""
     return f"parked for {name}'s next session{where}"
+
+
+def carried_words(carried_by: Mapping[str, str | None]) -> str:
+    """How others read a claim a pending handoff carries: "waits in handoff hof_… to Ben Okafor", or without the
+    receiver a reader may not see. The receiver's name is cleaned here."""
+    receiver = carried_by.get("receiver")
+    to = f" to {sanitize_inline(receiver, 80)}" if receiver else ""
+    return f"waits in handoff {sanitize_inline(str(carried_by.get('handoff')), 40)}{to}"
 
 
 def _holder_name(view: ClaimView) -> str:

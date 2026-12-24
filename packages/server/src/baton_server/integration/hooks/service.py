@@ -26,6 +26,7 @@ from baton_server.coordination.application.api import (
     CoordinationApi,
     CoordinationPolicy,
     Enforcement,
+    HandoffReceivers,
     HeldToken,
     LostToken,
     PathAnswer,
@@ -204,9 +205,20 @@ def policy_subset(policy: CoordinationPolicy) -> dict[str, Any]:
 class HolderLookup:
     """Names the holders of claims for the reader: member, agent, device and session, in one read per kind."""
 
-    def __init__(self, identity: IdentityGateway, sessions: SessionRepository) -> None:
+    def __init__(
+        self, identity: IdentityGateway, sessions: SessionRepository, handoffs: HandoffReceivers | None = None
+    ) -> None:
+        """``handoffs`` names the receivers of the handoffs that carry claims (the handoffs context's)."""
         self._identity = identity
         self._sessions = sessions
+        self._handoffs = handoffs
+
+    async def receivers(self, principal: Principal, claims: Sequence[Claim]) -> Mapping[uuid.UUID, str | None]:
+        """The receiver of each pending handoff that carries one of ``claims``, by name, in one read."""
+        handoffs = {claim.carried_by_handoff_id for claim in claims if claim.carried_by_handoff_id is not None}
+        if not handoffs or self._handoffs is None:
+            return {}
+        return await self._handoffs.receivers(principal, handoffs)
 
     async def holders(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, HolderInfo]:
         session_ids = {c.holder.session_id for c in claims if c.holder.session_id is not None}
@@ -459,9 +471,11 @@ class HookService:
         unique = _unique(conflicts)
         claims = [claim for _, claim in unique]
         holders = await self._holders.holders(principal, claims)
+        receivers = await self._holders.receivers(principal, claims)
         lengths = await self._coordination.queue_lengths(principal, claims)
         views = [
-            _conflict_view(path, claim, holders[claim.id], now, lengths.get(claim.id, 0)) for path, claim in unique
+            _conflict_view(path, claim, holders[claim.id], now, lengths.get(claim.id, 0), receivers)
+            for path, claim in unique
         ]
         answer.conflicts = views
         answer.lines.insert(0, conflict_text(views))
@@ -888,9 +902,18 @@ def _unique(conflicts: Sequence[tuple[str, Claim]]) -> list[tuple[str, Claim]]:
     return unique
 
 
-def _conflict_view(path: str, claim: Claim, holder: HolderInfo, now: dt.datetime, queue_length: int) -> ConflictView:
+def _conflict_view(
+    path: str,
+    claim: Claim,
+    holder: HolderInfo,
+    now: dt.datetime,
+    queue_length: int,
+    receivers: Mapping[uuid.UUID, str | None] | None = None,
+) -> ConflictView:
     """``now`` is the database time of the check: remaining lease time never comes from the process clock.
-    ``queue_length`` claims wait for the claim already, so a caller who waits comes after them."""
+    ``queue_length`` claims wait for the claim already, so a caller who waits comes after them. ``receivers`` names
+    the receiver of the handoff that carries the claim, if one does."""
+    carried = claim.carried_by_handoff_id
     granted = claim.granted_at or now
     end = claim.effective_end() or granted
     reason = claim.reason.text if claim.reason is not None else None
@@ -909,4 +932,6 @@ def _conflict_view(path: str, claim: Claim, holder: HolderInfo, now: dt.datetime
         reason_author_id=author,
         reason_author=holder.display_name if reason and author == holder.member_id else None,
         position_if_waiting=queue_length + 1,
+        carried_by=carried,
+        carried_to=(receivers or {}).get(carried) if carried is not None else None,
     )

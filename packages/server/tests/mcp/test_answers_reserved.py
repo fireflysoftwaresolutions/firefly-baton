@@ -16,7 +16,7 @@ import pytest
 from baton_protocol.ids import encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import VERSIONS, connected, path_claim, problem, text_of
+from packages.server.tests.mcp.support import MODERN, VERSIONS, connected, path_claim, problem, text_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -65,3 +65,43 @@ async def test_a_claim_reserved_after_an_accepted_handoff_is_refused_as_reserved
     assert f"claim {conflicts[0]['claim']} parked for Ben's next session in Repo, until " in text, "D413"
     assert "held by Ben" not in text
     assert "baton_request_handoff" not in text
+
+
+async def test_a_claim_a_pending_handoff_carries_is_refused_as_waiting_in_that_handoff_for_its_receiver(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """Ana hands the sections to Ben and Ben has not answered yet: her other session meets the claim waiting in the
+    handoff for Ben, not held by "your other session", and is not told to ask for the handoff under way. The
+    coordination detail and the structured conflict say the same."""
+    ana = await issue(organization)
+    sending = encode("ses", await start_session(ana, organization))
+    other = encode("ses", await start_session(ana, organization))
+    ben_member = await add_member(baton, organization, "Ben Okafor")
+    sections = path_claim(organization, "study/market/**")
+    async with connected(application.url, ana, MODERN) as client:
+        claim = ((await client.call_tool("baton_claim", {**sections, "session": sending})).structured_content or {})[
+            "claim"
+        ]
+        handed = await client.call_tool(
+            "baton_handoff",
+            {
+                "session": sending,
+                "receiver": {"kind": "member", "member": encode("mbr", ben_member.member_id)},
+                "claims": [{"claim": claim["id"], "fencing_token": claim["fencing_token"]}],
+                "context": {"current_state": "Drafted the sizing.", "next_steps": "Check the 2025 survey figures."},
+            },
+        )
+        refused = await client.call_tool("baton_claim", {**sections, "session": other})
+    handoff = (handed.structured_content or {})["id"]
+    conflicts = problem(refused)["conflicts"]
+    text = text_of(refused)
+    assert conflicts[0]["carried_by"] == {"handoff": handoff, "receiver": "Ben Okafor"}
+    assert len(text) <= 600
+    assert f"claim {claim['id']} waits in handoff {handoff} to Ben Okafor until " in text
+    assert "your other session" not in text
+    assert "baton_request_handoff" not in text
+    assert f"waits in handoff {handoff} to Ben Okafor, until " in problem(refused)["detail"]

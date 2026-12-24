@@ -135,12 +135,24 @@ def reserved(held: Mapping[str, Any]) -> bool:
     return held.get("lease_class") == PARKED
 
 
+def carried(held: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """``Conflict.carried_by`` of a claim a pending handoff carries: it waits for that handoff's receiver."""
+    found = held.get("carried_by")
+    return cast("Mapping[str, Any]", found) if isinstance(found, Mapping) else None
+
+
 def conflict_line(held: Mapping[str, Any]) -> str:
-    """One conflict as baton names it, without its reason: the parts, the mode, the claim, who holds it or whose next
-    session it is parked for, and the lease. A parked claim reads in the glossary's word with its project and no
-    pronoun, which baton does not know: "parked for Ben Okafor's next session in Payments, until …" (D413)."""
+    """One conflict as baton names it, without its reason: the parts, the mode, the claim, who holds it, the handoff
+    that carries it and its receiver, or whose next session it is parked for, and the lease. A parked claim reads in
+    the glossary's word with its project and no pronoun, which baton does not know: "parked for Ben Okafor's next
+    session in Payments, until …" (D413); a carried one "waits in handoff hof_… to Ben Okafor until …"."""
     patterns = ", ".join(str(pattern) for pattern in cast("list[Any]", held.get("patterns") or []))
-    if reserved(held):
+    handoff = carried(held)
+    if handoff is not None:
+        receiver = handoff.get("receiver")
+        to = f" to {name(receiver, 80)}" if receiver else ""
+        holder = f"waits in handoff {name(handoff.get('handoff'), 40)}{to}"
+    elif reserved(held):
         member = cast("Mapping[str, Any]", held.get("holder") or {}).get("member")
         project = cast("Mapping[str, Any]", held.get("parked_project") or {}).get("name")
         where = f" in {name(project, 80)}" if project else ""
@@ -154,8 +166,9 @@ def conflict_line(held: Mapping[str, Any]) -> str:
 
 
 def ways_on(conflicts: list[Mapping[str, Any]]) -> str:
-    """The closing line: a handoff is suggested only for a claim a session holds, never for a parked one."""
-    parked = sum(1 for held in conflicts if reserved(held))
+    """The closing line: a handoff is suggested only for a claim a session holds, never for a parked one or one a
+    pending handoff already carries."""
+    parked = sum(1 for held in conflicts if reserved(held) or carried(held) is not None)
     if parked == len(conflicts):
         return WAYS_ON_RESERVED
     return WAYS_ON_BESIDE_RESERVED if parked else WAYS_ON
