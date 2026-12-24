@@ -211,6 +211,8 @@ class RunStepModel(Base):
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     assignee_team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     accountable_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    part_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    """The part of the work an instance of a many-instance step works on (D761); null for one instance."""
 
 
 class RunStepRoleModel(Base):
