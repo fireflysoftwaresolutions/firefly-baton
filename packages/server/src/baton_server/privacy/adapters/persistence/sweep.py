@@ -219,7 +219,8 @@ def reworded(
     devices: Mapping[str, str] | None = None,
 ) -> str:
     """``summary`` with each spelling of ``names`` (``spellings``) replaced by ``pseudonym`` wherever it stands
-    whole, except where it is part of a longer spelling of ``others``, the other members' names, that stands there:
+    whole, except where it is part of a longer spelling of ``others``, the other members' names, that stands whole
+    there:
     with Ana erased, "Ana" stays in "Ana Ruiz broke your claim" and in "Lucia Ana's handoff" while Ana Ruiz and Lucia
     Ana are other members. A name of hers that another member has whole is rewritten: the summary cannot say which of
     them it meant.
@@ -231,7 +232,7 @@ def reworded(
     if not spelled:
         return summary
     longer = [other for other in spellings(others) if any(len(other) > len(form) and form in other for form in spelled)]
-    theirs = [(start, start + len(other)) for other in longer for start in _starts(summary, other)]
+    theirs = [found.span() for other in longer for found in _whole([other]).finditer(summary)]
     renamed: dict[str, str] = {}
     for name, device in sorted((devices or {}).items()):
         for form in spellings([name]):
@@ -251,15 +252,6 @@ def reworded(
         return pseudonym if device is None else f"{pseudonym}{found.group('link')}{renamed[device]}"
 
     return re.compile(rf"{_BEFORE}(?P<name>{_alternatives(spelled)}){tail}{_AFTER}").sub(pseudonymized, summary)
-
-
-def _starts(text: str, part: str) -> list[int]:
-    """Every place ``part`` starts in ``text``, overlapping ones included."""
-    starts, at = [], text.find(part)
-    while at >= 0:
-        starts.append(at)
-        at = text.find(part, at + 1)
-    return starts
 
 
 def devices_renamed(

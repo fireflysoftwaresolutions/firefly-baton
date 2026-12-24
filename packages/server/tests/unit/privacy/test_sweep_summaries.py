@@ -38,6 +38,14 @@ def test_her_one_word_name_inside_another_members_longer_name_stays(summary: str
     assert reworded(summary, ["Ana"], GONE, ["Ana Ruiz", "Lucia Ana", "Ben Okafor"]) == after
 
 
+def test_another_members_name_counts_only_where_it_stands_whole() -> None:
+    """Lea is erased while Lea Park is another member: "Lea Park" in "Lea Parkinson.md" is no one's name, so her name
+    at its start is hers to rewrite."""
+    summary = "Lea Parkinson.md changed by Lea"
+
+    assert reworded(summary, ["Lea"], GONE, ["Lea Park"]) == f"{GONE} Parkinson.md changed by {GONE}"
+
+
 def test_a_name_of_hers_another_member_has_whole_becomes_the_pseudonym() -> None:
     """Ana was Ana Ruiz before she renamed herself, and another member is Ana Ruiz now: a summary that words "Ana Ruiz"
     cannot say which of them it meant, and the erasure leaves no trace of hers."""
