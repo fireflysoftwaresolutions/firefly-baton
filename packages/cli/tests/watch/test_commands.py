@@ -236,6 +236,34 @@ def test_who_in_a_watched_folder_asks_about_the_folder_sources_path(
     assert "pricing/eu.xlsx: ok" in out
 
 
+def test_task_add_in_a_watched_folder_adds_to_the_folders_project(baton: Baton, api: ApiServer, tmp_path: Path) -> None:
+    """R14.7: outside git, the folder baton watch mapped names the default project, as a bound repository does."""
+    baton.cwd = _mapped_share(baton, tmp_path) / "pricing"
+    api.answer("createItem", {"id": "T-iiaaaaaaaaaa", "type": "research", "title": "EU price survey"})
+
+    code, out, err = baton("task", "add", "EU price survey", "--type", "research")
+
+    assert (code, err) == (0, "")
+    (call,) = api.calls("createItem")
+    assert (call.body["project"], call.body["type"], call.body["title"]) == (PROJECT, "research", "EU price survey")
+    assert api.calls("resolveProject") == []
+    assert out.startswith("Added T-iiaaaaaaaaaa")
+
+
+def test_trace_of_a_file_in_a_watched_folder_starts_at_the_folder_sources_path(
+    baton: Baton, api: ApiServer, tmp_path: Path
+) -> None:
+    baton.cwd = _mapped_share(baton, tmp_path) / "pricing"
+    api.answer("walkTrace", {"nodes": [], "edges": [], "next_cursor": None})
+
+    code, out, err = baton("trace", "eu.xlsx")
+
+    assert (code, err) == (0, "")
+    (call,) = api.calls("walkTrace")
+    assert call.path.split("?", 1)[1] == "node=path%3Apricing%2Feu.xlsx"
+    assert out == "No trace links from path:pricing/eu.xlsx.\n"
+
+
 def test_claim_in_a_watched_folder_claims_the_folder_sources_patterns_for_this_session(
     baton: Baton, api: ApiServer, tmp_path: Path
 ) -> None:

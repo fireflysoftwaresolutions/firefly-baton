@@ -361,8 +361,14 @@ def task_edit(
 
 
 def items_add(context: Context, title: str, *, kind: str, project_key: str | None, bucket: str | None) -> int:
+    watched = None if project_key else _watched_folder(context)
     with context.client() as client:
-        project = _project_by_key(client, project_key) if project_key else _project(client, _repository(context), None)
+        if project_key:
+            project = _project_by_key(client, project_key)
+        elif watched is not None:  # a folder baton watch add mapped: its project (R14.7)
+            project = watched[0].project
+        else:
+            project = _project(client, _repository(context), None)
         if project is None:
             raise CommandError("name the project: --project <key>, or run inside a bound repository")
         body: dict[str, Any] = {"type": kind, "project": project, "title": title}
@@ -375,8 +381,9 @@ def items_add(context: Context, title: str, *, kind: str, project_key: str | Non
 
 def trace(context: Context, node: str, *, direction: str | None, hops: int | None) -> int:
     if ":" not in node:
-        repository = _repository(context)
-        node = "path:" + _wire(repository, context.cwd, node)
+        watched = _watched_folder(context)
+        key = _in_folder(watched[0], context.cwd, node) if watched else _wire(_repository(context), context.cwd, node)
+        node = "path:" + key
     with context.client() as client:
         page = client.walk_trace(node=node, direction=direction, hops=hops)
     lines = [json.dumps(edge, ensure_ascii=False, sort_keys=True) for edge in page.get("items", [])]
@@ -530,13 +537,7 @@ def _watched_folder(context: Context) -> tuple[Any, str] | None:
 
 def _who_in_folder(context: Context, folder: Any, paths: list[str]) -> int:
     """``baton who`` and ``baton check`` in a watched folder: its source's paths, relative to the folder's root."""
-    keys: list[str] = []
-    for path in paths:
-        absolute = os.path.realpath(path if os.path.isabs(path) else os.path.join(context.cwd, path))
-        key = to_wire_path(folder.root, absolute, case_insensitive=folder.case_insensitive)
-        if key is None:
-            raise CommandError(f"{path} is outside the watched folder {folder.root}")
-        keys.append(key)
+    keys = [_in_folder(folder, context.cwd, path) for path in paths]
     try:
         with context.client() as client:
             body = {"project": folder.project, "source": folder.source, "paths": keys}
@@ -553,6 +554,15 @@ def _who_in_folder(context: Context, folder: Any, paths: list[str]) -> int:
         lines.append(result["text"])
     context.emit(result, "\n".join(lines))
     return CONFLICT if conflicted or result["decision"] == "deny" else DONE
+
+
+def _in_folder(folder: Any, cwd: str, path: str) -> str:
+    """``path`` as a wire path of the watched folder's source, relative to the folder's root."""
+    absolute = os.path.realpath(path if os.path.isabs(path) else os.path.join(cwd, path))
+    key = to_wire_path(folder.root, absolute, case_insensitive=folder.case_insensitive)
+    if key is None:
+        raise CommandError(f"{path} is outside the watched folder {folder.root}")
+    return key
 
 
 def _wire(repository: Repository, cwd: str, path: str) -> str:

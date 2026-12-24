@@ -726,7 +726,7 @@ options:
                         without opening the browser
   --type TYPE           the item type key: research, document, analysis, data, review, decision,
                         deliverable or task; feature, bug or spike for code; or your own
-  --project PROJECT     a project key (default: this repository's project)
+  --project PROJECT     a project key (default: the project of this repository or watched folder)
   --bucket {now,next,later}
 ```
 

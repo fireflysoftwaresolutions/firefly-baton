@@ -198,7 +198,7 @@ def _parser() -> argparse.ArgumentParser:
         help="the item type key: research, document, analysis, data, review, decision, deliverable or task; feature, "
         "bug or spike for code; or your own",
     )
-    add.add_argument("--project", help="a project key (default: this repository's project)")
+    add.add_argument("--project", help="a project key (default: the project of this repository or watched folder)")
     add.add_argument("--bucket", choices=["now", "next", "later"])
     start = items_sub.add_parser(
         "start",
