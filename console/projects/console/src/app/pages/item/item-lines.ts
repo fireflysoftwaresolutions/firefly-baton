@@ -1,8 +1,9 @@
 import {ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {StateChip, listOf, type PlaybookSummary, type Run, type Step, type WorkItem} from 'baton-ui';
+import {Clock, READER_TIME_ZONE, StateChip, listOf, waitsFor, type PlaybookSummary, type Run, type Step, type StepAsk, type WorkItem} from 'baton-ui';
 import {BatonApi} from '../../core/api';
+import {ConsoleSession} from '../../core/session';
 import {TimeControl} from '../../core/time-control';
 import {itemRuns, pinnedPlaybook} from './item-run';
 
@@ -38,6 +39,9 @@ export function runWords(run: Run, playbook: string | null): {readonly words: st
  * The item's two lines under its tabs, in Details (docs/design/console.md, Work item): what done still needs, and the
  * run line, the playbook, its version and the step it is at, with Open the run. Nothing shows for an item without a run.
  * When Done when shows the run's close rule (an item with no criteria of its own), done needs is said there only.
+ * While a step's approval request is open, the first line ends with it, as the Run view says it: to its approver
+ * "Waits for your approval." and Open it in your inbox, where the marks and the evidence are read before approving;
+ * to anyone else whose approval it waits for, with no link (AC-287).
  */
 @Component({
   selector: 'bt-item-lines',
@@ -46,8 +50,18 @@ export function runWords(run: Run, playbook: string | null): {readonly words: st
   template: `
     @if (shown(); as shown) {
       <div class="item-lines">
-        @if (!ruleInDoneWhen() && shown.needs; as needs) {
-          <p class="done-needs">{{ needs }}</p>
+        @if ((!ruleInDoneWhen() && shown.needs) || approval()) {
+          <p class="done-needs">
+            @if (!ruleInDoneWhen() && shown.needs; as needs) {
+              {{ needs }}
+            }
+            @if (approval(); as wait) {
+              {{ wait.line }}
+              @if (wait.link; as link) {
+                <a [routerLink]="link">{{ wait.label }}</a>
+              }
+            }
+          </p>
         }
         <p class="run-line">
           <span class="label">Run</span>
@@ -92,12 +106,29 @@ export class ItemLines {
   readonly rule = output<{readonly needs: readonly string[]; readonly playbook: string | null}>();
   private readonly api = inject(BatonApi);
   private readonly time = inject(TimeControl);
+  private readonly session = inject(ConsoleSession);
+  private readonly clock = inject(Clock);
+  private readonly zone = inject(READER_TIME_ZONE);
   private readonly run = signal<Run | null>(null);
+  /** The reader's open step approval requests in the run's project, from their inbox; none at a past moment. */
+  private readonly asks = signal<readonly StepAsk[]>([]);
   private readonly playbook = signal<string | null>(null);
   protected readonly shown = computed(() => {
     const run = this.run();
     if (!run) return null;
     return {needs: doneNeeds(run), ...runWords(run, this.playbook())};
+  });
+  /** An open approval of the step the run is at, in the Run view's words, with the request's link for its approver. */
+  protected readonly approval = computed(() => {
+    const run = this.run();
+    const open = run?.steps.find((one) => one.state === 'running' || one.state === 'blocked');
+    if (!run || !open) return null;
+    const asks = this.asks();
+    if (!asks.some((one) => one.step === open.id && one.kind === 'approval') && !(run.approvals_missing ?? []).includes(open.id)) return null;
+    const wait = waitsFor(open, run, {reader: this.session.me()?.member.id ?? null, asks, past: this.time.active(), now: this.clock.now(), zone: this.zone});
+    if (!wait) return null;
+    const link = wait.action?.kind === 'inbox' ? wait.action : null;
+    return {line: wait.line, link: link?.link ?? null, label: link?.label ?? ''};
   });
 
   constructor() {
@@ -112,12 +143,21 @@ export class ItemLines {
     try {
       const latest = (await itemRuns(this.api, item, as_of))[0];
       if (!latest) return this.clear();
-      const [run, playbooks] = await Promise.all([
+      const project = item.project?.id ?? null;
+      const [run, playbooks, inbox] = await Promise.all([
         firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId: latest.id}, query: {as_of}})),
         firstValueFrom(this.api.get('/v1/playbooks', {query: {limit: 200}}))
           .then((page) => page.items)
           .catch(() => [] as PlaybookSummary[]),
+        // The reader's approval requests, as the Run tab reads them: now only, since a past moment approves nothing.
+        as_of || !project ? Promise.resolve(null) : firstValueFrom(this.api.get('/v1/inbox', {query: {done: false, kind: 'approval', project, limit: 100}})).catch(() => null),
       ]);
+      const steps = new Set(run.steps.map((one) => one.id));
+      this.asks.set(
+        (inbox?.items ?? [])
+          .filter((one) => one.ref.startsWith('step:') && steps.has(one.ref.slice('step:'.length)))
+          .map((one) => ({step: one.ref.slice('step:'.length), kind: 'approval' as const, inbox: one.id, askedAt: one.created_at})),
+      );
       const pinned = pinnedPlaybook(run.playbook, playbooks);
       this.playbook.set(pinned ? `${pinned.title}, version ${pinned.version}` : null);
       this.run.set(run);
@@ -130,6 +170,7 @@ export class ItemLines {
 
   private clear(): void {
     this.run.set(null);
+    this.asks.set([]);
     this.rule.emit({needs: [], playbook: null});
   }
 }

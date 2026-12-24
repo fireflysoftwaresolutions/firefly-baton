@@ -45,7 +45,7 @@ export {PageTabs, type PageTab} from './lib/page-tabs/page-tabs';
 export {GiveDialog, type GivePerson, type GiveSubject, type GiveTeam, type Given} from './lib/give-dialog/give-dialog';
 export {RunView, type RunPlaybook} from './lib/run-view/run-view';
 export {RunViewSkeleton} from './lib/run-view/run-view-skeleton';
-export {resultTitle, statusCounts, type StepAsk} from './lib/run-view/run-view-model';
+export {resultTitle, statusCounts, waitsFor, type StepAsk} from './lib/run-view/run-view-model';
 export {StepApproval, markSentences, stepOfRun, type EvidenceOption} from './lib/step-approval/step-approval';
 export {Empty} from './lib/empty/empty';
 export {FileTree, type FileTreeNode} from './lib/file-tree/file-tree';

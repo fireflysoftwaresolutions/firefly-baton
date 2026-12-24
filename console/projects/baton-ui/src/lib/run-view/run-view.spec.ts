@@ -137,8 +137,8 @@ describe('RunView', () => {
     expect(visibleText(step(4).querySelector('.fact') as HTMLElement)).toBe('“Every corpus entry was screened when it was added.” Ana Ruiz');
   });
 
-  // AC-287 (in part: the work item's Done needs line names no link to the request): the Run view leads the approver
-  // to the request.
+  // AC-287 (in part: no test reads that the board's card offers no Approve button or that a member who may not approve
+  // sees no link there): the Run view leads the approver to the request, as the work item's Done needs line does.
   it('tells the approver the step waits for their approval, with the view’s one amber button to their inbox', async () => {
     const {element, step} = await render((host) => {
       host.run.set(awaitingApproval());

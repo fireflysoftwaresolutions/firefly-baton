@@ -352,6 +352,39 @@ describe('ItemPage', () => {
     await expectNoAxeViolations(element.querySelector('.item-lines')!);
   });
 
+  // AC-287 (in part: the board's card, its missing Approve button and a member who may not approve are read by the live board's spec): the work item leads its approver to the request
+  it('ends Done needs with an open step approval: a link to the request for its approver, whose approval it waits for to anyone else', async () => {
+    const at = (base: ReturnType<typeof run>, approver: typeof lea) => {
+      const review = base.steps.find((one) => one.number === 8)!;
+      const steps = base.steps.map((one) =>
+        one.number === 6 || one.number === 7
+          ? {...one, state: 'done' as const, needs: []}
+          : one.number === 8
+            ? {...one, state: 'running' as const, assignee: {kind: 'person' as const, member: approver, agent: null, team: null}, needs: [{type: 'approval' as const, detail: `1 approval by ${approver.display_name}`}]}
+            : one,
+      );
+      return {run: {...base, steps, approvals_missing: [review.id]}, review};
+    };
+    const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
+    const {run: hers, review} = at(run({item: 'T-ihu5cyodam75', project: 'prj_payments'}), lea);
+    const request = {id: 'inb_step8', kind: 'approval', ref: `step:${review.id}`, project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Approve step 8 of EU fee benchmarks: Review and approve', created_at: '2026-12-21T09:31:00Z', actions: ['open']};
+    const reads = (one: typeof hers, inbox: unknown[]) => ({'/v1/runs': {items: [one], next_cursor: null}, [`/v1/runs/${one.id}`]: one, '/v1/inbox': {items: inbox, next_cursor: null}, '/v1/playbooks': {items: [], next_cursor: null}});
+    const fixture = await render(refunds, reads(hers, [request]));
+    await serveUntil(fixture, reads(hers, [request]), '.done-needs a');
+    const line = fixture.nativeElement.querySelector('.done-needs') as HTMLElement;
+    expect(visibleText(line)).toBe('Done needs 1 approval by Lea Park. Waits for your approval. Open it in your inbox');
+    expect(line.querySelector('a')!.getAttribute('href')).toBe('/inbox/inb_step8');
+    TestBed.resetTestingModule();
+    // Ana approves this one: Lea has no request in her inbox, so her line names whose approval it waits for, with no link.
+    const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
+    const {run: anas} = at(run({item: 'T-ihu5cyodam75', project: 'prj_payments'}), ana);
+    const other = await render(refunds, reads(anas, []));
+    await serveUntil(other, reads(anas, []), '.done-needs');
+    const theirs = other.nativeElement.querySelector('.done-needs') as HTMLElement;
+    expect(visibleText(theirs)).toBe('Done needs 1 approval by Ana Ruiz. Waits for Ana Ruiz’s approval.');
+    expect(theirs.querySelector('a')).toBeNull();
+  });
+
   it('says when the work is done in one place: an item with no criteria of its own shows its playbook’s close rule in Done when', async () => {
     const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
     const reads = {
