@@ -101,6 +101,27 @@ async def test_a_session_of_another_member_on_the_same_checkout_is_no_candidate(
     assert world.records.resolutions == [("only_live", ())]
 
 
+async def test_a_session_of_the_member_on_another_device_is_no_candidate() -> None:
+    """AB-98: Ana's session on her desktop works in payments on main too, but her commit comes from her laptop, so only
+    the laptop's two sessions are its candidates."""
+    world = World(CoordinationPolicy())
+    claude = (await world.session_of("ana")).session_id
+    codex = await start(world, "codex", "ana-codex")
+    world.clock.advance(seconds=1)
+    desktop = dataclasses.replace(device_principal("ana"), device_id=uuid.uuid5(uuid.NAMESPACE_URL, "device:ana-desk"))
+    await world.sessions.start(
+        desktop,
+        SessionStartRequest(
+            host_kind="claude-code", host_session_id="ana-desk", remote="github.com/acme/payments", branch="main"
+        ),
+    )
+
+    await world.hooks.git_event(device_principal("ana"), commit_done(None))
+
+    assert world.records.commits == [("e" * 40, None, None)]
+    assert world.records.resolutions == [("ambiguous", (claude, codex))]
+
+
 async def test_a_commit_with_no_live_session_is_recorded_with_resolution_none() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
