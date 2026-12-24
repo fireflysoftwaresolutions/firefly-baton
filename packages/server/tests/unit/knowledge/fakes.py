@@ -315,12 +315,12 @@ class FakeTeamSources:
         return self.handoffs
 
     async def latest_status(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
         return {pid: s for pid, s in self.statuses.items() if pid in project_ids}
 
     async def last_session_line(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
         return {}
 

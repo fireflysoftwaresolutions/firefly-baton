@@ -152,5 +152,12 @@ class ReportController:
     async def report_overview(
         self,
         format: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return _answer(await self._queries.query(ReportOverview(current_principal(), markdown_wanted(format))))
+        principal, markdown = current_principal(), markdown_wanted(format)
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ReportOverview(principal, markdown, moment=moment)),
+        )
+        return _answer(found, at)

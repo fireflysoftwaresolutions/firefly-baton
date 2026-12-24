@@ -348,14 +348,17 @@ class TeamViewSources(Protocol):
         self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
     ) -> Sequence[Contribution]: ...
     async def latest_status(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
-        """The latest ``StatusBlock`` per project (R27.3)."""
+        """The latest ``StatusBlock`` per project (R27.3); as of ``moment``, the latest posted by then."""
         ...
 
     async def last_session_line(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
-    ) -> Mapping[uuid.UUID, Mapping[str, Any]]: ...
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
+        """The newest ``SessionLogLine`` per project; as of ``moment``, the newest written by then."""
+        ...
+
     async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
         """The ``WorkPlace`` body of each live session of the project that names a place (ADR 0047)."""
         ...

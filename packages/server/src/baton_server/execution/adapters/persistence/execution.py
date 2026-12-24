@@ -2520,11 +2520,24 @@ class SqlStatusBlocks(Repository[StatusBlockModel, tuple[uuid.UUID, uuid.UUID]],
         return {block.session_id: block for block in await self._blocks(org_id, newest)}
 
     async def latest_of_projects(
-        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID]
+        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, StatusBlock]:
-        """The newest block of each project (``status_blocks_project_ix``); projects without one are left out."""
+        """The newest block of each project (``status_blocks_project_ix``); projects without one are left out. As
+        of ``moment``, the newest posted by then."""
         if not project_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(project_ids))
+            past = await AsOfReader(self._require_session()).models(
+                StatusBlockModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.project_id.in_(wanted)),
+                first_of=lambda c: [c.project_id],
+                order_by=lambda c: [c.project_id, c.posted_at.desc(), c.id.desc()],
+            )
+            return {
+                block.project_id: block for block in await self._of_models(org_id, past) if block.project_id is not None
+            }
         newest = (
             select(StatusBlockModel)
             .where(StatusBlockModel.org_id == org_id, StatusBlockModel.project_id.in_(list(dict.fromkeys(project_ids))))

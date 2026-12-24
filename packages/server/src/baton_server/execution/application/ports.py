@@ -416,9 +416,9 @@ class StatusRepository(Protocol):
         self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, StatusBlock]: ...
     async def latest_of_projects(
-        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID]
+        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, StatusBlock]:
-        """Each project's newest status block (R27.3)."""
+        """Each project's newest status block (R27.3); as of ``moment``, the newest posted by then."""
         ...
 
 

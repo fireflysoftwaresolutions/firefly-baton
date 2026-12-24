@@ -92,7 +92,9 @@ class MemoryProjects:
             ProjectAccessRow(p.id, p.team_id, p.visibility, p.status) for p in self.rows.values() if p.org_id == org_id
         ]
 
-    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]:
+    async def many(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: Any = None
+    ) -> Mapping[uuid.UUID, Project]:
         return {pid: copy.deepcopy(self.rows[pid]) for pid in project_ids if pid in self.rows}
 
 

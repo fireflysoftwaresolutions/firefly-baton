@@ -469,19 +469,21 @@ class ReportService:
             names=names,
         )
 
-    async def overview(self, principal: Principal) -> OverviewReport:
-        """Every project the reader can see with status, priority, Now count, latest status and last session."""
+    async def overview(self, principal: Principal, *, moment: AsOf | None = None) -> OverviewReport:
+        """Every project the reader can see with status, priority, Now count, latest status and last session. As of
+        ``moment`` (ADR 0036), each project and initiative as it stood then, with the status, log line and counts of
+        then; those that did not exist yet are left out. Who may see them is read as it is now."""
         require_scope(principal, Scope.READ)
         roles = await self._portfolio.roles(principal)
-        infos = await self._portfolio.projects(principal.org_id, roles)
-        statuses = await self._sources.latest_status(principal, list(infos))
-        lines = await self._sources.last_session_line(principal, list(infos))
+        infos = await self._portfolio.projects(principal.org_id, roles, moment=moment)
+        statuses = await self._sources.latest_status(principal, list(infos), moment=moment)
+        lines = await self._sources.last_session_line(principal, list(infos), moment=moment)
         rows: list[OverviewRow] = []
         for project_id, info in sorted(infos.items(), key=lambda pair: pair[1].key):
-            counts = await self._work.item_counts(principal.org_id, project_id)
+            counts = await self._work.item_counts(principal.org_id, project_id, moment=moment)
             rows.append(OverviewRow(info, counts.now, statuses.get(project_id), lines.get(project_id)))
         initiatives = await self._portfolio.initiatives(principal)
-        summaries = await self._portfolio.initiative_summaries(principal.org_id, list(initiatives))
+        summaries = await self._portfolio.initiative_summaries(principal.org_id, list(initiatives), moment=moment)
         listed = [OverviewInitiative(s.id, s.slug, s.name, s.status) for s in summaries.values()]
         return OverviewReport(rows, sorted(listed, key=lambda i: i.slug))
 

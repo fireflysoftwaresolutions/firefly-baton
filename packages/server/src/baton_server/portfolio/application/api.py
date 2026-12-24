@@ -14,6 +14,7 @@ from typing import Any
 
 from pyfly.container import service
 
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.access import remembering_roles, require_scope
 from baton_server.portfolio.application.bodies import (
     PortfolioBodies,
@@ -290,9 +291,12 @@ class PortfolioApi:
             project.ensure_writable()
         return ProjectInfo.of(project, held)
 
-    async def projects(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ProjectInfo]:
-        """Projects by id with no role (for rendering references the caller was already allowed to read)."""
-        found = await self._service.projects_by_id(org_id, project_ids)
+    async def projects(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, ProjectInfo]:
+        """Projects by id with no role (for rendering references the caller was already allowed to read); as of
+        ``moment``, those that existed then, as they stood then."""
+        found = await self._service.projects_by_id(org_id, project_ids, moment=moment)
         return {project.id: ProjectInfo.of(project, None) for project in found.values()}
 
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> SourceBinding | None:
@@ -386,9 +390,10 @@ class PortfolioApi:
         return view.risks
 
     async def initiative_summaries(
-        self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, InitiativeSummary]:
-        found = await self._service.initiatives_by_id(org_id, initiative_ids)
+        """The initiatives by id; as of ``moment``, those that existed then, as they stood then."""
+        found = await self._service.initiatives_by_id(org_id, initiative_ids, moment=moment)
         return {i.id: InitiativeSummary(i.id, i.slug, i.name, i.status.value) for i in found}
 
     async def initiative_slugs(

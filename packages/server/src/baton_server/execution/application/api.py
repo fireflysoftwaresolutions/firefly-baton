@@ -1147,24 +1147,26 @@ class ExecutionApi:
         return await self._views.log_lines(principal.org_id, lines)
 
     async def latest_status(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, dict[str, Any]]:
-        """Each visible project's newest status block (R27.3)."""
+        """Each visible project's newest status block (R27.3); as of ``moment``, the newest posted by then."""
         visible = await self.sessions.visible_projects(principal)
         wanted = [project_id for project_id in project_ids if project_id in visible]
-        blocks = await self._statuses.latest_of_projects(principal.org_id, wanted) if wanted else {}
+        blocks = await self._statuses.latest_of_projects(principal.org_id, wanted, moment=moment) if wanted else {}
         return {
             project_id: await self._views.status_block(principal.org_id, block) for project_id, block in blocks.items()
         }
 
     async def last_session_line(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, dict[str, Any]]:
-        """Each visible project's newest session log line."""
+        """Each visible project's newest session log line; as of ``moment``, the newest written by then."""
         visible = await self.sessions.visible_projects(principal)
         found: dict[uuid.UUID, SessionLogLine] = {}
         for project_id in sorted(set(project_ids) & visible):
-            page = await self._session_log.list(principal.org_id, PageRequest.of(1, None), project_id=project_id)
+            page = await self._session_log.list(
+                principal.org_id, PageRequest.of(1, None), project_id=project_id, moment=moment
+            )
             if page.items:
                 found[project_id] = page.items[0]
         bodies = await self._views.log_lines(principal.org_id, list(found.values()))

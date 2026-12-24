@@ -76,7 +76,12 @@ class ProjectRepository(Protocol):
         ...
 
     async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]: ...
-    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]: ...
+    async def many(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Project]:
+        """The projects by id; as of ``moment``, those that existed then, as they stood then."""
+        ...
+
     async def lock(self, org_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """``SELECT … FOR UPDATE`` of the project row: what a count under the project's lock waits on (its
         milestones, at most 200)."""

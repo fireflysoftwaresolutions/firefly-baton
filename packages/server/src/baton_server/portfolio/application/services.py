@@ -1141,9 +1141,9 @@ class PortfolioService:
         }
 
     async def projects_by_id(
-        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Project]:
-        return await self._d.projects.many(org_id, project_ids)
+        return await self._d.projects.many(org_id, project_ids, moment=moment)
 
     async def initiative_access(
         self, org_id: uuid.UUID, roles: Mapping[uuid.UUID, ProjectRole]
@@ -1165,8 +1165,11 @@ class PortfolioService:
             for iid, pids in visible.items()
         }
 
-    async def initiatives_by_id(self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]) -> list[Initiative]:
-        found = [await self._d.initiatives.get(org_id, iid) for iid in initiative_ids]
+    async def initiatives_by_id(
+        self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[Initiative]:
+        """The initiatives by id; as of ``moment``, those that existed then, as they stood then."""
+        found = [await self._d.initiatives.get(org_id, iid, moment=moment) for iid in initiative_ids]
         return [initiative for initiative in found if initiative is not None]
 
     async def initiative_slugs(self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:

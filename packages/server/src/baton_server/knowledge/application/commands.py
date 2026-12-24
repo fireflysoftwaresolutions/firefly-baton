@@ -196,3 +196,5 @@ class ReportProjectOverview(Query[Body | str]):
 class ReportOverview(Query[Body | str]):
     principal: Principal
     markdown: bool = False
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""

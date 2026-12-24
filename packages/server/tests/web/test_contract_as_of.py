@@ -26,7 +26,6 @@ WAITING: frozenset[str] = frozenset(
     {
         "getNote",
         "listInbox",
-        "reportOverview",
         "reportProject",
         "reportStandup",
     }

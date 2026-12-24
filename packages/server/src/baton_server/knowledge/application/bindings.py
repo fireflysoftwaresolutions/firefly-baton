@@ -244,14 +244,14 @@ class ContextTeamViewSources(TeamViewSources):
         ]
 
     async def latest_status(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
-        return await self._execution.get().latest_status(principal, project_ids)
+        return await self._execution.get().latest_status(principal, project_ids, moment=moment)
 
     async def last_session_line(
-        self, principal: Principal, project_ids: Collection[uuid.UUID]
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
-        return await self._execution.get().last_session_line(principal, project_ids)
+        return await self._execution.get().last_session_line(principal, project_ids, moment=moment)
 
     async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
         return await self._execution.get().live_places(org_id, project_id)

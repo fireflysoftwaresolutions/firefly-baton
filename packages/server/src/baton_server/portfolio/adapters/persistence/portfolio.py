@@ -289,9 +289,17 @@ class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], Project
             .with_for_update()
         )
 
-    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]:
+    async def many(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> Mapping[uuid.UUID, Project]:
         if not project_ids:
             return {}
+        if moment is not None:
+            wanted = list(project_ids)
+            past = await AsOfReader(self._require_session()).models(
+                ProjectModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+            return {project.id: project for project in await self._projects(org_id, past)}
         rows = await self._require_session().scalars(
             select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.id.in_(list(project_ids)))
         )

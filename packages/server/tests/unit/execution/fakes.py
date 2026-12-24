@@ -576,7 +576,7 @@ class Statuses:
         return {block.session_id: block for block in self.state.statuses if block.session_id in session_ids}
 
     async def latest_of_projects(
-        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> dict[uuid.UUID, StatusBlock]:
         return {
             b.project_id: b for b in self.state.statuses if b.project_id is not None and b.project_id in project_ids

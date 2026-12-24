@@ -276,7 +276,7 @@ class ReportProjectHandler(_ReportHandler, QueryHandler[ReportProject, Body | st
 class ReportOverviewHandler(_ReportHandler, QueryHandler[ReportOverview, Body | str]):
     @transactional(read_only=True)
     async def do_handle(self, query: ReportOverview) -> Body | str:
-        report = await self._reports.overview(query.principal)
+        report = await self._reports.overview(query.principal, moment=query.moment)
         return overview_markdown(report) if query.markdown else await self._bodies.overview(query.principal, report)
 
 
