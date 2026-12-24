@@ -375,7 +375,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
 | `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew\|handoff` (`handoff`: an accepted handoff, or a handover's reassignment of a step held in another person's run, D190), `distribution?: uuid`, `request?: uuid`, `handoff?: uuid` (with `via: handoff`), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest`, `acceptHandoff` and the handovers of `removeTeamMember`, `deactivateMember`, `updateProject`, `revokeProjectGrant` |
-| `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution` |
+| `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution`, `addPlanWork` and `supersedePlan` (a run that joins a plan hands each open step that answers to the run's owner to the plan's default accountable, one entry each, the move's reason in texts; ADR 0044 decision 3) |
 | `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `after` | `transitionStep`, `system` |
 | `step.checkpointed` | step or activity | `cause: note\|result\|claim\|resume_note\|session_ended`, `results: [uuid]`, `claims: [uuid]` (the note in `texts`) | `postCheckpoint`, `postActivityCheckpoint`, `system` |
 | `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
@@ -530,6 +530,11 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: a run that joins a plan
+
+- **Changed:** `step.roles_changed` is also written by `addPlanWork` and `supersedePlan`, once for each open step of
+  a joining run that answered to the run's owner and now answers to the plan's default accountable.
 
 ### 2026-12-24: trust follows the call
 
