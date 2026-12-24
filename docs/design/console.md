@@ -1417,7 +1417,9 @@ The claim's sheet holds the part and where it is, the claim (kind, held by with 
 who waits with their reason, **Advisory claims keep agents that ask from colliding; an edit made in another app is
 not stopped.**, and Ask for a handoff and Break…. A stale holder's sheet leads with a warning banner, **Its session
 stopped sending heartbeats** **Cara Lind's Claude Code on the web was last seen at 10:33. The claim lapses by itself
-at 10:43, in 1 min.**, then Ask Cara and Break…. Payments (`pay`) shows one repository card, its paths as the tree.
+at 10:43, in 1 min.**, then Ask Cara and Break…; a chat or Cowork session, which renews by its calls (ADR 0040),
+heads it **Its session stopped calling baton** instead: a claim on a connector lease, or one held through a connector
+device. Payments (`pay`) shows one repository card, its paths as the tree.
 
 - **Tree:** directories first, then files, each node with its claims as baton bars, its last touch (**touched 10:31
   · Ana**) and, when collapsed, the number of claims below it. When a claim's pattern equals the node's own path,
