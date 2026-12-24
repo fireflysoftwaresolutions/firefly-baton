@@ -825,14 +825,27 @@ def positioned_keys_statement(
     ``as_of``) recorded in ``[floor, upper]``, by position, chain and sequence. ``floor`` is 30 seconds before the
     earliest time :func:`earliest_statement` answered, so the range holds the first ``wanted`` in position order
     (module documentation); both bounds are values, so the planner reads the range on the filter's index and
-    prunes the partitions outside it."""
+    prunes the partitions outside it.
+
+    The positions are bounded below by the first one committed at or after ``floor``: an entry's transaction
+    commits at or after its ``recorded_at``, and ``baton_commit_position`` gives positions commit times that never
+    decrease, so every entry recorded in the range has a position at or above it. Without that bound a walk down the
+    positions (the plan of a folder, where a page is a few thousand positions back) cannot stop when the range holds
+    no further row, and reads every position of the organization looking for one."""
     entry = JournalEntryModel
     criteria = _entry_criteria(entry, org_id, query)
     criteria.extend([entry.recorded_at <= upper, entry.recorded_at >= floor])
+    first = (
+        select(JournalTransactionModel.position)
+        .where(JournalTransactionModel.org_id == org_id, JournalTransactionModel.committed_at >= floor)
+        .order_by(JournalTransactionModel.committed_at, JournalTransactionModel.position)
+        .limit(1)
+        .scalar_subquery()
+    )
     return (
         select(JournalTransactionModel.position, entry.chain_id, entry.seq, entry.recorded_at)
         .join(JournalTransactionModel, _transaction_of(entry))
-        .where(*criteria, *_placed(entry, after, as_of))
+        .where(*criteria, JournalTransactionModel.position >= first, *_placed(entry, after, as_of))
         .order_by(JournalTransactionModel.position.desc(), entry.chain_id, entry.seq.desc())
         .limit(wanted)
     )

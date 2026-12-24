@@ -6,6 +6,10 @@ no partition of ``journal_entries`` or ``journal_paths``, for a file's path with
 project, and with the second key of a read that names no project. Before that index the only key index led with the
 source, so a file's path read the month's partition whole.
 
+A folder's read (one in 40 entries under it) reads only the positions of its page's window: its keys statement walks
+the positions downward, and without a lower bound it read every position of the organization looking for one more
+row after the page.
+
 On a database of its own: the seed writes entries with the triggers off (their hashes are not a chain)."""
 
 from __future__ import annotations
@@ -166,3 +170,37 @@ async def test_a_read_by_path_without_a_source_probes_the_path_key_index_and_sca
         )
         assert plan["Execution Time"] < 50, (plan["Execution Time"], indexes)
     assert any(index.startswith("journal_paths_path_key_ix") for index in probed), probed
+
+
+FOLDER = "src/m1"
+"""A folder 1 in 40 of the entries name a file under: a page of them is among the newest 2,100 positions."""
+WINDOW_ROWS = 5_000
+"""At most how many positions a folder read's statements may read: its window, never the organization's every one."""
+
+
+@pytest.mark.parametrize("project", [False, True], ids=["no other filter", "in a project"])
+async def test_a_folder_read_reads_only_its_window_of_positions(
+    own_database: BatonDatabase, seeded: Organization, project: bool, record_property: Callable[[str, object], None]
+) -> None:
+    org = seeded
+    query = EntryQuery(project_id=org.project_id if project else None, path_key=FOLDER)
+    sent = await first_page(own_database, org, query)
+
+    for statement in sent:
+        plan = await explained(own_database, org, statement)
+        nodes = walk(plan["Plan"])
+        positions_read = sum(
+            node.get("Actual Rows", 0) * node.get("Actual Loops", 1)
+            for node in nodes
+            if node.get("Relation Name") == "journal_transactions"
+        )
+        scanned = [
+            node.get("Relation Name", "")
+            for node in nodes
+            if "Seq Scan" in node["Node Type"]
+            and node.get("Actual Rows", 0) + node.get("Rows Removed by Filter", 0) > 0
+        ]
+        record_property("execution_ms", round(plan["Execution Time"], 2))
+        assert positions_read <= WINDOW_ROWS, (positions_read, plan["Execution Time"])
+        assert not [table for table in scanned if table.startswith(("journal_entries", "journal_paths"))], scanned
+        assert plan["Execution Time"] < 50, plan["Execution Time"]
