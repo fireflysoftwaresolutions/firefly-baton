@@ -82,6 +82,18 @@ describe('ReasonDialog', () => {
     expect(field.getAttribute('aria-describedby')!.split(' ')).toContain(hint.id);
   });
 
+  it('keeps the focused field’s ring clear of its label, 8 px below it', async () => {
+    const {dialog} = await openDialog();
+    const field = dialog.querySelector('textarea')!;
+    field.focus();
+    const label = dialog.querySelector(`label[for="${field.id}"]`)!.getBoundingClientRect();
+    const box = field.getBoundingClientRect();
+    const style = getComputedStyle(field);
+    const ring = parseFloat(style.outlineWidth) + Math.max(0, parseFloat(style.outlineOffset));
+    expect(box.top - label.bottom).toBeGreaterThanOrEqual(8);
+    expect(box.top - ring).toBeGreaterThanOrEqual(label.bottom);
+  });
+
   it('enables the action only with a 10-character reason and the box checked, counting as you type', async () => {
     const {fixture, dialog, action} = await openDialog();
     const counter = dialog.querySelector('.counter')!;

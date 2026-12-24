@@ -113,6 +113,21 @@ describe('ClaimPill', () => {
     pop.hidePopover();
   });
 
+  it('closes its popover with a visible Close button and gives focus back to the pill', async () => {
+    const {fixture, pill, pop} = await render();
+    pill.focus();
+    pill.click();
+    await fixture.whenStable();
+    const close = pop.querySelector('header button[aria-label="Close"]') as HTMLButtonElement;
+    expect(close).not.toBeNull();
+    expect(close.getBoundingClientRect().width).toBeGreaterThan(0);
+    close.focus();
+    close.click();
+    await fixture.whenStable();
+    expect(pop.matches(':popover-open')).toBe(false);
+    expect(document.activeElement).toBe(pill);
+  });
+
   it('draws a waiting request in violet and names who waits and where they are in line', async () => {
     const {fixture, pill, pop} = await render();
     fixture.componentInstance.record.set(

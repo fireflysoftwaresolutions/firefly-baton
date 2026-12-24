@@ -41,6 +41,8 @@ const CHIP_STATE: Record<string, string> = {
           <h3 [id]="popId + '-t'"><span [class.key]="words().key">{{ words().label }}</span></h3>
           <p class="meta">{{ words().where }}</p>
         </div>
+        <!-- A popover that is a dialog has a visible Close (DESIGN.md, Overlays): a phone shows no outside to tap. -->
+        <button type="button" class="btn quiet icon pop-close" aria-label="Close" [attr.popovertarget]="popId" popovertargetaction="hide"><bt-icon name="x" /></button>
       </header>
       <dl class="facts">
         @if (mode() === 'waiting') {
