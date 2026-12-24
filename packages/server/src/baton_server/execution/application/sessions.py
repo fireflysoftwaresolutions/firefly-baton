@@ -791,6 +791,18 @@ class SessionService(ConsoleSessionStarter):
             activity_items=work.activity_items,
         )
 
+    async def renew_locks_after_commit(self, principal: Principal, work: SessionWork | None) -> None:
+        """A call of the session renews the locks of its work as its heartbeat does (R24.2), once the call's unit
+        commits, outside it (P4): each lock in a unit of coordination's own. A failure there is logged by pyfly and
+        never undoes the call. A session that works on no item and no branch asks coordination nothing."""
+        if work is None or not (work.worked or work.activity_items or work.branch):
+            return
+
+        async def renew() -> None:
+            await self.renew_locks(principal, work)
+
+        await after_commit(renew)
+
     async def change_hooks_state(self, principal: Principal, session_id: uuid.UUID, hooks_state: str) -> Session:
         session = await self.acting(principal, session_id)
         events = session.change_hooks_state(hooks_state)

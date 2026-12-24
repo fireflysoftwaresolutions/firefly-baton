@@ -6,14 +6,17 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
+from baton_protocol import ids
 from e2e.harness.errors import FeatureMissingError
+from e2e.harness.postgres import BatonDatabase
 from e2e.harness.world import Acme, DocumentSeat, Seat, document_seat
 from e2e.scenarios.steps import session_handle
+from e2e.scenarios.test_chat_first import ends_in
 from e2e.scenarios.test_document_handoff import claude_connectors, ok, open_session, revoke_connector  # noqa: F401
 from e2e.scenarios.test_work_without_git import WITH_LEDGER
 
@@ -60,12 +63,15 @@ def ana_cowork(acme: Acme, claude_connectors: None) -> Iterator[DocumentSeat]:
 
 
 @pytest.mark.criteria("AC-329")
-@pytest.mark.waits_for("execution")
+@pytest.mark.waits_for("work")
 async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_activities_of_anas_cowork_session(
-    acme: Acme, ana_cowork: DocumentSeat, policy: Any
+    acme: Acme, ana_cowork: DocumentSeat, policy: Any, baton_database: BatonDatabase
 ) -> None:
     """The renewal by the work's own activity, with no source and no branch; the lock's expiry 8 hours after its last
-    renewal is proved at the unit level (strategy, AC-329)."""
+    renewal is proved at the unit level (strategy, AC-329). The lock runs on database time and a call renews only a
+    lock that would gain more than five minutes (P4), so the hour Ana spends collecting sources passes by hand: the
+    lock's ``lease_end`` is moved to where that hour leaves it (``change_by_hand``), and her next call does the
+    rest."""
     project = ana_cowork.project
     policy(project.key, lock_hours=LOCK_HOURS)
     async with ana_cowork.connector() as claude:
@@ -84,6 +90,7 @@ async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_acti
         activity = ok(
             await claude.call("baton_activity_start", {"session": session, "item": item, "title": "Collect sources"})
         )
+        await ends_in(baton_database, ids.decode(taken["claim"], "clm"), timedelta(hours=LOCK_HOURS - 1))
         ok(
             await claude.call(
                 "baton_activity_record",
@@ -103,6 +110,8 @@ async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_acti
     if renewed["renewed_by"] is None:
         raise FeatureMissingError("a chat or Cowork session's calls do not renew the locks of the items it works on")
     assert renewed["renewed_by"] == "activity"
-    assert taken["last_renewed_at"] is None or _time(renewed["last_renewed_at"]) > _time(taken["last_renewed_at"])
     assert renewed["lease_end"]["seconds_remaining"] >= LOCK_HOURS * 3600 - 60
     assert renewed["claim"] == taken["claim"], "the same lock, renewed"
+    if "last_renewed_at" not in renewed:
+        raise FeatureMissingError("a work item lock does not say when it was last renewed")
+    assert taken.get("last_renewed_at") is None or _time(renewed["last_renewed_at"]) > _time(taken["last_renewed_at"])
