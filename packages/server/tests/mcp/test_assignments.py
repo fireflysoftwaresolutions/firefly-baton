@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from baton_server.integration.mcp.answers import framed_for_agents
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_assignments import Study, human, step_unit, unit
 from packages.server.tests.mcp.conftest import Running
@@ -38,7 +39,7 @@ async def test_an_agent_host_reads_its_persons_work_with_a_research_step_and_eve
 
     assert "baton_assignments" in {tool.name for tool in listed.tools}
     assert not answered.is_error, text_of(answered)
-    assert answered.structured_content == rest
+    assert answered.structured_content == framed_for_agents(rest)  # the REST body, each authored text in its frame
     assert [entry["unit"] for entry in rest["items"]] == [unit("ana1"), step_unit(research)]
     text = text_of(answered)
     assert "Desk research on EU interchange caps (pending; responsible Ana's" in text

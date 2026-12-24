@@ -1,5 +1,9 @@
 """What a tool answers: the structured content (the REST body), one text part, and the answer's ``_meta``.
 
+Hosts show the structured content to the model too, so every ``AuthoredText`` in it carries its frame in ``text`` as
+well as in ``framed``: text another person wrote reaches the model cleaned and framed as the text part has it, never
+as written. Only the live board's snapshot keeps the text as written, since the MCP App shows it to people.
+
 A refusal about the call's content (a conflict, a stale token, a forbidden action, arguments that break the input
 schema) is a tool result with ``isError: true`` whose structured content is ``{"problem": <the REST problem>}``,
 rendered by the same function as the REST problem advice; protocol errors are left for malformed requests
@@ -49,18 +53,41 @@ WAYS_ON_RESERVED = "Wait for it (baton_claim with wait) or pick other work."
 AS_OF_META = "io.firefly.baton/as_of"
 
 
+AUTHORED_KEYS = frozenset({"text", "author", "framed"})
+
+
+def framed_for_agents(value: Any) -> Any:
+    """``value`` with the ``text`` of every ``AuthoredText`` in it replaced by its ``framed``: the text as the model
+    may read it (control and invisible characters removed, the frame's marks escaped, wrapped with its author)."""
+    if isinstance(value, Mapping):
+        found = cast("Mapping[str, Any]", value)
+        if (
+            set(found) <= AUTHORED_KEYS
+            and {"text", "author"} <= set(found)
+            and isinstance(found.get("text"), str)
+            and isinstance(found.get("framed"), str)
+        ):
+            return {**found, "text": found["framed"]}
+        return {key: framed_for_agents(item) for key, item in found.items()}
+    if isinstance(value, list):
+        return [framed_for_agents(item) for item in cast("list[Any]", value)]
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ToolAnswer:
-    """A tool's answer before it is checked against the tool's output schema."""
+    """A tool's answer before it is checked against the tool's output schema. ``as_written`` keeps each
+    ``AuthoredText.text`` as its author wrote it, for the one answer the MCP App shows people (the board)."""
 
     body: Mapping[str, Any]
     text: str
     meta: Mapping[str, Any] = field(default_factory=dict[str, Any])
+    as_written: bool = False
 
     def result(self) -> types.CallToolResult:
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=self.text)],
-            structured_content=dict(self.body),
+            structured_content=dict(self.body) if self.as_written else framed_for_agents(self.body),
             is_error=False,
             _meta=dict(self.meta) if self.meta else None,
         )
@@ -263,7 +290,7 @@ def problem_text(problem: Mapping[str, Any]) -> str:
 def refusal(problem: Mapping[str, Any], meta: Mapping[str, Any] | None = None) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=problem_text(problem))],
-        structured_content={"problem": dict(problem)},
+        structured_content={"problem": framed_for_agents(problem)},
         is_error=True,
         _meta=dict(meta) if meta else None,
     )

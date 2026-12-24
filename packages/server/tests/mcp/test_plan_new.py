@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.integration.mcp.answers import framed_for_agents
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running
 from packages.server.tests.mcp.support import HOSTILE, MODERN, connected, http, problem, text_of
@@ -65,7 +66,7 @@ async def test_a_person_in_chat_saves_the_market_study_plan_and_a_replay_answers
     async with http(token) as client:
         read = await client.get(f"{application.url}/v1/plans/{plan['id']}")
     assert read.status_code == 200, read.text
-    assert read.json() == plan
+    assert framed_for_agents(read.json()) == plan
 
 
 async def test_a_plans_title_reaches_the_model_in_its_slot_and_the_body_it_sent_is_not_framed_back(

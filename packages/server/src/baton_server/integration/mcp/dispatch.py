@@ -274,7 +274,7 @@ class ToolDispatcher:
         budget = min(spec.text_budget, ANSWER_LIMIT)
         if len(answer.text) > budget:
             log.error("mcp_text_over_budget", tool=spec.name, length=len(answer.text), budget=budget)
-            return ToolAnswer(answer.body, answer.text[: budget - 1] + ELLIPSIS, answer.meta).result()
+            return dataclasses.replace(answer, text=answer.text[: budget - 1] + ELLIPSIS).result()
         return answer.result()
 
 

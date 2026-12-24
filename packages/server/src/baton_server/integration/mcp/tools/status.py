@@ -587,7 +587,8 @@ class StatusTools(ToolSet):
         listed_sessions = Listing(len(body["sessions"]), read_sessions, sessions.get("next_cursor") is not None)
         listed_claims = Listing(len(body["claims"]), read_claims, page.next_cursor is not None)
         text = board_text(body, call.spec.text_budget, listed_sessions, listed_claims)
-        return ToolAnswer(body, text, position_meta())
+        # The MCP App shows the snapshot's texts to people, so they stay as written; their frames are in ``framed``.
+        return ToolAnswer(body, text, position_meta(), as_written=True)
 
     async def _without_idle_direct(self, call: ToolCall, page: Mapping[str, Any]) -> dict[str, Any]:
         """The live sessions the board lists: a direct session (the person herself) only by getPresence's rule, a

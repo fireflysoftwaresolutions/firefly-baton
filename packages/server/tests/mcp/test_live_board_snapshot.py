@@ -23,6 +23,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from baton_server.inbox.application.bodies import InboxBodies
 from baton_server.inbox.application.services import InboxItemView
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.integration.mcp.answers import framed_for_agents
 from baton_server.integration.mcp.tools import status
 from baton_server.shared.kernel.text import frame
 from baton_server.work.application.api import WorkApi
@@ -178,7 +179,7 @@ async def test_the_board_and_who_name_the_step_a_session_runs_and_no_step_for_a_
         "more": 0,
     }
     assert {working, idle} <= {session["id"] for session in board["sessions"]}
-    assert board["run_steps"] == {working: step}
+    assert framed_for_agents(board["run_steps"]) == {working: step}  # the board keeps the goal as written
     rows = {row["session"]["id"]: row["run_step"] for row in who["sessions"]}
     assert (rows[working], rows[idle]) == (step, None)
 
