@@ -4,8 +4,10 @@ step's project."""
 
 import uuid
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.execution.application.assignments import AssigneeSpec, RoleChange
+from baton_server.execution.application.runs import TAKEN_FROM_YOU
 from baton_server.execution.domain.work import Step
 from baton_server.shared.kernel.assignment import Holder
 from packages.server.tests.unit.execution.test_step_assignment import refused
@@ -17,10 +19,10 @@ DANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000da7a")
 
 
 async def test_a_member_takes_the_teams_step_and_an_agent_whose_person_may_not_work_here_gets_no_step() -> None:
-    """AC-331 (in part: the other members of the team are not told that the step was taken, so the criterion's
-    inbox for every other member is not proved): "check the FR figures" is assigned to Research, Ben and Carla; Ben
-    takes it and is responsible at once; giving the next step to the agent of Dana Weiss, who may not work in the
-    project, is refused with 422 naming her, and that step stays unassigned."""
+    """AC-331: "check the FR figures" is assigned to Research, Ben and Carla; Ben takes it and is responsible at
+    once, and Carla, the team's other member, is told in her inbox that the step is now someone else's; giving the
+    next step to the agent of Dana Weiss, who may not work in the project, is refused with 422 naming her, and that
+    step stays unassigned."""
     world = World()
     world.identity.teams[RESEARCH] = {BEN, CARLA}
     owner, run_id, figures = await run_of(
@@ -46,5 +48,9 @@ async def test_a_member_takes_the_teams_step_and_an_agent_whose_person_may_not_w
 
     run = world.state.runs[run_id]
     assert (taken.taken, run.step(figures).responsible) == (True, Holder.person(BEN))
+    figures_ref = encode("stp", figures)
+    told = [(member, summary) for member, _, ref, summary in world.inbox.told if ref == figures_ref]
+    assert (CARLA, TAKEN_FROM_YOU) in told
+    assert (BEN, TAKEN_FROM_YOU) not in told
     assert (error.status, error.extensions["person"]["display_name"]) == (422, "Dana Weiss")
     assert run.step(section).responsible is None

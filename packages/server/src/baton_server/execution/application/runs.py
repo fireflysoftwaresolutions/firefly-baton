@@ -684,9 +684,10 @@ class RunService:
         await self._tell_from(principal.member_id, run, step, assignment)
 
     async def _tell_from(self, acting: uuid.UUID | None, run: ProgressRun, step: Step, assignment: Assignment) -> None:
-        """R54.6: the new responsible (each member of a team), the previous one, the accountable and the informed
-        people are told; a new accountable is told it answers for the step, once (R54.2); an agent's person gets its
-        entry, and nobody is told of their own change."""
+        """R54.6: the new responsible (each member of a team), the previous one (each member of a team, so a team's
+        other members see its step taken, R37.1), the accountable and the informed people are told; a new accountable
+        is told it answers for the step, once (R54.2); an agent's person gets its entry, and nobody is told of their
+        own change."""
         ref = encode("stp", step.id)
 
         async def notify(members: set[uuid.UUID], summary: str) -> None:
@@ -712,12 +713,15 @@ class RunService:
         elif new is not None and new.member_id is not None:
             receivers.add(new.member_id)
         await notify(receivers, ASSIGNED_TO_YOU)
-        if old is not None and old.member_id is not None and old.member_id not in receivers:
-            await notify({old.member_id}, TAKEN_FROM_YOU)
+        previous: set[uuid.UUID] = set()
+        if old is not None and old.kind is HolderKind.TEAM and old.team_id is not None:
+            previous |= set(await self._assignments.team_members(run.org_id, old.team_id))
+        elif old is not None and old.member_id is not None:
+            previous.add(old.member_id)
+        await notify(previous - receivers, TAKEN_FROM_YOU)
         followers = {assignment.accountable} if assignment.accountable not in (None, answers) else set[uuid.UUID]()
         followers |= {h.member_id for h in assignment.informed if h.kind is HolderKind.PERSON and h.member_id}
-        held = receivers | ({old.member_id} if old is not None and old.member_id else set[uuid.UUID]())
-        await notify(followers - held, HANDS_CHANGED)
+        await notify(followers - receivers - previous, HANDS_CHANGED)
 
     async def transition_step(
         self,
