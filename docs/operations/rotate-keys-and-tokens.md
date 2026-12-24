@@ -31,18 +31,41 @@ deployment has no key ring for client secrets."
    python3 -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b'=').decode())"
    ```
 
-2. Add it to the ring with a new id, and make it the active key, keeping the old key:
+2. Add it to the ring with a new id, keeping the old key active:
 
    ```text
    PYFLY_BATON_SECRETS_KEYS=k2026=<the old key>,k2027=<the new key>
+   PYFLY_BATON_SECRETS_ACTIVE_KEY=k2026
+   ```
+
+   Replace the replicas one at a time. Every replica can now open a secret the new key seals, so nothing the next
+   step seals fails to open on a replica that has not changed yet.
+
+3. Make the new key active, keeping the old key in the ring, and replace the replicas one at a time again:
+
+   ```text
    PYFLY_BATON_SECRETS_ACTIVE_KEY=k2027
    ```
 
-3. Replace the replicas one at a time. New secrets are sealed with the new key; existing ones still open with the
-   key that sealed them.
-4. Ask each organization's admins to enter their provider's client secret again on the console's **Sign-in** page
-   (**Change settings**, then **New client secret**). baton seals it under the new key; while the provider is on,
-   the new secret applies when its test sign-in passes. baton does not re-seal stored secrets by itself.
+   New secrets are sealed with the new key; existing ones still open with the key that sealed them.
+
+4. baton seals every stored secret again under the active key: the hourly job `SecretReseal.run` (at minute 50 on
+   the server's clock) opens each live and staged client secret that names another key and seals it again, one
+   organization at a time, and journals `identity_provider.secret_resealed` with the fields and the new key's id,
+   never the secret. Admins enter nothing again, and their pending changes and running tests still hold. To start
+   it at once after the last replica changed, run on the server host:
+
+   ```bash
+   baton-server job run SecretReseal.run
+   ```
+
+   While the replicas still differ in their active key, a run on one that has not changed seals secrets back under
+   the old key, which every replica still opens; the runs after the last replica changed seal them under the new
+   one. A run seals at most 200 providers; run it again, or let the next hours finish, until step 5 shows no row
+   under the old key. A secret that does not open (its key already left the ring) stays as it is, and the run logs "stored client secret does
+   not open; an admin enters it again" with the organization, the provider, the field and the key id; that
+   organization's admins enter their provider's client secret again on the console's **Sign-in** page.
+
 5. Check which keys still seal secrets, as the database's superuser (row-level security hides the rows from every
    baton role):
 

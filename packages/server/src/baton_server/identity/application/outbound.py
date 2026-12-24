@@ -269,6 +269,15 @@ class SecretSealer(Protocol):
         to_field: SecretField | None = None,
     ) -> SealedSecret: ...
 
+    @property
+    def active_key(self) -> str | None:
+        """The key new secrets are sealed under; None without a key ring."""
+        ...
+
+    def needs_rotation(self, sealed: SealedSecret) -> bool:
+        """The secret names a key other than the active one, so ``reseal`` would seal it again."""
+        ...
+
 
 class TxtLookup(Protocol):
     async def txt(self, name: str) -> tuple[str, ...] | None:

@@ -16,6 +16,8 @@ window of time consecutive runs do not overlap, so each notice and entry is writ
   (``sign_in_notices_sent``, revision 0053).
 - **Client secrets** (daily): 30 days before the secret's end date and on it, ``identity_provider.secret_ending``
   and a notice to every admin.
+- **Client secrets sealed again** (hourly, at :50): after a key rotation, each stored client secret that names
+  another key is sealed again under the active key, ``identity_provider.secret_resealed`` (``SecretReseal``).
 - **Identity link retention** (nightly, 03:25): the links whose 7 days ended before the organization's journal
   retention go, used, revoked or expired, each batch journaled as ``retention.state_removed`` (a link is tracked: its
   last version stays in history) with the reasons the admins wrote erased (the commitments kept); a legal hold keeps
@@ -27,6 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections import defaultdict
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from pyfly.container import service
@@ -37,6 +40,7 @@ from baton_protocol.ids import encode
 from baton_server.identity.application.authentication import _in_unit
 from baton_server.identity.application.identity_links import IdentityLinkService
 from baton_server.identity.application.org_sign_in import RefusalCount, SignInNoticeMarks, SignInRefusalCounts
+from baton_server.identity.application.outbound import SecretSealer
 from baton_server.identity.application.ports import (
     IdentityProviderRepository,
     MemberNotices,
@@ -44,6 +48,7 @@ from baton_server.identity.application.ports import (
     OrganizationRepository,
 )
 from baton_server.identity.application.window_notices import WindowNotices
+from baton_server.identity.domain.sign_in_policy import SealedSecret, SecretUnreadable
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -51,12 +56,16 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.maintenance import EndedIdentityLinks
+from baton_server.shared.persistence.retryable import sqlstate
 
 HOUR = dt.timedelta(hours=1)
 SECRET_NOTICE_DAYS = 30
 REQUEST_ID = "job-sign-in-refusals"
 WINDOW_REQUEST_ID = "job-sign-in-window"
 SECRET_REQUEST_ID = "job-sign-in-secrets"  # noqa: S105 - a request id, not a secret
+RESEAL_REQUEST_ID = "job-secret-reseal"
+RESEAL_PER_RUN = 200
+"""At most 200 providers written a run; the rest are sealed again by the next runs, an hour apart."""
 LINK_RETENTION_REQUEST_ID = "job-identity-link-retention"
 LINK_RETENTION_BATCH = 1000
 LINK_RETENTION_BATCHES_PER_RUN = 100
@@ -260,6 +269,117 @@ class SecretEndingNotices:
             summary=summary,
             ref_type="identity_provider",
             ref_id=encode("idp", provider.id),
+        )
+        return 1
+
+
+# -- client secrets sealed again after a key rotation (hourly) --------------------------------------------------------
+
+
+@service
+class SecretReseal:
+    """Seals each stored client secret that names another key again under the active key (ADR 0049 decision 8,
+    D822), so the old key can leave the ring.
+
+    One organization per unit: its provider is read, and only when a secret names another key is its row locked
+    ``FOR UPDATE``, each secret opened and sealed again (``SecretSealer.reseal``, the same field, end date and time
+    set), the row saved against the version it was read at (the version stays: nothing an admin sees changes), and
+    ``identity_provider.secret_resealed`` journaled in the same unit with the fields and the key id, never the secret,
+    its last 4 characters or a ciphertext. A secret already under the active key is left alone, so a second run
+    writes nothing. A secret that does not open (its key left the ring) stays as stored and is logged by provider,
+    field and key id; the runbook's check still finds it. A run writes at most ``per_run`` providers; the next run
+    goes on. ``baton-server job run SecretReseal.run`` runs it at once after a rotation."""
+
+    per_run = RESEAL_PER_RUN
+
+    def __init__(
+        self,
+        organizations: OrganizationRepository,
+        providers: IdentityProviderRepository,
+        sealer: SecretSealer,
+        journal: Journal,
+    ) -> None:
+        self._organizations = organizations
+        self._providers = providers
+        self._sealer = sealer
+        self._journal = journal
+
+    @scheduled(cron="50 * * * *", lock="baton.secret-reseal", lock_ttl=dt.timedelta(minutes=50))
+    async def run(self) -> int:
+        """Every organization, oldest id first; returns how many providers were sealed again."""
+        if self._sealer.active_key is None:
+            return 0
+        organizations = await _in_unit(
+            TransactionSettings.resolver(RESEAL_REQUEST_ID), self._organizations.list_ids, read_only=True
+        )
+
+        async def unit(org_id: uuid.UUID) -> int:
+            return await _in_unit(TransactionSettings.system(org_id, RESEAL_REQUEST_ID), lambda: self.once(org_id))
+
+        return await self.sweep(organizations, unit)
+
+    async def sweep(self, org_ids: Sequence[uuid.UUID], unit: Callable[[uuid.UUID], Awaitable[int]]) -> int:
+        """``unit`` for each organization until ``per_run`` providers were written. A failure in one organization is
+        logged by its class and SQLSTATE only (a driver's message or a traceback can carry column values, D816) and
+        the sweep goes on."""
+        written = 0
+        for org_id in org_ids:
+            if written >= self.per_run:
+                break
+            try:
+                written += await unit(org_id)
+            except Exception as error:
+                _log.error(
+                    "client secret reseal failed",
+                    org_id=str(org_id),
+                    error=type(error).__name__,
+                    sqlstate=sqlstate(error),
+                )
+        return written
+
+    def _stale(self, secret: SealedSecret | None) -> bool:
+        return secret is not None and self._sealer.needs_rotation(secret)
+
+    async def once(self, org_id: uuid.UUID) -> int:
+        """In the organization's unit: its provider's secrets sealed again and journaled; 1 when it was written."""
+        stored = await self._providers.current(org_id)
+        found = stored.provider if stored is not None else None
+        if found is None or found.live is None:
+            return 0
+        staged = found.staged.secret if found.staged is not None else None
+        if not (self._stale(found.live.secret) or self._stale(staged)):
+            return 0
+        locked = await self._providers.lock(org_id, found.id)
+        if locked is None:
+            return 0
+        provider = locked.provider
+        based_on = provider.version
+
+        def sealed_again(secret: SealedSecret) -> SealedSecret | None:
+            if not self._sealer.needs_rotation(secret):
+                return None
+            try:
+                return self._sealer.reseal(secret, org_id=org_id, provider_id=provider.id)
+            except SecretUnreadable:
+                _log.warning(
+                    "stored client secret does not open; an admin enters it again",
+                    org_id=str(org_id),
+                    provider_id=str(provider.id),
+                    field=secret.field.value,
+                    key_id=secret.key_id,
+                )
+                return None
+
+        fields = provider.reseal_secrets(sealed_again)
+        if not fields:
+            return 0
+        await self._providers.save(provider, based_on)
+        payload: dict[str, Any] = {"fields": [field.value for field in fields], "key_id": self._sealer.active_key}
+        await self._journal.record(
+            org_id,
+            ChainRef.organization(org_id),
+            [EntryDraft("identity_provider.secret_resealed", "identity_provider", provider.id, payload)],
+            Attribution.system(org_id),
         )
         return 1
 

@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from pyfly.domain import AggregateRoot, ValueObject
@@ -183,6 +184,36 @@ class IdentityProvider(AggregateRoot[uuid.UUID]):
         self.live = self.staged
         self.staged = self.staged_at = self.staged_version = None
         self.reseal_staged_secret = self.live is not None and not self.live.secret.live_field
+
+    def reseal_secrets(self, sealed_again: Callable[[SealedSecret], SealedSecret | None]) -> tuple[SecretField, ...]:
+        """The stored secrets sealed again after a key rotation; answers the fields sealed again, sorted.
+
+        ``sealed_again`` answers a secret under the active key, or None to keep it as stored (already under the
+        active key, or it does not open). The live secret and a staged secret of its own are each offered once;
+        staged settings that keep the live secret take the live secret's new ciphertext, so they stay exactly the
+        live secret. Nothing an admin sees changes (the last 4 characters, the end date, when it was set), and
+        neither does the version, so an admin's pending change and a running test still hold."""
+        live = self.live
+        if self.status is ProviderStatus.REMOVED or live is None:
+            return ()
+        fields: list[SecretField] = []
+        new_live = sealed_again(live.secret)
+        if new_live is not None:
+            self.live = replace(live, secret=new_live)
+            fields.append(SecretField.CLIENT_SECRET)
+        staged = self.staged
+        if staged is not None and staged.secret.live_field:
+            if new_live is not None:
+                kept = replace(
+                    staged.secret, ciphertext=new_live.ciphertext, nonce=new_live.nonce, key_id=new_live.key_id
+                )
+                self.staged = replace(staged, secret=kept)
+        elif staged is not None:
+            new_staged = sealed_again(staged.secret)
+            if new_staged is not None:
+                self.staged = replace(staged, secret=new_staged)
+                fields.append(SecretField.STAGED_CLIENT_SECRET)
+        return tuple(sorted(fields))
 
     def turn_on(self, now: dt.datetime) -> None:
         """Only after a passing test of the live settings within 24 hours (D299)."""
