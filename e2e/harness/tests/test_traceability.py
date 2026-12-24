@@ -37,7 +37,15 @@ ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24", "AC-423", "AC-444", "AC-445
 # Every v1 criterion, named or open (D903): the requirements live outside the repository, so CI reads this list.
 V1_CRITERIA = REPO_ROOT / "e2e" / "harness" / "v1_criteria.txt"
 # The test files that may name a criterion: the server's and the CLI's tests, the end-to-end suite, the console's specs.
-TEST_FILES = ("packages/*/tests/**/*.py", "e2e/**/*.py", "console/projects/**/*.spec.ts", "console/e2e/**/*.spec.ts")
+# Only test files count: a helper's docstring (e2e/harness/postgres.py) names no proof.
+TEST_FILES = (
+    "packages/*/tests/**/test_*.py",
+    "e2e/**/test_*.py",
+    "console/projects/**/*.spec.ts",
+    "console/e2e/**/*.spec.ts",
+)
+# A map row in any other state keeps its criterion open: the maps' proved states are these.
+MAP_PROVED = frozenset({"written", "proved"})
 # An id a test names, unless the test says it proves it only in part: "AC-12 (in part: the export)".
 _ID = re.compile(r"\bAC-(\d+)\b(?! \(in part)")
 _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
@@ -194,16 +202,50 @@ def test_every_test_the_sign_in_map_names_exists() -> None:
     assert missing == []
 
 
+def without_waiting_tests(text: str) -> str:
+    """A Python test file's text without its tests marked ``waits_for``: a scenario that waits for a fix proves
+    nothing yet, whatever ids it names."""
+    lines = text.splitlines()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and any(
+            ast.unparse(decorator).split("(")[0].endswith("mark.waits_for") for decorator in node.decorator_list
+        ):
+            first = min(decorator.lineno for decorator in node.decorator_list)
+            for number in range(first - 1, node.end_lineno or node.lineno):
+                lines[number] = ""
+    return "\n".join(lines)
+
+
 def named_criteria(root: Path = REPO_ROOT) -> set[str]:
     """Every AC id a test file names: in a criteria marker, a docstring, a test's title or a comment. An id tagged
-    "(in part: …)" does not count, nor do this file and the map documents."""
+    "(in part: …)" does not count, nor does one inside a test that waits for a fix, nor this file and the maps."""
     found: set[str] = set()
     for pattern in TEST_FILES:
         for path in root.glob(pattern):
             if "node_modules" in path.parts or path.name == Path(__file__).name:
                 continue
-            found |= {f"AC-{number}" for number in _ID.findall(path.read_text(encoding="utf-8"))}
+            text = path.read_text(encoding="utf-8")
+            found |= {
+                f"AC-{number}" for number in _ID.findall(without_waiting_tests(text) if path.suffix == ".py" else text)
+            }
     return found
+
+
+def map_states(*documents: str) -> dict[str, set[str]]:
+    """Each criterion's states in the maps' rows: the third cell of the [e2e] map's rows, the fifth of the others."""
+    states: dict[str, set[str]] = {}
+    for text in documents:
+        for line in text.splitlines():
+            if found := re.match(r"^\| (AC-\d+) \|", line):
+                cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                states.setdefault(found.group(1), set()).add(cells[2] if len(cells) == 4 else cells[4])
+    return states
+
+
+def held_open_by_the_maps(*documents: str) -> set[str]:
+    """The criteria a map row keeps open: in part, planned, waiting, red or missing in any row."""
+    texts = documents or (STRATEGY.read_text(encoding="utf-8"), SIGN_IN_MAP.read_text(encoding="utf-8"))
+    return {identifier for identifier, states in map_states(*texts).items() if states - MAP_PROVED}
 
 
 def v1_criteria(document: Path = V1_CRITERIA) -> dict[str, str]:
@@ -222,7 +264,7 @@ def test_every_v1_criterion_a_test_names_is_marked_named_and_every_other_open() 
     named by a test, so a renamed or deleted test cannot leave a criterion counted as covered."""
     states = v1_criteria()
     assert set(states.values()) <= {"named", "open"}
-    named = named_criteria()
+    named = named_criteria() - held_open_by_the_maps()
     wrong = {identifier: state for identifier, state in states.items() if (identifier in named) != (state == "named")}
     assert wrong == {}
 
@@ -245,8 +287,26 @@ def test_a_test_file_naming_an_id_counts_and_this_file_does_not(tmp_path: Path) 
     (root / "console" / "e2e").mkdir(parents=True)
     (root / "console" / "e2e" / "x.spec.ts").write_text("test('AC-9 shows', () => {});\n", encoding="utf-8")
     (root / "console" / "e2e" / "notes.md").write_text("AC-10\n", encoding="utf-8")
+    (root / "e2e" / "harness" / "postgres.py").write_text('"""AC-13: a helper, not a test."""\n', encoding="utf-8")
+    (tests / "fakes.py").write_text('"""AC-16: a fake, not a test."""\n', encoding="utf-8")
+    waiting = '@pytest.mark.waits_for("B-1")\ndef test_w():\n    """AC-14."""\n\n\ndef test_x():\n    """AC-15."""\n'
+    (root / "e2e" / "test_waits.py").write_text(waiting, encoding="utf-8")
 
-    assert named_criteria(root) == {"AC-7", "AC-70", "AC-9", "AC-12"}
+    assert named_criteria(root) == {"AC-7", "AC-70", "AC-9", "AC-12", "AC-15"}
+
+
+def test_a_map_row_that_is_not_proved_keeps_its_criterion_open() -> None:
+    strategy = "\n".join(
+        [
+            "| AC-1 | `e2e/a.py::t` | written | Backend |",
+            "| AC-2 | `e2e/a.py::t` | written, waits | Backend |",
+            "| AC-3 | R1 | `packages/x.py::t` | unit | proved | |",
+            "| AC-4 | R1 | `packages/x.py::t` | unit | in part | the export |",
+            "| AC-5 | `e2e/a.py::t` | planned | Backend |",
+        ]
+    )
+    sign_in = "| AC-6 | R1 | `e2e/b.py::t` | e2e | red | B-1 |\n| AC-3 | R1 | `e2e/b.py::t` | e2e | proved | |"
+    assert held_open_by_the_maps(strategy, sign_in) == {"AC-2", "AC-4", "AC-5", "AC-6"}
 
 
 def other_rows(text: str | None = None) -> dict[str, str]:

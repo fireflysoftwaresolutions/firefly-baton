@@ -9,7 +9,7 @@ AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	open	An unbound repository is not coordinated
 AC-6	open	Starting an activity starts its work item
 AC-7	open	A transition the state machine forbids is refused
-AC-8	named	Named resources conflict like files
+AC-8	open	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison
 AC-10	open	The default branch scope covers every branch
 AC-11	open	Heartbeats renew a lease without changing its token
@@ -57,7 +57,7 @@ AC-52	open	The MCP server offers the tools and the briefing
 AC-53	named	[e2e] MCP and REST give the same conflict answer
 AC-54	named	An MCP client without a token is told how to authenticate
 AC-55	named	A retried claim with the same key changes nothing
-AC-56	named	[e2e] Session start registers and briefs
+AC-56	open	[e2e] Session start registers and briefs
 AC-57	open	Post-tool records hold metadata; reads send nothing
 AC-58	open	A move checks both paths
 AC-59	open	A rebase creates no claims
@@ -82,7 +82,7 @@ AC-77	named	Tokens are stored only as hashes
 AC-78	open	A contributor cannot change policy
 AC-79	open	An agent never has more rights than its member
 AC-80	open	Self-approval is refused
-AC-81	named	[e2e] The end-to-end suite runs in CI
+AC-81	open	[e2e] The end-to-end suite runs in CI
 AC-84	open	A standup respects the reader's time zone
 AC-85	named	Parallel sessions are not counted twice
 AC-86	open	The project registry holds devkit's fields
@@ -156,7 +156,7 @@ AC-154	open	Imported history survives the first retention run
 AC-155	named	[e2e] devkit's parity operations pass their contract tests
 AC-156	open	A one-member organization's agent approvals are labeled
 AC-157	named	A figure over fewer than 3 people shows no number
-AC-159	named	[e2e] An unauthenticated connector call is told where to sign in
+AC-159	open	[e2e] An unauthenticated connector call is told where to sign in
 AC-160	named	[e2e] The reference client signs in with PKCE; a token for another audience is refused
 AC-161	named	[e2e] A chat agent's claim is attributed to its connector
 AC-162	named	A connector session survives a quiet chat
@@ -272,7 +272,7 @@ AC-272	open	A template is checked as it is typed and says what changes before it
 AC-273	open	Organization definitions and project playbooks both need a fresh sign-in
 AC-274	open	A version is withdrawn only by a newer one that fixes it
 AC-275	open	A playbook that drops its type's requirement is not published
-AC-276	named	[e2e] The approver approves a step from the console inbox against its evidence
+AC-276	open	[e2e] The approver approves a step from the console inbox against its evidence
 AC-277	open	A rejection sends the run back with its reason
 AC-278	named	From a chat the approver approves through the confirmed tool; nothing else answers it
 AC-279	open	The CLI binds sources, adds corpus entries and sets capabilities
@@ -293,7 +293,7 @@ AC-293	open	The consulted and the informed are told, and nothing waits for them
 AC-294	named	[e2e] Replacing a responsible needs a reason, is journaled and tells everyone involved
 AC-296	open	Work in progress changes hands only by handing it over
 AC-297	open	An agent assigns the steps of its own run, and no one else's
-AC-298	named	[e2e] A distribution by capability and load is previewed before it applies
+AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
 AC-299	open	A stale preview is refused and nothing applies
 AC-300	open	A distribution never touches work in progress
 AC-301	open	An agent previews a distribution, and its person applies it
@@ -319,12 +319,12 @@ AC-320	open	A project with work in flight is not archived
 AC-321	open	Milestones track their items
 AC-322	open	A due date falls due in the project's time zone
 AC-323	open	Project settings belong to maintainers, and policy needs a fresh sign-in
-AC-324	named	[e2e] A lead manages the team in the console with a fresh sign-in, never through an agent
+AC-324	open	[e2e] A lead manages the team in the console with a fresh sign-in, never through an agent
 AC-325	open	A team keeps a lead
 AC-326	named	Leaving a team hands the open work over
-AC-327	named	[e2e] The team view shows each person with their agents, availability and load
+AC-327	open	[e2e] The team view shows each person with their agents, availability and load
 AC-328	open	Away people are offered no work, and their notes stay private
-AC-329	named	[e2e] The lock of work that is not code renews while the work goes on
+AC-329	open	[e2e] The lock of work that is not code renews while the work goes on
 AC-330	open	devkit's crew roles map to step roles, and no agent is accountable
 AC-331	open	A team takes its work, and an agent needs a person who may work in the project
 AC-332	open	Steps take the plan's default accountable, or the run's owner
@@ -376,7 +376,7 @@ AC-378	named	[e2e] Groups map to teams, and only mapped memberships change
 AC-379	named	A provider that sends no groups, or too many, changes no team
 AC-380	named	[e2e] Requiring the provider keeps a break-glass way in
 AC-381	named	[e2e] A person who has not signed in through the provider loses the device's access until they do
-AC-382	named	The CLI and a chat reach the same provider as the console
+AC-382	open	The CLI and a chat reach the same provider as the console
 AC-383	named	A domain belongs to one organization
 AC-384	open	The stand-ins prove the rules, and the real tenants are recorded
 AC-385	named	Every organization sign-in checks its token, and each refusal is journaled within a bound
@@ -456,7 +456,7 @@ AC-458	named	A briefing read records no recall and takes no past moment
 AC-459	named	The briefing lists 3 other live sessions
 AC-460	named	A shared handoff repository imports only the importer's own machines
 AC-461	named	An imported audit record belongs to its chain's member
-AC-462	named	A replay's outage start is never more than 7 days old
+AC-462	open	A replay's outage start is never more than 7 days old
 AC-463	named	A data export that keeps failing ends failed, and the member is told
 AC-464	named	My agents never hides an agent
 AC-465	named	In use names a stale holder first, now only
