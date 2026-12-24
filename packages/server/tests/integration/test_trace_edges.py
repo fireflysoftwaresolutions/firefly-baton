@@ -400,11 +400,18 @@ async def test_a_both_way_walk_pages_each_edge_once_at_its_smallest_depth_even_b
     frontiers: list[set[tuple[str, str]]] = []
     step = SqlTraceGraph._walk_step
 
-    def recorded(org_id: uuid.UUID, query: WalkQuery, frontier: Sequence[tuple[str, str]], *more: Any) -> Any:
+    def recorded(
+        self: SqlTraceGraph,
+        org_id: uuid.UUID,
+        query: WalkQuery,
+        frontier: Sequence[tuple[str, str]],
+        *more: Any,
+        **keywords: Any,
+    ) -> Any:
         frontiers.append(set(frontier))
-        return step(org_id, query, frontier, *more)
+        return step(self, org_id, query, frontier, *more, **keywords)
 
-    monkeypatch.setattr(SqlTraceGraph, "_walk_step", staticmethod(recorded))
+    monkeypatch.setattr(SqlTraceGraph, "_walk_step", recorded)
     query = WalkQuery((NodeRef.parse(f"{s[0]}:{s[1]}"),), Direction.BOTH, 3)
 
     async def page(cursor: str | None) -> Any:
