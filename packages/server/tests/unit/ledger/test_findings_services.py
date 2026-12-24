@@ -23,13 +23,15 @@ from baton_server.ledger.application.commands import (
     RecordCheck,
     RecordFinding,
     RecordResult,
+    WalkTrace,
 )
-from baton_server.ledger.application.views import FindingView
+from baton_server.ledger.application.views import FindingView, TraceView
 from baton_server.ledger.domain.approvals import EvidenceKind, Verdict
 from baton_server.ledger.domain.findings import CitationOutcome, CitationTarget, NewCitation, Quote, quote_sha256
 from baton_server.ledger.domain.marks import MarkKind
+from baton_server.ledger.domain.refs import NodeRef, source_key
 from baton_server.ledger.domain.results import DatasetRef, ResultDetails, ResultKind
-from baton_server.shared.kernel.errors import Conflict, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from packages.server.tests.unit.ledger.test_ledger_services import (
     ANA,
@@ -38,6 +40,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     BENS_SESSION,
     CARA,
     ORG,
+    OUTSIDER,
     STEP,
     Harness,
     principal,
@@ -223,6 +226,34 @@ async def test_findings_are_listed_by_the_source_they_cite(harness: Harness) -> 
     )
     assert [f.finding.id for f in listed.items] == [view.finding.id]
     assert [f.finding.id for f in by_doi.items] == [view.finding.id]
+
+
+# -- the trace of a cited source --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("named_by", ["address", "node"])
+async def test_a_walk_starts_at_a_cited_source_for_a_reader_who_may_see_a_finding_that_cites_it(
+    harness: Harness, named_by: str
+) -> None:
+    """R44.6: from a source URI to every finding that used it. The walk starts at the source's ``uri`` node, named by
+    the cited address or by the node a walk shows; for a reader who may see no finding that cites it, and for an
+    address nobody cited, there is no such node (404)."""
+    view = await record_finding(harness)
+    source = NodeRef.source(source_key(uri=PAGE))
+    node = f"uri:{PAGE}" if named_by == "address" else str(source)
+
+    async def walk(who: uuid.UUID, start: str) -> TraceView:
+        return await harness.trace.walk(
+            WalkTrace(principal(who), start, PageRequest.of(50, None), direction="down", hops=2)
+        )
+
+    walked = await walk(CARA, node)
+
+    assert walked.start.ref == source
+    assert view.finding.node in {n.ref for n in walked.nodes}
+    for who, start in ((OUTSIDER, node), (CARA, "uri:https://stats.example.org/heat-pumps/2024")):
+        with pytest.raises(NotFound):
+            await walk(who, start)
 
 
 # -- fact checks and marks --------------------------------------------------------------------------------------

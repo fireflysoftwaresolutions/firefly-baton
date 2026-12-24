@@ -47,6 +47,7 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft
 from baton_server.shared.kernel.ids import decode, uuid7
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, Scope
 from baton_server.work.application.api import ItemDirectory
 
@@ -265,6 +266,21 @@ class TraceService:
             raise NotFound("node")
         return nodes
 
+    async def _cited_sources(
+        self, org_id: uuid.UUID, starts: Collection[NodeRef], visible: frozenset[uuid.UUID], query: WalkTrace
+    ) -> dict[NodeRef, NodeView]:
+        """A source outside baton (a ``uri`` node) has no record to describe: a walk starts there when an edge the
+        reader may see leads to it, a citation of a finding the reader may see quoted from it (R44.6). It is shown
+        by its id, as a walk that reaches it shows it."""
+        found: dict[NodeRef, NodeView] = {}
+        for ref in starts:
+            if ref.type is not NodeType.URI:
+                continue
+            into = WalkQuery((ref,), Direction.DOWN, 1, visible_projects=visible)
+            if (await self._graph.walk(org_id, into, PageRequest.of(1, None), moment=query.moment)).items:
+                found[ref] = NodeView(ref, ref.id)
+        return found
+
     async def walk(self, query: WalkTrace) -> TraceView:
         principal = query.principal
         require_scope(principal, Scope.READ)
@@ -273,10 +289,11 @@ class TraceService:
         direction = parse_enum(Direction, query.direction, "/direction")
         relations = frozenset(parse_enum(Relation, value, "/relation") for value in query.relations)
         starts = await self._starts(principal, WalkStart.parse(query.node))
+        visible = frozenset(await self._access.roles(principal))
         start_views = await self.describe(principal, starts)
+        start_views.update(await self._cited_sources(principal.org_id, starts, visible, query))
         if starts[0] not in start_views:
             raise NotFound("node")
-        visible = frozenset(await self._access.roles(principal))
 
         async def unseen(reached: frozenset[NodeRef]) -> frozenset[NodeRef]:
             """The records of ``reached`` the reader may not see: the walk goes no further through them."""

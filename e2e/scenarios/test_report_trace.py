@@ -31,7 +31,6 @@ def ids(walk: dict[str, Any], kind: str) -> set[str]:
 
 
 @pytest.mark.criteria("AC-212")
-@pytest.mark.waits_for("ledger")
 def test_a_report_by_ana_from_ben_and_anas_findings_traces_each_one_and_bens_approval_lists_his_three(
     acme: Acme, ana: Seat, ben: Seat
 ) -> None:
