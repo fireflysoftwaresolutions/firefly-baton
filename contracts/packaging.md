@@ -313,7 +313,9 @@ line, so a truncated download runs nothing:
 1. For its own calls it drops every `UV_*` and `PIP_*` variable, and it runs uv with `--no-config`, so no setting of
    the person's or an agent's can turn off hashes, allow an sdist, or name another index.
 2. It checks its own settings (`BATON_ACTION`, `BATON_NO_MODIFY_PATH`, `BATON_PYPI_MIRROR`, and `BATON_INSTALL_DIR`
-   and `BATON_BIN_DIR` as absolute paths without quoting characters) and refuses a wrong one (exit 2).
+   and `BATON_BIN_DIR` as absolute paths without quoting characters) and refuses a wrong one (exit 2). It also
+   refuses a `<root>` that exists, is not empty, and holds neither `cli/current` nor `.baton-install` (exit 2), so
+   the marker is never written into a folder that holds other files, such as the home folder.
 3. A `baton` in `<bin>` that the script did not write (one from `uv tool` or pipx) stops it before any download or
    change, with the command that removes that one (exit 6).
 4. It refuses a platform outside the table (exit 3), a system with no tool to check SHA-256 hashes (exit 3), and one
@@ -358,7 +360,7 @@ Settings, all optional:
 
 | Variable | Effect |
 | --- | --- |
-| `BATON_INSTALL_DIR` | `<root>` instead of the default (cloud setups use `/opt/firefly-baton`) |
+| `BATON_INSTALL_DIR` | `<root>` instead of the default (cloud setups use `/opt/firefly-baton`). It must be a new or empty folder, or a baton root (one with `cli/current` or `.baton-install`); a folder that holds other files stops the install with exit 2, and nothing is written |
 | `BATON_BIN_DIR` | `<bin>` instead of the default (cloud setups use `/usr/local/bin`) |
 | `BATON_NO_MODIFY_PATH=1` | Never changes a profile or the user's `Path` |
 | `BATON_PYPI_MIRROR` | An `https://` index URL for third-party packages, for organizations that mirror PyPI; every file is still checked by hash, and baton's own files still come from the release. Another scheme is refused (exit 2) |
@@ -373,7 +375,7 @@ break. Each must also be an absolute path.
 | --- | --- |
 | 0 | Installed, already installed, or uninstalled |
 | 1 | A download failed, or `install.sh` finds no curl; the message names the host to allow, or curl |
-| 2 | A setting has a wrong value, or the uninstall's `<root>` is not a folder the script wrote |
+| 2 | A setting has a wrong value, the install's `<root>` holds files and no baton installation, or the uninstall's `<root>` is not a folder the script wrote |
 | 3 | The platform is not in the table |
 | 4 | The hash of uv's archive or of the requirements file differs; nothing changed |
 | 5 | The install or its check failed; the current install is kept |
@@ -457,6 +459,12 @@ so a re-run of a published release pushes, signs and attests nothing; the draft 
 error other than `release not found`.
 
 ## Changelog
+
+### 2026-12-24: the install's folder check
+
+- **Added:** the install scripts refuse a `BATON_INSTALL_DIR` that exists, is not empty and holds neither
+  `cli/current` nor `.baton-install` (exit 2, nothing written), so a later uninstall never removes a shared folder's
+  own `cli`, `uv` and `python`; an empty or new folder and an existing baton root install as before.
 
 ### 2026-12-24: the uninstall's marker, curl only, and the release state before the image
 
