@@ -511,7 +511,7 @@ class ConsoleLoginService:
             return member, "group", organization.default_team_id
         raise SignInRefused(
             "You have no invitation to this organization; ask an admin.",
-            slug=ProblemType.ACCESS_DENIED,
+            slug=ProblemType.INVITATION_REQUIRED,
             reason=RefusalReason.NOT_A_MEMBER,
         )
 

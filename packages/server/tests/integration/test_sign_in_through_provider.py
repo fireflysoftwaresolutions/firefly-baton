@@ -278,6 +278,25 @@ async def test_an_identity_with_a_members_verified_email_joins_nobody_and_names_
     assert members == 1, "nobody joined"
 
 
+async def test_an_identity_that_nothing_lets_join_is_asked_for_an_invitation(
+    baton: Any, context: Any, world: World, organization: Any
+) -> None:
+    """No member, open invitation, verified domain or mapped group lets it in: the console asks for an invitation."""
+    _, provider_id = await on_provider(baton, world, organization)
+    service = signs(world, Notices(), WorkSessions())
+    attempt = attempt_for(organization, provider_id, await now(organization))
+    issuer = f"https://login.{organization.slug}.test"
+    claims = await claims_for(organization, attempt, issuer, sub="nora-sub", email=f"nora@{organization.slug}.test")
+
+    refusal = await refused(service, organization, attempt, claims)
+
+    assert (refusal.code, refusal.reason, refusal.member_id) == (
+        ProblemType.INVITATION_REQUIRED.value,
+        RefusalReason.NOT_A_MEMBER,
+        None,
+    )
+
+
 async def test_an_id_token_for_another_application_is_refused_as_audience_and_names_nobody(
     baton: Any, context: Any, world: World, organization: Any
 ) -> None:

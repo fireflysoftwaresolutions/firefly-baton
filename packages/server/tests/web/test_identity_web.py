@@ -370,12 +370,13 @@ def test_a_replayed_callback_sets_no_cookie_and_names_the_problem(sign_in: SignI
     assert_only_the_login_cookie_cleared(response)
 
 
-def test_a_sign_in_without_an_invitation_is_access_denied(sign_in: SignIn) -> None:
+def test_a_sign_in_without_an_invitation_is_asked_for_one(sign_in: SignIn) -> None:
+    """The console says "Ask an Acme admin for an invitation." for this slug (R61.6, AC-428), never access denied."""
     state = _start(sign_in)
     attempt = sign_in.world.attempts.rows[state]
     sign_in.world.provider.claims = sign_in.world.claims(attempt.nonce, email="stranger@example.org")
     response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
-    assert response.headers["location"] == "/sign-in?problem=access-denied"
+    assert response.headers["location"].split("&")[0] == "/sign-in?problem=invitation-required"
     assert_only_the_login_cookie_cleared(response)
 
 

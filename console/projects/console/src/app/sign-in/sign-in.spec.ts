@@ -51,6 +51,17 @@ describe('SignIn', () => {
     );
   });
 
+  // AC-428 (in part: the invitation's withdrawal and its journal entry are the server's tests): the refused sign-in's words
+  it('asks a reader no invitation lets in for one, naming the organization as getMeta does when the address names it, else by the slug', async () => {
+    const notice = async (url: string) => visibleText((await render(url)).querySelector('bt-banner'));
+    expect(await notice('/sign-in?problem=invitation-required&org=acme')).toBe('You are not a member of Acme Ask an Acme admin for an invitation.');
+    TestBed.resetTestingModule();
+    // A slug getMeta does not name reads as sent, so the page never tells whether an organization has it.
+    expect(await notice('/sign-in?problem=invitation-required&org=globex')).toBe('You are not a member of globex Ask an admin of globex for an invitation.');
+    TestBed.resetTestingModule();
+    expect(await notice('/sign-in?problem=invitation-required')).toBe('You are not a member of an organization here Ask an admin of your organization for an invitation.');
+  });
+
   it('says baton is not answering and keeps the button off', async () => {
     const element = await render('/sign-in', {type: 'x/unavailable', title: 'unavailable', status: 503}, 503);
     expect(visibleText(element.querySelector('bt-banner'))).toBe('baton is not answering Your agents keep working. Try again in a moment.');

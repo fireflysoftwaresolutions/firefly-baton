@@ -92,6 +92,7 @@ CLI_CLIENT = "baton-cli"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 _SIGN_IN_PROBLEM_OF = {
     ProblemType.MEMBERSHIP_INACTIVE.value: ProblemType.MEMBERSHIP_INACTIVE.value,
+    ProblemType.INVITATION_REQUIRED.value: ProblemType.INVITATION_REQUIRED.value,
     ProblemType.UNAUTHORIZED.value: ProblemType.EXPIRED_TOKEN.value,
     ProblemType.VALIDATION.value: ProblemType.BAD_REQUEST.value,
     ProblemType.BAD_REQUEST.value: ProblemType.BAD_REQUEST.value,
@@ -100,7 +101,7 @@ _SIGN_IN_PROBLEM_OF = {
     ProblemType.LINK_REQUIRED.value: ProblemType.LINK_REQUIRED.value,
     ProblemType.TRANSITION_NOT_ALLOWED.value: ProblemType.TRANSITION_NOT_ALLOWED.value,
 }
-"""The slug a refused sign-in redirects with; anything else, a missing invitation included, is ``access-denied``."""
+"""The slug a refused sign-in redirects with; anything else is ``access-denied``."""
 TESTED_PAGE = "/org/sign-in/tested"
 _PROVIDER_ERROR = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 SESSION_LIFETIME = 12 * 3600

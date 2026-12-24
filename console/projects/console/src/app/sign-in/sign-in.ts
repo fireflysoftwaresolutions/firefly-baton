@@ -94,6 +94,15 @@ export class SignIn {
     switch (params?.get('problem')) {
       case 'access-denied':
         return {tone: 'danger', heading: `${provider} did not sign you in`, text: 'It answered “access denied”. Try again, or ask your admin if it keeps happening.'};
+      // No member, invitation, verified domain or mapped group lets the identity in (R61.6, AC-428). The organization
+      // reads by getMeta's name when the address names its slug, else as the slug was sent: never a lookup (openapi).
+      case 'invitation-required': {
+        const slug = this.orgSlug();
+        const named = slug && this.session.meta()?.organization?.slug === slug ? (this.organization() ?? slug) : null;
+        if (named) return {tone: 'danger', heading: `You are not a member of ${named}`, text: `Ask an ${named} admin for an invitation.`};
+        if (slug) return {tone: 'danger', heading: `You are not a member of ${slug}`, text: `Ask an admin of ${slug} for an invitation.`};
+        return {tone: 'danger', heading: 'You are not a member of an organization here', text: 'Ask an admin of your organization for an invitation.'};
+      }
       case 'membership-inactive':
         return {tone: 'danger', heading: `Your membership of ${organization} is not active`, text: `Ask an ${organization} admin to reactivate it.`};
       case 'expired-token':

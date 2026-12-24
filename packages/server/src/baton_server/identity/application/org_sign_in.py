@@ -558,7 +558,7 @@ class ProviderSignIn:
         if route.route is JoinRoute.NOBODY:
             raise SignInRefused(
                 "Ask an admin of this organization for an invitation.",
-                slug=ProblemType.ACCESS_DENIED,
+                slug=ProblemType.INVITATION_REQUIRED,
                 reason=RefusalReason.NOT_A_MEMBER,
             )
         # D342, D353: a member's verified email never makes a second member, by any route but a link.
