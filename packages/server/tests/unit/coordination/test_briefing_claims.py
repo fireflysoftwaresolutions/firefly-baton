@@ -119,6 +119,28 @@ async def test_the_members_own_claims_elsewhere_are_listed_with_their_count() ->
     assert found.own[0]["resource"]["patterns"] in (["slides/**"], ["figures/**"])
 
 
+async def test_a_briefing_read_from_another_session_never_lists_the_briefed_sessions_own_claim_as_others() -> None:
+    """The briefing of Ana's session read with her other session's credentials: the briefed session's own claim is
+    in neither list, Ben's is a claim of others."""
+    world = World()
+    await _claim(world, ANA, "docs/fees/germany.md")  # the briefed session's own
+    await _claim(world, BEN, "docs/fees/france.md")
+    views = ClaimViews(FakeReferences(), world.store, MemoryItems(), world.clock, projects=world.store)
+    api = CoordinationApi(
+        world.service,
+        world.store,
+        world.clock,
+        views=cast("Provider[ClaimViews]", Views(views)),
+        member_claims=world.store,
+    )
+    found = await api.briefing_claims(
+        ANA_ELSEWHERE, project_id=PROJECT, source_id=SOURCE, branch=None, besides_session=ANA.session_id, limit=5
+    )
+    assert [body["patterns"] for body in found.others] == [["docs/fees/france.md"]]
+    assert found.others_total == 1
+    assert (found.own, found.own_total) == ([], 0)
+
+
 async def test_the_others_and_own_claims_read_the_waiting_claims_behind_them_once() -> None:
     world = World()
     await _claim(world, BEN, "chapters/01.md")

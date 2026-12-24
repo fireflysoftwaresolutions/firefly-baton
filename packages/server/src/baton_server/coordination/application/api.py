@@ -252,7 +252,7 @@ class CoordinationApi:
         others: list[Claim] = []
         others_total = 0
         if source_id is not None:
-            others, others_total = await self._others(principal, source_id, project_id, branch, limit)
+            others, others_total = await self._others(principal, source_id, project_id, branch, besides_session, limit)
         own, own_total = await self._own(principal, project_id, besides_session, limit)
         views = await self._require_views().views(principal, [*others, *own])
         return BriefingClaims(
@@ -263,10 +263,18 @@ class CoordinationApi:
         )
 
     async def _others(
-        self, principal: Principal, source_id: uuid.UUID, project_id: uuid.UUID, branch: str | None, limit: int
+        self,
+        principal: Principal,
+        source_id: uuid.UUID,
+        project_id: uuid.UUID,
+        branch: str | None,
+        besides_session: uuid.UUID | None,
+        limit: int,
     ) -> tuple[list[Claim], int]:
+        """Besides the briefed session's claims, which the reader's own session need not be: the briefing is read
+        with a device or another session's credentials too."""
         counts = await self._reader.others_by_branch(
-            principal.org_id, source_id, besides_session=principal.session_id, project_id=project_id
+            principal.org_id, source_id, besides_session=besides_session, project_id=project_id
         )
         branch_keys: list[str] | None = None
         if branch is not None:
@@ -282,7 +290,7 @@ class CoordinationApi:
         found = await self._reader.others_in_source(
             principal.org_id,
             source_id,
-            besides_session=principal.session_id,
+            besides_session=besides_session,
             branch_keys=branch_keys,
             limit=limit,
             project_id=project_id,
