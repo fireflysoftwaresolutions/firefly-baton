@@ -140,10 +140,6 @@ def test_a_run_on_a_withdrawn_version_keeps_it_and_new_starts_go_to_the_fixed_ve
     running = [start(ana, project, name, ana_id, version=2).expect(201).json() for _ in range(2)]
     runs.extend(run["id"] for run in running)
     run = running[0]["id"]
-    for key in KEYS[:3]:
-        move(console, run, key, "start")
-        closed(console, run, key)
-    move(console, run, "legal", "start")
 
     third = (
         omar.call(
@@ -160,6 +156,10 @@ def test_a_run_on_a_withdrawn_version_keeps_it_and_new_starts_go_to_the_fixed_ve
         body={"fixed_by": third["ref"], "reason": REASON},
     ).expect(200)
 
+    for key in KEYS[:3]:
+        move(console, run, key, "start")
+        closed(console, run, key)
+    move(console, run, "legal", "start")
     closed(console, run, "legal")
     assert move(console, run, "references", "start")["state"] == "running"
     closed(console, run, "references")
