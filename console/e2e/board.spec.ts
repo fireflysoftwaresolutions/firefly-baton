@@ -261,6 +261,20 @@ test.describe('Live', () => {
     await expect(page.locator('main h1')).toHaveText('Live');
   });
 
+  test('shows the inbox count in the sidebar from 760 px, and in the header only on a phone (D845)', async ({page, world, isMobile}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const inHeader = page.getByRole('banner').getByRole('link', {name: /^Inbox/});
+    if (isMobile) {
+      await expect(inHeader).toHaveAccessibleName('Inbox, 12 waiting');
+      await expect(inHeader).toBeVisible();
+    } else {
+      // The count has loaded: the sidebar shows it, and the header has no Inbox button beside it.
+      await expect(page.getByRole('navigation', {name: 'Main'}).first().getByRole('link', {name: /^Inbox/})).toContainText('12');
+      await expect(inHeader).toBeHidden();
+    }
+  });
+
   test('offers one Search or jump to in the header at every width', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');

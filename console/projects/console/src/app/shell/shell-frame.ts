@@ -127,7 +127,7 @@ const LOADING = 'Loading baton…';
           <!-- The room of the shell's first connection status, Connecting…, kept empty so the icons beside it stay put;
                in a host as bt-live-status is, which keeps its place in the row (and its gap) where a phone hides it. -->
           <span class="live-host"><span class="live waiting"><span class="pulse"></span><span>Connecting…</span></span></span>
-          <span class="iconbtn"><bt-icon name="inbox" [size]="20" /></span>
+          <span class="iconbtn inbox-btn"><bt-icon name="inbox" [size]="20" /></span>
           <span class="iconbtn person"><span class="avatar reader"></span></span>
         </header>
         <nav

@@ -21,7 +21,7 @@
     <span class="spacer"></span>
     <button type="button" class="iconbtn find-icon" aria-label="Search or jump to" (click)="openPalette()"><bt-icon name="search" [size]="20" /></button>
     <bt-live-status />
-    <a class="iconbtn" routerLink="/inbox" [attr.aria-label]="inboxLabel()" data-tip="Inbox">
+    <a class="iconbtn inbox-btn" routerLink="/inbox" [attr.aria-label]="inboxLabel()" data-tip="Inbox">
       <bt-icon name="inbox" [size]="20" />
       @if (inbox.known() && inbox.waiting() > 0) {
         <span class="count" aria-hidden="true">{{ inbox.label() }}</span>
