@@ -39,6 +39,7 @@ from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
 from baton_server.journal.application.api import Journal
+from baton_server.portfolio.application.services import ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.references import References
@@ -438,7 +439,26 @@ async def test_the_addressee_reads_a_step_approval_request_with_their_own_inputs
     assert asked.get("approver_inputs", "absent") is None
     assert ["approver_inputs" in found for found in listed["items"]] == [False, False]
     assert "approver_inputs" not in past
-    assert web.harness.ledger.inputs_asked == [(STEP, web.harness.project, ANA)]
+    assert web.harness.ledger.inputs_asked == [(STEP, web.harness.project, ANA, ANA)]
+
+
+async def test_a_former_member_of_the_project_reads_its_step_approval_request_without_their_inputs(web: Web) -> None:
+    """The addressee still reads a step approval request once their access to the run's project ends (it was sent
+    to them), but what the step uses and who wrote it are the project's results: ``approver_inputs`` is null to them
+    now, as the ledger answers (R1.5)."""
+    fees = await web.harness.portfolio.register_project(
+        principal(ANA), ProjectRegistration(key="acme/fees", name="Fees", team_id=TEAM, visibility="team")
+    )
+    web.harness.facts.steps[STEP] = state(web.harness, project_id=fees.project.id)
+    web.harness.ledger.producers[STEP] = {BEN}
+    web.harness.ledger.inputs[(STEP, ANA)] = {"inputs": 2, "wrote_count": 0, "wrote": [], "produced": []}
+    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    path = f"/v1/requests/{encode('req', request_id)}"
+    member = answer(web.client.get(path, headers=bearer("ana")), "getRequest", 200)
+    del web.harness.directory.memberships[ANA][TEAM]
+    former = answer(web.client.get(path, headers=bearer("ana")), "getRequest", 200)
+    assert member["approver_inputs"]["inputs"] == 2
+    assert former.get("approver_inputs", "absent") is None
 
 
 async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:

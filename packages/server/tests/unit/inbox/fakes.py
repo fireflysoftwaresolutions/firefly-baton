@@ -22,6 +22,7 @@ from baton_server.inbox.application.ports import (
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request
 from baton_server.journal.application.api import AsOf
+from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
@@ -261,19 +262,24 @@ class StepFacts:
 
 
 class StepLedger:
-    """The ledger's step approvals: a producer of the step answers 409 self-approval, as ``LedgerApi`` does."""
+    """The ledger's step approvals: a producer of the step answers 409 self-approval, and a reader who cannot see the
+    run's project gets no approver inputs, as ``LedgerApi`` does."""
 
-    def __init__(self) -> None:
+    def __init__(self, portfolio: PortfolioApi) -> None:
+        self._portfolio = portfolio
         self.producers: dict[uuid.UUID, set[uuid.UUID]] = {}
         self.approvals: list[dict[str, Any]] = []
         self.inputs: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
         """``ApproverInputs`` without its member, by step and member, as a test sets them; none by default."""
-        self.inputs_asked: list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]] = []
+        self.inputs_asked: list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, uuid.UUID | None]] = []
+        """Each read: the step, the run's project, the member the request is addressed to and the reader."""
 
     async def approver_inputs(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
-    ) -> Mapping[str, Any]:
-        self.inputs_asked.append((step_id, project_id, member_id))
+        self, reader: Principal, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> Mapping[str, Any] | None:
+        self.inputs_asked.append((step_id, project_id, member_id, reader.member_id))
+        if project_id is not None and project_id not in await self._portfolio.visible_projects(reader):
+            return None
         none: dict[str, Any] = {"inputs": 0, "wrote_count": 0, "wrote": [], "produced": []}
         return self.inputs.get((step_id, member_id), none)
 

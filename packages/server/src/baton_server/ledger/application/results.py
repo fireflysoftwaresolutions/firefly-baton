@@ -740,12 +740,15 @@ class ResultService:
         )
 
     async def approver_inputs(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
-    ) -> ApproverInputs:
+        self, reader: Principal, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> ApproverInputs | None:
         """What the step uses that ``member_id`` wrote and what it approves that they produced (ADR 0032 decision 5,
-        R37.9): from the step's live results, the same ones its marks come from, computed when read."""
-        results, checks = await self.step_producers(org_id, step_id, project_id)
-        return await self._input_reader.of(org_id, results, checks, project_id, member_id)
+        R37.9): from the step's live results, the same ones its marks come from, computed when read. None when
+        ``reader`` cannot see the run's project now: its request stays readable to them, its results do not (R1.5)."""
+        if project_id is not None and project_id not in await self._access.roles(reader):
+            return None
+        results, checks = await self.step_producers(reader.org_id, step_id, project_id)
+        return await self._input_reader.of(reader.org_id, results, checks, project_id, member_id)
 
     async def step_marks(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> list[Mark]:
         """``Step.marks`` (OQ-81): the marks of the results the step produced and of what they were derived from, as

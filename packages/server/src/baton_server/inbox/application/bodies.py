@@ -88,21 +88,22 @@ class InboxBodies:
     ) -> Body:
         """One request; with ``approver_inputs`` (getRequest, read in the present) it adds ``approver_inputs``: for a
         step approval request to a member, what the step uses that they wrote and what it approves that they
-        produced (D435), and null for every other request."""
+        produced (D435), as ``reader`` may see the run's project now; null for every other request, without a
+        reader, and to a reader who can no longer see the project."""
         body = (await self.requests(view.request.org_id, [view], reader))[0]
         if approver_inputs:
-            body["approver_inputs"] = await self._approver_inputs(view.request, body)
+            body["approver_inputs"] = await self._approver_inputs(view.request, body, reader)
         return body
 
-    async def _approver_inputs(self, request: Request, body: Body) -> Body | None:
+    async def _approver_inputs(self, request: Request, body: Body, reader: Principal | None) -> Body | None:
         step = _approved_step(request)
         member = request.to.member_id
-        if step is None or member is None:
+        if step is None or member is None or reader is None:
             return None
         if self._ledger is None:
             raise RuntimeError("the inbox was built without the ledger's step approvals")
-        found = await self._ledger.approver_inputs(request.org_id, step, request.project_id, member)
-        return {"member": body["to"]["member"], **found}
+        found = await self._ledger.approver_inputs(reader, step, request.project_id, member)
+        return {"member": body["to"]["member"], **found} if found is not None else None
 
     async def requests(
         self, org_id: uuid.UUID, views: Sequence[RequestView], reader: Principal | None = None

@@ -40,6 +40,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     CARA,
     LEA,
     ORG,
+    OUTSIDER,
     STEP,
     Harness,
     principal,
@@ -114,7 +115,17 @@ async def study(harness: Harness) -> Study:
 
 
 async def inputs_of(harness: Harness, member: uuid.UUID, step: uuid.UUID = STEP) -> dict[str, Any]:
-    return await harness.api.approver_inputs(ORG, step, harness.project, member)
+    """The inputs as the member reads them in their own step approval request; every member here sees the project."""
+    found = await harness.api.approver_inputs(principal(member), step, harness.project, member)
+    assert found is not None, "a member of the run's project reads their inputs"
+    return found
+
+
+async def test_a_reader_who_cannot_see_the_project_gets_no_inputs(harness: Harness, study: Study) -> None:
+    """A step approval request stays readable to its addressee and its run's owner once their access to the project
+    ends, but the inputs name the project's results: the ledger answers none to a reader who cannot see it now, as it
+    answers 404 for those results (R1.5)."""
+    assert await harness.api.approver_inputs(principal(OUTSIDER), STEP, harness.project, BEN) is None
 
 
 async def test_the_requester_wrote_none_of_the_inputs(harness: Harness, study: Study) -> None:

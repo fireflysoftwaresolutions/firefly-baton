@@ -156,7 +156,7 @@ class Harness:
             history=self.history,
         )
         self.service = InboxService(deps)
-        self.facts, self.ledger = StepFacts(), StepLedger()
+        self.facts, self.ledger = StepFacts(), StepLedger(deps.portfolio)
         self.steps = StepApprovalService(deps, self.service, given(cast("StepApprovalFacts", self.facts)), self.ledger)
         self.takes = TakeRequests(deps, self.service)
         self.accepted: list[TakeAccepted] = []

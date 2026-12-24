@@ -359,8 +359,9 @@ class StepLedger(Protocol):
         ...
 
     async def approver_inputs(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
-    ) -> Mapping[str, Any]:
+        self, reader: Principal, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> Mapping[str, Any] | None:
         """``ApproverInputs`` without its ``member``: what the step uses that the member wrote and what it approves
-        that they produced, computed when read (R37.9, R44.7)."""
+        that they produced, computed when read (R37.9, R44.7); None when ``reader`` cannot see the run's project
+        now, though the request stays readable to them."""
         ...

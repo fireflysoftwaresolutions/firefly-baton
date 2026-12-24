@@ -280,11 +280,13 @@ class LedgerApi:
         return [mark_body(mark) for mark in await self._results.step_marks(org_id, step_id, project_id)]
 
     async def approver_inputs(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
-    ) -> dict[str, Any]:
+        self, reader: Principal, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
+    ) -> dict[str, Any] | None:
         """``ApproverInputs`` without its ``member``, for the member a step approval request is addressed to: what the
-        step uses that they wrote and what it approves that they produced, computed when read (R37.9, R44.7)."""
-        return approver_inputs_body(await self._results.approver_inputs(org_id, step_id, project_id, member_id))
+        step uses that they wrote and what it approves that they produced, computed when read (R37.9, R44.7). None
+        when ``reader``, who reads the request, cannot see the run's project now."""
+        found = await self._results.approver_inputs(reader, step_id, project_id, member_id)
+        return approver_inputs_body(found) if found is not None else None
 
     async def steps_marks(
         self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
