@@ -47,9 +47,62 @@ recommends on Windows until the Windows spike settles whether the bare command c
 `.mcp.json`: `{"mcpServers": {"baton": {"type": "http", "url": "${BATON_URL}/mcp", "headersHelper": "baton mcp-headers"}}}`.
 
 `baton mcp-headers` (C-DX-04) prints `{"Authorization": "Bearer <session token>"}`: the token of the live baton
-session of this host session, or a new session started for it; never the device token. When the host passes the
-server URL in the helper's environment, the helper refuses (prints `{}` and a warning on stderr) unless the URL is the
-login origin's `/mcp`; it never prints a token for an origin the member did not log in to (C-DX-03).
+session of this host session, or a new session started for it; never the device token. It prints a token only for
+the server the host sends it to: every server URL the helper is given must be the `/mcp` of the origin whose token it
+prints, or it prints `{}` and a warning on stderr; it never prints a token for an origin the member did not log in
+to (C-DX-03, D741).
+
+The session is always the host's own, never the person's direct session (D728, [ADR 0017](../docs/adr/0017-sessions-lanes-and-host-sessions.md)):
+
+1. The server (D741). The helper's URLs are the argument `--url`, Claude Code's `CLAUDE_CODE_MCP_SERVER_URL` and
+   `BATON_MCP_URL`. With `--url <origin>/mcp` (Codex's helper, below), the origin is that URL's, which must be a
+   server this device is signed in to, the default login or any other; `BATON_URL`, when set, must name the same
+   origin. Without `--url`, the origin is the login origin as for every command (`BATON_URL` when set, else the
+   default login). Each URL given must then be that origin's `/mcp`: the same scheme, host, and port once
+   normalized, and the path `/mcp`. The first failure prints `{}` and its warning (the table below), and the helper
+   starts no session and reads no token.
+2. The host: `claude-code` when `CLAUDE_CODE_MCP_SERVER_URL` is set (Claude Code 2.1.353 sets it, with
+   `CLAUDE_CODE_MCP_SERVER_NAME`, for every helper run); else `codex` when the command has the argument
+   `--host codex`, which `baton hooks install --codex` writes, because Codex gives the helper no variable but `PATH`;
+   else none. Claude Code's variable wins over the argument. `BATON_MCP_URL` is a URL check only and names no host.
+   A `codex` host without `--url` prints `{}`: that helper names no server, so it would follow the default login to
+   another server after `baton logout` or `baton login` (D741).
+3. With `BATON_SESSION` set and its token stored and not ended: that session's token.
+4. Otherwise, with a host: the host's own session for that server's origin, whose id the CLI keeps in
+   `mcp-sessions.json` in its data folder (`{"<origin>": {"<host_kind>": "ses_…"}}`) and whose token it keeps in the
+   credential store. When there is none, its token is gone, or its session ended (ADR 0037 decision 3), the helper
+   starts one: startSession with `host_kind`, `hooks: "none"`, `client.version`, and `repo` when the working folder
+   is a repository; it stores the session token for its 12 hours.
+5. Otherwise (no host): `{}` and on stderr "baton: mcp-headers cannot tell which agent host runs it; baton hooks
+   install --codex writes the helper for Codex".
+
+With `--url`, `BATON_TOKEN` set and `BATON_URL` empty, the helper prints `{}` (the table below) before it reads any
+token (D745). `BATON_TOKEN` belongs to the server `BATON_URL` names, and without it every command refuses the token and
+works uncoordinated ([hooks.md](hooks.md)); `--url` names the server Codex calls, never the server a token in
+the environment was issued for, so it never stands in for `BATON_URL`. With `BATON_URL` naming the origin of `--url`
+on a device signed in to it, the helper starts the session with `BATON_TOKEN` at that server, as every command
+uses it; with `BATON_TOKEN` nothing is stored, so it then prints `{}` (the last row).
+
+Every `{}` goes with one line on stderr (two when the credential store refused the session token, the last row) and
+exit code 0, as a host reads the helper's output and not its code. The checks run in the order of the table, and the
+first that fails prints its line:
+
+| When | stderr |
+| --- | --- |
+| `--url` is not a baton server's `/mcp` (another path, plain HTTP off the loopback, a user, query or fragment) | `baton: mcp-headers prints no token for <url>: it is not a baton server's /mcp` |
+| `BATON_URL` names another origin than `--url` | `baton: mcp-headers prints no token for <url>: BATON_URL names <BATON_URL origin>` |
+| `--url` given, `BATON_TOKEN` set and `BATON_URL` empty (D745) | `baton: mcp-headers prints no token for <url>: BATON_TOKEN is set without BATON_URL` |
+| `--url` names a server this device is not signed in to | `baton: mcp-headers prints no token for <url>: you are not signed in to <origin>; run baton login --url <origin>, or baton hooks install --codex to point Codex at the server you use` |
+| No `--url`, and the login origin cannot be chosen | the login origin's refusal, as every command prints it ([hooks.md](hooks.md)): `baton: BATON_TOKEN is set without BATON_URL; working uncoordinated.`, `baton: BATON_URL is not a server origin (https://host[:port])`, `baton: <origin> is not a server you logged in to; run baton login --url <origin>`, or, with no login at all, `not signed in: run baton login --url https://<your baton server>` |
+| `CLAUDE_CODE_MCP_SERVER_URL` or `BATON_MCP_URL` is not the origin's `/mcp` | `baton: mcp-headers prints no token for <url>: it is not <origin>/mcp` |
+| A `codex` host without `--url` | `baton: this Codex helper names no server (--url); run baton hooks install --codex, or baton doctor --repair` |
+| No host (step 5) | `baton: mcp-headers cannot tell which agent host runs it; baton hooks install --codex writes the helper for Codex` |
+| An error before a token while the helper starts the host's session: the origin's device token is missing, or the server refuses startSession or does not answer it | `baton: no session token for MCP (<error>)`; with no device token stored, `baton: no session token for MCP (not signed in: run baton login --url https://<your baton server>)` |
+| The session started, but its token was not stored: `BATON_TOKEN` is set, so nothing is stored, or the credential store refused it | `baton: no session token is stored here; mcp-headers never prints the device token`; when the store refused it, after `baton: the session token was not stored (<error>); mcp-headers prints no token` |
+
+The helper never reads, writes or forgets `direct-session.json`, the CLI's own session for commands in a terminal.
+`/mcp` answers 403 `forbidden` to a direct session's token ([mcp-auth.md](mcp-auth.md#challenges)), so a CLI that
+predates this rule stops instead of acting as the person.
 
 ## Codex: the plugin and `baton hooks install --codex`
 
@@ -65,8 +118,11 @@ The Codex plugin therefore carries the skill and the AGENTS.md snippet, and `bat
 on the member's device and server: the eight hook entries, `command` and `commandWindows` both the absolute launcher
 path and `hook codex <event>`, with the matcher `^apply_patch$` for PreToolUse and PostToolUse, and the
 `[mcp_servers.baton]` table of `config.toml` at the login origin's `/mcp` with `http_headers_helper` running
-`baton mcp-headers` under the same rules as Claude Code's helper ([hooks.md](hooks.md#codex-hooks-and-the-mcp-server-from-the-cli-d312)).
-The member runs the command once per device after `baton login`, and again only when the launcher moves.
+`baton mcp-headers --host codex --url <login origin>/mcp` under the same rules as Claude Code's helper
+([hooks.md](hooks.md#codex-hooks-and-the-mcp-server-from-the-cli-d312)). The argument `--url` repeats the table's
+`url`, exactly as written there, because Codex tells the helper nothing about the server it calls: the helper then
+serves the server Codex calls, whichever login is the default (D741). The member runs the command once per device
+after `baton login`, and again only when the launcher moves or to point Codex at another server.
 
 ## Python SDK helpers
 
@@ -146,6 +202,30 @@ request. The summary and the annotations never print the head branch's name. `--
 when baton gave no answer. [ADR 0027](../docs/adr/0027-pull-request-check.md) has the rules.
 
 ## Changelog
+
+### 2026-12-24: the Codex helper never sends `BATON_TOKEN` to another server
+
+- **Changed:** `baton mcp-headers --url` with `BATON_TOKEN` set and `BATON_URL` empty prints `{}` and "BATON_TOKEN is
+  set without BATON_URL". Before, `--url` stood in for `BATON_URL`, so a token meant for no named server went to the
+  `--url` server in startSession, where the same environment without `--url` is refused (D745, C-DX-03).
+- **Added:** the helper's stderr table lists every refusal it prints, in the order it checks them: the login origin's
+  refusals without `--url`, the missing host, an error before a token, and a session whose token is not stored.
+
+### 2026-12-24: the Codex helper names its server
+
+- **Changed:** `baton hooks install --codex` writes `mcp-headers --host codex --url <origin>/mcp`, the table's own
+  `url`; the helper prints a token only for the origin of that URL, which must be a server this device is signed in
+  to, and prints `{}` for a `codex` host without `--url`. Before, a Codex helper used the default login, so after
+  `baton logout` of its server, or `baton login` to another, it printed the other server's session token, which Codex
+  sent to its own server (D741, [ADR 0017](../docs/adr/0017-sessions-lanes-and-host-sessions.md)).
+
+### 2026-12-24: the header helper's own session
+
+- **Changed:** `baton mcp-headers` starts the host's own session (host_kind `claude-code`, or `codex` with the
+  argument `--host codex` that `baton hooks install --codex` writes) when no hook session token is there, keeps it in
+  `mcp-sessions.json`, never uses the direct session, and prints `{}` when it cannot tell the host (D728). A Codex
+  table written before this has no argument, so its helper prints `{}` until the member runs `baton hooks install
+  --codex` again; `baton doctor` says so.
 
 ### 2026-12-22: the pull request check's outage and fork rules
 

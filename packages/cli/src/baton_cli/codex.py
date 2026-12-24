@@ -1,10 +1,10 @@
 """Codex's MCP server and hook trust, as ``baton hooks install --codex`` and ``baton doctor`` see them (D312).
 
 The CLI owns one table of ``$CODEX_HOME/config.toml``, ``[mcp_servers.baton]``, with the login origin's ``/mcp`` and
-the header helper (contracts/hooks.md, "Codex: hooks and the MCP server from the CLI"). It changes that table line by
-line and nothing else, then reads the file back with ``tomllib``: the result must be the member's document with only
-that table changed, or nothing is written. A server defined another way (an inline table, dotted keys) is the
-member's to move into one table.
+the header helper, which names that same URL (contracts/hooks.md, "Codex: hooks and the MCP server from the CLI"). It
+changes that table line by line and nothing else, then reads the file back with ``tomllib``: the result must be the
+member's document with only that table changed, or nothing is written. A server defined another way (an inline
+table, dotted keys) is the member's to move into one table.
 
 Codex keeps a hook's trust by hashes it computes itself (``hooks.state`` in ``config.toml``), so the trust check
 asks Codex: ``codex app-server`` answers ``hooks/list`` with each entry's ``trustStatus``.
@@ -28,6 +28,11 @@ from baton_cli.hook.files import replace_member_file
 
 TABLE = ("mcp_servers", "baton")
 NO_LOGIN = "Run baton login, then baton hooks install --codex again."
+SHELL_CHANGES = (
+    "Codex runs the header helper through a shell, which would change {url}: sign in with the server's DNS name, "
+    "then run baton hooks install --codex again."
+)
+"""Why an address outside ``_SHELL_SAFE`` (an IPv6 literal, a host outside ASCII) gets no table."""
 TRUST_SECONDS = 15.0
 _HEADER = re.compile(r"^[ \t]*\[(?P<array>\[)?(?P<key>.*?)\](?(array)\])[ \t]*(?:#.*)?$")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
@@ -48,8 +53,8 @@ def config_path(codex_home: Path) -> Path:
     return codex_home / "config.toml"
 
 
-def wanted_table(origin: str, helper: str) -> dict[str, str]:
-    return {"url": f"{origin}/mcp", "http_headers_helper": helper}
+def wanted_table(mcp_url: str, helper: str) -> dict[str, str]:
+    return {"url": mcp_url, "http_headers_helper": helper}
 
 
 def read_table(path: Path) -> dict[str, Any] | None:

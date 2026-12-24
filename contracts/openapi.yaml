@@ -10032,7 +10032,8 @@ paths:
         as an unknown claim does, whatever its state, so no refusal tells a caller that another session''s claim exists
         (D699). Of the claims she reaches, one no longer live answers 409 claim-no-longer-held, and so does a parked
         claim, which its member adopts instead; one carried by another pending handoff answers 409 carried-elsewhere.
-        Any refusal proposes nothing and carries no claim.'
+        A receiver.agent that names a person''s direct record answers 422 validation on /receiver/agent, "That is the
+        person, not an agent: name the member." (D726, D729). Any refusal proposes nothing and carries no claim.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -10326,6 +10327,9 @@ paths:
       operationId: createRequest
       tags: [requests]
       summary: Ask a member, team or agent (R37.2)
+      description: 'A to_agent that names a person''s direct record (host_kind direct, her console sign-in or her CLI in
+        a terminal) answers 422 validation on /to_agent, "That is the person, not an agent: name the member.", and stores
+        nothing: the direct record is the person, never an agent (D726, D729).'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:

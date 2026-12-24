@@ -29,6 +29,11 @@ a session.
 | --- | --- |
 | The session-start hook's briefing ("baton session: ses_…") | Claude Code and Codex with the plugin |
 | `baton_session` (R38.5) | claude.ai, Claude Desktop chat and Cowork, ChatGPT, API and SDK clients, hosts whose hooks are inactive |
+| The session of the header helper's token: `baton mcp-headers` starts the host's own session (host_kind `claude-code` or `codex`) when the hooks gave it no session token (D728) | Claude Code and Codex whose hooks are inactive or gave no session token |
+
+A session token at `/mcp` is always an agent's own session. The person's direct session (her console sign-in or her
+CLI in a terminal, ADR 0017 decision 4) never acts at `/mcp`: its token answers HTTP 403 `forbidden` there
+([mcp-auth.md](mcp-auth.md#challenges)), so every MCP call is journaled with the agent that made it (R46.9).
 
 A `session` argument resolves only to a live session the caller acts in (D613):
 
@@ -253,6 +258,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-24: an MCP host acts in its own session
+
+- **Added:** the header helper's session is the host's own (host_kind `claude-code` or `codex`); a direct session's
+  token answers 403 `forbidden` at `/mcp` (D728, ADR 0017).
 
 ### 2026-12-23: sessions a call acts in, the briefing read, the step on the who report
 

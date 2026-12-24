@@ -70,6 +70,18 @@ def normalize_origin(url: str) -> str:
     return f"{scheme}://{shown}" if port in (None, default_port) else f"{scheme}://{shown}:{port}"
 
 
+def mcp_origin(url: str) -> str | None:
+    """The origin of ``url`` when it is a baton server's ``/mcp``: ``<origin>/mcp`` with no user, query or fragment,
+    the origin as :func:`normalize_origin` gives it; None for any other URL (packaging.md, D741)."""
+    try:
+        parts = urlsplit(url)
+        if parts.path.rstrip("/") != "/mcp" or parts.query or parts.fragment:
+            return None
+        return normalize_origin(f"{parts.scheme}://{parts.netloc}")
+    except ValueError:
+        return None
+
+
 def _is_loopback(host: str) -> bool:
     if host in _LOOPBACK_NAMES:
         return True

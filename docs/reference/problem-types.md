@@ -15,7 +15,7 @@ code of [Exit codes](exit-codes.md).
 | --- | --- |
 | 400 | The request is malformed |
 | 401 | The credentials are missing, invalid, expired, or revoked; the answer has a `WWW-Authenticate` header |
-| 403 | You are signed in, but your role, your project role, the token's scope, or a surface does not allow it |
+| 403 | You are signed in, but your role, your project role, the token's scope, or a surface does not allow it; at `/mcp`, also an agent that sent a person's own session token |
 | 404 | It does not exist, it is in another organization, or you cannot see it |
 | 409 | The state does not allow it now: someone holds the part, the item moved on, the handoff was answered |
 | 412 | The record changed since you read it; `current` holds the current version |
@@ -52,7 +52,7 @@ code of [Exit codes](exit-codes.md).
 | `link-required` | Your organization's provider knows you, but your account is not linked to a member | Ask an admin for a link that moves your sign-in |
 | `already-member` | The email you invite belongs to a member already | Use the member's account, or a link |
 | `invitation-open` | The email you invite has an open invitation; `invitation` names it | Withdraw it with `baton invite revoke`, or wait until it expires |
-| `forbidden` | Your role does not allow it, or you are a viewer of the project. In an import by a member without admin: the identity map maps a machine or an identity to another member, while a member's own import maps every one to themself | Ask a maintainer of the project, or an admin. In an import, map only your own machines: `baton import` sends only the audit trails of the machines the map names, so leave another person's machine out, or ask an admin to import it |
+| `forbidden` | Your role does not allow it, or you are a viewer of the project. In an import by a member without admin: the identity map maps a machine or an identity to another member, while a member's own import maps every one to themself. At `/mcp`: an agent sent the token of a person's own session, the one behind their `baton` commands in a terminal, as an older `baton` command does | Ask a maintainer of the project, or an admin. In an import, map only your own machines: `baton import` sends only the audit trails of the machines the map names, so leave another person's machine out, or ask an admin to import it. At `/mcp`, update the `baton` command and restart the agent, so it starts its own session |
 | `insufficient-scope` | The token lacks the scope the operation needs | Use a token with that scope |
 | `recent-sign-in-required` | An admin action from a console session signed in more than 15 minutes ago | Sign in again, then repeat it |
 | `person-required` | An agent tried to change another person's work, or something only a person decides | The person makes the change in the console or in their own terminal; `how` names where |

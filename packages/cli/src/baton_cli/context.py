@@ -37,6 +37,8 @@ AGENT_MARKERS = ("BATON_SESSION", "CLAUDECODE", "CODEX_THREAD_ID")
 # is the one a missing record has too, whose detail is "No such <record>." instead.
 UNSERVED_PATH = "No such operation."
 READS = frozenset({"GET", "HEAD"})
+MCP_SESSIONS = "mcp-sessions.json"
+"""The MCP hosts' own sessions the header helper keeps, ``{origin: {host_kind: session}}`` (packaging.md)."""
 
 
 class CommandError(Exception):
@@ -97,7 +99,11 @@ class Context:
             deadline=time.monotonic() + budget,
         )
 
-    def client(self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False) -> BatonClient:
+    def client(
+        self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False, device: bool = False
+    ) -> BatonClient:
+        """``device``: the device token even inside an agent session, for what the device itself starts, such as an
+        MCP host's own session."""
         target = origin or self.origin()
         token: str | None = None
         options: dict[str, Any] = {}
@@ -106,7 +112,7 @@ class Context:
             if not token:
                 raise CommandError(ADMIN_NEEDED)
         elif authenticated:
-            token = self.agent_session_token(target)
+            token = None if device else self.agent_session_token(target)
             if token is None:
                 from baton_cli.confirm import waiter
 
@@ -164,10 +170,52 @@ class Context:
         return self.direct_session
 
     def start_direct_session(self, client: BatonClient) -> str:
+        session = self._start_session(client, "direct", unstored="the device token stands in")
+        stored = read_json(self.data / "direct-session.json") or {}
+        write_json(self.data / "direct-session.json", {**stored, client.origin: session})
+        return session
+
+    def host_session(self, origin: str, host_kind: str) -> str | None:
+        """The session an MCP host's header helper keeps for ``origin`` (``mcp-sessions.json``), or None."""
+        session = self._host_entries(origin).get(host_kind)
+        return session if isinstance(session, str) else None
+
+    def host_sessions(self, origin: str) -> list[str]:
+        """Every session the MCP hosts' header helper keeps for ``origin``, whatever the host."""
+        return [session for session in self._host_entries(origin).values() if isinstance(session, str)]
+
+    def forget_host_sessions(self, origin: str) -> None:
+        """Forget the MCP hosts' sessions for ``origin``; the file goes once it names no origin."""
+        path = self.data / MCP_SESSIONS
+        stored = read_json(path)
+        if stored is None or stored.pop(origin, None) is None:
+            return
+        if stored:
+            write_json(path, stored)
+        else:
+            path.unlink(missing_ok=True)
+
+    def _host_entries(self, origin: str) -> dict[str, object]:
+        hosts = (read_json(self.data / MCP_SESSIONS) or {}).get(origin)
+        return cast(dict[str, object], hosts) if isinstance(hosts, dict) else {}
+
+    def start_host_session(self, client: BatonClient, host_kind: str) -> str:
+        """Start an MCP host's own session for the header helper and keep it in ``mcp-sessions.json``, apart from the
+        direct session, which stays the person's own (packaging.md, D728); the other hosts' sessions stay."""
+        session = self._start_session(client, host_kind, unstored="mcp-headers prints no token")
+        stored = read_json(self.data / MCP_SESSIONS) or {}
+        hosts = stored.get(client.origin)
+        kept = cast(dict[str, object], hosts) if isinstance(hosts, dict) else {}
+        write_json(self.data / MCP_SESSIONS, {**stored, client.origin: {**kept, host_kind: session}})
+        return session
+
+    def _start_session(self, client: BatonClient, host_kind: str, *, unstored: str) -> str:
+        """startSession with no hooks; its token is kept for its 12 hours, and ``unstored`` says what a store that
+        failed leaves."""
         from baton_cli.credentials import CredentialStore, CredentialStoreError
 
         repository = self.repository()
-        body: dict[str, object] = {"host_kind": "direct", "hooks": "none", "client": {"version": version()}}
+        body: dict[str, object] = {"host_kind": host_kind, "hooks": "none", "client": {"version": version()}}
         if repository is not None and repository.remote and repository.branch:
             body["repo"] = {
                 "remote": repository.remote,
@@ -181,9 +229,7 @@ class Context:
             try:
                 CredentialStore(self.environment).set(session_item(client.origin, session), secret, expires_in=43_200)
             except CredentialStoreError as error:
-                self.warn(f"baton: the session token was not stored ({error}); the device token stands in")
-        stored = read_json(self.data / "direct-session.json") or {}
-        write_json(self.data / "direct-session.json", {**stored, client.origin: session})
+                self.warn(f"baton: the session token was not stored ({error}); {unstored}")
         return session
 
     def drop_direct_session(self) -> bool:

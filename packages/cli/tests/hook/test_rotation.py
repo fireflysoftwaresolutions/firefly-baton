@@ -191,7 +191,8 @@ def test_mcp_headers_waits_for_the_rotation_lock_no_longer_than_a_hook_would(
 
     with _held_elsewhere(data, server.origin, sandbox):
         started = time.monotonic()
-        code = run(["mcp-headers"], Context(dict(sandbox), out=out, err=io.StringIO(), cwd=str(tmp_path)))
+        environment = {**sandbox, "CLAUDE_CODE_MCP_SERVER_URL": f"{server.origin}/mcp"}  # the host's own session
+        code = run(["mcp-headers"], Context(environment, out=out, err=io.StringIO(), cwd=str(tmp_path)))
         took = time.monotonic() - started
 
     assert (code, json.loads(out.getvalue()), rotations) == (0, {"Authorization": "Bearer btn_ses_mcp"}, [])

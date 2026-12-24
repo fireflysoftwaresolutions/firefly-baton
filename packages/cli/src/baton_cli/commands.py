@@ -6,6 +6,7 @@ from the server already framed; the CLI adds only its own fixed words.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import replace
@@ -14,7 +15,7 @@ from typing import Any, cast
 from baton_cli.context import CONFLICT, DONE, FAIL_CLOSED, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
 from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.git import Repository
-from baton_cli.hook.origin import load_logins, normalize_origin
+from baton_cli.hook.origin import load_logins, mcp_origin, normalize_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.secrets import read_secret, session_item
 from baton_cli.resolve import member_id
@@ -31,6 +32,18 @@ from baton_sdk.models import (
 )
 
 _LIVE_OUTCOMES = frozenset({"granted", "renewed", "covered", "upgraded", "advised"})
+NO_MCP_HOST = (
+    "baton: mcp-headers cannot tell which agent host runs it; baton hooks install --codex writes the helper for Codex"
+)
+NO_MCP_SERVER = (
+    "baton: this Codex helper names no server (--url); run baton hooks install --codex, or baton doctor --repair"
+)
+"""Codex's helper without ``--url`` would follow the default login to another server after a logout or a login."""
+REFUSED_SESSION_TOKEN = frozenset({"session-ended", "token-expired", "token-revoked"})
+"""The server's answers to a session token that never works again: the session ended (409), or the token expired or
+was revoked (401)."""
+PRINTABLE, REFUSED, DIRECT = "printable", "refused", "direct"
+"""What the check of a stored session token found (:func:`_check_token`)."""
 
 
 def whoami(context: Context) -> int:
@@ -364,44 +377,110 @@ def trace(context: Context, node: str, *, direction: str | None, hops: int | Non
     return DONE
 
 
-def mcp_headers(context: Context) -> int:
-    """The header helper of the MCP configurations: a session token for the login origin's ``/mcp`` only (C-DX-04).
+def mcp_headers(context: Context, host: str | None = None, url: str | None = None) -> int:
+    """The header helper of the MCP configurations: a session token for one signed-in server's ``/mcp`` only
+    (C-DX-04), always an agent's own session and never the person's direct session (packaging.md, D728).
 
-    The host runs it within its own timeout, as it runs a hook, so the device token's rotation gets a hook's budget.
+    The server is the origin of ``url`` (``--url``, Codex's table address: Codex tells the helper nothing about the
+    server it calls), else the login origin, as for every command (D741). The host is ``claude-code`` when Claude
+    Code's variable is set, else ``host`` (``--host codex``: Codex passes the helper no variable but PATH). Every
+    refusal prints ``{}`` and one line on stderr before any token is read. The host runs it within its own timeout,
+    as it runs a hook, so the device token's rotation gets a hook's budget.
     """
     from baton_cli.hook.entry import EVENT_BUDGET
 
     context = replace(context, rotation_budget=EVENT_BUDGET)
     try:
-        origin = context.origin()
+        context, origin = _mcp_server(context, url)
     except CommandError as error:
-        context.warn(str(error))
-        context.out.write("{}\n")
-        return DONE
-    passed = context.environment.get("CLAUDE_CODE_MCP_SERVER_URL") or context.environment.get("BATON_MCP_URL")
-    if passed and not _is_login_mcp(passed, origin):
-        context.warn(f"baton: mcp-headers prints no token for {passed}: it is not {origin}/mcp")
-        context.out.write("{}\n")
-        return DONE
+        return _no_token(context, str(error))
+    claude_code = context.environment.get("CLAUDE_CODE_MCP_SERVER_URL")
+    passed = claude_code or context.environment.get("BATON_MCP_URL")  # BATON_MCP_URL is a URL check, not a host
+    if passed and mcp_origin(passed) != origin:
+        return _no_token(context, f"baton: mcp-headers prints no token for {passed}: it is not {origin}/mcp")
+    host_kind = "claude-code" if claude_code else host
+    if host_kind == "codex" and url is None:
+        return _no_token(context, NO_MCP_SERVER)
     try:
-        with context.client() as client:
-            session = context.session(client)
-            token = read_secret(session_item(origin, session), context.environment)
-            if token and _session_ended(origin, session, token):
-                token = None  # ADR 0037 decision 3: never hand the host an ended session's token
-            if not token:
-                context.forget_direct_session(origin, session)
-                session = context.start_direct_session(client)
-                token = read_secret(session_item(origin, session), context.environment)
-    except BatonError as error:
-        context.warn(f"baton: no session token for MCP ({error})")
-        token = None
+        token = _hook_session_token(context, origin)
+        if token is None and host_kind is None:
+            return _no_token(context, NO_MCP_HOST)
+        if token is None and host_kind is not None:
+            token = _host_session_token(context, origin, host_kind)
+    except (BatonError, CommandError) as error:  # CommandError: the store holds no device token to start a session
+        return _no_token(context, f"baton: no session token for MCP ({error})")
     if not token:
-        context.warn("baton: no session token is stored here; mcp-headers never prints the device token")
-        context.out.write("{}\n")
-        return DONE
+        return _no_token(context, "baton: no session token is stored here; mcp-headers never prints the device token")
     context.out.write(json.dumps({"Authorization": f"Bearer {token}"}) + "\n")
     return DONE
+
+
+def _mcp_server(context: Context, url: str | None) -> tuple[Context, str]:
+    """The origin the header helper serves, and a context whose every call goes there.
+
+    With ``url``, its origin, which must be a server this device is signed in to and the one ``BATON_URL`` names when
+    set; ``BATON_TOKEN`` without ``BATON_URL`` is refused, as the token is the server's that ``BATON_URL`` would name,
+    never the one ``--url`` names. The context then selects it as ``BATON_URL`` would, so the session, the device
+    token and its rotation are that server's whichever login is the default. Without, the login origin."""
+    if url is None:
+        return context, context.origin()
+    refused = f"baton: mcp-headers prints no token for {url}"
+    origin = mcp_origin(url)
+    if origin is None:
+        raise CommandError(f"{refused}: it is not a baton server's /mcp")
+    chosen = context.environment.get("BATON_URL", "").strip()
+    if chosen:
+        with contextlib.suppress(ValueError):  # not an origin at all, so never this one: named as it is written
+            chosen = normalize_origin(chosen)
+        if chosen != origin:
+            raise CommandError(f"{refused}: BATON_URL names {chosen}")
+    elif context.environment.get("BATON_TOKEN", "").strip():
+        # BATON_TOKEN belongs to the server BATON_URL names; --url never stands in for it (D745, C-DX-03)
+        raise CommandError(f"{refused}: BATON_TOKEN is set without BATON_URL")
+    _, logins = load_logins(context.data)
+    if origin not in logins:
+        raise CommandError(
+            f"{refused}: you are not signed in to {origin}; run baton login --url {origin}, or baton hooks install "
+            "--codex to point Codex at the server you use"
+        )
+    return replace(context, environment={**context.environment, "BATON_URL": origin}), origin
+
+
+def _no_token(context: Context, line: str) -> int:
+    """A host reads the helper's output, not its exit code: ``{}`` with the reason on stderr, and exit 0."""
+    context.warn(line)
+    context.out.write("{}\n")
+    return DONE
+
+
+def _hook_session_token(context: Context, origin: str) -> str | None:
+    """The token of the session the hooks started (``BATON_SESSION``) while the device stores it and the helper may
+    print it; otherwise the host's own session stands in."""
+    session = context.environment.get("BATON_SESSION")
+    if not session:
+        return None
+    token = read_secret(session_item(origin, session), context.environment)
+    if not token or _check_token(origin, session, token) != PRINTABLE:
+        return None
+    return token
+
+
+def _host_session_token(context: Context, origin: str, host_kind: str) -> str | None:
+    """The token of the host's own session for ``origin``: the stored one while the helper may print it, else a new
+    session's, started with the device token, which replaces the host's entry in ``mcp-sessions.json``. A token the
+    server refused leaves the credential store, which on macOS and Windows would keep it for good; the token of a
+    direct session stays, as the person's terminal still uses it."""
+    session = context.host_session(origin, host_kind)
+    token = read_secret(session_item(origin, session), context.environment) if session else None
+    if session and token:
+        check = _check_token(origin, session, token)
+        if check == PRINTABLE:
+            return token
+        if check == REFUSED:
+            _remove_refused_token(context, origin, session)
+    with context.client(device=True) as client:
+        session = context.start_host_session(client, host_kind)
+    return read_secret(session_item(origin, session), context.environment)
 
 
 # Helpers -----------------------------------------------------------------------------------------------------
@@ -535,24 +614,31 @@ def _fencing_token(context: Context, client: BatonClient, claim_id: str) -> int:
     return current
 
 
-def _session_ended(origin: str, session: str, token: str) -> bool:
-    """Whether the server says ``session`` ended, asked with its own token (409 ``session-ended``). Any other answer,
-    or none, keeps the token: the host's own call then reports what is wrong."""
+def _check_token(origin: str, session: str, token: str) -> str:
+    """Whether the header helper may print ``token``, the stored token of ``session``, by one getSession call with it.
+
+    ``REFUSED`` when the session ended (409 ``session-ended``, ADR 0037 decision 3) or its token expired or was
+    revoked (401 ``token-expired``, ``token-revoked``): macOS and Windows keep a session token past its 12 hours,
+    only the Linux kernel keyring drops it. ``DIRECT`` when the answer names the person's direct session (host kind
+    ``direct``, C-DX-04). Any other answer, or none, is ``PRINTABLE``: the host's own call then reports what is wrong.
+    """
     try:
         with BatonClient(origin, token) as client:
-            client.get_session(session)
+            found = client.get_session(session)
     except BatonProblemError as problem:
-        return problem.slug == "session-ended"
+        return REFUSED if problem.slug in REFUSED_SESSION_TOKEN else PRINTABLE
     except BatonError:
-        return False
-    return False
+        return PRINTABLE
+    return DIRECT if found.get("host_kind") == "direct" else PRINTABLE
 
 
-def _is_login_mcp(url: str, origin: str) -> bool:
-    from urllib.parse import urlsplit
+def _remove_refused_token(context: Context, origin: str, session: str) -> None:
+    """The host connects only with the helper's line, so a store that will not remove the dead token never stops it."""
+    from baton_cli.credentials import CredentialStore
 
     try:
-        parts = urlsplit(url)
-        return normalize_origin(f"{parts.scheme}://{parts.netloc}") == origin and parts.path.rstrip("/") == "/mcp"
-    except ValueError:
-        return False
+        CredentialStore(context.environment).delete(session_item(origin, session))
+    except Exception as error:  # the store's own errors and keyring's, such as a locked keychain
+        context.warn(
+            f"baton: the credential store kept a session token the server refused ({error}); it no longer works"
+        )

@@ -165,7 +165,9 @@ class MemoryPeople:
         self.teams: dict[uuid.UUID, tuple[str, list[uuid.UUID]]] = {}
         self.team_viewers: set[tuple[uuid.UUID, uuid.UUID]] = set()
         """(team, member) pairs where the member is the team's viewer."""
-        self.agents: dict[uuid.UUID, uuid.UUID] = {}
+        self.agent_people: dict[uuid.UUID, uuid.UUID] = {}
+        self.direct_records: set[uuid.UUID] = set()
+        """Agents of ``agent_people`` that are their person's direct record (host kind ``direct``)."""
         self.history_reads: list[HistoryRead] = []
         self.device_names: dict[uuid.UUID, str] = {}
 
@@ -215,8 +217,16 @@ class MemoryPeople:
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {team: self.teams[team][0] for team in team_ids if team in self.teams}
 
-    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        return {agent: self.agents[agent] for agent in agent_ids if agent in self.agents}
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Any]:
+        return {
+            agent: SimpleNamespace(
+                id=agent,
+                member_id=self.agent_people[agent],
+                host_kind="direct" if agent in self.direct_records else "claude-code",
+            )
+            for agent in agent_ids
+            if agent in self.agent_people
+        }
 
 
 class MemoryHandoffHistory:

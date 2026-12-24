@@ -86,7 +86,9 @@ claims before it happens; and the MCP server, for everything else Claude does in
    ```
 
 4. Add baton's MCP server. `baton mcp-headers` gives Claude Code the token of the baton session that the hooks
-   started, and only for the server you logged in to:
+   started. When they started none, it starts Claude Code's own baton session, and a new one when that session's
+   token expires after 12 hours or is revoked. It never gives your own session, so baton records what Claude does as
+   Claude's, and it gives a token only for the server you logged in to:
 
    ```bash
    claude mcp add-json --scope user baton '{"type": "http", "url": "https://<your baton>/mcp", "headersHelper": "baton mcp-headers"}'

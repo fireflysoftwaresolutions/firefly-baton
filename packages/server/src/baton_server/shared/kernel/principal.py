@@ -231,3 +231,13 @@ class SurfaceRefusals(Protocol):
     refusal it got whenever it cannot name anyone, so the refusal never depends on it."""
 
     async def name_contacts(self, refused: Forbidden, request_id: str) -> Forbidden: ...
+
+
+@runtime_checkable
+class DirectSessions(Protocol):
+    """Whether a session is its person's direct session (host kind ``direct``: her console sign-in or her CLI in a
+    terminal, ADR 0017 decision 4), whose token ``/mcp`` refuses (D728): execution implements it, the ``/mcp``
+    authentication filter calls it. It reads in a read-only unit of its own and changes nothing; an unknown session
+    is not a direct one."""
+
+    async def is_direct(self, org_id: uuid.UUID, session_id: uuid.UUID, request_id: str) -> bool: ...

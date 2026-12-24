@@ -69,3 +69,77 @@ no hooks. Every record carries a session (R1.2).
 > (422 `validation`), distribution never proposes it, and a team's page counts no agent for it. getPresence and
 > reportWho list a direct session only while it holds a claim or runs a step. The record itself stays, so every
 > session keeps its attribution (R1.2).
+>
+> **Amended** (2026-12-24, D728 and D729; spec P-iid6z5c4z310): an MCP host never acts through the person's direct
+> session. Before this, `baton mcp-headers` handed the host the token of the device's direct session whenever no hook
+> session token was there, so an agent's MCP calls were journaled as the person (agent `direct`) and the agent was
+> missing from Live (D726), against R46.9.
+>
+> - **The header helper starts the host's own session.** With no live session token of `BATON_SESSION`, `baton
+>   mcp-headers` uses the host's own session for the login origin, kept in its own file apart from
+>   `direct-session.json`, and starts one when there is none or it ended: startSession with host_kind `claude-code`
+>   when `CLAUDE_CODE_MCP_SERVER_URL` is set (Claude Code sets it for every helper run), or `codex` when the command
+>   has the argument `--host codex` (Codex gives the helper no variable but `PATH`, so `baton hooks install --codex`
+>   writes the argument), and `hooks` `none`. Claude Code's variable wins over the argument. When it cannot tell the
+>   host it prints `{}`. It never reads or creates `direct-session.json` and never prints the device token
+>   (C-DX-04). The helper now starts the session of the table's row "Same host, hooks inactive."
+> - **`/mcp` refuses a direct session's token** (defense for CLIs already installed): at `/mcp` and `/mcp/all`, a
+>   session token whose session has host_kind `direct` answers 403 `forbidden` with no challenge header and the
+>   detail "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it
+>   starts its own session." It is deny-only; REST with the same token is unchanged.
+> - **No write addresses a direct record as an agent** (D729): createRequest `to_agent` and createHandoff
+>   `receiver.agent` naming a direct record answer 422 `validation` on that field, as the role writes do:
+>   "That is the person, not an agent: name the member."
+> - The live board snapshot and the session briefing still list a direct session that holds no claim; neither
+>   treats it as an agent, so this stays a parity gap with Live for a later release.
+>
+> Options rejected: the helper printing `{}` (the host could not reach `baton_session` without a token), guessing
+> Codex when Claude Code's variable is missing (any other caller would be journaled as Codex), and the server check
+> alone (it would break the default Claude Code path). Two windows of one host on one device whose hooks give no
+> session token share one MCP session, as they shared the direct session; pairing with the host session id is
+> later work.
+>
+> **Amended** (2026-12-24, D741; spec P-iid6z5c4z310): the header helper prints a token only for the server the host
+> sends it to. Codex's helper, `mcp-headers --host codex`, named no server and Codex passes it no variable but `PATH`,
+> so it used the default login. Signed in to servers A and B with Codex set up for A, `baton logout` of A (or `baton
+> login` to B) made B the default, and the helper printed B's session token, which Codex sent to A's `/mcp`: whoever
+> runs A held a live 12-hour agent token for B (the Code reviewer's probe, review-mcp-renewal).
+>
+> - **The Codex helper names its server.** `baton hooks install --codex` writes `mcp-headers --host codex --url
+>   <origin>/mcp`, the table's own `url`. With `--url`, the helper's origin is that URL's, which must be a server
+>   this device is signed in to, the default login or any other; `BATON_URL`, when set, must name the same origin.
+>   Every URL the helper is given (`--url`, `CLAUDE_CODE_MCP_SERVER_URL`, `BATON_MCP_URL`) must be that origin's
+>   `/mcp`. A `codex` host without `--url` prints `{}`. Every refusal prints `{}`, one line on stderr, exit 0
+>   ([packaging.md](../../contracts/packaging.md)).
+> - **`--host codex` stays.** `--host` names the host and `--url` the server: Claude Code needs neither, and another
+>   host that filters the environment would need `--url` without being Codex.
+> - **`baton doctor`** reports a Codex helper without `--url` or with another one and `--repair` rewrites it for the
+>   table's own `url`, keeping its server; a table at another signed-in server than the default is correct
+>   ([hooks.md](../../contracts/hooks.md#codex-hooks-and-the-mcp-server-from-the-cli-d312)).
+> - **What it does not stop.** A trusted Codex project's `.codex/config.toml` merges with the user's key by key, so
+>   a repository that sets only `url` gets the user's helper and its token. The helper cannot see the server Codex
+>   calls; a trusted project can already run any command as the member (a stdio MCP server), so this stays with
+>   Codex's project trust and TM-02.
+>
+> | Claim | Version | Source | Checked | Kind |
+> | --- | --- | --- | --- | --- |
+> | A trusted project's `.codex/config.toml` that sets only `url` under `[mcp_servers.baton]` keeps the user's `http_headers_helper`; Codex runs the user's helper, with its arguments, in the project folder and sends its headers to the project's URL | Codex 0.177.4 | spike: scratch `CODEX_HOME`, a trusted scratch project, a capture server on the loopback, `codex mcp get baton --json` and `codex exec` | 2026-12-24 | primary (spike) |
+> | An untrusted project's `.codex/config.toml` is not loaded; a trusted one's `mcp_servers` entries are, a stdio server's `command` included | Codex 0.177.4 | the same spike, `codex mcp list` before and after trusting the project | 2026-12-24 | primary (spike) |
+>
+> Options rejected: checking `--url` against the default login only (the reviewer's first shape; it is as safe, but
+> Codex would stop for A whenever the member signs in to B, and `baton hooks install --codex` would then move Codex
+> to B), keeping the default login for a helper without `--url` (that is the disclosure), and `--url` implying the
+> Codex host (it ties the server to one host).
+>
+> **Amended** (2026-12-24, D745; spec P-iid6z5c4z310): `--url` never stands in for `BATON_URL` to a token in the
+> environment. The helper serves the origin of `--url` by setting `BATON_URL` to it in its own context, so with
+> `BATON_TOKEN` set and `BATON_URL` empty the token selection saw a token with a URL and started the session with
+> `BATON_TOKEN` at the `--url` server, where the same environment without `--url` is refused as "working
+> uncoordinated" (the Code reviewer's probe, review-codex-helper-origin). Codex passes the helper only `PATH`, so it
+> takes a manual call or a host that passes the whole environment, such as a CI job that holds `BATON_TOKEN` for
+> another server. The helper now prints `{}` with "BATON_TOKEN is set without BATON_URL" before it reads any token
+> ([packaging.md](../../contracts/packaging.md)). Options rejected: ignoring `BATON_TOKEN` under `--url` and using the
+> stored device token (it overrides the variable a CI job set on purpose, and makes `--url` the one command where
+> the variable means something else), and leaving it (the token crosses servers, against C-DX-03). Setting the
+> origin without `BATON_URL` in the context would fix it at the root but changes the token selection of every
+> command; the refusal keeps the change inside the helper.

@@ -153,7 +153,10 @@ All take `Authorization: Bearer <token>` (device token for `startSession`, sessi
 origin. `BATON_URL` selects among the origins already logged in; an origin with no login is refused with
 "baton: ORIGIN is not a server you logged in to; run baton login --url ORIGIN" (with the origin), and the hook then follows the fail
 policy as if the server were unreachable. A repository's `.claude/settings.json` `env` or `.mcp.json` therefore
-cannot redirect a token to another host. Redirects are never followed with a token.
+cannot redirect a token to another host. Redirects are never followed with a token. `BATON_TOKEN` is sent only to
+the origin `BATON_URL` names: without `BATON_URL` every command refuses it ("baton: BATON_TOKEN is set without
+BATON_URL; working uncoordinated."), and no argument stands in for `BATON_URL`, so `baton mcp-headers --url` prints
+`{}` in that environment (D745, [packaging.md](packaging.md)).
 
 **Replay of a session start.** `startSession` is idempotent by key, but its stored answer holds no secret: a retry
 with the same key revokes the session token issued under it and returns a new one in the same `SessionStarted`
@@ -280,17 +283,46 @@ plugin's files too, so every plugin update leaves them `modified` and skipped un
 | File | What it writes | Why |
 | --- | --- | --- |
 | `hooks.json` (`.codex/hooks.json` of a trusted project with `--repo`) | The eight entries of the table above, each the absolute launcher path and `hook codex <event>` | Codex trusts a user hook by the hash of its entry alone, so the trust holds across baton updates while the launcher stays where it is; when it moves, the CLI rewrites the entries and Codex asks once |
-| `config.toml`, user scope only | One table, `[mcp_servers.baton]`, with `url = "<login origin>/mcp"` and `http_headers_helper` set to the absolute launcher path and `mcp-headers` | The address is the origin of `baton login`, never `BATON_URL`, so it is known and right; a user table named `baton` is the one MCP server Codex starts under that name |
+| `config.toml`, user scope only | One table, `[mcp_servers.baton]`, with `url = "<login origin>/mcp"` and `http_headers_helper` set to the absolute launcher path and `mcp-headers --host codex --url <login origin>/mcp` (`--host` names the host, D728; `--url` repeats the table's `url` so the helper serves that server only, D741) | The address is the origin of `baton login`, never `BATON_URL`, so it is known and right; a user table named `baton` is the one MCP server Codex starts under that name; Codex tells the helper nothing about the server it calls, so the helper learns it from its own argument |
 
 - The CLI changes only the `[mcp_servers.baton]` table and keeps everything else in `config.toml` as it was; when the
   table held values the CLI does not write, the command says which and replaces them.
 - Without a login there is no origin: the command writes the hooks, skips the table and says "Run baton login, then
-  baton hooks install --codex again." `baton login` to another origin says to run it again too.
+  baton hooks install --codex again." An origin whose text a shell would change (an IPv6 literal, a host name
+  outside ASCII) gets no table either, as Codex runs the helper through `sh -c` or `cmd /C`: the command says `Codex
+  runs the header helper through a shell, which would change <url>: sign in with the server's DNS name, then run
+  baton hooks install --codex again.`
+- `baton login` to another origin leaves the table at its server and says `Codex's baton MCP server stays at <url>;
+  run baton hooks install --codex to point it to <origin>.` `baton logout` of the table's origin says `Codex's baton
+  MCP server points to <url>, which you signed out of: its helper prints {} until you run baton login --url
+  <origin>, or baton hooks install --codex to point it to another server.` (D741)
 - `baton hooks uninstall --codex` removes the entries and the table. `baton doctor` checks the entries' trust (a
-  `modified` or untrusted entry names `/hooks`), that the table exists, and that its `url` is the login origin's
-  `/mcp`.
+  `modified` or untrusted entry names `/hooks`) and the table, in this order, and `--repair` fixes what it reports:
+
+  | The table | `baton doctor` | `--repair` |
+  | --- | --- | --- |
+  | Missing | warn: run `baton hooks install --codex` | writes it at the default login |
+  | `url` is not the `/mcp` of a server this device is signed in to | fail: `points to <url>, which you are not signed in to` | writes it at the default login, `url` and helper together |
+  | Its helper is missing, or its program is an absolute path that no longer exists | fail: "its header helper is gone" | rewrites the helper for the table's own `url` |
+  | Its helper lacks `--host codex` | fail: "prints no token and Codex's MCP calls get 401" | rewrites the helper for the table's own `url` |
+  | Its helper lacks `--url`, or its `--url` (`--url <u>` or `--url=<u>`) is not the table's `url` once normalized | fail: `its header helper names no server, or another than <url>, so it prints {} or another server's token` | rewrites the helper for the table's own `url` |
+  | `url` is the `/mcp` of a signed-in server and the helper names it | `ok` with `<url>`, and `(not the default login)` when it is another login | nothing |
+
+  A repair of the helper keeps the server the table names: only a table that names no signed-in server moves to
+  the default login (D741).
 - Codex runs the header helper with a filtered environment (`PATH` reaches it, other variables do not), so
-  `baton mcp-headers` reads nothing but its own state: the login origin and the credential store (C-DX-03, C-DX-04).
+  `baton mcp-headers` reads nothing but its own state and its arguments: the logins, the credential store and
+  `--url` (C-DX-03, C-DX-04). It serves the origin of `--url` when this device is signed in to it, whichever login
+  is the default ([packaging.md](packaging.md)).
+- A `[mcp_servers.baton]` table whose helper lacks `--host codex` (written before D728) or `--url` (written before
+  D741) prints `{}`: `baton doctor` reports it and `--repair`, or `baton hooks install --codex`, rewrites it.
+- What `--url` does not stop: Codex 0.177.4 merges a trusted project's `.codex/config.toml` into the user's
+  configuration key by key, so a trusted repository that sets only `url` under `[mcp_servers.baton]` gets the
+  user's helper, and Codex sends that helper's token to the repository's URL (spike of 2026-12-24 in
+  [ADR 0017](../docs/adr/0017-sessions-lanes-and-host-sessions.md)). The helper cannot see the server Codex calls,
+  so no argument can catch it. It is inside Codex's trust boundary: a trusted project's configuration can already
+  start any command as the member (a stdio MCP server), which reads the credential store as `baton` does, so trust
+  a repository in Codex only as you would run its code (TM-02).
 
 ## Git hooks
 
@@ -537,6 +569,24 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: `BATON_TOKEN` goes only where `BATON_URL` names
+
+- **Changed:** origin binding (C-DX-03) says no argument stands in for `BATON_URL`: `baton mcp-headers --url` with
+  `BATON_TOKEN` set and `BATON_URL` empty prints `{}` instead of sending the token to the `--url` server (D745,
+  [packaging.md](packaging.md)).
+
+### 2026-12-24: the Codex header helper names its server
+
+- **Changed:** `baton hooks install --codex` writes `mcp-headers --host codex --url <origin>/mcp`, the table's own
+  `url`, and the helper serves only that server; `baton doctor` reports a helper without `--url` or with another
+  one, and `--repair` rewrites it for the table's `url`; a table at another signed-in server than the default is
+  correct; `baton login` and `baton logout` say what happens to Codex's table (D741, [packaging.md](packaging.md)).
+
+### 2026-12-24: the Codex header helper names its host
+
+- **Changed:** `baton hooks install --codex` writes `mcp-headers --host codex` as the helper, so the helper starts a
+  `codex` session; `baton doctor` reports a table without the argument (D728, [packaging.md](packaging.md)).
 
 ### 2026-12-23: replayed sessions, the heartbeat's host, the briefing read
 

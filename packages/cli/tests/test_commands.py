@@ -6,12 +6,15 @@ import io
 import json
 import subprocess
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from baton_cli_testing.cli import signed_in
+from baton_cli_testing.cli import git_folder, signed_in
+from baton_cli_testing.directory_keyring import DirectoryKeyring
 from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
+from keyring.errors import PasswordDeleteError
 
 from baton_cli.cli import run
 from baton_cli.context import Context
@@ -21,6 +24,7 @@ from baton_cli.hook.secrets import admin_item, device_item, read_secret, session
 from baton_protocol.ids import encode
 
 if TYPE_CHECKING:
+    from baton_cli_testing.cli import Baton
     from baton_cli_testing.contract import ApiServer
 
 SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
@@ -147,8 +151,10 @@ def test_login_to_another_server_says_to_point_codex_at_it_again(
     code, _, err = Run(sandbox, repository)("login", "--url", server.origin)
 
     assert code == 0
-    assert "https://old.example/mcp" in err
-    assert "baton hooks install --codex" in err
+    assert (
+        "Codex's baton MCP server stays at https://old.example/mcp; run baton hooks install --codex to point it to "
+        f"{server.origin}.\n"
+    ) in err
 
 
 def test_a_command_rotates_a_device_token_a_day_old_and_sends_the_new_one(baton: Run, server: FakeServer) -> None:
@@ -354,6 +360,7 @@ ENDED = {
     "detail": "The session has ended; start a new one.",
 }
 NEW_SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d5"
+OTHER_SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d7"
 
 
 def _new_session(token: str = "btn_ses_new") -> Reply:  # noqa: S107 (a test token)
@@ -432,18 +439,112 @@ def test_an_agent_session_that_ended_is_left_to_its_hooks(baton: Run, server: Fa
     assert "start a new one" in out + err
 
 
-def test_mcp_headers_never_prints_the_token_of_a_session_that_ended(baton: Run, server: FakeServer) -> None:
+@pytest.mark.parametrize("stored", ["ended", "token gone"])
+def test_mcp_headers_replaces_a_host_session_that_ended_or_whose_token_is_gone(
+    baton: Run, server: FakeServer, stored: str
+) -> None:
+    """ADR 0037 decision 3: never the token of a session that ended; the host's other sessions stay as they are."""
     data = Path(baton.environment["BATON_DATA_DIR"])
-    (data / "direct-session.json").write_text(json.dumps({server.origin: SESSION}), encoding="utf-8")
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
+    (data / "mcp-sessions.json").write_text(
+        json.dumps({server.origin: {"claude-code": SESSION, "codex": OTHER_SESSION}}), encoding="utf-8"
+    )
+    if stored == "ended":
+        CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_ended", expires_in=60)
+        server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(409, ENDED)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_fresh")
+
+    code, out, _ = baton("mcp-headers")
+
+    assert (code, json.loads(out)) == (0, {"Authorization": "Bearer btn_ses_fresh"})
+    checks = [r.headers["authorization"] for r in server.requests if r.path == f"/v1/sessions/{SESSION}"]
+    assert checks == (["Bearer btn_ses_ended"] if stored == "ended" else [])  # checked with its own token
+    starts = [request for request in server.requests if request.path == "/v1/sessions"]
+    assert [(r.body["host_kind"], r.headers["authorization"]) for r in starts] == [
+        ("claude-code", "Bearer btn_dev_secret")
+    ]
+    assert json.loads((data / "mcp-sessions.json").read_text("utf-8")) == {
+        server.origin: {"claude-code": NEW_SESSION, "codex": OTHER_SESSION}
+    }
+
+
+@pytest.mark.parametrize(("status", "slug"), [(409, "session-ended"), (401, "token-expired"), (401, "token-revoked")])
+def test_mcp_headers_removes_the_refused_token_of_the_host_session_it_replaces(
+    baton: Run, server: FakeServer, status: int, slug: str
+) -> None:
+    """macOS and Windows keep a session token past its session's end and its 12 hours (only the Linux kernel keyring
+    drops it), so a token the server refused would stay in the credential store for good; the other host's stays."""
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
+    (data / "mcp-sessions.json").write_text(
+        json.dumps({server.origin: {"claude-code": SESSION, "codex": OTHER_SESSION}}), encoding="utf-8"
+    )
+    store = CredentialStore(baton.environment)
+    store.set(session_item(server.origin, SESSION), "btn_ses_refused", expires_in=60)
+    store.set(session_item(server.origin, OTHER_SESSION), "btn_ses_codex", expires_in=60)
+    problem = {"type": f"https://baton.firefly.dev/problems/{slug}", "title": slug, "status": status}
+    server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(status, problem)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_fresh")
+
+    code, out, _ = baton("mcp-headers")
+
+    assert (code, json.loads(out)) == (0, {"Authorization": "Bearer btn_ses_fresh"})
+    assert read_secret(session_item(server.origin, SESSION), baton.environment) is None
+    assert read_secret(session_item(server.origin, NEW_SESSION), baton.environment) == "btn_ses_fresh"
+    assert read_secret(session_item(server.origin, OTHER_SESSION), baton.environment) == "btn_ses_codex"
+
+
+def test_mcp_headers_prints_the_new_token_when_the_store_will_not_remove_the_refused_one(
+    baton: Run, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host connects only with the helper's line: a store that refuses to remove a dead token never stops it."""
+
+    def refuse(self: object, service: str, username: str) -> None:
+        raise PasswordDeleteError("the keychain is locked")
+
+    monkeypatch.setattr(DirectoryKeyring, "delete_password", refuse)
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
+    (data / "mcp-sessions.json").write_text(json.dumps({server.origin: {"claude-code": SESSION}}), encoding="utf-8")
     CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_ended", expires_in=60)
+    server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(409, ENDED)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_fresh")
+
+    code, out, err = baton("mcp-headers")
+
+    assert (code, json.loads(out)) == (0, {"Authorization": "Bearer btn_ses_fresh"})
+    assert "kept a session token the server refused (the keychain is locked); it no longer works" in err
+
+
+def test_an_ended_hook_session_gives_way_to_the_hosts_own_session(baton: Run, server: FakeServer) -> None:
+    """The ended session's token never starts the new one: the device token does, for the host's own session."""
+    baton.environment.update(BATON_SESSION=SESSION, CLAUDE_CODE_MCP_SERVER_URL=f"{server.origin}/mcp")
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_hook", expires_in=60)
     server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(409, ENDED)
     server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_fresh")
 
     code, out, _ = baton("mcp-headers")
 
-    assert code == 0
-    assert json.loads(out) == {"Authorization": "Bearer btn_ses_fresh"}
-    assert server.requests[0].headers["authorization"] == "Bearer btn_ses_ended"  # checked with its own token
+    assert (code, json.loads(out)) == (0, {"Authorization": "Bearer btn_ses_fresh"})
+    starts = [request for request in server.requests if request.path == "/v1/sessions"]
+    assert [(r.body["host_kind"], r.headers["authorization"]) for r in starts] == [
+        ("claude-code", "Bearer btn_dev_secret")
+    ]
+    assert not (Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json").exists()
+
+
+def test_mcp_headers_prints_a_live_hook_session_token_without_asking_for_the_host(
+    baton: Run, server: FakeServer
+) -> None:
+    """The hooks' session comes first: a run that names no host still gets it while it lives."""
+    baton.environment["BATON_SESSION"] = SESSION
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_hook", expires_in=60)
+    server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(200, {"id": SESSION})
+
+    code, out, err = baton("mcp-headers")
+
+    assert (code, json.loads(out), err) == (0, {"Authorization": "Bearer btn_ses_hook"}, "")
+    assert server.paths() == [f"GET /v1/sessions/{SESSION}"]
 
 
 def test_a_claim_is_kept_with_the_session_that_holds_it_also_after_a_renew(baton: Run, server: FakeServer) -> None:
@@ -574,6 +675,40 @@ def test_logout_revokes_the_token_and_removes_every_local_credential(baton: Run,
     assert not (data / "installation-id").exists()
 
 
+ELSEWHERE = "https://baton.elsewhere.example"
+
+
+@pytest.mark.parametrize(
+    ("others", "left"),
+    [({ELSEWHERE: {"codex": NEW_SESSION}}, {ELSEWHERE: {"codex": NEW_SESSION}}), ({}, None)],
+    ids=["another server's host session stays", "no server left: the file goes"],
+)
+def test_logout_removes_the_mcp_hosts_own_sessions_of_the_server(
+    baton: Run, server: FakeServer, others: dict[str, dict[str, str]], left: object
+) -> None:
+    """The header helper keeps the hosts' own sessions apart from the direct session (D728): a logout that left them
+    would let an MCP host act with a stored session token after the person signed out."""
+    server.routes[("GET", "/v1/me")] = Reply(
+        200, {"member": {}, "organization": {}, "principal": {"kind": "device", "token": DEVICE_TOKEN_ID}}
+    )
+    server.routes[("POST", f"/v1/tokens/{DEVICE_TOKEN_ID}:revoke")] = Reply(200, {})
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    hosts = {server.origin: {"claude-code": SESSION, "codex": OTHER_SESSION}, **others}
+    (data / "mcp-sessions.json").write_text(json.dumps(hosts), encoding="utf-8")
+    store = CredentialStore(baton.environment)
+    store.set(session_item(server.origin, SESSION), "btn_ses_claude", expires_in=43_200)
+    store.set(session_item(server.origin, OTHER_SESSION), "btn_ses_codex", expires_in=43_200)
+    store.set(session_item(ELSEWHERE, NEW_SESSION), "btn_ses_elsewhere", expires_in=43_200)
+
+    code, _, _ = baton("logout")
+
+    assert code == 0
+    assert read_secret(session_item(server.origin, SESSION), baton.environment) is None
+    assert read_secret(session_item(server.origin, OTHER_SESSION), baton.environment) is None
+    assert read_secret(session_item(ELSEWHERE, NEW_SESSION), baton.environment) == "btn_ses_elsewhere"
+    assert _mcp_sessions(data) == left
+
+
 def test_status_works_offline_and_exits_5(baton: Run, server: FakeServer) -> None:
     server.stop()
 
@@ -676,6 +811,7 @@ def test_trace_of_a_file_walks_from_its_wire_path(baton: Run, server: FakeServer
 
 
 def test_mcp_headers_prints_a_session_token_and_never_the_device_token(baton: Run, server: FakeServer) -> None:
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
     server.routes[("POST", "/v1/sessions")] = Reply(
         201,
         {
@@ -720,6 +856,385 @@ def test_mcp_headers_accepts_the_login_origin_mcp_url(baton: Run, server: FakeSe
     )
 
     assert json.loads(baton("mcp-headers")[1]) == {"Authorization": "Bearer btn_ses_mcp"}
+
+
+# The header helper's session is the MCP host's own, never the person's direct session (packaging.md, D728) -------
+
+HOST_SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d6"
+HOST_TOKEN = "btn_ses_" + "h" * 43 + "_" + "c" * 6  # a test token in the contract's shape
+NO_HOST = (
+    "baton: mcp-headers cannot tell which agent host runs it; baton hooks install --codex writes the helper for Codex\n"
+)
+
+
+def _host_session_starts(api: ApiServer) -> None:
+    api.answer(
+        "startSession",
+        {"session": {"id": HOST_SESSION}, "session_token": {"token": HOST_TOKEN, "token_info": {"kind": "session"}}},
+    )
+
+
+def _codex(origin: str) -> tuple[str, ...]:
+    """The arguments of the header helper ``baton hooks install --codex`` writes for ``origin`` (D728, D741)."""
+    return ("--host", "codex", "--url", f"{origin}/mcp")
+
+
+def _mcp_sessions(data: Path) -> object:
+    path = data / "mcp-sessions.json"
+    return json.loads(path.read_text("utf-8")) if path.exists() else None
+
+
+@pytest.mark.parametrize(
+    ("variables", "arguments", "host_kind"),
+    [
+        ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, [], "claude-code"),
+        ({}, ["--host", "codex", "--url", "{origin}/mcp"], "codex"),
+        ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, ["--host", "codex"], "claude-code"),
+        ({"BATON_MCP_URL": "{origin}/mcp"}, ["--host", "codex", "--url", "{origin}/mcp"], "codex"),
+    ],
+    ids=["claude code", "codex", "claude code's variable wins", "BATON_MCP_URL names no host"],
+)
+def test_mcp_headers_without_a_hook_token_starts_the_hosts_own_session(
+    sandbox: dict[str, str],
+    api: ApiServer,
+    tmp_path: Path,
+    variables: dict[str, str],
+    arguments: list[str],
+    host_kind: str,
+) -> None:
+    baton = signed_in(sandbox, api.origin, git_folder(tmp_path / "study"))
+    baton.env.update({name: value.format(origin=api.origin) for name, value in variables.items()})
+    _host_session_starts(api)
+
+    code, out, err = baton("mcp-headers", *(argument.format(origin=api.origin) for argument in arguments))
+
+    assert (code, json.loads(out), err) == (0, {"Authorization": f"Bearer {HOST_TOKEN}"}, "")
+    start = api.calls("startSession")[0]
+    assert start.headers["authorization"] == "Bearer btn_dev_secret"  # the device token starts it, never printed
+    assert {key: start.body[key] for key in ("host_kind", "hooks", "repo")} == {
+        "host_kind": host_kind,
+        "hooks": "none",
+        "repo": {"remote": "github.com/acme/market-study", "branch": "main"},
+    }
+    assert start.body["client"]["version"]
+    assert _mcp_sessions(baton.data) == {api.origin: {host_kind: HOST_SESSION}}
+    assert read_secret(session_item(api.origin, HOST_SESSION), baton.env) == HOST_TOKEN
+    assert api.violations == []
+
+
+@pytest.mark.parametrize("direct", [True, False], ids=["a live direct session", "no direct session"])
+def test_mcp_headers_never_uses_or_creates_the_direct_session(
+    sandbox: dict[str, str], api: ApiServer, tmp_path: Path, direct: bool
+) -> None:
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    baton.env["CLAUDE_CODE_MCP_SERVER_URL"] = f"{api.origin}/mcp"
+    stored = baton.data / "direct-session.json"
+    if direct:
+        stored.write_text(json.dumps({api.origin: SESSION}), encoding="utf-8")
+        baton.store(session_item(api.origin, SESSION), "btn_ses_direct", 43_200)
+    before = stored.read_bytes() if direct else None
+    _host_session_starts(api)
+
+    code, out, _ = baton("mcp-headers")
+
+    assert (code, json.loads(out)) == (0, {"Authorization": f"Bearer {HOST_TOKEN}"})
+    assert (stored.read_bytes() if stored.exists() else None) == before
+    assert api.calls("getSession") == []
+    assert api.violations == []
+
+
+def test_mcp_headers_reuses_the_hosts_session_while_it_lives(
+    sandbox: dict[str, str], api: ApiServer, tmp_path: Path
+) -> None:
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    _host_session_starts(api)
+    api.answer("getSession", {"id": HOST_SESSION})
+
+    first = baton("mcp-headers", *_codex(api.origin))
+    second = baton("mcp-headers", *_codex(api.origin))
+
+    assert first == second == (0, json.dumps({"Authorization": f"Bearer {HOST_TOKEN}"}) + "\n", "")
+    assert len(api.calls("startSession")) == 1
+    assert [call.headers["authorization"] for call in api.calls("getSession")] == [f"Bearer {HOST_TOKEN}"]
+    assert api.violations == []
+
+
+def _named(baton: Baton, origin: str, named_by: str) -> None:
+    """``SESSION`` with its token stored, named by ``BATON_SESSION`` or by the Codex entry of ``mcp-sessions.json``;
+    Claude Code's entry names another session, which stays."""
+    hosts = {"claude-code": OTHER_SESSION, **({"codex": SESSION} if named_by == "mcp-sessions.json" else {})}
+    (baton.data / "mcp-sessions.json").write_text(json.dumps({origin: hosts}), encoding="utf-8")
+    if named_by == "BATON_SESSION":
+        baton.env["BATON_SESSION"] = SESSION
+    baton.store(session_item(origin, SESSION), "btn_ses_old", 43_200)
+
+
+@pytest.mark.parametrize("named_by", ["mcp-sessions.json", "BATON_SESSION"])
+@pytest.mark.parametrize("slug", ["token-expired", "token-revoked"])
+def test_mcp_headers_starts_a_new_host_session_when_the_server_refuses_the_stored_token(
+    sandbox: dict[str, str], api: ApiServer, tmp_path: Path, slug: str, named_by: str
+) -> None:
+    """macOS and Windows keep a session token past its 12 hours (only the Linux kernel keyring drops it), so the
+    server's 401 to the check says the token no longer works, as an ended session's 409 does."""
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    _named(baton, api.origin, named_by)
+    api.problem("getSession", 401, slug)
+    _host_session_starts(api)
+
+    code, out, err = baton("mcp-headers", *_codex(api.origin))
+
+    assert (code, json.loads(out), err) == (0, {"Authorization": f"Bearer {HOST_TOKEN}"}, "")
+    assert [call.headers["authorization"] for call in api.calls("getSession")] == ["Bearer btn_ses_old"]
+    assert api.calls("startSession")[0].headers["authorization"] == "Bearer btn_dev_secret"
+    assert _mcp_sessions(baton.data) == {api.origin: {"claude-code": OTHER_SESSION, "codex": HOST_SESSION}}
+    assert api.violations == []
+
+
+@pytest.mark.parametrize("named_by", ["mcp-sessions.json", "BATON_SESSION"])
+def test_mcp_headers_never_prints_the_direct_sessions_token_whatever_names_it(
+    sandbox: dict[str, str], api: ApiServer, tmp_path: Path, named_by: str
+) -> None:
+    """The check's answer names the session's host kind: the person's direct session gives way to the host's own,
+    and its token stays stored for the person's terminal (C-DX-04, AB-78)."""
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    _named(baton, api.origin, named_by)
+    api.answer("getSession", {"id": SESSION, "host_kind": "direct"})
+    _host_session_starts(api)
+
+    code, out, err = baton("mcp-headers", *_codex(api.origin))
+
+    assert (code, json.loads(out), err) == (0, {"Authorization": f"Bearer {HOST_TOKEN}"}, "")
+    assert len(api.calls("getSession")) == 1  # the check that names the host kind, no other call
+    assert _mcp_sessions(baton.data) == {api.origin: {"claude-code": OTHER_SESSION, "codex": HOST_SESSION}}
+    assert read_secret(session_item(api.origin, SESSION), baton.env) == "btn_ses_old"
+    assert api.violations == []
+
+
+@pytest.mark.parametrize("variables", [{}, {"BATON_MCP_URL": "{origin}/mcp"}], ids=["no variable", "BATON_MCP_URL"])
+def test_mcp_headers_that_cannot_tell_the_host_prints_nothing_and_starts_no_session(
+    baton: Run, server: FakeServer, variables: dict[str, str]
+) -> None:
+    baton.environment.update({name: value.format(origin=server.origin) for name, value in variables.items()})
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    (data / "direct-session.json").write_text(json.dumps({server.origin: SESSION}), encoding="utf-8")
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_direct", expires_in=3600)
+
+    code, out, err = baton("mcp-headers")
+
+    assert (code, out, err) == (0, "{}\n", NO_HOST)
+    assert server.requests == []
+    assert _mcp_sessions(data) is None
+
+
+# Codex's helper serves the server its --url names, whichever login is the default (packaging.md, D741) ----------
+
+NO_SERVER = (
+    "baton: this Codex helper names no server (--url); run baton hooks install --codex, or baton doctor --repair\n"
+)
+
+
+@pytest.fixture
+def other() -> Iterator[FakeServer]:
+    """B, a second server this device signs in to, beside A, the ``server`` fixture."""
+    fake = FakeServer()
+    fake.start()
+    yield fake
+    fake.stop()
+
+
+def _also_signed_in_to(baton: Run, other: FakeServer, server: FakeServer) -> None:
+    """Signed in to B too, with A the default again, as when Codex's table was written for A."""
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    remember_login(
+        data, Login(origin=other.origin, organization_id=ORG["id"], organization_slug="b", device_id=DEVICE["id"])
+    )
+    CredentialStore(baton.environment).set(device_item(other.origin), "btn_dev_other", expires_in=None)
+    remember_login(
+        data, Login(origin=server.origin, organization_id=ORG["id"], organization_slug="acme", device_id=DEVICE["id"])
+    )
+    other.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_of_b")
+
+
+def _revocable(server: FakeServer) -> None:
+    server.routes[("GET", "/v1/me")] = Reply(
+        200, {"member": {}, "organization": {}, "principal": {"kind": "device", "token": DEVICE_TOKEN_ID}}
+    )
+    server.routes[("POST", f"/v1/tokens/{DEVICE_TOKEN_ID}:revoke")] = Reply(200, {})
+
+
+def _codex_table(baton: Run, url: str) -> None:
+    config = Path(baton.environment["CODEX_HOME"]) / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f'[mcp_servers.baton]\nurl = "{url}"\n', encoding="utf-8")
+
+
+def test_the_codex_helper_prints_nothing_after_logout_of_its_server_while_another_stays_signed_in(
+    baton: Run, server: FakeServer, other: FakeServer
+) -> None:
+    """Signed in to A and B with Codex set up for A: after baton logout of A, B becomes the default, and the helper
+    for A's /mcp must not print B's session token, which Codex would send to A."""
+    _also_signed_in_to(baton, other, server)
+    _revocable(server)
+    assert baton("logout")[0] == 0
+    asked = len(server.requests)
+
+    code, out, err = baton("mcp-headers", *_codex(server.origin))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == (
+        f"baton: mcp-headers prints no token for {server.origin}/mcp: you are not signed in to {server.origin}; run "
+        f"baton login --url {server.origin}, or baton hooks install --codex to point Codex at the server you use\n"
+    )
+    assert other.requests == []
+    assert len(server.requests) == asked
+
+
+@pytest.mark.parametrize("hook_session", [False, True], ids=["no hook session", "a live hook session"])
+def test_a_codex_helper_that_names_no_server_prints_nothing_and_asks_no_server(
+    baton: Run, server: FakeServer, hook_session: bool
+) -> None:
+    """A table written before --url: its helper would follow the default login to whichever server that is, so it
+    reads no token at all, not even a live hook session's."""
+    if hook_session:
+        baton.environment["BATON_SESSION"] = SESSION
+        CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_hook", expires_in=3600)
+
+    code, out, err = baton("mcp-headers", "--host", "codex")
+
+    assert (code, out, err) == (0, "{}\n", NO_SERVER)
+    assert server.requests == []
+
+
+def test_the_codex_helper_keeps_its_server_after_baton_login_to_another(
+    sandbox: dict[str, str], api: ApiServer, server: FakeServer, tmp_path: Path
+) -> None:
+    """With Codex set up for A, baton login to B makes B the default; the helper for A's /mcp still starts A's own
+    session with A's device token, and B hears nothing of it."""
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200, {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "x", "expires_in": 600, "interval": 5}
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = Reply(
+        200, {"access_token": "btn_dev_of_b", "expires_in": 7_776_000, "device": DEVICE, "organization": ORG}
+    )
+    assert baton("login", "--url", server.origin)[0] == 0
+    assert load_logins(baton.data)[0] == server.origin
+    asked = len(server.requests)
+    _host_session_starts(api)
+
+    code, out, err = baton("mcp-headers", *_codex(api.origin))
+
+    assert (code, json.loads(out), err) == (0, {"Authorization": f"Bearer {HOST_TOKEN}"}, "")
+    assert [call.headers["authorization"] for call in api.calls("startSession")] == ["Bearer btn_dev_secret"]
+    assert _mcp_sessions(baton.data) == {api.origin: {"codex": HOST_SESSION}}
+    assert len(server.requests) == asked
+    assert api.violations == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "{origin}/v1",
+        "{origin}/mcp/all",
+        "{origin}/mcp?server=b",
+        "{origin}/mcp#b",
+        "http://ana@{authority}/mcp",
+        "http://baton.example/mcp",
+        "baton.example/mcp",
+    ],
+    ids=[
+        "another path",
+        "a longer path",
+        "a query",
+        "a fragment",
+        "a user",
+        "plain http off the loopback",
+        "no scheme",
+    ],
+)
+def test_a_codex_helper_whose_url_is_not_a_baton_servers_mcp_prints_nothing(
+    baton: Run, server: FakeServer, url: str
+) -> None:
+    named = url.format(origin=server.origin, authority=server.origin.removeprefix("http://"))
+
+    code, out, err = baton("mcp-headers", "--host", "codex", "--url", named)
+
+    assert (code, out, err) == (
+        0,
+        "{}\n",
+        f"baton: mcp-headers prints no token for {named}: it is not a baton server's /mcp\n",
+    )
+    assert server.requests == []
+
+
+def test_a_codex_helper_prints_nothing_when_baton_url_names_another_server(
+    baton: Run, server: FakeServer, other: FakeServer
+) -> None:
+    """BATON_URL selects the server of every command; for the helper it must agree with --url, even when it names a
+    server this device is signed in to."""
+    _also_signed_in_to(baton, other, server)
+    baton.environment["BATON_URL"] = other.origin
+
+    code, out, err = baton("mcp-headers", *_codex(server.origin))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == f"baton: mcp-headers prints no token for {server.origin}/mcp: BATON_URL names {other.origin}\n"
+    assert server.requests == other.requests == []
+
+
+def test_a_codex_helper_prints_nothing_when_baton_token_is_set_without_baton_url(
+    baton: Run, server: FakeServer
+) -> None:
+    """BATON_TOKEN belongs to the server BATON_URL names; --url names the server Codex calls, never the one the token
+    was issued for, so it must not stand in for BATON_URL and carry the token to that server (D745, C-DX-03)."""
+    baton.environment["BATON_TOKEN"] = "fake-ci-token-of-another-server"  # noqa: S105 (a test token)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_would_leak")
+
+    code, out, err = baton("mcp-headers", *_codex(server.origin))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == f"baton: mcp-headers prints no token for {server.origin}/mcp: BATON_TOKEN is set without BATON_URL\n"
+    assert server.requests == []
+
+
+@pytest.mark.parametrize(
+    ("variables", "arguments"),
+    [({}, ["--host", "codex", "--url", "{origin}/mcp"]), ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, [])],
+    ids=["codex", "claude code"],
+)
+def test_mcp_headers_without_the_device_token_prints_nothing_and_exits_0(
+    baton: Run, server: FakeServer, variables: dict[str, str], arguments: list[str]
+) -> None:
+    """Signed in, but the credential store lost the device token, so the host's session cannot start: a host reads
+    the helper's output and not its exit code, so this refusal too is {} with one line on stderr and exit 0."""
+    CredentialStore(baton.environment).delete(device_item(server.origin))
+    baton.environment.update({name: value.format(origin=server.origin) for name, value in variables.items()})
+
+    code, out, err = baton("mcp-headers", *(argument.format(origin=server.origin) for argument in arguments))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == "baton: no session token for MCP (not signed in: run baton login --url https://<your baton server>)\n"
+    assert server.requests == []
+
+
+def test_logout_says_so_only_when_codexs_table_points_to_the_server_signed_out_of(
+    baton: Run, server: FakeServer, other: FakeServer
+) -> None:
+    _also_signed_in_to(baton, other, server)
+    _revocable(server)
+    _revocable(other)
+    _codex_table(baton, f"{server.origin}/mcp")
+
+    elsewhere = baton("logout", "--url", other.origin)
+    signed_out = baton("logout", "--url", server.origin)
+
+    assert (elsewhere[0], signed_out[0]) == (0, 0)
+    assert "Codex" not in elsewhere[2]
+    assert (
+        f"Codex's baton MCP server points to {server.origin}/mcp, which you signed out of: its helper prints {{}} "
+        f"until you run baton login --url {server.origin}, or baton hooks install --codex to point it to another "
+        "server.\n"
+    ) in signed_out[2]
 
 
 def test_the_help_lists_every_command_and_the_exit_codes(baton: Run, capsys: pytest.CaptureFixture[str]) -> None:

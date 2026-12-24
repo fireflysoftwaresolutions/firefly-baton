@@ -409,7 +409,9 @@ class Device(Context):
 
     transport: Any = None
 
-    def client(self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False) -> BatonClient:
+    def client(
+        self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False, device: bool = False
+    ) -> BatonClient:
         return BatonClient("http://testserver", "ida", transport=self.transport)
 
 

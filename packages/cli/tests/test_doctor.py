@@ -16,12 +16,14 @@ import pytest
 from baton_cli_testing import fake_codex
 from baton_cli_testing.fake_server import FakeServer, Reply
 
+from baton_cli import codex as codex_config
 from baton_cli.cli import run
 from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
 from baton_cli.hook.debug import debug, redact
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import device_item
+from baton_cli.install import launcher
 
 
 @pytest.fixture
@@ -163,12 +165,110 @@ def test_a_codex_table_at_another_server_fails_and_repair_points_it_at_the_login
     _, before = _doctor(sandbox, repository)
     code, report = _report(sandbox, repository, "--repair")
 
-    assert before["codex mcp"][0] == "fail"
-    assert "https://old.example/mcp" in before["codex mcp"][1]
+    assert before["codex mcp"] == (
+        "fail",
+        "points to https://old.example/mcp, which you are not signed in to: run baton hooks install --codex",
+    )
     assert code == 0
     assert any("config.toml" in line for line in report["repaired"])
     assert {check["name"]: check["state"] for check in report["checks"]}["codex mcp"] == "ok"
     assert f'url = "{server.origin}/mcp"' in _config(sandbox).read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake codex is a POSIX script")
+def test_a_codex_helper_that_names_no_host_fails_and_repair_adds_the_argument(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    """A table written before the helper named its host prints {}, so Codex's MCP server answers 401."""
+    _signed_in(sandbox, server)
+    _install(sandbox, repository, "--codex")
+    text = _config(sandbox).read_text(encoding="utf-8")
+    _config(sandbox).write_text(text.replace("mcp-headers --host codex", "mcp-headers"), encoding="utf-8")
+
+    _, before = _doctor(sandbox, repository)
+    code, report = _report(sandbox, repository, "--repair")
+
+    assert before["codex mcp"][0] == "fail"
+    assert "--host codex" in before["codex mcp"][1]
+    assert "run baton doctor --repair" in before["codex mcp"][1]
+    assert code == 0
+    assert {check["name"]: check["state"] for check in report["checks"]}["codex mcp"] == "ok"
+    assert f'mcp-headers --host codex --url {server.origin}/mcp"' in _config(sandbox).read_text(encoding="utf-8")
+
+
+OTHER = "https://other.example"
+"""A second server this device is signed in to, beside the ``server`` fixture, which stays the default login."""
+
+
+def _also_signed_in_to_other(sandbox: dict[str, str], server: FakeServer) -> None:
+    data = Path(sandbox["BATON_DATA_DIR"])
+    remember_login(data, Login(origin=OTHER, organization_id="o2", organization_slug="b", device_id="d2"))
+    remember_login(data, Login(origin=server.origin, organization_id="o", organization_slug="acme", device_id="d"))
+
+
+def _helper(*words: str) -> str:
+    return " ".join([*launcher(), "mcp-headers", "--host", "codex", *words])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake codex is a POSIX script")
+@pytest.mark.parametrize(
+    ("server_of_table", "url_words"),
+    [
+        ("default", ""),
+        ("default", "--url https://elsewhere.example/mcp"),
+        ("default", "--url=https://elsewhere.example/mcp"),
+        ("other", ""),
+        ("other", "--url {default}/mcp"),
+    ],
+    ids=[
+        "no --url",
+        "--url of another server",
+        "--url= of another server",
+        "no --url at another login",
+        "the default login's --url at another login",
+    ],
+)
+def test_a_codex_helper_that_names_no_server_or_another_fails_and_repair_names_the_tables_own(
+    sandbox: dict[str, str], repository: Path, server: FakeServer, server_of_table: str, url_words: str
+) -> None:
+    """Such a helper prints {} or the default login's token, which Codex sends to the table's server; a repair keeps
+    that server and never moves Codex to the default login (D741)."""
+    _signed_in(sandbox, server)
+    _also_signed_in_to_other(sandbox, server)
+    _install(sandbox, repository, "--codex")
+    url = f"{server.origin}/mcp" if server_of_table == "default" else f"{OTHER}/mcp"
+    helper = _helper(*url_words.format(default=server.origin).split())
+    codex_config.write_table(_config(sandbox), {"url": url, "http_headers_helper": helper})
+
+    _, before = _doctor(sandbox, repository)
+    code, report = _report(sandbox, repository, "--repair")
+
+    assert before["codex mcp"] == (
+        "fail",
+        f"its header helper names no server, or another than {url}, so it prints {{}} or another server's token: run "
+        "baton doctor --repair",
+    )
+    assert code == 0
+    assert {check["name"]: check["state"] for check in report["checks"]}["codex mcp"] == "ok"
+    assert codex_config.read_table(_config(sandbox)) == {"url": url, "http_headers_helper": _helper("--url", url)}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake codex is a POSIX script")
+@pytest.mark.parametrize("named", ["--url {url}", "--url={url}", "--url HTTPS://OTHER.EXAMPLE:443/mcp"])
+def test_a_codex_table_at_another_signed_in_server_whose_helper_names_it_passes(
+    sandbox: dict[str, str], repository: Path, server: FakeServer, named: str
+) -> None:
+    """The helper serves the table's server, a signed-in one, whichever login is the default; its --url is compared
+    once normalized, in either form argparse reads."""
+    _signed_in(sandbox, server)
+    _also_signed_in_to_other(sandbox, server)
+    _install(sandbox, repository, "--codex")
+    url = f"{OTHER}/mcp"
+    codex_config.write_table(_config(sandbox), {"url": url, "http_headers_helper": _helper(named.format(url=url))})
+
+    _, checks = _doctor(sandbox, repository)
+
+    assert checks["codex mcp"] == ("ok", f"{OTHER}/mcp (not the default login)")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake codex is a POSIX script")

@@ -17,7 +17,7 @@ from typing import Any, cast
 from baton_cli.context import INVALID, CommandError, Context
 from baton_cli.credentials import CredentialStore, CredentialStoreError, forget_installation_id, installation_id
 from baton_cli.hook.files import read_json
-from baton_cli.hook.origin import Login, forget_login, load_logins, normalize_origin, remember_login
+from baton_cli.hook.origin import Login, forget_login, load_logins, mcp_origin, normalize_origin, remember_login
 from baton_cli.hook.secrets import Item, admin_item, device_item, session_item
 from baton_sdk import BatonClient, BatonError
 from baton_sdk.models import DeviceCodeRequest
@@ -104,21 +104,42 @@ def login(context: Context, *, url: str | None, name: str | None, organization: 
 
 
 def _codex_elsewhere(context: Context, origin: str) -> None:
-    """Say so when Codex's ``[mcp_servers.baton]`` table points to another server than this login (D312)."""
+    """Say so when Codex's ``[mcp_servers.baton]`` table stays at another server than this login: its helper names
+    that server, so it keeps serving it (D312, D741)."""
+    url = _codex_url(context)
+    if url is not None and mcp_origin(url) != origin:
+        context.warn(
+            f"Codex's baton MCP server stays at {url}; run baton hooks install --codex to point it to {origin}."
+        )
+
+
+def _codex_signed_out(context: Context, origin: str) -> None:
+    """Say so when Codex's table names the server signed out of: its helper prints {} from now on (D741)."""
+    url = _codex_url(context)
+    if url is not None and mcp_origin(url) == origin:
+        context.warn(
+            f"Codex's baton MCP server points to {url}, which you signed out of: its helper prints {{}} until you run "
+            f"baton login --url {origin}, or baton hooks install --codex to point it to another server."
+        )
+
+
+def _codex_url(context: Context) -> str | None:
+    """The ``url`` of Codex's ``[mcp_servers.baton]`` table, or None."""
     from baton_cli import codex
     from baton_cli.install import codex_home
 
     try:
         table = codex.read_table(codex.config_path(codex_home(context)))
     except CommandError:
-        return  # an unreadable config.toml: baton doctor reports it
+        return None  # an unreadable config.toml: baton doctor reports it
     url = table.get("url") if table else None
-    if isinstance(url, str) and url != f"{origin}/mcp":
-        context.warn(f"Codex's baton MCP server still points to {url}: run baton hooks install --codex again.")
+    return url if isinstance(url, str) else None
 
 
 def logout(context: Context, *, url: str | None) -> int:
-    """Revoke this device's token on the server when reachable, then remove every local credential of the origin."""
+    """Revoke this device's token on the server when reachable, then remove every local credential of the origin:
+    the device and admin tokens and the tokens of the hooks' sessions, the direct session and the MCP hosts' own
+    sessions. It ends no session on the server: a session token a host already holds works until it expires."""
     origin = _origin(context, url)
     store = CredentialStore(context.environment)
     token = store.get(device_item(origin))
@@ -138,7 +159,9 @@ def logout(context: Context, *, url: str | None) -> int:
     for item in [device_item(origin), admin_item(origin), *_session_items(context, origin)]:
         store.delete(item)
     context.forget_direct_session(origin)
+    context.forget_host_sessions(origin)
     remaining = forget_login(context.data, origin)
+    _codex_signed_out(context, origin)
     _, logins = load_logins(context.data)
     if not logins:
         forget_installation_id(context.environment)
@@ -172,6 +195,8 @@ def _session_items(context: Context, origin: str) -> list[Item]:
     direct = (read_json(context.data / "direct-session.json") or {}).get(origin)
     if isinstance(direct, str):
         items.append(session_item(origin, direct))
+    # The MCP hosts' own sessions (mcp-sessions.json, D728): their tokens would keep a host acting after the logout.
+    items += [session_item(origin, session) for session in context.host_sessions(origin)]
     return items
 
 

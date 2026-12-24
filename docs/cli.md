@@ -118,7 +118,8 @@ positional arguments:
                  commit
     doctor       check the login, credential store, hooks, git hooks, heartbeat and server
     hooks        install or remove the Claude Code, Codex and git hooks
-    mcp-headers  print the MCP Authorization header for a session token (used by the MCP config)
+    mcp-headers  print the MCP Authorization header for the agent host's own session (used by the
+                 MCP config)
     replay       send events buffered during an outage, in order
     plan         plans, specs, research briefs and decisions: write, revise, approve, and decide
                  who does their work
@@ -210,6 +211,20 @@ options:
   --no-browser  when a change needs your confirmation in the console, print its page without
                 opening the browser
   --url URL     the baton server to sign out of (default: the current one)
+
+what it removes, for that server only:
+  the device token, revoked on the server first when it answers, the admin token, and the tokens of this device's
+  sessions: the hooks' sessions, your direct session and the agent hosts' own sessions (mcp-sessions.json). An MCP
+  host set up for that server then gets {} from baton mcp-headers, and the MCP server answers 401, until you run
+  baton login again. A host set up for another server you are signed in to keeps working.
+
+what it leaves:
+  the sessions themselves: logout ends none on the server, so a session token an agent host already holds works
+  until its session ends or the token expires (12 hours). To stop them at once, end them before you sign out:
+  baton session ls, then baton session end <ses_ id>.
+
+when the server does not answer:
+  the tokens are removed here all the same; revoke the device in the console, as baton logout says.
 ```
 
 ## baton whoami
@@ -1020,9 +1035,10 @@ examples:
   baton doctor --repair
 
 --repair fixes, then checks again:
-  hook entries and git hooks whose baton launcher moved, Codex's [mcp_servers.baton] table (missing, at another
-  server, or its helper gone), a data directory other users can read, session files of sessions that ended over a
-  day ago, and a direct session the server ended.
+  hook entries and git hooks whose baton launcher moved, Codex's [mcp_servers.baton] table (missing, at a server
+  you are not signed in to, its helper gone, without --host codex, or without the --url of the table's own server),
+  a data directory other users can read, session files of sessions that ended over a day ago, and a direct session
+  the server ended. A repair of the helper keeps the server the table names.
 --repair never changes what is yours to decide:
   disableAllHooks, a git hook command a repository sets, hooks you never installed, signing in, and the trust of
   Codex's hooks: open Codex and run /hooks to trust them.
@@ -1093,16 +1109,46 @@ options:
 ## baton mcp-headers
 
 ```text
-usage: baton mcp-headers [-h] [--json] [--debug] [--no-browser]
+usage: baton mcp-headers [-h] [--json] [--debug] [--no-browser] [--host {codex}] [--url URL]
 
-print the MCP Authorization header for a session token (used by the MCP config)
+print the MCP Authorization header for the agent host's own session (used by the MCP config)
 
 options:
-  -h, --help    show this help message and exit
-  --json        print the API's fields as JSON
-  --debug       debug output on stderr, with tokens redacted
-  --no-browser  when a change needs your confirmation in the console, print its page without
-                opening the browser
+  -h, --help      show this help message and exit
+  --json          print the API's fields as JSON
+  --debug         debug output on stderr, with tokens redacted
+  --no-browser    when a change needs your confirmation in the console, print its page without
+                  opening the browser
+  --host {codex}  the agent host when it tells the helper nothing: codex, which baton hooks
+                  install --codex writes
+  --url URL       the /mcp address of the server the host calls, a server you are signed in to:
+                  Codex's table url, which baton hooks install --codex writes
+
+the session whose token it prints:
+  the session the hooks started (BATON_SESSION) while it lives; otherwise the agent host's own session, kept in
+  mcp-sessions.json in baton's data folder and started again when it ended or the server refuses its token (expired
+  after 12 hours, or revoked). Never the device token, never your own direct session, and only for the /mcp of a
+  server you logged in to.
+
+the host and its server:
+  Claude Code sets CLAUDE_CODE_MCP_SERVER_URL for the helper, so its helper is plain baton mcp-headers, for the
+  server you logged in to (BATON_URL when set, else the default login).
+  Codex passes the helper no variable, so its helper is baton mcp-headers --host codex --url <server>/mcp, which
+  baton hooks install --codex writes with the url of the [mcp_servers.baton] table: it serves that server, whichever
+  login is the default.
+
+when it prints {} (the MCP server then answers 401):
+  "cannot tell which agent host runs it": a Codex table written before --host codex. Run
+  baton hooks install --codex, or baton doctor --repair.
+  "this Codex helper names no server (--url)": a Codex table written before --url. Run baton hooks install --codex,
+  or baton doctor --repair.
+  "you are not signed in to <server>": you signed out of the server Codex's table names. Run
+  baton login --url <server>, or baton hooks install --codex to point Codex at the server you use.
+  "prints no token for <url>": that MCP server is not the one you logged in to, or BATON_URL names another. Run
+  baton login --url <server>. Or BATON_TOKEN is set without BATON_URL: set BATON_URL to the server the token is
+  for, or unset BATON_TOKEN.
+  "no session token for MCP (<error>)": the device token could not start the host's session. Run baton doctor,
+  which says why; baton login signs this device in again.
 ```
 
 ## baton replay

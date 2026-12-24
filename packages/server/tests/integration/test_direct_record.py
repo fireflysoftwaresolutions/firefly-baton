@@ -4,8 +4,10 @@ server on PostgreSQL 17.
 The console sign-in and the CLI outside an agent each open a session whose agent has host kind ``direct``, so every
 record keeps its attribution. No read or write treats that record as an agent: listAgents never answers it, to the
 person, an admin or an auditor, and its pages skip it; updateAgent answers 404 for it as for an unknown id; a take
-through the direct session's token answers 422 and names the member; a distribution never proposes it; a team's
-view counts no agent for it; and getPresence and reportWho list a direct session only while it holds a claim.
+through the direct session's token answers 422 and names the member; a request or a handoff addressed to it answers
+422 and stores nothing; a distribution never proposes it; a team's view counts no agent for it; getPresence and
+reportWho list a direct session only while it holds a claim; and ``/mcp`` refuses the direct session's token, so no
+MCP host acts as the person, while REST keeps answering it in the terminal.
 
 The work is a retail churn study: Lea Park signs in to the console and claims its survey chapter from a terminal on
 her laptop, beside her Claude Code there.
@@ -20,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.identity.application.authentication import Authenticator
 from baton_server.identity.application.ports import TokenStore
@@ -31,7 +33,7 @@ from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_assignments import Study, human
 from packages.server.tests.mcp import conftest as served
 from packages.server.tests.mcp.conftest import AGENT_SCOPES, Member, Running, add_member
-from packages.server.tests.mcp.support import connected, http, path_claim, text_of
+from packages.server.tests.mcp.support import LEGACY, connected, http, path_claim, text_of
 from packages.server.tests.web.support import answer
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -40,6 +42,10 @@ port, application, organization, issue = served.port, served.application, served
 
 MODERN = "2026-07-28"
 PERSON_NOT_AGENT = "That is the person, not an agent: name the member."
+DIRECT_AT_MCP = (
+    "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it starts "
+    "its own session."
+)
 
 
 @dataclass(frozen=True)
@@ -352,3 +358,192 @@ async def test_a_terminal_session_is_presence_and_someone_working_only_while_it_
     assert row["session"]["claims_held"] == 1
     assert who_sessions(mcp) == who_sessions(who)
     assert [row["session"] for row in mcp["sessions"]] == [row["session"] for row in who["sessions"]]
+
+
+# -- requests and handoffs ---------------------------------------------------------------------------------------------
+
+
+async def every_request(application: Running, token: str) -> list[str]:
+    """The ids listRequests answers the token's caller, sent and received, checked against the contract."""
+    async with http(token) as client:
+        listed = checked(await client.get(f"{application.url}/v1/requests"), "listRequests", 200)
+    return [request["id"] for request in listed["items"]]
+
+
+async def test_a_request_to_a_direct_record_answers_422_and_stores_nothing_while_one_to_her_agent_reaches_her(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    lea = await add_member(baton, organization, "Lea Park")
+    lea_token, sender = await issue(organization, member=lea), await issue(organization)
+    direct = await console_sign_in(application, baton, organization, lea.member_id)
+    question = {"kind": "question", "text": "Which retail panel did the churn survey draw on?"}
+    url = f"{application.url}/v1/requests"
+
+    async with http(sender) as client:
+        refused = await client.post(
+            url, json={**question, "to_agent": encode("agt", direct)}, headers={"Idempotency-Key": uuid.uuid4().hex}
+        )
+    problem = checked(refused, "createRequest", 422)
+    assert problem["detail"] == PERSON_NOT_AGENT
+    assert problem["errors"] == [{"pointer": "/to_agent", "message": "the person, not an agent"}]
+    assert await every_request(application, sender) == []
+    assert await every_request(application, lea_token) == []
+    async with http(lea_token) as client:
+        inbox = checked(await client.get(f"{application.url}/v1/inbox"), "listInbox", 200)
+    assert inbox["items"] == []
+
+    async with http(sender) as client:
+        sent = await client.post(
+            url,
+            json={**question, "to_agent": encode("agt", lea.agent_id)},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    request = checked(sent, "createRequest", 201)
+    async with http(lea_token) as client:
+        read = checked(await client.get(f"{url}/{request['id']}"), "getRequest", 200)
+    assert read["id"] == request["id"]
+    assert await every_request(application, lea_token) == [request["id"]]
+
+
+async def every_handoff(application: Running, token: str) -> list[str]:
+    """The ids listHandoffs answers the token's caller, sent and received, checked against the contract."""
+    async with http(token) as client:
+        listed = checked(await client.get(f"{application.url}/v1/handoffs"), "listHandoffs", 200)
+    return [handoff["id"] for handoff in listed["items"]]
+
+
+async def test_a_handoff_to_a_direct_record_answers_422_and_proposes_nothing_while_one_to_her_agent_reaches_her(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    lea = await add_member(baton, organization, "Lea Park")
+    lea_token, sender = await issue(organization, member=lea), await issue(organization)
+    direct = await console_sign_in(application, baton, organization, lea.member_id)
+    context = {"current_state": "The survey chapter is drafted.", "next_steps": "Check the panel weights."}
+    url = f"{application.url}/v1/handoffs"
+
+    async with http(sender) as client:
+        refused = await client.post(
+            url,
+            json={"receiver": {"kind": "agent", "agent": encode("agt", direct)}, "context": context},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    problem = checked(refused, "createHandoff", 422)
+    assert problem["detail"] == PERSON_NOT_AGENT
+    assert problem["errors"] == [{"pointer": "/receiver/agent", "message": "the person, not an agent"}]
+    assert await every_handoff(application, sender) == []
+    assert await every_handoff(application, lea_token) == []
+
+    async with http(sender) as client:
+        sent = await client.post(
+            url,
+            json={"receiver": {"kind": "agent", "agent": encode("agt", lea.agent_id)}, "context": context},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    handoff = checked(sent, "createHandoff", 201)
+    async with http(lea_token) as client:
+        read = checked(await client.get(f"{url}/{handoff['id']}"), "getHandoff", 200)
+    assert read["receiver"]["agent"]["id"] == encode("agt", lea.agent_id)
+    assert await every_handoff(application, lea_token) == [handoff["id"]]
+
+
+# -- an MCP host acts in its own session, never in the person's --------------------------------------------------------
+
+
+async def rest_session(application: Running, device_token: str, org: Organization, host_kind: str) -> tuple[str, str]:
+    """A session started with the device token through startSession, as the CLI starts its direct session in a
+    terminal and a Claude Code hook starts the host's: answers its id and its session token."""
+    body: dict[str, Any] = {
+        "host_kind": host_kind,
+        "hooks": "none" if host_kind == "direct" else "active",
+        "repo": {"remote": f"github.com/{org.slug}/repo", "branch": "main"},
+    }
+    if host_kind != "direct":
+        body["host_session_id"] = uuid.uuid4().hex
+    async with http(device_token) as client:
+        response = await client.post(
+            f"{application.url}/v1/sessions", json=body, headers={"Idempotency-Key": uuid.uuid4().hex}
+        )
+    started = checked(response, "startSession", 201)
+    return started["session"]["id"], started["session_token"]["token"]
+
+
+def mcp_messages(org: Organization) -> list[tuple[str, dict[str, Any]]]:
+    """What a host sends to ``/mcp``, with the protocol version it sends it in: the 2025-11-25 handshake, then a
+    2026-07-28 tool list and tool call."""
+    return [
+        (
+            "2025-11-25",
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "claude-code", "version": "2"},
+                },
+            },
+        ),
+        (MODERN, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+        (
+            MODERN,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "baton_who", "arguments": {"project": f"{org.slug}/repo"}},
+            },
+        ),
+    ]
+
+
+async def untouched(baton: Any, org: Organization, session: str) -> tuple[Any, ...]:
+    """The organization's journal length and what a touch of the session would change."""
+    async with baton.transaction("baton_app", org.id) as connection:
+        entries = await connection.fetchval("SELECT count(*) FROM baton.journal_entries WHERE org_id = $1", org.id)
+        row = await connection.fetchrow(
+            "SELECT version, last_activity_at, last_heartbeat_at, lease_end FROM baton.sessions "
+            "WHERE org_id = $1 AND id = $2",
+            org.id,
+            decode(session, "ses"),
+        )
+    return (entries, *row.values())
+
+
+async def test_mcp_refuses_a_direct_sessions_token_with_no_challenge_while_rest_and_her_agents_session_answer(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The CLI already installed hands an MCP host its direct session's token (``baton mcp-headers``): every request
+    of the host at ``/mcp`` and ``/mcp/all`` is refused, journals nothing and touches no session, while the same token
+    still reads REST in the terminal and the host's own session answers at ``/mcp``."""
+    lea = await add_member(baton, organization, "Lea Park")
+    device_token = await issue(organization, member=lea)
+    terminal, terminal_token = await rest_session(application, device_token, organization, "direct")
+    _, claude_token = await rest_session(application, device_token, organization, "claude-code")
+    before = await untouched(baton, organization, terminal)
+
+    refusals = []
+    async with http(terminal_token, Accept="application/json, text/event-stream") as client:
+        for path in ("/mcp", "/mcp/all"):
+            for version, message in mcp_messages(organization):
+                response = await client.post(
+                    f"{application.url}{path}", json=message, headers={"MCP-Protocol-Version": version}
+                )
+                refusals.append((path, message["method"], response))
+
+    for path, method, response in refusals:
+        where = f"{method} at {path}"
+        assert response.status_code == 403, (where, response.text)
+        assert response.headers["content-type"].startswith("application/problem+json"), where
+        assert "www-authenticate" not in response.headers, where
+        problem = response.json()
+        assert (problem["slug"], problem["detail"]) == ("forbidden", DIRECT_AT_MCP), where
+        assert problem["type"].endswith("/problems/forbidden"), where
+    assert await untouched(baton, organization, terminal) == before
+
+    async with http(terminal_token) as client:
+        own = checked(await client.get(f"{application.url}/v1/sessions/{terminal}"), "getSession", 200)
+    assert own["id"] == terminal
+    async with connected(application.url, claude_token, LEGACY) as client:
+        who = await client.call_tool("baton_who", {"project": f"{organization.slug}/repo"})
+    assert not who.is_error, text_of(who)

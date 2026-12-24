@@ -42,6 +42,42 @@ from packages.server.tests.unit.shared.clock import START
 SYSTEM = Attribution.system(ORG)
 
 
+async def test_a_handoff_to_a_persons_direct_record_answers_422_and_proposes_nothing() -> None:
+    """Ben's direct record (his console sign-in, his CLI in a terminal) is Ben himself, never an agent: a handoff to it
+    names the member instead, as the role writes do, and nothing is carried, journaled or delivered."""
+    world = World()
+    bens_direct = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000002")
+    world.people.agent_people[bens_direct] = member(BEN)
+    world.people.direct_records.add(bens_direct)
+    held = await world.claim(ANA, "src/api/**")
+
+    with pytest.raises(ValidationFailed) as refused:
+        await world.hand(ANA, kind=ReceiverKind.AGENT, agent=bens_direct, claims=(held.claim.id,))
+
+    assert refused.value.detail == "That is the person, not an agent: name the member."
+    assert refused.value.extensions["errors"] == [{"pointer": "/receiver/agent", "message": "the person, not an agent"}]
+    assert world.handoffs.rows == {}
+    assert world.claims.store.rows[held.claim.id].carried_by_handoff_id is None
+    assert world.entries("handoff.proposed") == []
+    assert world.inbox.of(member(BEN)) == []
+
+
+async def test_a_handoff_to_a_persons_agent_goes_to_that_person() -> None:
+    world = World()
+    bens_agent = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+    world.people.agent_people[bens_agent] = member(BEN)
+
+    handoff = await world.hand(ANA, kind=ReceiverKind.AGENT, agent=bens_agent)
+
+    assert (handoff.receiver.kind, handoff.receiver.member_id, handoff.receiver.agent_id) == (
+        ReceiverKind.AGENT,
+        member(BEN),
+        bens_agent,
+    )
+    (delivered,) = world.inbox.of(member(BEN))
+    assert delivered.ref_id == encode("hof", handoff.id)
+
+
 async def test_a_proposal_carries_the_senders_claims_with_their_tokens_and_tells_the_receiver() -> None:
     world = World()
     held = await world.claim(ANA, "src/api/**")

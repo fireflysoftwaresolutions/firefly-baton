@@ -383,7 +383,7 @@ async def test_while_access_tokens_are_switched_off_every_jwt_is_refused() -> No
 # -- the filter ------------------------------------------------------------------------------------------------------
 
 
-def principal(scopes: frozenset[Scope], *, kind: str = "session") -> Principal:
+def principal(scopes: frozenset[Scope], *, kind: str = "session", session: uuid.UUID | None = None) -> Principal:
     return Principal(
         org_id=ORG,
         kind=PrincipalKind.MEMBER,
@@ -391,6 +391,7 @@ def principal(scopes: frozenset[Scope], *, kind: str = "session") -> Principal:
         trust=TrustLevel.DEVICE_HOOK,
         surface=Surface.LOCAL,
         member_id=MEMBER,
+        session_id=session,
         token_id=uuid.uuid4(),
         token_kind=kind,
     )
@@ -436,7 +437,22 @@ class Connectors:
         return principal(sign_in.scopes, kind="oauth")
 
 
-def mcp_app(callers: Callers, jwts: ConnectorJwtAuthentication | None = None, limit: int = 65536) -> Starlette:
+class DirectSessionIds:
+    """``DirectSessions``: the sessions of ``direct`` are their person's direct sessions."""
+
+    def __init__(self, direct: frozenset[uuid.UUID]) -> None:
+        self.direct = direct
+
+    async def is_direct(self, org_id: uuid.UUID, session_id: uuid.UUID, request_id: str) -> bool:
+        return session_id in self.direct
+
+
+def mcp_app(
+    callers: Callers,
+    jwts: ConnectorJwtAuthentication | None = None,
+    limit: int = 65536,
+    direct: DirectSessionIds | None = None,
+) -> Starlette:
     """``/mcp`` behind the authentication filter, with an endpoint that echoes the caller's token kind and body."""
     seen: dict[str, Any] = {}
 
@@ -454,6 +470,7 @@ def mcp_app(callers: Callers, jwts: ConnectorJwtAuthentication | None = None, li
         given(jwts),
         given(catalog),
         given(McpProperties(max_request_body=limit)),
+        direct_sessions=given(direct),
     )
     app = Starlette(routes=[Route("/mcp", endpoint, methods=["POST", "DELETE"])])
     app.add_middleware(WebFilterChainMiddleware, filters=[flt])
@@ -461,9 +478,12 @@ def mcp_app(callers: Callers, jwts: ConnectorJwtAuthentication | None = None, li
 
 
 def mcp_client(
-    callers: Callers, jwts: ConnectorJwtAuthentication | None = None, limit: int = 65536
+    callers: Callers,
+    jwts: ConnectorJwtAuthentication | None = None,
+    limit: int = 65536,
+    direct: DirectSessionIds | None = None,
 ) -> httpx.AsyncClient:
-    app = mcp_app(callers, jwts, limit)
+    app = mcp_app(callers, jwts, limit, direct)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=PUBLIC_URL)
 
 
@@ -521,6 +541,49 @@ async def test_an_admin_token_is_refused_at_mcp_without_a_challenge() -> None:
     assert answer.status_code == 403
     assert answer.json()["detail"] == "Admin tokens are not accepted at /mcp."
     assert "www-authenticate" not in answer.headers
+
+
+TERMINAL = uuid.UUID("00000000-0000-7000-8000-000000000003")
+"""The person's direct session: her CLI in a terminal."""
+HOST = uuid.UUID("00000000-0000-7000-8000-000000000004")
+"""Her Claude Code's own session on the same device."""
+
+
+async def test_a_direct_sessions_token_is_refused_before_the_step_up_and_with_no_challenge() -> None:
+    """The person's own session never acts at /mcp (D728): its token answers 403 forbidden whatever the request,
+    even a tool beyond its scopes, where the host's own session gets the step-up challenge or reaches the transport,
+    and so does a device token, which names no session."""
+    reader = frozenset({Scope.READ})
+    callers = Callers(
+        {
+            "btn_terminal": principal(reader, session=TERMINAL),
+            "btn_host": principal(reader, session=HOST),
+            "btn_device": principal(reader, kind="device"),
+        }
+    )
+    direct = DirectSessionIds(frozenset({TERMINAL}))
+    async with mcp_client(callers, direct=direct) as client:
+        refused = [
+            await client.post("/mcp", json=body, headers={"Authorization": "Bearer btn_terminal"})
+            for body in (call("baton_status"), call("baton_claim"), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        ]
+        stepped = await client.post("/mcp", json=call("baton_claim"), headers={"Authorization": "Bearer btn_host"})
+        allowed = await client.post("/mcp", json=call("baton_status"), headers={"Authorization": "Bearer btn_host"})
+        device = await client.post("/mcp", json=call("baton_status"), headers={"Authorization": "Bearer btn_device"})
+
+    for answer in refused:
+        assert answer.status_code == 403
+        assert "www-authenticate" not in answer.headers
+        assert answer.headers["content-type"].startswith("application/problem+json")
+        assert answer.json()["type"].endswith("/problems/forbidden")
+        assert answer.json()["detail"] == (
+            "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it "
+            "starts its own session."
+        )
+    assert stepped.status_code == 403
+    assert stepped.headers["www-authenticate"].startswith('Bearer error="insufficient_scope"')
+    assert allowed.status_code == 200
+    assert device.status_code == 200
 
 
 async def test_a_tool_beyond_the_tokens_scopes_answers_the_step_up_challenge() -> None:

@@ -25,13 +25,15 @@ from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
-from packages.server.tests.unit.portfolio.fakes import FakeDirectory
+from packages.server.tests.unit.portfolio.fakes import AgentRow, FakeDirectory
 
 
 class Directory(FakeDirectory):
     def __init__(self) -> None:
         super().__init__()
         self.agent_people: dict[uuid.UUID, uuid.UUID] = {}
+        self.direct_records: set[uuid.UUID] = set()
+        """Agents of ``agent_people`` that are their person's direct record (host kind ``direct``)."""
 
     async def resolve_handles(
         self, org_id: uuid.UUID, handles: Collection[str], candidates: Collection[uuid.UUID] | None = None
@@ -43,8 +45,14 @@ class Directory(FakeDirectory):
         found = {name.lower(): team for team, name in self.teams.items()}
         return {name: found[name] for name in names if name in found}
 
-    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        return {agent: self.agent_people[agent] for agent in agent_ids if agent in self.agent_people}
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, AgentRow]:
+        return {
+            agent: AgentRow(
+                agent, self.agent_people[agent], host_kind="direct" if agent in self.direct_records else "claude-code"
+            )
+            for agent in agent_ids
+            if agent in self.agent_people
+        }
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return [agent for agent, member in self.agent_people.items() if member == member_id]

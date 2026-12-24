@@ -49,6 +49,7 @@ from baton_server.handoffs.domain.handoffs import (
 )
 from baton_server.identity.application.api import HistoryOperation
 from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.assignment import DIRECT_HOST, PERSON_NOT_AGENT
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
@@ -490,10 +491,13 @@ class HandoffService:
         if spec.kind is ReceiverKind.AGENT:
             if spec.agent_id is None:
                 raise ValidationFailed("An agent receiver names its agent.", errors=[("/receiver/agent", "required")])
-            owner = (await self._people.agent_members(org_id, [spec.agent_id])).get(spec.agent_id)
-            if owner is None:
+            agent = (await self._people.agents(org_id, [spec.agent_id])).get(spec.agent_id)
+            if agent is None or agent.member_id is None:
                 raise NotFound("agent")
-            return Receiver(ReceiverKind.AGENT, member_id=owner, agent_id=spec.agent_id)
+            if agent.host_kind == DIRECT_HOST:
+                # the person's direct record is the person herself: as for the role writes, name the member (D729)
+                raise ValidationFailed(PERSON_NOT_AGENT, errors=[("/receiver/agent", "the person, not an agent")])
+            return Receiver(ReceiverKind.AGENT, member_id=agent.member_id, agent_id=spec.agent_id)
         if spec.team_id is None:
             raise ValidationFailed("A team receiver names its team.", errors=[("/receiver/team", "required")])
         if spec.team_id not in await self._people.team_names(org_id, [spec.team_id]):

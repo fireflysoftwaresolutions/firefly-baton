@@ -96,9 +96,25 @@ def hooks(context: Context, *, install: bool, claude_code: bool, codex: bool, gi
     return 0
 
 
-def mcp_helper() -> str:
-    """The header helper Codex runs as shell text (``sh -c``, ``cmd /C``): the absolute launcher and ``mcp-headers``."""
-    return _shell_command(launcher(), ["mcp-headers"])
+def mcp_helper(mcp_url: str) -> str:
+    """The header helper Codex runs as shell text (``sh -c``, ``cmd /C``): the absolute launcher and ``mcp-headers
+    --host codex --url <mcp_url>``, since Codex passes the helper no variable but PATH that would name the host or
+    the server it calls (hooks.md, D728, D741)."""
+    return _shell_command(launcher(), ["mcp-headers", *CODEX_HOST, "--url", mcp_url])
+
+
+CODEX_HOST = ("--host", "codex")
+"""The helper's argument that names Codex as the host, so the helper starts a ``codex`` session (packaging.md)."""
+
+
+def write_codex_table(path: Path, mcp_url: str) -> str:
+    """Write ``[mcp_servers.baton]`` for ``mcp_url``: the same string is the table's ``url`` and the helper's
+    ``--url``, so the helper serves the server Codex calls. A URL a shell would change gets no table (D741)."""
+    from baton_cli import codex
+
+    if not _SHELL_SAFE.match(mcp_url):
+        return f"skipped: {codex.SHELL_CHANGES.format(url=mcp_url)}"
+    return codex.write_table(path, codex.wanted_table(mcp_url, mcp_helper(mcp_url))).line()
 
 
 def _codex_mcp(context: Context, *, install: bool) -> str:
@@ -112,7 +128,7 @@ def _codex_mcp(context: Context, *, install: bool) -> str:
     origin, _ = load_logins(context.data)
     if origin is None:
         return f"skipped: no login. {codex.NO_LOGIN}"
-    return codex.write_table(path, codex.wanted_table(origin, mcp_helper())).line()
+    return write_codex_table(path, f"{origin}/mcp")
 
 
 # Host hook files ---------------------------------------------------------------------------------------------

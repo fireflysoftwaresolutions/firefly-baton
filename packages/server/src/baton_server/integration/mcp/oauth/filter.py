@@ -9,13 +9,18 @@ For every request under ``/mcp``, before the MCP transport runs:
    not credentials here.
 2. A missing or refused credential answers 401 with the RFC 9457 problem and the challenge that names the protected
    resource metadata and the scopes; an expired or revoked sign-in adds ``error="invalid_token"`` and the sentence
-   a chat app shows. A switched-off surface answers 403 ``surface-disabled``.
-3. A ``tools/call`` whose tool needs a scope the caller lacks answers 403 ``insufficient-scope`` with the step-up
+   a chat app shows. A switched-off surface answers 403 ``surface-disabled``. An ended session's token answers 409
+   ``session-ended`` with no challenge.
+3. A session token of the person's direct session (host kind ``direct``, ``DirectSessions``) answers 403
+   ``forbidden`` with no challenge, on every request: the direct session is the person herself, so no MCP host acts
+   in it and is journaled as her (D728). It is deny-only: nothing is journaled and no session is touched, and REST
+   keeps answering the same token.
+4. A ``tools/call`` whose tool needs a scope the caller lacks answers 403 ``insufficient-scope`` with the step-up
    challenge. The tool comes from ``Mcp-Name`` (2026-07-28) or from the request body (2025-11-25), which is read
    once, up to the transport's limit, and replayed to the transport. A client that closes the connection while its
    body is read answers 499 and is logged as a disconnect (``problem_response``), so the HTTP server metrics count no
    server error for it.
-4. The caller's ``BatonSecurityContext`` is set on the request and its pyfly request context, and the rest of the
+5. The caller's ``BatonSecurityContext`` is set on the request and its pyfly request context, and the rest of the
    chain runs inside it; ``BatonAuthenticationFilter`` leaves ``/mcp`` alone.
 
 The MCP dispatcher checks the principal and the tool's scopes again on every call.
@@ -48,6 +53,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, Unauthorized, Unavailable
 from baton_server.shared.kernel.principal import (
     CallerAuthenticator,
+    DirectSessions,
     Principal,
     Scope,
     SurfaceRefusals,
@@ -67,8 +73,13 @@ def is_full_set(path: str) -> bool:
 
 MCP_AUTHENTICATION_ORDER = AUTHENTICATION_ORDER - 20
 ADMIN_KIND = "admin"
-MCP_DEVICE_KINDS = frozenset({"device", "session"})
+SESSION_KIND = "session"
+MCP_DEVICE_KINDS = frozenset({"device", SESSION_KIND})
 ADMIN_REFUSED = "Admin tokens are not accepted at /mcp."
+DIRECT_SESSION_REFUSED = (
+    "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it starts "
+    "its own session."
+)
 DEFAULT_BODY_LIMIT = 65536
 ENDED = frozenset({ProblemType.TOKEN_EXPIRED, ProblemType.TOKEN_REVOKED, ProblemType.DEVICE_REVOKED})
 
@@ -107,7 +118,10 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         catalog: Provider[Catalog | None],
         mcp: Provider[McpProperties | None],
         surface_refusals: Provider[SurfaceRefusals | None] | None = None,
+        direct_sessions: Provider[DirectSessions | None] | None = None,
     ) -> None:
+        """``direct_sessions`` tells the person's direct sessions (execution's); an application without execution
+        has no sessions, so no session token to refuse."""
         self._authenticator = authenticator
         self._metadata_url = metadata_url(properties)
         self._full_set_metadata_url = metadata_url(properties, full=True)
@@ -117,6 +131,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         self._catalog = catalog
         self._mcp = mcp
         self._surface_refusals = surface_refusals
+        self._direct_sessions = direct_sessions
 
     def _metadata_of(self, request: Request) -> str:
         """The protected resource metadata of the resource the request calls: ``/mcp`` or ``/mcp/all``."""
@@ -129,6 +144,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
         request_id = checked_request_id(request)
         try:
             principal = await self._authenticate(request, request_id)
+            await self._refuse_direct_session(principal, request_id)
             needed = await self._scopes_needed(request, principal)
         except Unauthorized as refused:
             response = problem_response(refused)
@@ -162,6 +178,14 @@ class McpAuthenticationFilter(OncePerRequestFilter):
             return response
         with SecurityContextHolder.using(context):
             return cast("Response", await call_next(request))
+
+    async def _refuse_direct_session(self, principal: Principal, request_id: str) -> None:
+        """403 ``forbidden`` for a session token of the person's direct session; any other caller passes."""
+        if principal.token_kind != SESSION_KIND or principal.session_id is None:
+            return
+        sessions = self._direct_sessions.get() if self._direct_sessions is not None else None
+        if sessions is not None and await sessions.is_direct(principal.org_id, principal.session_id, request_id):
+            raise Forbidden(DIRECT_SESSION_REFUSED)
 
     async def _with_contacts(self, refused: Forbidden, request_id: str) -> Forbidden:
         """``surface-disabled`` naming whom to ask, as identity says (``SurfaceRefusals``); the refusal as it was when

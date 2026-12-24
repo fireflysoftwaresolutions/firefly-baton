@@ -51,6 +51,16 @@ The first release of firefly baton.
 - **Claude Code and Codex.** Hooks that start a baton session, brief the agent, and check each edit against live claims
   before it happens, plus git hooks for commits and pushes. If baton is unreachable, work continues and the events
   replay later.
+- **Agents act in their own sessions over MCP.** What Claude Code and Codex do through baton's MCP server is
+  recorded as the agent's, never as the person's. `baton mcp-headers` gives the host the session its hooks started,
+  or starts the host's own session when they started none; when it cannot tell which host runs it, it prints `{}`
+  and says why. A request or a handoff sent to an agent that is in fact a person's own terminal or console sign-in
+  answers 422: "That is the person, not an agent: name the member." **If you set up Codex before this, run `baton
+  hooks install --codex` once:** it adds `--host codex` and `--url` to Codex's header helper, without which Codex's
+  MCP calls answer 401. `baton doctor` reports the old helper, and `baton doctor --repair` rewrites it.
+- **An agent's MCP session renews itself.** When the host's own session token expires after 12 hours or is revoked,
+  `baton mcp-headers` starts a new session, so the agent's MCP calls keep working. It never falls back to the
+  person's own session.
 - **The `baton` command.** Sign a device in with a code you approve in the console, and plan, take, assign, claim,
   hand over, and read the board, the inbox, standups, and reports from a terminal. Changes only a person may make
   answer `person-required` inside an agent session.
@@ -146,3 +156,15 @@ The first release of firefly baton.
   used: from the moment you name, never before the token was issued, to the revocation; a moment after now answers
   422. Once revoked, its member after a fresh console sign-in, or an admin, can report it compromised again for the
   period up to its revocation, and nothing more is revoked.
+- **An agent never acts as the person at the MCP server.** `/mcp` and `/mcp/all` refuse the token of a person's own
+  session, the one behind their `baton` commands in a terminal or their console sign-in, with 403 `forbidden`, which
+  says to update the `baton` command and restart the agent. An agent with an older `baton` command stops instead of
+  acting as the person.
+- **Codex's session token goes only to Codex's server.** Codex's header helper names the server it serves with
+  `--url`, the `url` of Codex's `[mcp_servers.baton]` table, so after `baton logout` or a `baton login` to another
+  server it never sends one server's session token to another. A helper without `--url` prints `{}` until you run
+  `baton hooks install --codex` or `baton doctor --repair`.
+- **Signing out removes the agents' MCP tokens too.** `baton logout` also removes the tokens of the MCP hosts' own
+  sessions from this device. It ends no session on the server, so a token a host already holds works until it
+  expires; to stop them at once, end them first with `baton session ls` and `baton session end`, as the logout help
+  says.

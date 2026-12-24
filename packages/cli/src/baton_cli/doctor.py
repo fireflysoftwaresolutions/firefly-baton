@@ -9,8 +9,9 @@ that died; an outage with buffered events. Exit 0 without failures, 2 otherwise.
 ``baton doctor --repair`` fixes what the CLI can fix on its own, says what it changed, and checks again: hook entries
 whose launcher moved in the member's own settings (the user scope, and ``.claude/settings.local.json`` when git does
 not track it; a repository's own hook files are the team's, so it names ``baton hooks install --scope project``
-for them), git config hooks whose launcher moved, Codex's table (missing, at another server, or its helper moved), a
-data directory others can read, session files of sessions that ended more than a day ago, and a direct session the
+for them), git config hooks whose launcher moved, Codex's table (missing, at a server this device is not signed in
+to, or its helper moved or names no server or another; a helper's repair keeps the table's server), a data directory
+others can read, session files of sessions that ended more than a day ago, and a direct session the
 server ended. It never changes what a person decides: ``disableAllHooks``, a git hook command a repository sets, hooks
 never installed, the trust of a Codex hook (``/hooks``), signing in, or where tokens are stored.
 """
@@ -35,13 +36,14 @@ from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.cache import KEEP_AFTER_END_SECONDS
 from baton_cli.hook.entry import problem_slug, process_alive
 from baton_cli.hook.files import ensure_private_dir, read_json, write_json
-from baton_cli.hook.origin import load_logins, select_origin
+from baton_cli.hook.origin import load_logins, mcp_origin, select_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.secrets import device_item, read_secret
 from baton_cli.hook.transport import Unreachable, call
 from baton_cli.install import (
     CLAUDE_EVENTS,
     CODEX_EVENTS,
+    CODEX_HOST,
     GIT_EVENTS,
     claude_home,
     codex_home,
@@ -49,7 +51,7 @@ from baton_cli.install import (
     git_version,
     host_file,
     install_config_hooks,
-    mcp_helper,
+    write_codex_table,
 )
 
 Check = tuple[str, str, str]  # (state, name, detail)
@@ -260,7 +262,7 @@ def _rewrite(moved: list[tuple[Path, str]], host: str) -> Callable[[], str]:
 
 
 def _codex(context: Context, found: Findings) -> None:
-    """D312: the ``[mcp_servers.baton]`` table at the login origin, and the trust Codex gives baton's hooks."""
+    """D312: the ``[mcp_servers.baton]`` table at a signed-in server, and the trust Codex gives baton's hooks."""
     home = codex_home(context)
     config = codex.config_path(home)
     hooks = home / "hooks.json"
@@ -272,34 +274,67 @@ def _codex(context: Context, found: Findings) -> None:
         return
     if table is None and not installed:
         return  # Codex is not set up through the CLI on this device
-    origin, _ = load_logins(context.data)
-    if origin is None:
+    default, logins = load_logins(context.data)
+    if default is None:
         found.add("warn", "codex mcp", f"no login, so no address for Codex's baton MCP server. {codex.NO_LOGIN}")
     else:
-        wanted = codex.wanted_table(origin, mcp_helper())
-
-        def point() -> str:
-            return codex.write_table(config, wanted).line()
-
-        url = table.get("url") if table else None
-        helper = str(table.get("http_headers_helper") or "") if table else ""
-        program = _first_word(helper)
-        if table is None:
-            found.add(
-                "warn", "codex mcp", f"no [mcp_servers.baton] in {config}: run baton hooks install --codex", point
-            )
-        elif url != wanted["url"]:
-            found.add(
-                "fail", "codex mcp", f"points to {url}, not {wanted['url']}: run baton hooks install --codex", point
-            )
-        elif not helper or (Path(program).is_absolute() and not Path(program).exists()):
-            found.add(
-                "fail", "codex mcp", f"its header helper is gone ({helper!r}): run baton hooks install --codex", point
-            )
-        else:
-            found.add("ok", "codex mcp", wanted["url"])
+        _codex_table(found, config, table, default, set(logins))
     if installed:
         _codex_trust(context, found, home)
+
+
+def _codex_table(found: Findings, config: Path, table: dict[str, Any] | None, default: str, logins: set[str]) -> None:
+    """The table's checks in the order of hooks.md's doctor table. A repair of the helper keeps the table's own
+    ``url``; only a table that names no signed-in server moves to the default login (D741)."""
+
+    def write(mcp_url: str) -> Callable[[], str]:
+        return lambda: write_codex_table(config, mcp_url)
+
+    if table is None:
+        found.add(
+            "warn",
+            "codex mcp",
+            f"no [mcp_servers.baton] in {config}: run baton hooks install --codex",
+            write(f"{default}/mcp"),
+        )
+        return
+    url = table.get("url")
+    served = mcp_origin(url) if isinstance(url, str) else None
+    if not isinstance(url, str) or served not in logins:
+        found.add(
+            "fail",
+            "codex mcp",
+            f"points to {url}, which you are not signed in to: run baton hooks install --codex",
+            write(f"{default}/mcp"),
+        )
+        return
+    helper = str(table.get("http_headers_helper") or "")
+    program = _first_word(helper)
+    named = _helper_url(helper)
+    if not helper or (Path(program).is_absolute() and not Path(program).exists()):
+        found.add("fail", "codex mcp", f"its header helper is gone ({helper!r}): {REPAIR}", write(url))
+    elif not _names_codex(helper):
+        found.add(
+            "fail",
+            "codex mcp",
+            f"its header helper lacks --host codex ({helper!r}), so it prints no token and Codex's MCP calls get "
+            f"401: {REPAIR}",
+            write(url),
+        )
+    elif named is None or mcp_origin(named) != served:
+        found.add(
+            "fail",
+            "codex mcp",
+            f"its header helper names no server, or another than {url}, so it prints {{}} or another server's "
+            f"token: {REPAIR}",
+            write(url),
+        )
+    else:
+        found.add("ok", "codex mcp", url + ("" if served == default else " (not the default login)"))
+
+
+REPAIR = "run baton doctor --repair"
+"""What fixes Codex's helper and keeps its server, as ``baton hooks install --codex`` points it to the default login."""
 
 
 def _codex_trust(context: Context, found: Findings, home: Path) -> None:
@@ -460,6 +495,27 @@ def baton_programs(data: dict[str, Any], host: str) -> list[str]:
                 if f"hook {host}" in text and "baton" in text:
                     programs.append(_first_word(str(fields.get("command", ""))))
     return programs
+
+
+def _names_codex(helper: str) -> bool:
+    """Whether a header helper's command line passes ``--host codex`` (or ``--host=codex``)."""
+    from itertools import pairwise
+
+    words = helper.split()
+    return "--host=codex" in words or any(pair == CODEX_HOST for pair in pairwise(words))
+
+
+def _helper_url(helper: str) -> str | None:
+    """The ``--url`` a header helper's command line passes (``--url <u>`` or ``--url=<u>``, the last one, as argparse
+    takes it), or None."""
+    words = helper.split()
+    found: str | None = None
+    for at, word in enumerate(words):
+        if word == "--url" and at + 1 < len(words):
+            found = words[at + 1]
+        elif word.startswith("--url="):
+            found = word.removeprefix("--url=")
+    return found
 
 
 def _first_word(command: str) -> str:

@@ -152,7 +152,10 @@ def _toml(path: Path) -> dict[str, Any]:
 
 
 def _ours() -> dict[str, str]:
-    return {"url": f"{LOGIN}/mcp", "http_headers_helper": " ".join([*launcher(), "mcp-headers"])}
+    """The table the CLI writes: Codex passes the helper no variable but PATH, so arguments name the host and the
+    server, the table's own url, which the helper then serves whichever login is the default (D741)."""
+    helper = [*launcher(), "mcp-headers", "--host", "codex", "--url", f"{LOGIN}/mcp"]
+    return {"url": f"{LOGIN}/mcp", "http_headers_helper": " ".join(helper)}
 
 
 def test_codex_install_writes_the_mcp_table_at_the_login_origin_and_keeps_the_rest_of_config_toml(
@@ -212,6 +215,29 @@ def test_without_a_login_codex_install_writes_the_hooks_and_skips_the_table(
     assert (Path(sandbox["CODEX_HOME"]) / "hooks.json").is_file()
     assert not _config(sandbox).exists()
     assert "Run baton login, then baton hooks install --codex again." in report
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://[2001:db8::1]", "https://bücher.example"], ids=["an IPv6 literal", "a host outside ASCII"]
+)
+def test_codex_install_writes_no_table_for_a_server_whose_address_a_shell_would_change(
+    sandbox: dict[str, str], repository: Path, origin: str
+) -> None:
+    """Codex runs the helper through sh -c or cmd /C, which would change the --url the table's url must equal."""
+    remember_login(
+        Path(sandbox["BATON_DATA_DIR"]),
+        Login(origin=origin, organization_id="org_1", organization_slug="acme", device_id="dev_1"),
+    )
+
+    code, report = _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    assert code == 0
+    assert (Path(sandbox["CODEX_HOME"]) / "hooks.json").is_file()
+    assert not _config(sandbox).exists()
+    assert (
+        f"Codex runs the header helper through a shell, which would change {origin}/mcp: sign in with the server's "
+        "DNS name, then run baton hooks install --codex again."
+    ) in report
 
 
 def test_codex_uninstall_removes_the_table_and_nothing_else(sandbox: dict[str, str], repository: Path) -> None:

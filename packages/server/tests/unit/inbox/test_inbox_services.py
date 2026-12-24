@@ -25,7 +25,7 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.confirmations import confirmed
-from baton_server.shared.kernel.errors import NotFound, PersonRequired
+from baton_server.shared.kernel.errors import NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from packages.server.tests.unit.inbox.fakes import (
@@ -69,6 +69,8 @@ ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
 BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+BENS_DIRECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000002")
+"""Ben's direct record: his console sign-in and his CLI in a terminal, which are Ben himself, never an agent."""
 
 
 def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal:
@@ -228,6 +230,21 @@ async def test_a_request_to_an_agent_lands_in_its_members_inbox_and_its_agent_an
     page = await harness.service.list_requests(principal(BEN), direction="received", limit=None, cursor=None)
     assert [r.request.id for r in page.items] == [view.request.id]
     await harness.service.answer_request(principal(BEN, agent=BENS_AGENT), view.request.id, text="Green")
+
+
+async def test_a_request_to_a_persons_direct_record_answers_422_and_stores_and_tells_nothing(harness: Harness) -> None:
+    """Ben's reads skip his direct record (it is no agent of his), so a request to it would wait unread forever."""
+    harness.directory.agent_people[BENS_DIRECT] = BEN
+    harness.directory.direct_records.add(BENS_DIRECT)
+
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.service.create_request(principal(ANA), kind="question", to_agent_id=BENS_DIRECT, text="Status?")
+
+    assert refused.value.detail == "That is the person, not an agent: name the member."
+    assert refused.value.extensions["errors"] == [{"pointer": "/to_agent", "message": "the person, not an agent"}]
+    assert harness.requests.rows == {}
+    assert harness.inbox.rows == {}
+    assert harness.entries("request.sent") == []
 
 
 async def test_an_approval_request_is_answered_only_by_its_person(harness: Harness) -> None:

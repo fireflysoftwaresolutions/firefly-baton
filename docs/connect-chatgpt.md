@@ -56,41 +56,75 @@ someone holds, such as releasing a claim or handing work over, so hosts confirm 
    baton login --url https://<your baton>
    ```
 
-3. Install the Codex hooks for you on this device (`--scope project` writes them to this repository's
-   `.codex/hooks.json`, in trusted projects only):
+3. Install the Codex hooks and baton's MCP server for you on this device:
 
    ```bash
    baton hooks install --codex
    ```
 
-   Codex runs a new or changed hook only after you trust it: open Codex and run `/hooks`.
+   It writes the hooks to `~/.codex/hooks.json` and the `[mcp_servers.baton]` table to `~/.codex/config.toml`, at
+   the server you logged in to. The table's header helper runs `baton mcp-headers --host codex --url
+   https://<your baton>/mcp`, with the full path of the `baton` command. It gives Codex the token of Codex's own
+   baton session, which it starts again when the token expires after 12 hours or is revoked, so baton records what
+   Codex does as Codex's, never as yours. It gives that token only to the server the table names. Codex runs a new
+   or changed hook only after you trust it: open Codex and run `/hooks`.
 
-4. Add baton's MCP server:
+   To keep the hooks in this repository instead, add `--scope project`: it writes them to `.codex/hooks.json`, in
+   trusted projects only, and adds no MCP server, so [add the MCP server by hand](#add-the-mcp-server-by-hand).
 
-   ```bash
-   codex mcp add baton --url https://<your baton>/mcp
-   ```
-
-5. Open `~/.codex/config.toml` and add the headers helper under the `[mcp_servers.baton]` table that the last
-   command wrote, so Codex sends the token of its baton session:
-
-   ```toml
-   [mcp_servers.baton]
-   url = "https://<your baton>/mcp"
-   http_headers_helper = "baton mcp-headers"
-   ```
-
-   `codex mcp get baton` lists `http_headers_helper` among the server's settings.
-
-6. Check the whole setup:
+4. Check the whole setup:
 
    ```bash
    baton doctor
    ```
 
+   Its `codex mcp` line says `ok` with your server's `/mcp` address, and `codex mcp get baton` lists
+   `http_headers_helper` among the server's settings.
+
 The hooks check the files Codex changes with `apply_patch` before it writes them. Shell commands that write files
 are not checked before they run; when the work is code, `baton hooks install --git` adds git hooks that catch them
 at commit.
+
+### Add the MCP server by hand
+
+Do this only when you installed the hooks with `--scope project`, which adds no MCP server:
+
+1. Add baton's MCP server:
+
+   ```bash
+   codex mcp add baton --url https://<your baton>/mcp
+   ```
+
+2. Add the header helper to the table that the last command wrote, and check the setup:
+
+   ```bash
+   baton doctor --repair
+   ```
+
+   Its `codex mcp` line says `fixed`, then `ok`. The `[mcp_servers.baton]` table in `~/.codex/config.toml` now
+   reads as follows, with the full path of the `baton` command:
+
+   ```toml
+   [mcp_servers.baton]
+   url = "https://<your baton>/mcp"
+   http_headers_helper = "baton mcp-headers --host codex --url https://<your baton>/mcp"
+   ```
+
+   Codex tells the helper nothing about who runs it or which server it calls, so the two arguments say it: `--host
+   codex` makes the helper start Codex's own baton session, and `--url` repeats the table's `url`, so the helper
+   gives a token only to that server. If you write the helper yourself, keep both arguments: without them, it
+   prints no token.
+
+### If Codex's MCP calls answer 401
+
+A Codex setup written before the header helper took `--host codex` and `--url` lacks them, so the helper prints no
+token and baton's MCP server answers 401 to every call. `baton doctor` reports it on its `codex mcp` line: `its
+header helper lacks --host codex`, or `its header helper names no server`. Run `baton hooks install --codex` once,
+or `baton doctor --repair` when your hooks are in a repository: it rewrites the helper for the server the table
+names and adds no hooks.
+
+After `baton logout` of the server the table names, the helper prints no token either. Run `baton login --url
+https://<your baton>` again, or `baton hooks install --codex`, which points Codex at your current server.
 
 ## What ChatGPT and Codex receive
 

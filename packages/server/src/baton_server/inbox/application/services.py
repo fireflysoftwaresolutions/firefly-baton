@@ -33,7 +33,7 @@ from baton_server.inbox.domain.requests import TEXT_LIMIT, Addressee, Request, R
 from baton_server.inbox.domain.values import parse_enum
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.assignment import Channel, channel_of
+from baton_server.shared.kernel.assignment import DIRECT_HOST, PERSON_NOT_AGENT, Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
@@ -132,12 +132,19 @@ class InboxService:
         return RequestView(request, people, team)
 
     async def _addressee_members(self, org_id: uuid.UUID, to: Addressee) -> list[uuid.UUID]:
+        """Who a new request reaches: the member, the team's members, or the agent's person. An agent that is no
+        member's answers 404; a person's direct record answers 422 naming the member to write instead, since her
+        reads skip it as no agent of hers and the request would wait unread (D729)."""
         if to.member_id is not None:
             return [to.member_id]
         if to.team_id is not None:
             return list(await self._d.directory.team_members(org_id, to.team_id))
-        owners = await self._d.directory.agent_members(org_id, [to.id])
-        return [owners[to.id]] if to.id in owners else []
+        agent = (await self._d.directory.agents(org_id, [to.id])).get(to.id)
+        if agent is None or agent.member_id is None:
+            raise NotFound("agent")
+        if agent.host_kind == DIRECT_HOST:
+            raise ValidationFailed(PERSON_NOT_AGENT, errors=[("/to_agent", "the person, not an agent")])
+        return [agent.member_id]
 
     async def _in_team(self, principal: Principal, request: Request) -> bool:
         if request.to.team_id is None or principal.member_id is None:
@@ -419,8 +426,6 @@ class InboxService:
         if to.team_id is not None and to.team_id not in await self._d.directory.team_names(org_id, [to.team_id]):
             raise NotFound("team")
         recipients = await self._addressee_members(org_id, to)
-        if to.agent_id is not None and not recipients:
-            raise NotFound("agent")
         hours = due_hours or int(
             (await self._d.portfolio.effective_policy(org_id, project_id)).values["request_due_hours"]
         )

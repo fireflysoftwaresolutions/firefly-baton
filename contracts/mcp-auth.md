@@ -55,6 +55,7 @@ under the realm).
 | No token, malformed, wrong issuer, wrong audience, unknown or inactive member | `401` with `WWW-Authenticate: Bearer resource_metadata="https://baton.example.org/.well-known/oauth-protected-resource/mcp", scope="baton.read baton.claims"` |
 | Expired or revoked token (OQ-48) | the same `401`, adding `error="invalid_token", error_description="Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept."`, the only place a host can show baton's words once every call answers 401; the release check (R38.16) records what each host shows |
 | A baton session token whose session has ended (ADR 0037 decision 3) | `409` with problem `session-ended` (**The session has ended; start a new one.**) and no `WWW-Authenticate`: signing in again does not renew it; the client starts a new session and calls with that session's token. Any other revocation of a baton token answers the `401` above |
+| A baton session token whose session has host_kind `direct`, the person's own console or CLI session (ADR 0017, D728) | `403` with problem `forbidden` (RFC 9457, `application/problem+json`), detail **A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it starts its own session.**, and no `WWW-Authenticate`: signing in again does not help, and a challenge would start a sign-in the coding hosts do not use. Checked after the `401` cases and the `409` `session-ended`, on every request (initialize, discovery and tool calls). Deny-only: it touches no session and journals nothing, and REST with the same token is unchanged |
 | Valid token without the scope a tool needs | `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="baton.claims", resource_metadata="…"` |
 | Surface family switched off for the organization (D31) | a tool error with problem `surface-disabled` naming the surface (403 at the HTTP level for initialize and discovery calls); to an active member's own or delegated credential that the sign-in window does not suspend, also `organization` and `contact`, whom to ask as the organization's `surface_contact` says (nobody by default, D521), never a member id or an email; a service token gets the plain problem |
 
@@ -176,7 +177,7 @@ fails.
 | Claude Code, when a person adds the server by hand | Pre-registered public client, `claude mcp add --transport http … --client-id baton-claude-code --callback-port 33418` | `baton-claude-code`, public | `http://localhost:33418/callback` | local |
 | Codex | Not through `codex mcp login` in v1: Codex (0.177) has no option to name a pre-registered client, and dynamic registration accepts only the chat hosts' redirect URIs; Codex reaches baton through the plugin's header helper (the row below). The pre-registered `baton-codex` client stays in the realm for a Codex release that can name it | `baton-codex`, public | loopback `http://127.0.0.1/*` | local |
 | VS Code (Copilot agent mode) | Pre-registered public client in `.vscode/mcp.json` (`oauth.clientId`) | `baton-vscode`, public | `https://vscode.dev/redirect`, loopback | local |
-| Claude Code and Codex through the plugins | No OAuth: the header helper prints a baton session token for the login origin only (C-DX-04) | — | — | local |
+| Claude Code and Codex through the plugins | No OAuth: the header helper prints a baton session token for the login origin only (C-DX-04): the hook session's, else the host's own session that the helper starts (host_kind `claude-code` or `codex`), never the person's direct session ([packaging.md](packaging.md), D728) | — | — | local |
 | Claude API MCP connector, OpenAI Responses API, Agents SDK | Operator-supplied baton service or delegated token | — | — | `api_tokens` |
 
 Dynamic registration policies (Keycloak "anonymous" client registration policies): Trusted Hosts (redirect URIs and
@@ -252,6 +253,12 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-24: a direct session's token at /mcp
+
+- **Added:** a baton session token whose session has host_kind `direct` answers HTTP `403` `forbidden` at `/mcp` and
+  `/mcp/all`, with no challenge header; an MCP host acts in its own session, which the header helper starts (D728,
+  ADR 0017).
 
 ### 2026-12-23: consent for local tools
 

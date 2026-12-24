@@ -211,6 +211,16 @@ class MemberSummary(Protocol):
     def former(self) -> bool: ...
 
 
+class AgentFacts(Protocol):
+    """What a request to an agent reads of it (identity's ``Agent``): its person, None for a service account's, and
+    its host kind (``direct`` is the person's own record, never an addressee, D729)."""
+
+    @property
+    def member_id(self) -> uuid.UUID | None: ...
+    @property
+    def host_kind(self) -> str: ...
+
+
 @dataclass(frozen=True, slots=True)
 class PersonLoad:
     """A person's open work over the projects the reader may see, and their capacity (``Load``, R59.6)."""
@@ -241,8 +251,8 @@ class Directory(Protocol):
         self, org_id: uuid.UUID, handles: Collection[str], candidates: Collection[uuid.UUID] | None = None
     ) -> Mapping[str, uuid.UUID]: ...
     async def resolve_team_names(self, org_id: uuid.UUID, names: Collection[str]) -> Mapping[str, uuid.UUID]: ...
-    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        """Each agent's member."""
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, AgentFacts]:
+        """The agents by id, a person's direct record included; unknown ids are absent."""
         ...
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]: ...

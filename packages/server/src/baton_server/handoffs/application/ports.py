@@ -111,6 +111,16 @@ class HandoffHistory(Protocol):
     ) -> Page[Handoff]: ...
 
 
+class AgentFacts(Protocol):
+    """What a handoff to an agent reads of it (identity's ``Agent``): its person, None for a service account's, and
+    its host kind (``direct`` is the person's own record, never a receiver, D729)."""
+
+    @property
+    def member_id(self) -> uuid.UUID | None: ...
+    @property
+    def host_kind(self) -> str: ...
+
+
 class People(Protocol):
     """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
 
@@ -129,9 +139,10 @@ class People(Protocol):
         ...
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
-    async def agent_members(
-        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
-    ) -> Mapping[uuid.UUID, uuid.UUID]: ...
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, AgentFacts]:
+        """The agents by id, a person's direct record included; unknown ids are absent."""
+        ...
+
     async def permit_history_read(
         self,
         principal: Principal,

@@ -146,7 +146,7 @@ computer's credential store, never in a file.
 | --- | --- | --- | --- |
 | Console session | The browser, as a cookie | Until sign-out or expiry | Admin actions need a sign-in within the last 15 minutes; a break-glass session lasts 1 hour |
 | Device token | A computer's credential store | 90 days, renewed by use | Never carries admin rights; stops with its member's suspension window |
-| Session token | One agent session on a device | 12 hours | Given to Claude Code's MCP setup by `baton mcp-headers` |
+| Session token | One agent session on a device | 12 hours | Given to Claude Code's and Codex's MCP setup by `baton mcp-headers`, which starts a new session when the token expires or is revoked |
 | Admin token | `baton login --admin` | 1 hour | Admin rights besides a fresh console session; refused for sign-in changes |
 | Connector token | A chat app's connector header | 30 days | Made on **My agents**, shown once; baton tells you 7 days before it ends |
 | OAuth grant | Claude or ChatGPT, after you sign in through them | As the realm sets | Registered by the chat app itself |

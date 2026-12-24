@@ -160,6 +160,7 @@ class World:
         *,
         to: Principal | None = None,
         kind: ReceiverKind = ReceiverKind.MEMBER,
+        agent: uuid.UUID | None = None,
         claims: tuple[uuid.UUID, ...] = (),
         items: tuple[str, ...] = (),
         runs: tuple[uuid.UUID, ...] = (),
@@ -170,6 +171,7 @@ class World:
             kind,
             member_id=member(to) if to is not None and kind is ReceiverKind.MEMBER else None,
             session_id=session(to) if to is not None and kind is ReceiverKind.SESSION else None,
+            agent_id=agent if kind is ReceiverKind.AGENT else None,
             team_id=TEAM if kind is ReceiverKind.TEAM else None,
         )
         spec = HandoffSpec(
