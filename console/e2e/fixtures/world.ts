@@ -1,6 +1,10 @@
 // The fixture world of the end-to-end flows and the visual captures: the design's fictional organization Acme at
 // one moment, 2026-12-21 10:42:05 in Madrid. Test data only; it never ships in a build. Every record is typed by
 // the generated contract types, so a contract change that breaks a fixture fails the type check.
+//
+// EU fee launch, a mixed team's research, writing and data, leads every list and every flow that is not about code,
+// and Fee pricing study has no repository at all. Payments, a repository, stays as the project the code flows need:
+// path claims and their conflicts, branches, lessons anchored on files and commands, and a second project's lists.
 import type {
   AgentRef,
   Claim,
