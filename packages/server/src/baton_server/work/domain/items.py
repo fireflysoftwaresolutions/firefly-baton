@@ -701,7 +701,10 @@ class WorkItem(AggregateRoot[uuid.UUID]):
                 extensions={"holder": str(lock_holder)},
             )
         if chosen in _NEEDS_REASON:
-            require_reason(reason)
+            # A closed item comes back only by a reopen with a reason (R23.6), and its refusal says so.
+            require_reason(
+                reason, change=f"A reopen of {self.human_id}" if chosen is ItemEvent.REOPEN else "This change"
+            )
         unchecked: list[int] = []
         if chosen is ItemEvent.DONE:
             if missing:

@@ -34,12 +34,17 @@ UNSET: Final = Unset()
 
 
 def require_reason(
-    reason: TextField | None, *, minimum: int = SCOPE_REASON_MINIMUM, pointer: str = "/reason"
+    reason: TextField | None,
+    *,
+    minimum: int = SCOPE_REASON_MINIMUM,
+    pointer: str = "/reason",
+    change: str = "This change",
 ) -> TextField:
-    """A change of scope needs a reason of at least ``minimum`` characters (R23.3, R8.2, R30.1)."""
+    """A change of scope needs a reason of at least ``minimum`` characters (R23.3, R8.2, R30.1); the refusal names
+    the ``change``."""
     if reason is None or len(reason.text.strip()) < minimum:
         raise ValidationFailed(
-            f"This change needs a reason of at least {minimum} characters.",
+            f"{change} needs a reason of at least {minimum} characters.",
             errors=[(pointer, f"at least {minimum} characters")],
             slug=ProblemType.REASON_REQUIRED,
         )
