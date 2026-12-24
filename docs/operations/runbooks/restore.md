@@ -143,9 +143,9 @@ Use this runbook when the database host or its data is lost, or the data must go
       inbox notice to hand the member's open work to someone, and the member's chat connectors lose their sign-ins.
    4. `held`: the organization is under a legal hold in the restored database, as step 5 left it. The member is
       deactivated already (sign-in, tokens, delegations and console sessions ended), and their erasure request is
-      approved by `system` ("approved before the restore; waits for the legal hold", citing the replaced database's
-      entry the line names), created when the restored database lost it, so the data request job erases them once the
-      hold ends. Nothing is run again for it.
+      approved by `system`, created when the restored database lost it, so the data request job erases them once the
+      hold ends. Its reason says "approved before the restore; waits for the legal hold" and cites the replaced
+      database's entry the line names. Nothing is run again for it.
    5. Exit code `1` lists the ones that wait, and writes stay closed while any does: `last admin`, as in step 5.4, then
       run the command again; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is
       safe.
