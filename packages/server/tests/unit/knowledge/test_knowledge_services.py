@@ -175,7 +175,7 @@ class Harness:
         self.references = FakeReferences()
         for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
             self.references.person(member, name)
-        bodies = WorkBodies(self.references, self.clock, items)
+        bodies = WorkBodies(self.references, items)
         self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api, bodies, load=MemoryLoad(items))
         self.lessons_repo = MemoryLessons()
         self.cache = ReplicaLessonCache(monotonic=lambda: 0.0)
@@ -934,6 +934,33 @@ async def test_an_imported_lesson_of_the_importing_member_arrives_confirmed_and_
         "rule",
         "Two heads.",
     )
+
+
+async def test_anas_agents_imported_lessons_wait_until_she_confirms_them_by_author_then_reach_ben(
+    harness: Harness,
+) -> None:
+    """AC-400: the lessons an agent recorded for Ana keep her as their recorder and reach no other member's agents
+    while they wait; one confirmation of the lessons she recorded, in the console, shares them all, and Ben's agent
+    then recalls them when its work matches."""
+    waiting = [
+        (await harness.import_lesson(importing(), author=ANA, agent=True, human_id=f"L-i1jk00ccccc{n}"))[0]
+        for n in range(4)
+    ]
+    assert all(not harness.lessons_repo.rows[lesson].shared for lesson in waiting)
+    assert await harness.recall(BEN, BEN_SESSION) == []
+
+    console = principal(ANA, TrustLevel.CONSOLE)
+    with memory_transactions():
+        confirmed = await harness.lessons.confirm_lessons(
+            console, project_id=harness.project, expected_count=4, recorded_by=ANA
+        )
+
+    assert confirmed == 4
+    assert all(harness.lessons_repo.rows[lesson].shared for lesson in waiting)
+    assert sorted(entry.subject_id for entry in harness.entries("lesson.confirmed")) == sorted(map(str, waiting))
+    recalled = await harness.recall(BEN, BEN_SESSION)  # at most 3 lessons an answer (R29.3)
+    assert len(recalled) == 3
+    assert set(recalled) <= {f"L-i1jk00ccccc{n}" for n in range(4)}
 
 
 async def test_importing_a_lesson_again_updates_it_in_place_and_only_what_changed(harness: Harness) -> None:
