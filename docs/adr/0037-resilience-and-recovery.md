@@ -119,13 +119,20 @@ Forces:
     when the restored database lost it, so the data request job erases the member once the hold ends; a request the
     restored database holds requested or approved is approved and completed, both citing the replaced database's
     `member.erased` entry. Requests asked after the restored moment that are still open in the later journal are
-    created again by **`baton-server data-requests reapply <file>`** (D814), after `erasures reapply` and before
-    writes open: `deploy/postgres/data-requests.sql` lists, as ids only, from an hour before the restored moment,
+    created again by **`baton-server data-requests reapply --since <since> <file>`** (D814), after `erasures
+    reapply` and before writes open. `--since` is the restored database's newest journal entry, the `since` the
+    restore runbook reads in step 5.1 before any write, in the form `psql` prints it; a `--since` that is missing or
+    names no time zone exits 2. The restore's own writes (the revocations and erasures applied again, and each
+    request the command creates) move the organization's newest entry to now, so the command never reads it for the
+    window. `deploy/postgres/data-requests.sql` lists, as ids only, from an hour before the restored moment,
     first the replaced database's newest journal entry (`{"kind": "head", "seq", "recorded_at"}`), then each request
     whose last entry is `data_request.created` or `.approved` (`{"kind": "data_request", "org", "id", "seq",
     "recorded_at", "request_kind", "member", "approved"}`, the `recorded_at` of its creation). The command refuses
     the whole list (exit 2) when any line is not one of these two kinds, `request_kind` is not `export` or `erasure`,
-    an id is not a UUID, a `seq` is not positive or a time names no zone, as `revocations reapply` does. Each line
+    an id is not a UUID, a `seq` is not positive or a time names no zone, as `revocations reapply` does. A refusal,
+    in each of the three restore commands, names only the line and the field it could not read, never the value (for
+    example `line 2 is not a data request (request_kind)`, or `(not a JSON object)`), since a value may be an email;
+    a legal hold line whose subject is another organization is named by its id. Each line
     runs in a unit of its own as `system` and answers `re-created` (the same id, kind and member, `created_at` the
     listed asked time, so `due_at` keeps the original deadline; journaled `data_request.created` with `asked_at` and
     the reason `asked before the restore: journal entry <seq> of the replaced database, recorded <time>`; every
@@ -134,7 +141,7 @@ Forces:
     already` (the member holds another open request of that kind, which the admins answer), `absent` (the
     organization is not there, or the member is not an existing person: a placeholder, an agent or a service account
     never gets one), `out of window` (the asked time is after the head line's time or the database's now, or more
-    than an hour before the restored chain's last entry: nothing changes) or `failed` (logged by kind, organization,
+    than an hour before `--since`: nothing changes) or `failed` (logged by kind, organization,
     request id, error class and SQLSTATE only, D816). It never approves: a request approved before the restore comes
     back requested, under a legal hold too, and an admin approves it again, so an edited list cannot erase anyone by
     itself. A re-created export needs no approval, as any export: the job prepares it at once, and the artifact goes
@@ -178,7 +185,7 @@ Pending the Security engineer's review.
 | `baton-server admins add` | Elevation: an operator makes an admin outside the console; disclosure: a free-text reason names the erased admin | Server host only, never over HTTP; only when the organization has no other active admin, only for an active person; journaled as `system` with a fixed reason and a `--ticket` reference, never free text; every active admin told in their inbox |
 | `revocations reapply` sign-in and hold lines | Tampering: an edited list turns a provider on, lifts a hold or enables an account | No line kind turns anything on except a hold's own last state; a required provider stays on and the admins are told; the list holds ids only, written with umask 077 and deleted after the run |
 | `revocations reapply` grant and team lines | Tampering and elevation: an edited list adds or raises a project grant or a team role, removes a team's only lead, or moves a member's open work to someone who may not work there | Applied as `system`, each line only removes or lowers, and only when the restored database holds a higher role (a line whose role is at or above the restored one answers `already revoked`); a team's only lead stays lead (`last lead`, every active admin told, writes not blocked); open work moves only to the receiver the later journal's handoff named when the restored database holds them as another active person who may work there, else nothing moves and every active admin is told (D857); one malformed line refuses the whole list before the server's context starts; ids only, umask 077, deleted after the run (C-DB-14, the threat model's A13) |
-| `baton-server data-requests reapply` | Tampering: an edited list moves a deadline or names another member; elevation: it erases someone | A malformed line refuses the whole list; asked times only between an hour before the restored chain's last entry and the replaced database's newest entry; existing persons only; the entry cites the replaced database's entry in a fixed template; it never approves, so an admin decides every erasure; ids only, umask 077, deleted after the run; logs carry ids, error class and SQLSTATE only; the server host's audit names who ran it (reviewed by the Security engineer) |
+| `baton-server data-requests reapply` | Tampering: an edited list moves a deadline or names another member; elevation: it erases someone | A malformed line refuses the whole list, naming the line and the field, never the value; asked times only from an hour before `--since` (the restored database's newest entry, read in runbook step 5.1 before any write; missing or with no time zone, exit 2) to the list's head line and the database's now; existing persons only; the entry cites the replaced database's entry in a fixed template; it never approves, so an admin decides every erasure; ids only, umask 077, deleted after the run; logs carry ids, error class and SQLSTATE only; the server host's audit names who ran it (reviewed by the Security engineer) |
 
 ## Consequences
 
