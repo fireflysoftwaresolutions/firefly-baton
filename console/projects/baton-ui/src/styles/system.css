@@ -327,6 +327,9 @@ dialog:modal{overscroll-behavior:contain;max-height:calc(100dvh - 48px)}
 dialog::backdrop{background:var(--scrim)}
 /* A side sheet's shadow falls to its left only (--shadow-side); clip-path cuts its blur above and below the sheet. */
 dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of,0px)) 0 0 auto;margin:0;width:var(--layout-sheet);max-width:100vw;height:auto;max-height:none;border-width:0 0 0 1px;border-radius:0;box-shadow:var(--shadow-side);clip-path:inset(0 0 0 -80px);overflow:auto;overscroll-behavior:contain;z-index:15}
+/* Focus is never hidden under a sheet's pinned foot (WCAG 2.4.11): the browser counts a control under the footer, or
+   under the inbox sheet's action bar (69 px), as in view, so the sheet keeps 72 px at its end clear for focus. */
+dialog.sheet{scroll-padding-block-end:calc(var(--space-16) + var(--space-2))}
 .sheet-head{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-4) var(--space-6);background:var(--raised);border-bottom:1px solid var(--line)}
 .sheet-head h2{flex:1;font:var(--type-title)}
 /* On a phone the title takes the header's width and the chips go under it, so a title such as "Approve commit
