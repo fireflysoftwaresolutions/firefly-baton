@@ -119,7 +119,22 @@ describe('StepApproval', () => {
       expect(line(element)).toBe('You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
       const buttons = [...element.querySelectorAll('.actions .btn')].map((one) => visibleText(one));
       expect(buttons).toEqual(['Reject…']);
+      // Nothing to approve against: no evidence to choose, and no hint to choose it.
+      expect(element.querySelector('fieldset.evidence')).toBeNull();
+      expect(element.querySelector('#evidence-hint')).toBeNull();
       await expectNoAxeViolations(element);
+    });
+
+    it('says the approver ran the check of what the step approves when that is why they cannot approve it', async () => {
+      const ranByLea = (): Result => {
+        const one = report() as unknown as {checks: {ran_by: {member: unknown}}[]};
+        return {...report(), checks: one.checks.map((check) => ({...check, ran_by: {...check.ran_by, member: lea}}))} as unknown as Result;
+      };
+      const {element} = await render((host) => {
+        host.results.set([ranByLea()]);
+        host.request.set(withInputs({produced: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report', title: 'EU fee report'}]}));
+      });
+      expect(line(element)).toBe('You ran the peer review of the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
     });
 
     it('says nothing of the approver’s inputs when the request does not carry them', async () => {

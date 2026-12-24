@@ -1,4 +1,4 @@
-import {absoluteTime, dayWords, durationWords, fullTime, relativeTime, timePhrase} from './format';
+import {absoluteTime, calendarDay, dayWords, durationWords, fullTime, relativeTime, timePhrase} from './format';
 
 const zone = 'Europe/Madrid';
 const now = new Date('2026-12-21T10:42:00+01:00');
@@ -15,6 +15,17 @@ describe('absoluteTime', () => {
 
   it('treats tomorrow early hours as another day', () => {
     expect(absoluteTime(new Date('2026-12-22T02:00:00+01:00'), now, zone)).toBe('Dec 22, 02:00');
+  });
+});
+
+describe('calendarDay', () => {
+  it('writes the day it names, with the year when it is not this year, in the reader’s zone', () => {
+    const now = new Date('2026-12-21T10:42:00+01:00');
+    expect(calendarDay(new Date('2026-12-21T09:12:00Z'), now, 'Europe/Madrid')).toBe('Dec 21');
+    expect(calendarDay(new Date('2026-01-03T09:12:00Z'), now, 'Europe/Madrid')).toBe('Jan 3');
+    expect(calendarDay(new Date('2025-12-30T09:12:00Z'), now, 'Europe/Madrid')).toBe('Dec 30, 2025');
+    // Midnight in the reader's zone decides the day: 23:30 UTC on Dec 31 is Jan 1 in Madrid.
+    expect(calendarDay(new Date('2025-12-31T23:30:00Z'), now, 'Europe/Madrid')).toBe('Jan 1');
   });
 });
 

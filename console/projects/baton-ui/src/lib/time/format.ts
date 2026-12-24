@@ -65,6 +65,12 @@ export function dayWords(date: Date, now: Date, zone: string): string {
   return `${written['month']} ${written['day']}`;
 }
 
+/** "Dec 21", with the year when it is not this year: a date with no time of day. */
+export function calendarDay(date: Date, now: Date, zone: string): string {
+  const written = parts(date, zone, DAY);
+  return written['year'] === parts(now, zone, DAY)['year'] ? `${written['month']} ${written['day']}` : `${written['month']} ${written['day']}, ${written['year']}`;
+}
+
 /** The time with seconds, for "Showing what baton knew at 10:41:52". */
 export function clockWithSeconds(date: Date, zone: string): string {
   const p = parts(date, zone, {...CLOCK, second: '2-digit'});

@@ -247,7 +247,7 @@ export class ItemRun {
       }
       const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId: chosen}, query: {as_of}, headers: minPosition(min_position)}));
       const projectId = item?.project?.id ?? run.project ?? null;
-      const [results, inbox, playbooks] = await Promise.all([
+      const [results, inbox, playbooks, withdrawn] = await Promise.all([
         this.resultsOf(item, run, as_of, min_position),
         this.time.active() || !projectId
           ? Promise.resolve(null)
@@ -255,6 +255,8 @@ export class ItemRun {
         firstValueFrom(this.api.get('/v1/playbooks', {query: {limit: 200}}))
           .then((page) => page.items)
           .catch(() => [] as PlaybookSummary[]),
+        // A pinned version that was withdrawn says when and why from its own record (D114); the run shows its fix anyway.
+        run.playbook_withdrawn_by ? this.withdrawalOf(run.playbook) : Promise.resolve(null),
       ]);
       if (generation !== this.generation) return;
       const steps = new Set(run.steps.map((one) => one.id));
@@ -262,9 +264,6 @@ export class ItemRun {
         .filter((one) => one.ref.startsWith('step:') && steps.has(one.ref.slice('step:'.length)))
         .map((one) => ({step: one.ref.slice('step:'.length), kind: 'approval' as const, inbox: one.id, askedAt: one.created_at}));
       const produced = results.filter((one) => one.run === run.id || (!!one.step && steps.has(one.step)));
-      // A pinned version that was withdrawn says when and why from its own record (D114); the run shows its fix anyway.
-      const withdrawn = run.playbook_withdrawn_by ? await this.withdrawalOf(run.playbook) : null;
-      if (generation !== this.generation) return;
       const pinned = pinnedPlaybook(run.playbook, playbooks);
       this.announce(this.loaded()?.run ?? null, run);
       this.loaded.set({run, earlier: runs.filter((one) => one.id !== run.id), results: produced, asks, playbook: pinned && withdrawn ? {...pinned, withdrawn} : pinned});
@@ -277,7 +276,6 @@ export class ItemRun {
     }
   }
 
-  /** The run's results: the item's, of the run's steps; a run with no item reads each step's results. */
   /** When the pinned playbook version was withdrawn, and why: getSchemaVersion of that version; null if it cannot be read. */
   private async withdrawalOf(ref: string | null | undefined): Promise<{on: string | null; reason: AuthoredText | null} | null> {
     const pinned = playbookRef(ref);
@@ -286,6 +284,7 @@ export class ItemRun {
     return version ? {on: version.withdrawn_at ?? null, reason: version.withdraw_reason ?? null} : null;
   }
 
+  /** The run's results: the item's, of the run's steps; a run with no item reads each step's results. */
   private async resultsOf(item: WorkItem | null, run: Run, as_of: string | undefined, min_position: number | undefined): Promise<Result[]> {
     if (item) {
       return firstValueFrom(this.api.get('/v1/results', {query: {item: item.id, limit: 100, as_of}, headers: minPosition(min_position)}))

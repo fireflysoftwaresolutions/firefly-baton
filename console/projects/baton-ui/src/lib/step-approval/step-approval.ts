@@ -66,12 +66,18 @@ export interface ApproverInputsLine {
  * them by name (the server lists the first 20 and counts them all), or, when they produced what the step approves,
  * that they cannot approve it. Null when the request does not carry it (a list or a past moment omits it).
  */
-export function approverInputsLine(inputs: Request['approver_inputs'] | null | undefined, project: string | null): ApproverInputsLine | null {
+export function approverInputsLine(inputs: Request['approver_inputs'] | null | undefined, project: string | null, results: readonly Result[] = []): ApproverInputsLine | null {
   if (!inputs) return null;
   const plain = (text: string, refused = false): ApproverInputsLine => ({text, refused, lead: null, named: [], after: ''});
   if (inputs.produced.length) {
-    const what = inputs.produced.length === 1 ? `the ${inputs.produced[0].kind.replace(/_/g, ' ')}` : `${inputs.produced.length} of the results`;
-    return plain(`You wrote ${what} this step approves, so you cannot approve it. Ask another maintainer of ${project ?? 'this project'}.`, true);
+    const ask = `so you cannot approve it. Ask another maintainer of ${project ?? 'this project'}.`;
+    if (inputs.produced.length > 1) return plain(`You wrote or checked ${inputs.produced.length} of the results this step approves, ${ask}`, true);
+    // Produced also covers a check they ran (R33.6): say ran when the result is another's and its check is theirs.
+    const one = inputs.produced[0];
+    const kind = one.kind.replace(/_/g, ' ');
+    const result = results.find((candidate) => candidate.id === one.id);
+    const check = result && result.attribution?.member?.id !== inputs.member.id ? result.checks?.find((candidate) => candidate.ran_by?.member?.id === inputs.member.id) : undefined;
+    return plain(check ? `You ran the ${check.kind.replace(/_/g, ' ')} of the ${kind} this step approves, ${ask}` : `You wrote the ${kind} this step approves, ${ask}`, true);
   }
   if (!inputs.wrote_count) return plain('You wrote none of its inputs.');
   const more = inputs.wrote_count - inputs.wrote.length;
@@ -118,19 +124,21 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
     }
     @if (request()) {
     <form class="decide" (submit)="$event.preventDefault(); submit()">
-      <fieldset class="evidence">
-        <legend>Approve against this evidence</legend>
-        @for (option of options(); track option.id) {
-          <label class="check">
-            <input type="checkbox" [checked]="chosen().has(option.id)" (change)="toggle(option.id, $any($event.target).checked)" />
-            <span>{{ option.label }}</span>
-          </label>
-        } @empty {
-          <p class="muted">This step has no check or result to approve against yet.</p>
+      @if (!wrote()?.refused) {
+        <fieldset class="evidence">
+          <legend>Approve against this evidence</legend>
+          @for (option of options(); track option.id) {
+            <label class="check">
+              <input type="checkbox" [checked]="chosen().has(option.id)" (change)="toggle(option.id, $any($event.target).checked)" />
+              <span>{{ option.label }}</span>
+            </label>
+          } @empty {
+            <p class="muted">This step has no check or result to approve against yet.</p>
+          }
+        </fieldset>
+        @if (options().length && !chosen().size) {
+          <p class="hint" id="evidence-hint">Choose at least one check to approve against.</p>
         }
-      </fieldset>
-      @if (options().length && !chosen().size) {
-        <p class="hint" id="evidence-hint">Choose at least one check to approve against.</p>
       }
       @if (error(); as error) {
         <p class="error-line" role="alert">{{ error }}</p>
@@ -241,7 +249,7 @@ export class StepApproval {
   protected readonly chosen = signal<ReadonlySet<string>>(new Set());
 
   protected readonly sentences = computed(() => markSentences(this.marks() ?? this.step().marks ?? []));
-  protected readonly wrote = computed(() => approverInputsLine(this.request()?.approver_inputs, this.project()));
+  protected readonly wrote = computed(() => approverInputsLine(this.request()?.approver_inputs, this.project(), this.results()));
   protected readonly asked = computed(() => {
     const request = this.request();
     if (!request) return null;

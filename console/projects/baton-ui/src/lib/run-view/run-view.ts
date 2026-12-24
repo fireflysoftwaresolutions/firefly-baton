@@ -8,6 +8,7 @@ import {Icon} from '../icon/icon';
 import {Meter} from '../meter/meter';
 import {StateChip} from '../state-chip/state-chip';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
+import {calendarDay} from '../time/format';
 import {Time} from '../time/time';
 import {
   approvalLines,
@@ -130,7 +131,7 @@ export class RunView {
     const playbook = this.playbook();
     const version = playbook?.version ?? Number(/@(\d+)$/.exec(run.playbook ?? '')?.[1]);
     const stays = `this run stays on version ${version}, as its steps say.`;
-    const on = playbook?.withdrawn?.on ? new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: this.zone}).format(new Date(playbook.withdrawn.on)) : null;
+    const on = playbook?.withdrawn?.on ? calendarDay(new Date(playbook.withdrawn.on), this.now(), this.zone) : null;
     // The facts line names the fix when it names the playbook; without it, this line says it.
     const what = !playbook ? `Its playbook's version ${version} was withdrawn and fixed by version ${fixed}; ${stays}` : on ? `Withdrawn on ${on}; ${stays}` : `${stays.charAt(0).toUpperCase()}${stays.slice(1)}`;
     return {
