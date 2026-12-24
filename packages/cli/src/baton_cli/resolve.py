@@ -65,7 +65,8 @@ def me(client: BatonClient) -> str:
 
 def member_id(client: BatonClient, given: str) -> str:
     """``me``, an ``mbr_`` id, or a member's whole email (``findMemberByEmail``, only from the person's own device
-    or console)."""
+    or console), with any spaces around it as the person typed it."""
+    given = given.strip()
     if given == "me":
         return me(client)
     if given.startswith("mbr_"):
