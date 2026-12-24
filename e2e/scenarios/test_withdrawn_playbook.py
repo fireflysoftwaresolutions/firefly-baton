@@ -16,11 +16,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from e2e.harness import processes
 from e2e.harness.api import Api
+from e2e.harness.server import BatonServer, ServerSettings
 from e2e.harness.world import Acme, Project, Seat
 from e2e.scenarios.steps import start_session
 
@@ -117,10 +121,25 @@ def closed(console: Api, run_id: str, key: str, outcome: str = "done") -> dict[s
     return move(console, run_id, key, "close", glyph="✓", text=f"{key} is finished", outcome=outcome)
 
 
+@pytest.fixture
+def second_replica(baton_settings: ServerSettings, artifacts: Path) -> Iterator[BatonServer]:
+    """Another server process on the same database, started for this scenario: it has read no playbook version yet."""
+    settings = replace(baton_settings, port=processes.free_port())
+    with BatonServer(settings, log=artifacts / "replica-withdrawn-playbook.log") as replica:
+        yield replica
+
+
+def on_replica(console: Api, replica: BatonServer) -> Api:
+    """The same console sign-in, sent to another replica: the browser's cookies hold for every port of the host."""
+    return Api(replica.url, console.token, console.csrf, console.forwarded_for, console.client, console.contract)
+
+
 @pytest.mark.criteria("AC-281")
 def test_a_run_on_a_withdrawn_version_keeps_it_and_new_starts_go_to_the_fixed_version(
-    acme: Acme, ana: Seat, ben: Seat, runs: list[str]
+    acme: Acme, ana: Seat, ben: Seat, runs: list[str], second_replica: BatonServer
 ) -> None:
+    """Starting the runs reads version 2 on the suite's server, which may keep it; every read and move after the
+    withdrawal goes to a replica that never read it, so each must find the withdrawn version in the database."""
     omar, console = acme.admin.api, acme.members["ana"].api
     name = f"vendor-due-diligence-{uuid.uuid4().hex[:8]}"
     versions = {"kind": "playbook", "name": name}
@@ -155,6 +174,7 @@ def test_a_run_on_a_withdrawn_version_keeps_it_and_new_starts_go_to_the_fixed_ve
         path={**versions, "version": "2"},
         body={"fixed_by": third["ref"], "reason": REASON},
     ).expect(200)
+    console = on_replica(console, second_replica)
 
     for key in KEYS[:3]:
         move(console, run, key, "start")
