@@ -24,6 +24,10 @@ cutoff lets go of it and keeps its owner, state and goal.
    serves the probe and the foreign key check; it stays whole, as the runs a batch lets go of are few beside the runs
    that name a session.
 
+The revision locks ``progress_runs`` in ``ACCESS EXCLUSIVE`` mode with ``NOWAIT``, retried every 50 ms for at most 30
+seconds: while a transaction of the running version holds a run, the revision waits without a queued lock request,
+so reads and writes of runs go on meanwhile instead of waiting behind it.
+
 Rollout: a server of the previous version reads a run without a session only once a nightly batch has run on this
 revision; the execution code that reads it as optional ships with this revision.
 
@@ -42,7 +46,28 @@ down_revision = "0070"
 branch_labels = None
 depends_on = None
 
-OPTIONAL_SESSION = """
+OPTIONAL_SESSION = r"""
+-- The lock first, with NOWAIT: a busy table releases what the attempt took (the block's savepoint), and no request
+-- queues behind a lock the revision waits for.
+DO $locks$
+DECLARE
+  give_up timestamptz := clock_timestamp() + interval '30 seconds';
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE baton.progress_runs IN ACCESS EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() >= give_up THEN
+        RAISE EXCEPTION 'revision 0071 found progress_runs busy for 30 seconds; run alembic upgrade again'
+          USING ERRCODE = 'lock_not_available';
+      END IF;
+    END;
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+END
+$locks$;
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE baton.progress_runs ALTER COLUMN session_id DROP NOT NULL;
 """
 
