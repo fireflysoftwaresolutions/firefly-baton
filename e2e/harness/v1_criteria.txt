@@ -334,7 +334,7 @@ AC-335	open	A board of the past, or of an archived project, offers no move
 AC-336	open	Moving a project to another team changes the derived roles and hands over orphaned work
 AC-337	open	A person sets their agent's capacity; a lead only reads it
 AC-338	named	A team that owns active work is not archived
-AC-339	open	Work that closes withdraws its take requests
+AC-339	named	Work that closes withdraws its take requests
 AC-340	named	[e2e] A device CLI write that only a person may make waits for the person and lands once
 AC-341	open	A declined or late confirmation changes nothing
 AC-342	open	A confirmation fits its one request, and agent tokens never reach one

@@ -11,7 +11,16 @@ from baton_server.inbox.domain.events import DeciderBasis, PassedOver, PassReaso
 from baton_server.work.application.jobs import TakeRequestTimer
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.unit.work.fakes import TakeRecord
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, CARL_IN_PROJECT, ORG, Harness, principal
+from packages.server.tests.unit.work.test_work_services import (
+    ANA,
+    BEN,
+    CARL,
+    CARL_IN_PROJECT,
+    ORG,
+    TEAM,
+    Harness,
+    principal,
+)
 
 DANA = CARL_IN_PROJECT
 WHY = "Carl reviews the pricing work this quarter"
@@ -94,3 +103,14 @@ async def test_the_timer_passes_each_organizations_requests_and_a_failing_one_st
     with memory_transactions():
         passed = await TakeRequestTimer(harness.service, Organizations(broken, ORG)).pass_on()
     assert (passed, request.to.member_id) == (1, CARL)
+
+
+async def test_a_take_that_assigns_the_work_withdraws_the_open_requests_naming_who_took_it(harness: Harness) -> None:
+    """R56.5: Carl, outside the team, asks to take the team's item; Ben, of the team, takes it himself; Carl's
+    request is withdrawn with the words he is told, "taken by" Ben."""
+    human_id = await harness.new("Interview five distributors", by=ANA, assignee_team_id=TEAM)
+    asked = await harness.service.take_item(principal(CARL), human_id, for_person=True, note=None, based_on=None)
+    assert asked.request is not None
+    await harness.service.take_item(principal(BEN), human_id, for_person=True, note=None, based_on=None)
+    request = harness.inbox.takes[asked.request.id]
+    assert (request.state, request.reason, request.words) == ("withdrawn", "taken_by_other", "taken by Ben")

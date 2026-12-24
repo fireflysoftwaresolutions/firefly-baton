@@ -621,6 +621,7 @@ class TakeRecord:
     note: str | None
     state: str = "open"
     reason: str | None = None
+    words: str | None = None
 
     @property
     def subject_ref(self) -> str:
@@ -713,10 +714,10 @@ class RecordingTakes(RecordingInbox):
             and (t.from_member_id, t.from_agent_id) == (member_id, agent_id)
         ]
 
-    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str, words: str | None = None) -> int:
         open_ = [t for t in self.takes.values() if t.unit == unit and t.state == "open"]
         for take in open_:
-            take.state, take.reason = "withdrawn", reason
+            take.state, take.reason, take.words = "withdrawn", reason, words
         return len(open_)
 
     async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:

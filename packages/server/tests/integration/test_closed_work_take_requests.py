@@ -1,8 +1,8 @@
 """Work that closes withdraws its take requests (R56.8) through the running server on PostgreSQL 17: Ben asks from
 his CLI to take Ana's section of the market study, approving the request in the console as a device token's person-only
 write needs; Ana starts the section and closes it done; baton withdraws Ben's request with the reason ``unit_closed``,
-journaled by the system, and closes Ana's inbox copy of it; a new take request for the closed section is refused
-naming that it is closed."""
+journaled by the system, tells Ben the section is done and closes Ana's inbox copy of it; a new take request for the
+closed section is refused naming its state."""
 
 from __future__ import annotations
 
@@ -68,12 +68,12 @@ async def confirmed_post(
         return Served(await client.post(url, json=body, headers=headers))
 
 
-async def test_closing_work_withdraws_its_take_requests_and_a_new_one_is_refused_naming_that_it_is_closed(
+async def test_closing_work_withdraws_its_take_requests_and_a_new_one_is_refused_naming_its_state(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
     """AC-339 (R56.8): Ben's take request for DOC-3 is open; Ana closes DOC-3 as done; Ben's request is withdrawn by
-    baton with the reason ``unit_closed`` and Ana's inbox copy of it closes; a new take request for DOC-3 is refused
-    naming that it is closed."""
+    baton with the reason ``unit_closed``, Ben is told "DOC-3 is done." and Ana's inbox copy of it closes; a new take
+    request for DOC-3 is refused naming its state."""
     ben, study = await add_member(baton, organization, "Ben"), Study(application, organization, baton)
     await study.sql(  # Ana leads the study's team, so she maintains its project and decides take requests there
         "INSERT INTO baton.team_members (org_id, team_id, member_id, role) VALUES (:o, :t, :m, 'lead')",
@@ -98,6 +98,7 @@ async def test_closing_work_withdraws_its_take_requests_and_a_new_one_is_refused
 
     async with http(ben_token) as client:
         read = answer(Served(await client.get(f"{application.url}/v1/requests/{request_ref}")), "getRequest", 200)
+        inbox = answer(Served(await client.get(f"{application.url}/v1/inbox")), "listInbox", 200)
     again = answer(await confirmed_post(application, organization, ben.member_id, ben_token, take, {}), "takeItem", 422)
     assert read["state"] == "withdrawn"
     async with baton.transaction("baton_app", organization.id) as connection:
@@ -109,7 +110,7 @@ async def test_closing_work_withdraws_its_take_requests_and_a_new_one_is_refused
         )
         copies = await connection.fetch(
             "SELECT member_id, done_at IS NOT NULL AS done FROM baton.inbox_items "
-            "WHERE org_id = $1 AND ref_type = 'request' AND ref_id = $2",
+            "WHERE org_id = $1 AND kind = 'request' AND ref_type = 'request' AND ref_id = $2",
             organization.id,
             request_ref,
         )
@@ -117,7 +118,9 @@ async def test_closing_work_withdraws_its_take_requests_and_a_new_one_is_refused
     assert (entry["trust"], entry["member_id"]) == ("system", None)
     assert json.loads(entry["payload"]) == {"by": None, "reason": "unit_closed"}
     assert [(copy["member_id"], copy["done"]) for copy in copies] == [(organization.member_id, True)]
+    told = [(item["kind"], item["summary"]) for item in inbox["items"] if item["ref"] == request_ref]
+    assert told == [("notice", f"Your take request was withdrawn: {DOC_3} is done.")]
     assert (again["detail"], again["errors"]) == (
-        "The item is closed; reopen it first.",
-        [{"pointer": "/item", "message": "closed"}],
+        f"{DOC_3} is done; reopen it first.",
+        [{"pointer": "/item", "message": "done"}],
     )

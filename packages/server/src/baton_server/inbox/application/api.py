@@ -141,10 +141,10 @@ class InboxApi:
         """Every open take request of a project, oldest first (the pass-on timer reads their deciders)."""
         return await self.takes.open_in_project(org_id, project_id)
 
-    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str, words: str | None = None) -> int:
         """baton withdraws the unit's open take requests (``taken_by_other``, ``unit_closed``, ``plan_superseded``,
-        ``requester_ineligible``)."""
-        return await self.takes.withdraw(org_id, unit, reason=reason)
+        ``requester_ineligible``), each requester told why in ``words`` or the reason's own."""
+        return await self.takes.withdraw(org_id, unit, reason=reason, words=words)
 
     async def open_takes_by(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None

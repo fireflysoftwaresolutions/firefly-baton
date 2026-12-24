@@ -120,6 +120,16 @@ async def test_accepting_tells_the_units_context_and_withdraws_the_other_request
     assert harness.entries("request.answered")[-1].payload["accepted"] is True
 
 
+async def test_a_requester_whose_request_an_accept_withdraws_is_told_who_took_the_work(harness: Harness) -> None:
+    """R56.5: accepting Ben's request withdraws Carl's, and Carl is told it was taken by Ben."""
+    first = await _asked(harness)
+    await _asked(harness, requester=CARL)
+    request = await harness.service.readable(principal(ANA), first)
+    await harness.takes.accept(principal(ANA), request, note=None)
+    told = [item.summary for item in harness.inbox.rows.values() if (item.member_id, item.kind) == (CARL, "notice")]
+    assert told == ["Your take request was withdrawn: taken by Ben"]
+
+
 async def test_only_the_current_decider_answers_and_an_agent_needs_the_confirmed_tool(harness: Harness) -> None:
     request_id = await _asked(harness)
     request = await harness.service.readable(principal(BEN), request_id)

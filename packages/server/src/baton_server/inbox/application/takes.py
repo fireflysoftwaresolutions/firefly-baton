@@ -36,6 +36,14 @@ TAKE_DUE: Final = dt.timedelta(days=7)
 NOTE_LIMIT: Final = 2_000
 DEFAULT_NOTE: Final = "Asked to take this work."
 PAGE: Final = 500
+WORDS: Final = {
+    "taken_by_other": "someone else took the work.",
+    "unit_closed": "the work is closed.",
+    "plan_superseded": "its plan was superseded.",
+    "requester_ineligible": "you may no longer work in the project.",
+    "project_archived": "the project was archived.",
+}
+"""What a requester is told when baton withdraws their take request for a reason, unless the caller names it."""
 
 
 def _ref(request_id: uuid.UUID) -> str:
@@ -130,19 +138,34 @@ class TakeRequests:
         found = await self._d.requests.open_takes_of(org_id, project_id, member_id, agent_id)
         return [request.id for request in found]
 
-    async def withdraw(self, org_id: uuid.UUID, unit: str, *, reason: str, keep: uuid.UUID | None = None) -> int:
+    async def _withdraw(self, request: Request, reason: str, words: str | None, now: dt.datetime) -> None:
+        """baton withdraws one open take request with ``reason`` and tells its requester why, in ``words`` or the
+        reason's own (R56.5, R56.8)."""
+        stored = request.version
+        events = request.withdraw_by_baton(reason)
+        await self._d.requests.save(request, based_on=stored)
+        await self._inbox.record_request(request, events, Attribution.system(request.org_id))
+        await self._inbox.close_copies(request, now)
+        await self._inbox.tell_sender(request, f"withdrawn: {words or WORDS.get(reason, reason)}")
+
+    async def withdraw(
+        self,
+        org_id: uuid.UUID,
+        unit: str,
+        *,
+        reason: str,
+        keep: uuid.UUID | None = None,
+        words: str | None = None,
+    ) -> int:
         """baton withdraws the unit's open take requests (taken by someone else, the unit closed, the project
-        archived, the plan superseded, the requester no longer eligible: R56.5, R56.8); answers how many."""
+        archived, the plan superseded, the requester no longer eligible: R56.5, R56.8), each requester told why in
+        ``words`` ("DOC-3 is done.", "taken by Ben Okafor") or the reason's own; answers how many."""
         now = await self._d.clock.now()
         withdrawn = 0
         for request in await self.open_about(org_id, unit):
             if request.id == keep:
                 continue
-            stored = request.version
-            events = request.withdraw_by_baton(reason)
-            await self._d.requests.save(request, based_on=stored)
-            await self._inbox.record_request(request, events, Attribution.system(org_id))
-            await self._inbox.close_copies(request, now)
+            await self._withdraw(request, reason, words, now)
             withdrawn += 1
         return withdrawn
 
@@ -161,11 +184,7 @@ class TakeRequests:
         found = await self.open_by(org_id, member_id, project_ids)
         now = await self._d.clock.now()
         for request in found:
-            stored = request.version
-            events = request.withdraw_by_baton(reason)
-            await self._d.requests.save(request, based_on=stored)
-            await self._inbox.record_request(request, events, Attribution.system(org_id))
-            await self._inbox.close_copies(request, now)
+            await self._withdraw(request, reason, None, now)
         return len(found)
 
     async def withdraw_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:
@@ -173,11 +192,7 @@ class TakeRequests:
         now = await self._d.clock.now()
         withdrawn = 0
         for request in await self._d.requests.open_takes_in_project(org_id, project_id):
-            stored = request.version
-            events = request.withdraw_by_baton(reason)
-            await self._d.requests.save(request, based_on=stored)
-            await self._inbox.record_request(request, events, Attribution.system(org_id))
-            await self._inbox.close_copies(request, now)
+            await self._withdraw(request, reason, None, now)
             withdrawn += 1
         return withdrawn
 
@@ -227,7 +242,15 @@ class TakeRequests:
                 session_is_own_chat=session_is_own_chat,
             )
         )
-        await self.withdraw(principal.org_id, request.subject_ref or "", reason="taken_by_other", keep=request.id)
+        requester = request.from_member_id
+        taker = (await self._d.directory.members(principal.org_id, [requester])).get(requester)
+        await self.withdraw(
+            principal.org_id,
+            request.subject_ref or "",
+            reason="taken_by_other",
+            keep=request.id,
+            words=f"taken by {sanitize_inline(taker.display_name)}" if taker is not None else None,
+        )
         await self._inbox.tell_sender(request, "accepted")
         return await self._inbox.request_view(request)
 

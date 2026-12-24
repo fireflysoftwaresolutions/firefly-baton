@@ -1223,7 +1223,8 @@ class WorkService:
         if outcome.lock is None:
             await self._renew(principal, item)
         if not item.state.open and self._d.inbox is not None:
-            await self._d.inbox.withdraw_takes(item.org_id, item_unit(item), reason="unit_closed")
+            words = f"{item.human_id} is {item.state.value.replace('_', ' ')}."
+            await self._d.inbox.withdraw_takes(item.org_id, item_unit(item), reason="unit_closed", words=words)
         await self._notify_watchers(principal, item, f"{item.human_id} is {item.state.value.replace('_', ' ')}")
         return await self._view(principal, item, role)
 
@@ -1503,7 +1504,8 @@ class WorkService:
         if principal.member_id is None:
             raise ValidationFailed("A member, or an agent for its member, takes work.", errors=[("", "no member")])
         if not item.state.open:
-            raise ValidationFailed("The item is closed; reopen it first.", errors=[("/item", "closed")])
+            state = item.state.value.replace("_", " ")
+            raise ValidationFailed(f"{item.human_id} is {state}; reopen it first.", errors=[("/item", state)])
         plan = await self._d.plans.get(item.org_id, item.plan_id) if item.plan_id is not None else None
         if plan is not None and plan.state is not None and plan.state.value == "superseded":
             raise ValidationFailed("The item's plan is superseded.", errors=[("/item", "plan superseded")])
@@ -1527,7 +1529,13 @@ class WorkService:
             assignment = await self._d.assignments.decide(principal, item, RoleChange(responsible=taker, via=via))
             view = await self._apply_assignment(principal, item, role, assignment, based_on=based_on)
             if self._d.inbox is not None and assignment.responsible_changed:
-                await self._d.inbox.withdraw_takes(item.org_id, item_unit(item), reason="taken_by_other")
+                person = await self._name_of(item.org_id, principal.member_id)
+                await self._d.inbox.withdraw_takes(
+                    item.org_id,
+                    item_unit(item),
+                    reason="taken_by_other",
+                    words=f"taken by {person}" if person is not None else None,
+                )
             return TakeOutcome(view, None, None, assignment.warnings)
         if actor.is_agent and current is not None and current.kind is not HolderKind.TEAM:
             raise PersonRequired(
