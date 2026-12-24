@@ -99,6 +99,7 @@ place and its counts under the new name.
   - [Session sheet and End a session](#session-sheet-and-end-a-session)
   - [Live: In use, and Break a claim](#live-in-use-and-break-a-claim)
   - [History: results and the trace](#history-results-and-the-trace)
+  - [History: Standup](#history-standup)
   - [Overview and Project settings](#overview-and-project-settings)
   - [Work: the board and the list](#work-the-board-and-the-list)
   - [Add work item](#add-work-item)
@@ -250,7 +251,7 @@ Has it now dimmed, and a loading skeleton that read as headings and rows). One i
 | **Overview** | One project | Everyone who can see the project: what is this project, and where does it stand? | The project's identity and its handoff note | None of its own: its three answers lead into Work and Live | The project's front page | — |
 | **Work** | One project (Work across all projects comes in the next release, D261) | A team lead and every contributor: what has to be done, who is responsible for each part, and what is in the way? | Work items, the steps of their runs, plans, milestones | **Add work item**, **Give to…**, **Distribute…** (on a plan) | Board, grouped by person | Board, List, Plans, Milestones; an item, a run, a plan |
 | **Live** | One project, or All projects | A team lead and every member: who and which agents work right now, what does each hold, and who waits? | Agent sessions, claims (the parts people hold, shown as the amber baton), waits | **Hand it over**, **Ask for a handoff**, **Break claim…** (on a row or a part), **End session…** (in its sheet) | People | People, In use (D263) |
-| **History** | One project, or All projects | An auditor, a lead, anyone after a result: what did the project produce, and who and what made each result? | Results (deliverables, documents and their sections, dataset versions, findings, commits), traces, the journal | **Look up** | Results, newest first | Results; a result's trace |
+| **History** | One project, or All projects | An auditor, a lead, anyone after a result: what did the project produce, who and what made each result, and what did each person do on a given day? | Results (deliverables, documents and their sections, dataset versions, findings, commits), traces, the journal, a day's standup | **Look up** (on Results) | Results, newest first | Results, Standup (D930); a result's trace |
 | **Project settings** | One project | Maintainers change it, everyone reads it: how does this project work, who is in it, where does its work live, and what do its agents follow? | Name, team, time zone and state; members and roles; sources; claim rules; agent lessons | **Save changes** (only while a page has a change), **Connect a source**, **Confirm for the team** | General | General, Members, Sources, Claim rules, Agent lessons |
 | **Organization** | Acme | Admins change it, everyone reads it: who is in Acme, in which team, and what does every project share? | People, teams, every device and connector, work types and playbooks, data requests | **Remove a member…**, **New team**, **Revoke…**, **Publish version…**, **Approve the erasure** | People | People, Teams, Agents and devices, Work types, Data requests, Sign-in (admins) |
 
@@ -280,6 +281,7 @@ Every destination of today's console has one new home; nothing is left without o
 | A plan (`/plans/:id`, `/text`, `/changes`) | Work, its object page; its Needs you cards move to the Inbox | unchanged |
 | Claims map (`/p/…/claims`) | Live, In use | `/projects/:org/:project/live/in-use` |
 | Trace (`/trace`) | History; a trace opens from a result | `/projects/:org/:project/history`, `/history` for All projects |
+| The standup, `baton standup` only (no console screen) | History, Standup (D930) | `/projects/:org/:project/history/standup?day=`, `/history/standup?day=` for All projects |
 | Lessons (`/p/…/lessons`) | Project settings, Agent lessons | `/projects/:org/:project/settings/lessons` |
 | Policy (`/p/…/policy`) | Project settings, Claim rules | `/projects/:org/:project/settings/claim-rules` |
 | Teams (`/teams`, `/teams/:team`), New project | Organization, Teams; New project also in the place menu for leads and admins | `/org/teams`, `/org/teams/:team` |
@@ -365,6 +367,7 @@ The links, their icons (`tokens.icons.ui`, from `brand/icons/`) and who sees the
 | Project | Work | `/projects/:org/:project/work` | `square-kanban` | same |
 | Project | Live | `/projects/:org/:project/live` | `radio` | same |
 | Project | History | `/projects/:org/:project/history` | `history` | same; auditors everywhere |
+| — | A day's standup, History's second view (D930) | `/projects/:org/:project/history/standup?day=2026-12-18` | `history` | as History |
 | Project | Settings (Project settings) | `/projects/:org/:project/settings` | `settings` | same (read); maintainers and admins change it |
 | Organization | People | `/org/people` | `users` | everyone (read); admins add and remove |
 | Organization | Teams | `/org/teams` | `users-round` | everyone (read); admins create teams; leads manage their team |
@@ -466,7 +469,7 @@ opens the same view. Filters are query parameters (`/projects/acme/payments/live
 filtered view can be shared.
 
 Not in the v1 console (R16.6, R16.4, D141): editing an item's fields (and so moving a card to another plan, milestone
-or priority), writing a plan, report and accounting screens, invitations, retention, integrations, and turning
+or priority), writing a plan, the project report (R31.3) and accounting screens (the standup is History's second view), invitations, retention, integrations, and turning
 surfaces on or off. The console creates two things (D186): a work item, with its template's required fields and
 sections ([Add work item](#add-work-item)), and, for a team's leads and admins, a project ([New
 project](#new-project)). Where a person would look for something it does not do, the screen says how to do it today,
@@ -559,7 +562,7 @@ Teams, Agents and devices, Work types and Data requests, and the foot reads **Ba
 **The question:** what did this look like at a moment that has passed, and who did what then? (R51.7, AC-235)
 **Reader:** Lea after an incident (**what held `src/api/**` at yesterday's end of day?**); Ida tracing a release;
 anyone reading a run as it stood before a change. **Where:** Live (People and In use), a work item, a run
-and History. Every other screen shows only now. **Reads:** every read of those screens with `as_of` (a journal position, or
+and History (its Standup view has a day control instead, and keeps a moment a link carries). Every other screen shows only now. **Reads:** every read of those screens with `as_of` (a journal position, or
 an RFC 3339 time that resolves to one); the answer's `Baton-Journal-Position` and `Baton-As-Of`; `GET /v1/meta` for
 `journal.oldest_as_of`, `journal.retention_months` and `journal.legal_hold`.
 
@@ -1157,11 +1160,54 @@ label on every screen, whichever chat app its session runs in (R46.9).
   project. The row then reads the session's activity title, else the step's name, then `, step <n> of <m>` with the
   run's number of steps: Ben's Claude Cowork runs step 6, which is given to **Ben Okafor · Claude Cowork**, so its row
   reads **Fact check, step 6 of 8**. A session that runs more than one step names the lowest-numbered one and counts
-  the rest, **Page the ledger export, step 3 of 5 and 1 more**; the session sheet lists each lane with its own step.
+  the rest, **Page the ledger export, step 3 of 5 and 1 more**; the lines under the row and the session sheet name each
+  sub-agent with its own step.
   Nothing else puts a step on a row: not owning the run, not holding its item, and not an activity title that
   mentions a step. Ana's Claude owns the run, and its row reads **Rechecks DE and FR fees for step 6**, her title as
   it is, with no step added; Ben's Codex works in the same project and names no step, because step 6 is given to his
   Claude Cowork. This way Live, the Run view, the plan, and the item name the same person and agent on a running step.
+- **Sub-agents under a session** (R1.4, AC-469, D932). A session that works through sub-agents (a Claude Code or
+  Cowork sub-agent, a devkit crew lane; the API's `Session.lanes`) shows one line per live sub-agent right under its
+  row, before the row's pills and wait note: the pills are the session's, and its sub-agents share them. Ana's Claude
+  Code session in Payments runs the sub-agent **test writer**, so her card lists one session row and one line under
+  it, and no second session. The lines answer what the session is doing besides its own turn without opening its
+  sheet; the session sheet keeps every sub-agent, ended ones too.
+
+  ```text
+  │ ●  (AR🤖) Claude Code on ana-mbp   ⑂ acme/payments › feat/refunds   Write tests, step 3 of 5             now │
+  │        ↳ test writer               Same place                       Step 3 of 5                  since 10:31 │
+  │      (🔒 src/api/**)  (✎ docs/refunds.md)                                                                  │
+  ```
+
+  - **Which:** the lanes with no `ended_at`; at a past moment, the lanes live at that moment, as the API answers with
+    `as_of`. The lines that run a step come first, by step number, then the rest, the newest first.
+  - **The line** sits on the row's column template. **Agent:** the `corner-down-right` icon (16 px, muted,
+    `aria-hidden`) in the agent mark's place, then the sub-agent's label in body type, regular weight (the agent's
+    own label above is semibold), cut to one line with an ellipsis and whole on hover and focus. **Working in:** the
+    lane's scope when it has one, its first pattern as a claim label names it (code type only for a git path), then
+    **and 2 more**; without a scope, **Same place** in muted ink. **Doing:** when the lane runs a running step of a run
+    of this project that the reader may see, **Step 3 of 5** when the row above already names that step, and **Write
+    the docs, step 4 of 5** when it is another one (the step's name from the run, as the row's rule gives it); else the
+    session's current activity title when that activity belongs to the lane (`Activity.lane`); else **No step
+    named**. **Last seen:** **since 10:31**, the lane's start; a sub-agent has no heartbeat of its own.
+  - **The row above stays as it is:** its step words, with **and 1 more**, follow the row's rule above, and the context
+    line still counts agents, never sub-agents (**4 people and 6 agents in Payments**).
+  - **Many:** at most three lines; a fourth reads **and 2 more sub-agents**, a quiet button at the same indent that
+    opens the session sheet at **Sub-agents**. Lea's Claude Code on lea-mbp with five sub-agents shows **export
+    pager**, **docs writer** and **rounding checker**, then **and 2 more sub-agents**.
+  - **Long labels:** **Review the ledger export paging plan against the refunds API contract and list every gap**
+    reads **Review the ledger export paging plan agai…** at 1440 px, whole in its tooltip, its accessible name and
+    the sheet; on a phone it wraps to two lines, then the ellipsis.
+  - **A line is a button** that opens the session sheet with focus on that sub-agent in **Sub-agents**. Its
+    accessible name says it whole: **test writer, a sub-agent of Ana Ruiz's Claude Code on ana-mbp: step 3 of 5,
+    since 10:31**.
+  - **When a sub-agent ends,** its line leaves in place; the live region adds it to the next summary (**Live updated:
+    1 sub-agent finished.**), and a focused line passes focus to the next line, or to its session row.
+  - **A stale session** keeps its lines under the stale row: they live and lapse with it.
+  - **Phone:** after the row's stacked lines (agent and last seen, Doing, place) and before its pills, each sub-agent
+    takes two lines, the icon and label with **since 10:31** on the right, then its Doing aligned with the label's
+    text, and its scope after the Doing when it has one (**Write the docs, step 4 of 5 · `docs/ledger/**`**); **and 2
+    more sub-agents** is one line (`VC-iientbif09pz`).
 - **A running step that no live session of this project runs has no line on Live** (D531): no **not working now**,
   no empty row, no step-only card. Live lists sessions and counts agents; someone who works on a step by hand in the
   console has no session and may well be working; and the Run view, the plan and the item already name the step's
@@ -1209,7 +1255,10 @@ States:
 | Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Cowork session, which can accept them |
 | Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
 | One agent with three sessions (EC-150, Payments) | Ana runs three Claude Code conversations on ana-mbp: her card lists three **Claude Code on ana-mbp** rows, each with its own activity, then **Codex on ana-mbp**; the context still reads **4 people and 6 agents in Payments** |
-| A session runs two steps (EC-147, Payments) | Lea's Claude Code on lea-mbp runs steps 3 and 4 of its own run through two lanes: its row reads **Page the ledger export, step 3 of 5 and 1 more**; the session sheet names each lane with its own step |
+| A session runs two steps (EC-147, Payments) | Lea's Claude Code on lea-mbp runs steps 3 and 4 of its own run through two sub-agents: its row reads **Page the ledger export, step 3 of 5 and 1 more**; under it, **export pager · Step 3 of 5** and **docs writer · Write the docs, step 4 of 5**; the session sheet lists both |
+| A session with a sub-agent (AC-469, Payments) | Ana's card lists one **Claude Code on ana-mbp** row, **Write tests, step 3 of 5**, and under it one line, **test writer · Same place · Step 3 of 5 · since 10:31**; no second session, and the context still reads **4 people and 6 agents in Payments** |
+| Many sub-agents | Three lines, the ones with a step first, then **and 2 more sub-agents**, which opens the session sheet at Sub-agents |
+| A sub-agent with no step and no scope | **↳ fact finder · Same place · No step named · since 10:38** |
 | The step's agent works in another project (AC-431) | Ben's only Claude Cowork session is in Fee pricing study. In EU fee launch Ben's card lists only **Codex on ben-xps**, no row reads **Fact check** or **step 6 of 8**, and the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**. In Fee pricing study his **Claude Cowork** row reads **Fact check**, with no step. The Run view still names **Ben Okafor · Claude Cowork** on step 6 |
 | A running step no live session runs (AC-432) | Step 8, **Review and approve**, is given to Lea as a person and waits for her approval in the console. No row or line reads **Review and approve** or **not working now**; Lea's **Claude Cowork** row reads **Drafting 3 Fees by country**, with no step; the approval is in her Inbox and on the Run view |
 | The step's session ends (EC-149) | Ben's Claude Cowork session ends before step 6 closes: its row leaves (the live region says **Ben Okafor's Claude Cowork session ended.**), the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**, and no line takes its place. The Run view shows step 6 unverified, and names its responsible and its last checkpoint |
@@ -1235,7 +1284,10 @@ ended.**
 Sheet content, top to bottom: the title **Claude Code on ana-mbp** with the state chip; the attribution line and the
 [agent line](#the-agent-line-capabilities-and-surfaces) (**Can do code, review and writing · runs on Claude Code and
 Claude Code on the web**); Now
-(project, branch, activity, the run headline and its step, lanes with their step); the latest status block as
+(project, branch, activity, the run headline and its step); **Sub-agents** (D932), each live one with its label whole, its
+step words as its line on Live gives them or **No step named**, its scope in words and **since 10:31**, then the ended
+ones in muted ink with how each ended, **Finished at 10:40**, **Ended unverified at 10:40**, **Stopped at 10:40** or
+**Lost at 10:40**, never a step or lane id; the latest status block as
 authored text; Claims (the bars, each opening the claim); Times (started 09:58, last seen 4 s ago, the lease
 renewing with heartbeats; claims in a handoff follow the handoff instead, until 02:00); Trust (Verified hook; or Self-reported for a connector); actions: **Trace this session** (link) and **End
 session…** (secondary, shown to the session's own member and to admins).
@@ -1296,23 +1348,27 @@ monospace; screen readers hear the visible name first, then its kind, **EU fee r
 (a partition: **sales.orders › region=EU, partition**), so a speech user can say what they see, WCAG 2.5.3), its holders as pills (amber for an exclusive
 holder, violet for who waits, dashed for intent and parked), and its last change (**10:04, Lea Park**). A part with a
 claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **In use 6**, the answer line
-**Cara’s claim on src/fees/caps/\*\* lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources**
+**Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country**
 (below), the time control and the view switch **All parts | Needs attention 2**. A search field finds a part; the note
 beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
 
 **The answer line puts what needs the reader first** (D669). Lea opens In use to free stuck work, so
 the line names, in this order, what she can act on before it is too late, then what is in use:
 
-1. A claim whose holder's session stopped sending heartbeats, the one that lapses first: **Cara’s claim on
-   src/fees/caps/\*\* lapses at 10:43**; two or more: **…, and 1 more lapses** / **…, and 2 more lapse**. Only now:
-   never at a past moment, never for a claim a handoff carries (it no longer depends on the session) or a parked one.
+1. A claim whose holder's session stopped sending heartbeats, the one that lapses first, by its holder and its time:
+   **Cara’s claim lapses at 10:43**; two or more: **…, and 1 more lapses** / **…, and 2 more lapse**. The line names
+   no part: the part's row in the tree carries **lapses at 10:43** beside its name, so the time pairs them (D931). Only
+   now: never at a past moment, never for a claim a handoff carries (it no longer depends on the session) or a parked
+   one.
 2. The first wait: **Ben waits for 3 Fees by country**, with **, and 1 more waits** as today.
-3. The count: **6 things in use in 4 sources** (one source: **in Pricing**).
+3. The count, **6 things in use in 4 sources** (one source: **in Pricing**), only when the line names neither: the
+   tab's badge gives it whenever something needs the reader.
 
-The page head keeps its clamp (two lines below 760 px, one line beside an open sheet): the order makes the clamp cut
-the count, which the tab's badge already gives, and never the lapse time. At 390 px the first two clauses fill the two
-lines; with the sheet open at 1440 the stuck clause fits the one line. Nothing needs attention: **6 things in use in 4
-sources; nobody waits**. Parked claims keep their sentence (**…; 1 is parked for Ana Ruiz until their next session**).
+The line stays short where the page head gives it least room (D931): the stale clause takes about 200 px whatever
+the part's path, so beside an open sheet, where the line gets 327 px at 1440, **lapses at 10:43** stays whole
+(`VC-iienblo2zjdq`; with the path, a longer path cut the time, `VC-iienbgobqija`); with no sheet the whole line fits
+its 767 px, two lapses included; at 390 px it fits its two lines. The head keeps its clamp, and a clamped line shows
+whole on hover and focus (D913). Nothing needs attention: **6 things in use in 4 sources; nobody waits**. Parked claims keep their sentence (**…; 1 is parked for Ana Ruiz until their next session**).
 Nothing in use: **Nothing is in use in EU fee launch right now**.
 
 **Needs attention** (D669, D679) replaces the view **Someone waits**. It answers: which parts need me before they
@@ -1332,7 +1388,7 @@ stall?
 
 ```text
 Live · In use                                            [⟲ Now ▾] [All parts|Needs attention 2]
-Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources
+Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country
 [ Find a part, like 3 Fees or sales.orders ]        Built from claims and saves of the last 30 days…
 ┌ (▥) Pricing · SharePoint library; edits in other apps are not stopped ───────────────────────┐
 │ (doc) EU fee report.docx › 2 Market size       (🔒 Lea Park)                10:04, Lea Park  │
@@ -1620,6 +1676,158 @@ Keyboard and screen reader: the outline is a nested list (`ul` and `li`), each n
 from here**) plus a **Details** button; the relation text comes before the node in reading order (**produced by,
 Activity, Split the refund handler, succeeded**). The direction switch is a radio group; **Links to follow** a select. **shown above** is a link whose target receives
 focus.
+
+### History: Standup
+
+**The question:** what did each person, with their agents, get done, start and get stuck on that day?
+**Reader:** Lea before the team's Monday standup, reading Friday; a member back from a day away; a lead writing a
+handoff note who wants the day as Markdown. **Where:** History's second view (D930),
+`/projects/:org/:project/history/standup?day=2026-12-18`, and `/history/standup?day=2026-12-18` with the place All
+projects. History's two views are tabs under its header, **Results | Standup**; the sidebar's History opens Results,
+and the console remembers the last view per browser, as Live does. History is where the project's past lives: Live
+shows only now, Work shows who is responsible, and a standup is a day that has happened, read per person.
+**Reads:** `GET /v1/reports/standup` with `since` (the day's start), `as_of` (the next day's start, for a day that has
+ended; none for today), `project`, `tz` (the project's time zone from Project settings, General; the reader's with
+All projects) and `member` (the Person filter); `format=markdown` for **Copy as Markdown**. The report carries ids
+only, so the console names each one from its record (`GET /v1/items/{id}`, `GET /v1/results/{id}`,
+`GET /v1/handoffs/{id}`), each id once per page, six at a time; a `titles` map on `StandupReport` would save those
+reads (the Software architect's call). **Acts:** none; it changes nothing.
+
+```text
+EU fee launch
+History                                         [‹] [Fri, Dec 18 ▾] [›]   [⚲ Filter]   [⧉ Copy as Markdown]
+4 people worked in EU fee launch on Fri, Dec 18; Cap EU fees in the fee engine is blocked
+[ Results | Standup ]
+
+┌ (AR) Ana Ruiz   Payments team, research ─────────────────────────────────────────────────────────────────────┐
+│ Closed     ▯ Desk research                                               Research · EU fee benchmarks          │
+│ Started    ▯ EU fee benchmarks                                           Research · EU fee benchmarks          │
+│ Handoffs   ✉ Fact check of DE fees, to Ben Okafor                        (✓ Accepted)                          │
+│ Notes      “Desk research done: 14 entries in EU fee benchmarks,         Claude in claude.ai · 17:05           │
+│            version 3. Next: fact checks for DE and FR.”                                                        │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (BO) Ben Okafor   Payments team, data analysis ──────────────────────────────────────────────────────────────┐
+│ Started    ⛁ EU fee volumes                                              Data analysis · sales.orders          │
+│            ⛁ Volume check for NL                                         Data analysis · sales.orders          │
+│ Results    ⛁ sales.orders, version 11                                    Dataset version                       │
+│ Notes      “Loaded sales.orders v11; the EU volumes run on the new       Codex on ben-xps · 16:40              │
+│            partitions. Next: the NL volume check.”                                                             │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (CL) Cara Lind   Ledger team, software ──────────────────────────────────────────────────────────────────────┐
+│ Started    ⑂ Fee caps API docs                                           Feature · acme/fee-engine             │
+│ Blocked    ⑂ Cap EU fees in the fee engine                               (⊘ Blocked)                           │
+│ Notes      “The DE cap rule is written; blocked until the fee caps       Claude Code on the web · 18:10        │
+│            API docs are reviewed.”  4b1c2d9                                                                    │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (LP) Lea Park (you)   Payments lead, writing ────────────────────────────────────────────────────────────────┐
+│ Closed     ▥ 1 Summary                                                   Writing · EU fee report.docx          │
+│ Started    ▥ 3 Fees by country                                           Writing · EU fee report.docx          │
+│ Results    ▥ EU fee report.docx, version 3                               Document version                      │
+│ Notes      “Summary approved; drafting 3 Fees by country from the DE     Claude Cowork · 15:20                 │
+│            and FR findings.”                                                                                   │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **The day control** takes the place of the time control on this view, first in the page actions: **Previous day**
+  (an icon button, `chevron-left`), the day button (`calendar-clock` icon and the day, **Fri, Dec 18**; accessible name
+  **Standup day, Friday, December 18, 2026**) and **Next day** (`chevron-right`, absent on today rather than disabled).
+  The day button opens a popover (light dismiss): a native `date` input labelled **Day**, the quick picks **Today**
+  and the previous weekday (**Fri, Dec 18**), and the line **Days start at 00:00 in CET, the time zone of EU fee
+  launch.** (with All projects: **…in your time zone, CET.**); **Show this day** is its primary. The input's `min` is
+  `journal.oldest_as_of` from `GET /v1/meta` and its `max` today. The day goes into the URL as `day=2026-12-18`.
+- **The day it opens on** is the previous weekday in the project's time zone: Monday opens Friday, Tuesday opens
+  Monday, Saturday and Sunday open Friday, so the Monday standup reads Friday without a click. A link with `day` opens
+  that day. A link that carries `as_of` from Live or Results (the [time control](#time-control-a-past-moment) keeps it
+  between those screens) opens that moment's day up to that moment, with the past-moment banner, and the day button
+  reads **Sun, Dec 20, until 17:00**.
+- **The context line** counts the people listed and names the first blocked item, as Live names the first wait:
+  **4 people worked in EU fee launch on Fri, Dec 18; Cap EU fees in the fee engine is blocked**; two or more:
+  **…; 2 items are blocked**; none blocked: **4 people worked in EU fee launch on Fri, Dec 18**. Today: **3 people
+  worked in EU fee launch today, so far**. With All projects: **6 people worked across Acme on Fri, Dec 18**. It
+  never totals what people closed (principle 6).
+- **One card per person** who has an entry that day, the card of Live's People: the person's mark, name (`h3`) with
+  **(you)** on the reader's, and their team and what they do. The cards follow name order, the reader's too: a
+  standup goes round the team, and the order never depends on what anyone did (principle 6). A person with nothing
+  that day has no card. An entry with no member (`member: null`, a record an import or a service account made)
+  goes last, in a card titled **No person named** with the line **Recorded by an import or a service account that
+  names no member.**
+- **Inside a card**, one list on one column template, `7rem minmax(0, 1fr) 16rem`: **What** (the group's word, on its
+  first row only), **Work**, and **Detail**; entries of one group sit `--space-1` apart and groups `--space-3` apart
+  (the Inside Is Smaller Rule). The groups come in the report's order, the order of `baton standup` and of
+  the Markdown, so all four forms list the same items in the same order (AC-501); a group with nothing is left out:
+  1. **Closed**, **Started**, **Blocked**: each item by its type icon and title, a link to the item, never its id
+     alone; Detail gives the type and where the work lives (**Research · EU fee benchmarks**, **Writing · EU fee
+     report.docx**); a blocked item shows the **Blocked** state chip instead.
+  2. **Results**: each by its name as Results lists it (**sales.orders, version 11**, **DE fees, finding**, **Commit
+     7e8f9a0, fee caps API docs**), a link to its trace; Detail gives its kind (**Dataset version**).
+  3. **Handoffs**: **Fact check of DE fees, to Ben Okafor** (one the person received reads **…, from Ana Ruiz**),
+     a link to the handoff in the Inbox for its two parties, plain text for anyone else; Detail gives its state chip
+     now (**Accepted**, **Pending**, **Declined**, **Expired**).
+  4. **Notes**: each session line, the line a session leaves when it ends, as authored text in quotes with its place
+     under it in caption type (**Pricing › EU fee report.docx**); its commits after the text, in code type, each a link
+     to its trace, three at most and **and 2 more**; Detail gives the agent and the time (**Claude in claude.ai ·
+     17:05**), and an imported line adds **From the devkit import**. A note folds after 3 lines with **Show all**.
+- **Long content:** a title cuts to one line with an ellipsis and shows whole on hover and focus, and the link's
+  accessible name is always whole; a group with more than 8 entries shows 8 and **Show 14 more closed** (a button
+  that opens the rest in place, focus on the first new entry). Nothing is cut out of the list, so the console still
+  lists what the CLI lists.
+- **Filter** (one popover, **Show in the standup**): Person (with **Only me**) and Team; chips under the header as in
+  Live, and the context line speaks of the filtered set: **1 person matches: Cara Lind in EU fee launch on Fri, Dec
+  18**. Person goes to the API as `member`; Team narrows the cards to the team's members.
+- **Copy as Markdown** (secondary, `copy` icon) copies the server's Markdown for the same day, project and filters,
+  the text `baton standup --markdown` writes, so a lead pastes it into a handoff note as it is (R31.5). Toast:
+  **Copied the standup for Fri, Dec 18 as Markdown.** The view has no primary action: it only reads.
+
+**Phone (below 760 px).** The day control fills the first row of page actions (**‹ Fri, Dec 18 ›**, 44 px targets),
+Filter and Copy as Markdown the second, as icon buttons with their names for screen readers. The context line clamps
+to two lines, which keep the blocked item: **4 people worked in EU fee launch on Fri, Dec 18; Cap EU fees in the fee
+engine is blocked**. Each card is full width; its groups stack, the group word as a 12 px label with `--space-4` above it and `--space-1`
+below it, so a group's entries sit closer to their word than to the group before (`VC-iientbif09pz`); each entry is
+the title on its first line (wrapping to two, then the ellipsis) and Detail on a second, muted line.
+
+```text
+‹  Fri, Dec 18  ›
+[⚲]  [⧉]
+4 people worked in EU fee launch on Fri,
+Dec 18; Cap EU fees in the fee engine is blocked
+┌ (AR) Ana Ruiz ──────────────────────┐
+│ Payments team, research             │
+│ Closed                              │
+│ ▯ Desk research                     │
+│   Research · EU fee benchmarks      │
+│ Started                             │
+│ ▯ EU fee benchmarks                 │
+│   Research · EU fee benchmarks      │
+│ Notes                               │
+│ “Desk research done: 14 entries in  │
+│ EU fee benchmarks, version 3. …”    │
+│   Claude in claude.ai · 17:05       │
+└─────────────────────────────────────┘
+```
+
+| State | What the reader sees |
+| --- | --- |
+| Full | As above |
+| Payments, Wed, Dec 23 (AC-501) | The same cards for the software project: Ana's **Notes** line of Claude Code on ana-mbp carries `c3d4e5f` as a link to its trace; **Copy as Markdown** gives the items `baton standup --markdown` writes for Dec 23, in the same order |
+| Loading | Context **Loading the standup for Fri, Dec 18…** (the polite status); two person cards in the skeleton tone at their real size, `aria-busy` and inert |
+| Names still loading | The cards and their groups show; a title not named yet is a skeleton bar of its row's width; nothing moves when it arrives |
+| A name could not load | That row reads **Item DOC-ii8w0bz1ksqe could not load.** with **Retry**; the rest of the card stays |
+| Empty: nothing that day | Context **Nothing was recorded in EU fee launch on Sun, Dec 20**; under it, **What fills the standup**: **A person appears here when they or their agents close, start or block an item, record a result, hand work over, or end a session with a note in EU fee launch.** with **Show Fri, Dec 18** (the previous weekday) |
+| Empty: today, nothing yet | Context **Nothing recorded in EU fee launch today, so far**; the same text, with **Show Fri, Dec 18** |
+| Filters match nothing | Context **Nobody matches these filters on Fri, Dec 18**; **Tom Nguyen recorded nothing in EU fee launch that day.** with **Clear filters** |
+| Today | The cards as they stand; the view reads the report again when the page regains focus and every minute while it is shown, quietly: no announcement, and nothing moves under the reader's focus |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner, the day up to that moment (**Sun, Dec 20, until 17:00**), and context **3 people worked in EU fee launch on Sun, Dec 20, until 17:00** |
+| Older than baton keeps | The popover's input stops at the oldest day; a link to an older day shows **baton keeps 13 months: the oldest day is Nov 21, 2025.** with **Show Nov 21, 2025** |
+| Copy failed | The server's Markdown did not come: toast **baton could not make the Markdown. Try again.**; the browser refused the clipboard: a dialog **The standup for Fri, Dec 18 as Markdown** with the text in a read-only field, selected, and **Close** |
+| Error | A danger banner **baton could not load the standup for Fri, Dec 18** **Nothing changed. The page tries again in 10 seconds.** with **Try again** |
+| Permission denied | As Live: **EU fee launch is visible to its team only. Ask Lea Park, its lead, for access.** |
+
+Keyboard and screen reader: the day control is a group named **Day** (Previous day, the day button, Next day); the
+popover's input, quick picks and **Show this day** follow in that order. Each person is a `<section>` named by its
+`h3`; its body is a description list (`dl`), each group word a `dt` and each entry a `dd` holding its link and its
+detail, so a screen reader hears **Closed, Desk research, Research, EU fee benchmarks**. Every link and **Show all**
+is in reading order; there are no row buttons. A new day loads with the context line as its one polite announcement,
+and focus stays on the control that changed it.
 
 ### Overview and Project settings
 
@@ -2366,7 +2574,29 @@ giver's reason, the work, your load with it; Hand it back… and Open my work).
 | Saved outside baton (R47.3, C30) | To the holder: **Ana Ruiz's save of fee-model.xlsx at 10:36 touched `Summary!B2:D40`, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file.** The attribution line with the Observed chip (**Ana Ruiz · person or unattributed process on ana-mbp, watched folder**) and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
 | Lessons to confirm (D69) | Under Waiting for you, only for the project's contributors and maintainers: **Confirm 3 agent lessons for EU fee launch**, who wrote them and since when; it has no due time, so it sorts with the rest | The row opens Project settings, Agent lessons, where **Confirm for the team** answers it; the item leaves when none wait |
 | Session ended by an admin (R17.9, AC-457, as Ben) | Under For your information, one notice per ended session: **Lea Park ended your Codex session on ben-xps: “Ben left for the day; releasing his claims”** (her reason as authored text), what it released (**Its claim on Dataset: sales.orders was released.**) and what it kept (**Its progress run is kept as orphaned; carry it into your next session: ask your agent to carry it, or run `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1`.**; no session-start briefing offers it, D671), with **Trace this session** | **Mark done** |
-| Notices | The fact in a sentence, with a link | **Mark done** |
+| Notices | The fact in a sentence, with a link | **Mark done**, and the link [quiet or primary](#which-notice-link-leads) |
+
+#### Which notice link leads
+
+A notice asks for nothing, so its sheet's actions are a link to what it is about and **Mark done**. The link is the
+sheet's primary (amber, last, after **Mark done**, as **Accept handoff** follows **Decline…**) only when the reader's
+next step is at the other end of it (D933): the notice is about a handoff the reader is party to, which still waits
+on them or whose reason lives only there, or baton keeps the notice until its work is done and offers no **Mark done**,
+so the link is the sheet's only action. Every other notice is a fact after the event: its link is quiet and comes
+first, **Mark done** is the default button, and the sheet has no amber. The inbox page has no primary of its own, so a
+sheet's one amber button is the view's only one.
+
+| Notice | Its link | The link is | Why |
+| --- | --- | --- | --- |
+| Claims left your handoff (a device revoked as lost, a token revoked) | **Open the handoff** | Primary, after **Mark done** | The handoff still waits for an answer, now with fewer claims (as built, AC-391, AC-405) |
+| Your handoff was declined, expired or withdrawn | **Open the handoff** | Primary, after **Mark done** | The reason and the claims' new holder are on the handoff, and handing the work to someone else starts there |
+| Confirm 4 agent lessons for EU fee launch | **Open Agent lessons** | Primary, the only action | baton keeps it until the lessons are confirmed; **Confirm for the team** is there (`VC-iien6benlftg` shows it as a quiet link alone at the sheet's foot) |
+| A placeholder from an import waits to be merged (admins) | **Open it in People** | Primary, the only action | baton keeps it until it is merged; **Merge…** is there |
+| A mention | **Open the item** | Quiet, then **Mark done** | Reading the comment in its place is optional; nothing waits on the reader |
+| A break of the reader's claim, a contention | **Open In use** | Quiet, then **Mark done** | The break or the conflict has happened; In use only shows it |
+| Saved outside baton | **Open the claim** | Quiet, then **Mark done** | The save happened; nothing to accept or refuse |
+| Session ended by an admin | **Trace this session** | Quiet, then **Mark done** | The session is over; carrying its run is the reader's own choice |
+| A notice with no link | — | — | **Mark done** alone, the default button |
 
 Hand it over (a handoff that answers a handoff request; R35, R37.2):
 
@@ -3716,7 +3946,8 @@ What NFR-12 asks, and where this design answers it:
 | --- | --- | --- |
 | `bt-state-chip` | `group`, `state` | Label, icon and border from tokens; the label text from i18n |
 | `bt-claim-bar` | a `Claim`, `showHolder` | The pill (mode icon and pattern) and the text after it (mode, holder, lease or the handoff it is in, queue); the parked state; one button with the accessible name above |
-| `bt-session-line` | a `Session`, its claims | State, agent and device, branch, step, Done line, bars |
+| `bt-session-line` | a `Session`, its claims | State, agent and device, branch, step, Done line, bars; its live sub-agents as lines under it, three at most, then **and N more sub-agents** |
+| `bt-day-control` | the view's `day`, the project's time zone, `GET /v1/meta`'s retention | Previous day, the day button and its popover, Next day; the Standup view's place for the time control |
 | `bt-attribution` | an `Attribution` or `HolderSummary` | Every variant of the attribution table |
 | `bt-authored-text` | an `AuthoredText`, `size` | Text nodes only, `dir="auto"`, fold after 6 lines |
 | `bt-time` | a time, `relative` | Absolute plus relative, `<time>`, title with zone |
@@ -3929,5 +4160,9 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | Whom to ask beside the surfaces (D567, D568, R38.25) | A **Surfaces** section on Agents and devices: the three switches read-only with their terminal commands, and **Whom to ask** as three option cards with the sentence the agent gives, a reason dialog and the fresh sign-in; members read **Surfaces in Acme** on My agents | Admins decide what reaches a vendor where they cut agents off; members find in the console the admins the default sentence points to, and the console's own banner follows the same setting |
 | Surfaces in Acme only while a surface is off (D571) | My agents shows the read-only section while at least one surface is off; with every surface on it does not render | With every surface on, nothing refuses the member's agent, so the section would answer a question no one has |
 | One final period (D572) | The server adds the final period only when the trimmed contact ends in none of `.`, `!`, `?` or `…`; the stored text stays as written; the hint reads **baton ends the sentence for you.**, and the preview and the banner follow the same rule | An admin who writes **the IT service desk.** gets one period, not two, and does not need to know the rule to write the text |
+| A day's standup lives in History (D930) | History's second view, **Results \| Standup**, with a day control that opens on the previous weekday; one card per person in name order; no primary action; **Copy as Markdown** | A standup is a day that has happened, read per person: Live shows only now, Work who is responsible, Overview lists no people; History already holds the project's past and its time control |
+| Sub-agents on Live (D932) | One line per live sub-agent under its session row, three at most, then **and N more sub-agents**; the row's step rule and the agent count stay | AC-469 and R1.4: a lead sees what a session does besides its own turn without opening each sheet, and one session still counts as one agent |
+| Which notice link leads (D933) | Primary for notices about a handoff and for those baton keeps until their work is done; quiet everywhere else | Amber marks the reader's next step; a fact after the event needs none, and a sheet whose only action is a quiet link reads as finished |
+| In use's context line names the holder and the time (D931) | **Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country**; the count only when nothing needs the reader | The path and the count cost the room the lapse time needs beside an open sheet; the tree's row pairs the time with its part, and the tab's badge gives the count |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).
