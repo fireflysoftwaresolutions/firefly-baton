@@ -56,6 +56,53 @@ def test_a_device_token_stops_after_the_window_and_works_again_after_a_provider_
 
 
 @pytest.mark.criteria("AC-381")
+def test_the_window_stops_bens_chat_connector_too_and_leaves_his_claim_held(
+    acme_org: Organization, entra_acme_realm: EmulationRealm, deployment: Deployment, dns: TxtServer
+) -> None:
+    """Ben's agent on ``ben-xps`` holds a claim and his chat holds a connector token; past the window both calls
+    answer 401 ``provider-required``, and the suspension releases nothing: the claim stays Ben's (R4 ends it)."""
+    entra_on(acme_org, entra_acme_realm, dns)
+    ben = acme_org.members["ben"]
+    assert follow_link(acme_org, "ben", send_links(acme_org, "ben")["ben"], entra_acme_realm).signed_in
+    lea = acme_org.members["lea"].api
+    body = {"key": f"{acme_org.slug}/interchange", "name": "Interchange", "team": acme_org.teams["Payments"]}
+    project = str(lea.call("createProject", body=body).expect(201).json()["id"])
+    source = {"url": "https://github.com/acme/interchange.git", "kind": "git"}
+    lea.call("bindSource", path={"projectId": project}, body=source).expect(201)
+    device = Api(acme_org.server_url, token=str(device_token(ben.console, name="ben-xps")["access_token"]))
+    started = {"host_kind": "claude-code", "host_session_id": "ben-xps-caps", "hooks": "active", "project": project}
+    session = str(device.call("startSession", body=started).expect(201).json()["session"]["id"])
+    wanted = {
+        "resource": {"kind": "path", "project": project, "patterns": ["topics/interchange-caps/**"]},
+        "mode": "exclusive",
+        "session": session,
+        "wait": False,
+    }
+    held = device.call("createClaim", body=wanted).expect(200).json()["claim"]
+    omar = acme_org.admin.api
+    current = omar.call("getOrganization").expect(200)
+    surfaces = {**current.json()["surfaces"], "claude_connectors": True}
+    reason = "Acme's people connect Claude in claude.ai"  # Acme is this scenario's own organization
+    omar.call(
+        "updateOrganization", body={"surfaces": surfaces, "reason": reason}, if_match=current.headers.get("etag")
+    ).expect(200)
+    issued = ben.api.call("createConnectorToken", body={"name": "claude.ai", "scopes": ["read", "claims"]})
+    chat = Api(acme_org.server_url, token=str(issued.expect(201).json()["token"]))
+    chat.call("getMe").expect(200)
+
+    provider_on_for(deployment.database, days=20)
+    quiet_for(deployment.database, ben, hours=8 * 24)
+    past_the_principal_cache()
+    answers = {"agent": device.call("getMe"), "chat": chat.call("getMe")}
+
+    assert {key: (answer.status, answer.problem) for key, answer in answers.items()} == dict.fromkeys(
+        answers, (401, "provider-required")
+    )
+    still = lea.call("getClaim", path={"claimId": held["id"]}).expect(200).json()
+    assert (still["state"], still["fencing_token"]) == ("granted", held["fencing_token"]), "the suspension ends nothing"
+
+
+@pytest.mark.criteria("AC-381")
 def test_a_member_removed_at_the_provider_cannot_sign_in_through_it(
     acme_org: Organization, entra_acme_realm: EmulationRealm, dns: TxtServer
 ) -> None:

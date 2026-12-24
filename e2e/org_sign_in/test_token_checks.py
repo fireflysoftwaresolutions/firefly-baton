@@ -18,6 +18,8 @@ from collections.abc import Callable
 
 import pytest
 
+from baton_protocol.ids import decode
+from e2e.harness.server import run_job
 from e2e.org_sign_in.conftest import Deployment
 from e2e.org_sign_in.realms import EmulationRealm
 from e2e.org_sign_in.world import (
@@ -142,3 +144,24 @@ def test_past_sixty_refused_sign_ins_an_hour_the_rest_are_counted_not_journaled(
     assert set(counted_by_hour) <= set(journaled_by_hour)
     if len(journaled_by_hour) == 1:  # the usual case: one hour took them all
         assert (sum(journaled_by_hour.values()), sum(counted_by_hour.values())) == (60, 10)
+
+    # The hourly job journals an hour's counts once that hour has ended: each counted hour is moved back by one, as
+    # the hour passing would leave it (oldest first, so no two rows meet), and the job runs now.
+    org = str(decode(admin.api.call("getMe").expect(200).json()["organization"]["id"], "org"))
+    for row in counted:
+        deployment.database.change_by_hand(
+            "UPDATE baton.sign_in_refusal_counts SET hour = hour - interval '1 hour' WHERE org_id = $1::uuid"
+            " AND to_char(hour AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24') = $2 AND reason = $3",
+            org,
+            row["hour"],
+            row["reason"],
+        )
+    before = {entry["id"] for entry in entries(admin.api)}
+
+    run_job(deployment.settings, "SignInRefusalsCounted.run")
+
+    summed = [entry for entry in entries(admin.api) if entry["id"] not in before]
+    assert {entry["type"] for entry in summed} == {"sign_in.refusals_counted"}
+    assert sorted(entry["payload"]["counts"]["expired"] for entry in summed) == sorted(counted_by_hour.values())
+    assert all(set(entry["payload"]["counts"]) == {"expired"} for entry in summed)
+    assert deployment.database.fetch("SELECT 1 FROM baton.sign_in_refusal_counts WHERE org_id = $1::uuid", org) == []
