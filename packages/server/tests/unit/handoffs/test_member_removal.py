@@ -213,6 +213,8 @@ async def test_the_handoff_records_the_claims_the_removal_carried_under_the_scop
 
 
 async def test_a_project_moved_to_another_team_hands_each_leaving_persons_work_there_to_work_to(world: World) -> None:
+    """AC-363: the move's handoff of a leaving person is made to the person named to take the work, under the id the
+    move's journal entry names."""
     held = (await world.claim(BEN, "src/api/**")).claim
     moved = ProjectTeamChanged(
         org_id=ORG,

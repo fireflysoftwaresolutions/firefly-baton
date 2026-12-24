@@ -66,7 +66,8 @@ async def counts(baton: Any, org: Any) -> tuple[int, int]:
 async def test_a_claim_whose_journal_append_fails_leaves_no_claim_and_no_entry_and_a_retry_makes_one_each(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
-    """AC-477: A state change and its journal entry commit together."""
+    """AC-477 (in part: the retry with the same idempotency key): A state change and its journal entry commit
+    together."""
     ana = await another_members_session(baton, organization)
     settings = TransactionSettings(organization.id, ana.member_id, "claim-journal-atomic")
     spec = ClaimSpec(kind=ResourceKind.PATH, source_id=organization.source_id, patterns=("src/a.py",))

@@ -476,6 +476,7 @@ async def test_an_ended_session_leaves_one_log_line_with_its_done_line_and_its_c
     await world.sessions.end(principal, session.id, reason=EndReason.HOST_END)
     (line,) = world.state.log_lines
     assert line.outcome.text == "refund rounding fixed"
+    assert line.at == world.state.sessions[session.id].ended_at  # when: the session's end
     assert (line.session_id, line.member_id, line.device_id, line.branch) == (session.id, ANA, DEVICE, "main")
     assert line.agent_id == session.agent_id
     assert line.commits == ("a" * 40, "b" * 40)

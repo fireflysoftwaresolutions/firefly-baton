@@ -269,7 +269,14 @@ async def test_a_message_is_listed_until_its_receiver_acknowledges_it() -> None:
     unread = await world.runs.messages(
         principal, run_id, PageRequest.of(50, None), unacknowledged=True, to_lane_id=None
     )
-    assert [m.id for m in unread.items] == [message.id]
+    (shown,) = unread.items  # with its sender, its receiver and when it was sent
+    assert (shown.id, shown.from_session_id, shown.from_member_id, shown.to_member_id, shown.created_at) == (
+        message.id,
+        principal.session_id,
+        principal.member_id,
+        BEN,
+        world.clock.current,
+    )
     with pytest.raises(NotFound):
         await world.runs.acknowledge_message(principal, message.id)
     await world.runs.acknowledge_message(ben, message.id)

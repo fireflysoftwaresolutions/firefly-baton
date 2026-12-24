@@ -9,7 +9,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.portfolio.domain.notes import MAX_OTHER_SECTIONS
 from baton_server.shared.kernel.errors import Forbidden, NotFound, StaleVersion, ValidationFailed
 from baton_server.shared.kernel.principal import Scope
-from packages.server.tests.unit.portfolio.test_portfolio_services import ANA, BEN, CARL, Harness, principal
+from packages.server.tests.unit.portfolio.test_portfolio_services import ANA, BEN, CARL, WEB_TEAM, Harness, principal
 
 WHY = "the team agreed on it"
 
@@ -104,6 +104,7 @@ async def test_an_initiative_holds_at_most_thirty_sections_of_kind_other(harness
 async def test_only_a_contributor_of_a_member_project_with_the_work_scope_writes_a_section(harness: Harness) -> None:
     """AC-88: Only members change an initiative."""
     initiative_id = await initiative(harness)
+    await harness.register("acme/ledger", team=WEB_TEAM, by=CARL)  # Carl contributes to Ledger, not a member project
     write = harness.service.write_initiative_section
     with pytest.raises(Forbidden):
         await write(principal(CARL), initiative_id, "links", "x", reason=WHY, based_on=None)

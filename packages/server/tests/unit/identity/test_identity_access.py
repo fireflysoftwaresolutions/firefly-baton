@@ -294,6 +294,26 @@ async def test_service_tokens_need_a_fresh_admin_sign_in() -> None:
     assert issued.token.kind is TokenKind.SERVICE
 
 
+async def test_a_service_token_ends_the_days_asked_after_its_issue_and_never_past_365() -> None:
+    """AC-488: a service account token of 365 days ends 365 days after its issue; one of 400 is refused at its
+    field."""
+    world = Directory()
+    world.state.organizations[ORG].surfaces[Surface.API_TOKENS] = True
+    account = ServiceAccount(ORG, uuid.uuid4(), "forge", True, ANA, START)
+    world.state.service_accounts[account.id] = account
+
+    async def ask(days: int) -> Any:
+        return await world.token_service.create_service_token(
+            world.fresh_admin(), account.id, scopes=frozenset({Scope.READ}), project_ids=None, expires_in_days=days
+        )
+
+    with pytest.raises(ValidationFailed) as refused:
+        await ask(400)
+    assert [error["pointer"] for error in refused.value.extensions["errors"]] == ["/expires_in_days"]
+    issued = await ask(365)
+    assert issued.token.expires_at == issued.token.created_at + dt.timedelta(days=365)
+
+
 async def test_a_connector_header_token_gets_a_header_token_device_without_a_client_id() -> None:
     world = Directory()
     world.state.organizations[ORG].surfaces[Surface.CLAUDE_CONNECTORS] = True

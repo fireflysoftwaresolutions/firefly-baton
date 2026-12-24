@@ -133,6 +133,10 @@ def test_a_repeat_increments_occurrences_and_moves_last_seen() -> None:
         dt.date(2026, 12, 23),
         {"occurrences": 2, "session": None},
     )
+    # The repeat is the same lesson with its evidence: one entry, and no lesson recorded anew.
+    assert [(event.type, event.subject_id, [t.text for t in event.texts]) for event in events] == [
+        ("lesson.recurred", known.id, ["CI failed again on the same step"])
+    ]
 
 
 def test_a_change_names_its_fields_and_a_status_change_is_its_own_entry() -> None:

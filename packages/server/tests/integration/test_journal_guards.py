@@ -140,7 +140,7 @@ async def test_an_entry_cannot_be_dated_into_another_partition(
 async def test_the_runtime_role_cannot_change_journal_rows(
     baton: Any, organization: Any, chain_with_entry: Any, statement: str
 ) -> None:
-    """AC-478: The journal is append-only."""
+    """AC-478 (in part: verification passes after the refused statements): The journal is append-only."""
     async with baton.transaction("baton_app", organization.id) as connection:
         with pytest.raises(asyncpg.InsufficientPrivilegeError, match="permission denied"):
             await connection.execute(statement, organization.id)

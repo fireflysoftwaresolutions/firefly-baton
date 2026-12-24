@@ -737,7 +737,7 @@ async def test_the_holder_hears_of_one_replays_edits_inside_one_claim_in_one_inb
 
 
 async def test_a_replay_of_five_files_inside_one_claim_journals_each_and_tells_its_holder_once() -> None:
-    """AC-399: five files edited in this order inside the holder's claim, replayed in one call: one
+    """AC-390, AC-399: five files edited in this order inside the holder's claim, replayed in one call: one
     ``conflict.after_outage`` entry per file, one inbox notice that names the first three and counts the rest, and the
     holder keeps the claim."""
     world = World(CoordinationPolicy())

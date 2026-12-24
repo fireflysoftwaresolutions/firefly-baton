@@ -102,12 +102,14 @@ async def test_a_token_bound_to_a_session_checks_for_that_session_only(web: Web)
 
 
 async def test_a_conflict_names_the_lease_class_of_the_claim_in_the_way(web: Web) -> None:
+    """AC-68: the check answer ``baton who`` prints names the claim's holder in its text, in the contract's fields."""
     await claim(web.world, BEN_CLAUDE, "src/api/**")
 
     checked = answer(check(web, "ana", ANA, "src/api/users.py"), "checkPaths", 200)
 
     (users,) = checked["results"]
     assert [conflict["lease_class"] for conflict in users["conflicts"]] == ["session"]  # parked reads as reserved
+    assert checked["text"].startswith("baton: src/api/users.py is held by Ben")
 
 
 async def test_a_delegated_tokens_auto_claim_check_naming_its_members_laptop_session_answers_404(web: Web) -> None:

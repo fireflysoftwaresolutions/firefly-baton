@@ -27,7 +27,7 @@ def journal_operations() -> list[tuple[str, str, str]]:
 
 
 def test_the_contract_has_no_operation_that_changes_or_removes_a_journal_entry() -> None:
-    """AC-478: The journal is append-only."""
+    """AC-478 (in part: verification passes after the refused statements): The journal is append-only."""
     operations = journal_operations()
     assert any(name == "listJournalEntries" for _, _, name in operations), "the journal's own paths were read"
     assert [(method, path) for method, path, _ in operations if method in WRITES] == []

@@ -108,7 +108,7 @@ describe('InUsePage', () => {
     await page.viewport(1440, 900);
   });
 
-  // AC-465: the page answers who holds and who waits
+  // AC-465 (in part: above the fold at 1440 px, whole at 390 px): the page answers who holds and who waits
   it('answers with the claimed parts in their sources, who waits for what, and the claim that lapses', async () => {
     const {element} = await open();
     expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources');

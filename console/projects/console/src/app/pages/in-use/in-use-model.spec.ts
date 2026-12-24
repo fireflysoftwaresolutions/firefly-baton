@@ -155,7 +155,7 @@ describe('claims map model', () => {
     expect(fees.description).toBe('section of EU fee report.docx: exclusive, advisory, Lea Park, until 11:41; Ben Okafor waits, 1st. Last change 10:31, Ben Okafor');
   });
 
-  // AC-465: a stale holder's claim says when it lapses
+  // AC-465 (in part: above the fold at 1440 px, whole at 390 px): a stale holder's claim says when it lapses
   it('says when a stale holder’s claim lapses, except at a past moment', () => {
     const parts = partsFromPaths('src_engine', entriesOf([mapNode('caps', 'dir', 0, [caraCaps])], new Map([[caraCaps.id, caraCaps]])), noNote);
     expect(rowsByName(cardTree(parts, 'all', '', now, zone, false)).get('caps/')?.lapses).toBe('lapses at 10:43');
@@ -265,7 +265,7 @@ describe('claims map model', () => {
     expect(mapAnswer([], repo, repoSources, 'Payments')).toBe('Nothing is in use in Payments right now');
   });
 
-  // AC-465: the claims map leads with the claim that lapses first
+  // AC-465 (in part: above the fold at 1440 px, whole at 390 px): the claims map leads with the claim that lapses first
   it('puts what needs the reader first: the claim that lapses first, then the first wait, then the count, now only (D695)', () => {
     expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe(
       'Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources',

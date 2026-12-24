@@ -295,6 +295,8 @@ async def test_the_sweeper_expires_due_requests_and_tells_the_sender(harness: Ha
     assert await harness.service.expire_due(ORG) == 1
     assert (await harness.service.request(principal(ANA), view.request.id)).request.state is RequestState.EXPIRED
     assert harness.entries("request.expired")[0].attribution.trust is TrustLevel.SYSTEM
+    (told,) = harness.inbox.of(ANA)  # the sender hears that nobody answered in time
+    assert (told.kind, told.summary) == (InboxKind.NOTICE, "Your question request was not answered in time")
 
 
 async def test_taking_a_team_assignment_closes_the_others_and_publishes_the_fact(harness: Harness) -> None:

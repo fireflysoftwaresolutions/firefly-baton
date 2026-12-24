@@ -74,7 +74,8 @@ async def a_handoff(baton: Any, org: Any, session: uuid.UUID) -> uuid.UUID:
 async def test_revoking_a_device_releases_what_its_ended_sessions_handoffs_carry_and_nothing_else(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
-    """AC-389: Revoking a device releases the claims a pending handoff carries."""
+    """AC-389 (in part: Raj granted, the handoff kept with its run and context, Cara's accept): Revoking a device
+    releases the claims a pending handoff carries."""
     settings = TransactionSettings(organization.id, organization.member_id, "claim-device-revocation")
     claims: ClaimService = claim_service(organization)
     evening = await a_session(baton, organization, device_id=organization.device_id)  # Ana's laptop

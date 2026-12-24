@@ -111,7 +111,7 @@ AC-108	named	An auto decision is taken at once and marked
 AC-109	open	A new run shows its calibration
 AC-110	named	Reopening a step flags its dependents
 AC-111	open	The briefing is ordered and short
-AC-112	named	A lesson is recalled by its anchor, at most once an hour
+AC-112	open	A lesson is recalled by its anchor, at most once an hour
 AC-113	named	A repeat increments occurrences
 AC-114	open	Report and overview
 AC-115	named	[e2e] Import preserves ids and history
@@ -383,7 +383,7 @@ AC-385	named	Every organization sign-in checks its token, and each refusal is jo
 AC-386	named	A test by a linked identity names its member and links nothing
 AC-387	named	[e2e] Requiring the provider moves no deadline, suspends nobody at once and revives nobody
 AC-388	named	A long session-start text is cut in the fixed order and keeps handoffs and overlapping claims
-AC-389	named	Revoking a device releases the claims a pending handoff carries
+AC-389	open	Revoking a device releases the claims a pending handoff carries
 AC-390	named	A replay reports every claim granted during the outage, and one granted just before it
 AC-391	named	A lost device's pending handoff tells its receiver once
 AC-392	named	One revoked token tells each member of a receiving team
@@ -459,7 +459,7 @@ AC-461	named	An imported audit record belongs to its chain's member
 AC-462	open	A replay's outage start is never more than 7 days old
 AC-463	named	A data export that keeps failing ends failed, and the member is told
 AC-464	named	My agents never hides an agent
-AC-465	named	In use names a stale holder first, now only
+AC-465	open	In use names a stale holder first, now only
 AC-466	named	One claim reads in the same words on every surface
 AC-467	open	My work shows who does the work whole at 1440 px
 AC-468	named	Needs attention lists the waits and the stale holders
@@ -471,8 +471,8 @@ AC-473	named	A sole shared holder is upgraded at once; one beside another holder
 AC-474	named	A wait ends expired after its wait time, and a waiter can withdraw
 AC-475	named	The 51st waiter is denied
 AC-476	named	A wait on a pattern is granted once, when every overlapping claim has ended
-AC-477	named	A state change and its journal entry commit together
-AC-478	named	The journal is append-only
+AC-477	open	A state change and its journal entry commit together
+AC-478	open	The journal is append-only
 AC-479	named	[e2e] An event reaches the listeners of every replica within 1 second
 AC-480	open	baton's session is the handle, never the MCP protocol session
 AC-481	named	A shell command that writes a file is caught at commit
@@ -480,7 +480,7 @@ AC-482	named	Adapters are tested on recorded payloads, and an unknown shape lets
 AC-483	named	A hook ends within its network budget plus 200 ms
 AC-484	named	pre-push checks only the commits the remote does not have
 AC-485	open	pre-commit tells a session whose claim ended
-AC-486	named	The SDK is typed and covers the contract
+AC-486	open	The SDK is typed and covers the contract
 AC-487	named	The served routes are the contract's operations
 AC-488	named	Each token kind has its lifetime
 AC-489	named	A note's generated part comes from the records

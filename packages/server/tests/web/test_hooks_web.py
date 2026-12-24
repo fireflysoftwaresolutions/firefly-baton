@@ -151,6 +151,9 @@ async def test_a_full_briefing_keeps_the_session_handle_and_the_check_line_whole
     assert len(text) <= 2_000
     assert text.splitlines()[-2:] == [f"baton session: {body['session']['id']}", SHELL_NOTE]  # never cut (D330)
     assert text.splitlines()[:-2] == full.text.splitlines(), "the composer made room: no briefing line is cut"
+    assert text.endswith(
+        "\nshell commands that write files are not checked before they run; the git hooks catch them at commit."
+    )
 
 
 def test_a_replayed_start_answers_the_same_session_with_a_new_token(client: PyFlyTestClient, world: Slice) -> None:

@@ -158,7 +158,8 @@ async def test_a_transient_failure_runs_the_whole_unit_again(manager: MemoryTran
 async def test_a_refusal_rolls_back_and_its_aftermath_commits_in_a_second_unit(
     manager: MemoryTransactionManager,
 ) -> None:
-    """AC-477: A state change and its journal entry commit together."""
+    """AC-477 (in part: the retry with the same idempotency key): A state change and its journal entry commit
+    together."""
     recorded: list[str] = []
 
     async def aftermath() -> None:

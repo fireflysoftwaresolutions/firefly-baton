@@ -213,7 +213,8 @@ def test_the_queue_of_a_resource_holds_fifty_waiters() -> None:
 
 
 def test_an_automatic_claim_in_an_advise_project_becomes_intent_with_a_warning() -> None:
-    """AC-34 (in part: the intent claim held): Advise warns and lets the edit through."""
+    """AC-34 (in part: the intent claim held, no second exclusive claim, the journal entry): Advise warns and lets
+    the edit through."""
     held = path_claim(BEN, "src/**")
     decision = decide_request(request(ANA, "src/a.py", auto=True), [held], now=START, policy=POLICY, wait=False)
     assert decision.outcome is Outcome.WARN

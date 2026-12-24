@@ -57,6 +57,7 @@ class RecordingApi:
 
 
 def test_an_import_opens_sends_every_record_once_and_completes(handoff: Path) -> None:
+    """AC-118: the import's report names the first break of the edited audit file, by file and line."""
     api = RecordingApi()
     outcome = run_import(api, handoff, dry_run=False, identity_map=BOTH)
     paths = [call[1] for call in api.calls]

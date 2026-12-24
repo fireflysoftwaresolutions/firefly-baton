@@ -61,7 +61,7 @@ async function moveTo(page: Page, key: string, wanted: (control: Control) => boo
 test.describe('Live, In use', () => {
   test.skip(realServer, 'The In use flows run on the fixture world until the server seeds the same moment.');
 
-  // AC-465: who holds which part and who waits, one card per source
+  // AC-465 (in part: above the fold at 1440 px, whole at 390 px): who holds which part and who waits, one card per source
   test('answers who holds which part and who waits for it, one card per source', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');

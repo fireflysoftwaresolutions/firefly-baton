@@ -158,6 +158,7 @@ async def test_a_colleague_given_a_step_by_the_starters_agent_hears_whose_agent_
 
 
 async def test_an_agent_named_for_a_step_needs_its_capability() -> None:
+    """AC-217: a step whose playbook names a capability is refused, naming it, to an agent that does not list it."""
     world = World()
     coder = agent(world, ANA, "coder", "code")
     error = await refused(

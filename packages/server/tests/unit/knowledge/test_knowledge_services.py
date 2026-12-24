@@ -315,7 +315,8 @@ async def test_an_agent_written_lesson_reaches_only_its_authors_sessions_until_a
 
 
 async def test_a_lesson_is_recalled_once_an_hour_per_session_and_each_recall_is_journaled(harness: Harness) -> None:
-    """AC-112, AC-151: A lesson is recalled by its anchor, at most once an hour."""
+    """AC-112 (in part: the hook answer's title and prevention), AC-151: A lesson is recalled by its anchor, at most
+    once an hour, and each recall is journaled naming the lesson."""
     human_id = await harness.lesson()
     assert await harness.recall(BEN, BEN_SESSION) == [human_id]
     assert await harness.recall(BEN, BEN_SESSION) == []
@@ -329,6 +330,8 @@ async def test_a_lesson_is_recalled_once_an_hour_per_session_and_each_recall_is_
         "anchor": "migrations/**",
         "surface": "hook",
     }
+    (lesson_id,) = [row.id for row in harness.lessons_repo.rows.values() if row.human_id == human_id]
+    assert {(entry.subject_type, entry.subject_id) for entry in recalled} == {("lesson", str(lesson_id))}
 
 
 async def test_a_recall_for_a_session_the_caller_does_not_act_in_marks_nothing(harness: Harness) -> None:
@@ -528,7 +531,7 @@ async def test_a_lesson_the_starts_briefing_shows_is_journaled_as_recalled_from_
 async def test_a_read_of_the_briefing_shows_its_lesson_again_and_neither_marks_nor_journals_it(
     harness: Harness,
 ) -> None:
-    """AC-458 (in part: the read shows no L-7).
+    """AC-458: a read of the briefing leaves out the lesson its session's start showed, and writes nothing.
 
     D628: ``getBriefing`` and ``baton_briefing`` are reads; only the start marks and journals what it
     shows."""
@@ -539,6 +542,10 @@ async def test_a_read_of_the_briefing_shows_its_lesson_again_and_neither_marks_n
 
     assert [[shown.lesson.human_id for shown in read.lessons] for read in reads] == [[lesson], [lesson]]
     assert harness.entries("lesson.recalled") == []
+    started = await harness.briefing.compose(ben, BEN_SESSION, recall=True)  # the start shows the lesson and marks it
+    later = await harness.briefing.compose(ben, BEN_SESSION)
+    assert [[shown.lesson.human_id for shown in one.lessons] for one in (started, later)] == [[lesson], []]
+    assert [entry.payload["surface"] for entry in harness.entries("lesson.recalled")] == ["briefing"]  # the start's
 
 
 async def test_a_lesson_the_cut_folds_away_is_neither_journaled_nor_answered(harness: Harness) -> None:

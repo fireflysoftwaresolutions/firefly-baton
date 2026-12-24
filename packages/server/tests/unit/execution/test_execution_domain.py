@@ -318,8 +318,13 @@ def test_a_step_closes_only_with_evidence_and_after_its_dependencies() -> None:
     with pytest.raises(Conflict):
         run.transition_step(api.id, "start", now=START)
     run.transition_step(design.id, "start", now=START)
-    with pytest.raises(ValidationFailed):
+    with pytest.raises(Conflict) as waiting:  # the api, closed with evidence while the design it depends on runs
+        run.transition_step(api.id, "close", now=START, glyph="✓", text=evidence())
+    assert waiting.value.detail == "Steps 1 are not closed yet."
+    with pytest.raises(ValidationFailed) as bare:
         run.transition_step(design.id, "close", now=START, glyph="✓")
+    assert bare.value.extensions["errors"] == [{"pointer": "/glyph", "message": "evidence required"}]
+    assert (api.state, api.evidence) == (StepState.PENDING, None)
     run.transition_step(design.id, "close", now=START, glyph="✓", text=evidence())
     assert design.state is StepState.DONE
     run.transition_step(api.id, "start", now=START)

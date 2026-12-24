@@ -713,6 +713,14 @@ async def test_parallel_sessions_are_one_hour_of_wall_time_and_three_of_agent_ti
     assert (lea.total.wall_minutes, lea.total.suppressed) == (None, "fewer than 3 people")
 
 
+async def test_the_minutes_spent_on_an_item_add_up_its_readers_activities(harness: Harness) -> None:
+    """AC-493: Ana's two activities on an item, of 45 and 30 minutes, are the 75 minutes the item shows spent."""
+    harness.clock.advance(hours=1)
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 45, project=harness.project))
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=2), 60, 90, project=harness.project))
+    assert await harness.api.spent_minutes(principal(ANA), [ITEM_ID]) == {ITEM_ID: 75}
+
+
 async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_their_own(harness: Harness) -> None:
     await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 30, project=harness.project))
     await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 10, 50, project=harness.project))

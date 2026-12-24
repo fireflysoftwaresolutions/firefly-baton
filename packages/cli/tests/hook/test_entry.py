@@ -923,3 +923,17 @@ def test_an_unreadable_payload_of_a_live_session_reports_its_keys_once(
     assert sent[0].body["event"] == "edit.intent"
     assert "tool_input" in sent[0].body["unknown_keys"]
     assert "VALUE-MARKER-91" not in json.dumps(sent[0].body)
+
+
+def test_an_edit_of_a_file_outside_the_checkout_sends_nothing_and_proceeds(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """AC-174: the pre-edit hook of a file outside the checkout (another drive on Windows) sends nothing for it and
+    lets the edit through; the host fixtures show a path on another drive counts as outside."""
+    _start(server, repository, signed_in)
+    sent = _route_event(server, _answer("deny", "would deny"))
+    outside = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)
+    outside["tool_input"]["file_path"] = str(repository.parent / "notes.txt")
+
+    assert _hook("claude-code", outside, signed_in) == {}
+    assert sent == []

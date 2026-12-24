@@ -210,6 +210,7 @@ def test_a_body_hash_check_reports_drift() -> None:
     events = spec.check_body("0" * 64)
     assert events[0].type == "plan.body_drift_detected"
     assert events[0].payload == {"recorded_sha256": body_sha256(SPEC), "received_sha256": "0" * 64}
+    assert spec.check_body(body_sha256(SPEC)) == [], "the plan keeps the hash of its own body"
 
 
 def test_a_title_only_revision_does_not_make_its_member_the_bodys_author() -> None:
