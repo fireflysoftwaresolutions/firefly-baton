@@ -163,9 +163,8 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('keeps the last claim choice clear of the handoff’s action bar when the arrow keys reach it on a phone (WCAG 2.4.11)', async ({page, world}) => {
-    // A console bug the real server shows: its handoff sheet is taller than the fixture's, so the arrow key scrolls the
-    // last choice under the action bar; the fixture's sheet never scrolls. Remove this skip with its fix.
-    test.skip(realServer, 'The real server’s longer handoff sheet scrolls the last choice under the action bar: a known console bug.');
+    // The real server's handoff sheet is taller than the fixture's, so there the arrow key scrolls the sheet: the focused
+    // choice still stops clear of the sticky action bar.
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_handoff');
