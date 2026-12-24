@@ -732,6 +732,32 @@ async def test_a_step_needs_approval_when_a_decision_names_it_and_is_approved_wh
     assert reread == decision
 
 
+async def test_a_decision_reads_back_with_the_deadline_it_was_asked_with(execution: Any, organization: Any) -> None:
+    decisions = SqlDecisions()
+    due = T0 + dt.timedelta(days=3)
+
+    async def add() -> Decision:
+        decision = Decision(
+            organization.id,
+            uuid.uuid4(),
+            await stored(organization, "question", "Which fee tier do we test first?"),
+            (("A", "One percent"), ("B", "Flat fee")),
+            "A",
+            RunMode.GUIDED,
+            T0,
+            project_id=organization.project_id,
+            addressee_member_id=organization.member_id,
+            due_at=due,
+        )
+        await decisions.add(decision)
+        return decision
+
+    decision = await in_unit(settings(organization), add)
+    reread = await in_unit(settings(organization), lambda: decisions.get(organization.id, decision.id))
+    assert reread is not None
+    assert reread.due_at == due
+
+
 async def test_run_messages_read_oldest_first_and_record_their_acknowledgement(
     execution: Any, organization: Any
 ) -> None:

@@ -2097,6 +2097,7 @@ def _decision_values(decision: Decision) -> dict[str, Any]:
         "asked_by_session_id": decision.asked_by_session_id,
         "asked_by_lane_id": decision.asked_by_lane_id,
         "created_at": decision.created_at,
+        "due_at": decision.due_at,
     }
 
 
@@ -2125,6 +2126,7 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
                 asked_by_session_id=model.asked_by_session_id,
                 asked_by_lane_id=model.asked_by_lane_id,
                 version=model.version,
+                due_at=model.due_at,
             )
             for model in models
         ]
