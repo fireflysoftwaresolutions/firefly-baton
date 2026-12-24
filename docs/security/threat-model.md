@@ -594,7 +594,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 19 | TM-17 | Supply chain: mutable tags, an install that resolves one of baton's names from an index (dependency confusion, ADR 0054), a replaced release file, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06, C-CI-14 | Release engineer, DevEx | AB-70, AB-82, AB-83, AB-86 |
 | 20 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
 | 21 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
-| 22 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
+| 22 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups; a restore loses the data requests asked after the restored moment | Medium | Low | C-DB-08, C-DB-09, C-DB-15 | Database, SRE | AB-63, AB-94 |
 | 23 | TM-19 | Live stream exhaustion and stale authorization on open streams | Medium | Low | C-BE-17, C-BE-18 | Backend | AB-36, AB-37 |
 | 24 | TM-22 | Console XSS through markdown and clickjacking of approval buttons | Medium | Low | C-FE-01, C-FE-02 | Frontend | AB-64 |
 | 25 | TM-23 | Claim and handoff tools not marked destructive, so Claude does not confirm them | Medium | Low | C-AI-04 | AI | AB-27 |
@@ -609,7 +609,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 34 | TM-34 | A release published without a person's approval, or from code that skipped review: unprotected `main`, unprotected `v*` tags and environments without reviewers (release security review; the settings applied on 2026-12-24, with self-review allowed while one maintainer reviews, D800) | High | Low | `release.yml` as built; the repository settings of C-CI-11 | Tech lead, Release engineer | AB-87 |
 | 35 | TM-35 | `baton watch` reports or shows what it should not: files outside the folder through a link, contents, a downloaded placeholder, a notification that carries a script or markup, forged observations (ADR 0039) | Medium | Low | C-DX-17 to C-DX-22, C-MG-05 to C-MG-07 | DevEx, Migration engineer | AB-71 to AB-74 |
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
-| 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles and connector watermarks; and, not yet listed, disabled identity providers, revoked identity links, removed domains, team removals and disabled service accounts | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89 |
+| 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, disabled or removed identity providers, revoked identity links, removed domains, disabled service accounts, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
 
 ## Analyses by topic
 
@@ -1157,9 +1157,9 @@ second active admin, and no admin told.
 | 1 | Low | A `legal_hold` line with `legal_hold: false` releases the organization's hold, the one line that lifts a protection, and step 6's erasures then run for the members the hold kept. It applies the later journal's last state, so a correct list is right, but the release happens as `system` with no notice: the organization learns of it only from the journal | Tell every active admin when a release is applied again (`_legal_hold`, `revocation_reapply.py:525`), as the `still required` notice does; in the runbook, check each release line against the replaced database's journal before step 5 | SRE; fixed in cce437ed (`RELEASED_NOTICE`, the runbook's check in step 5.1), re-reviewed |
 | 2 | Info | `MemberDeactivatedWithoutHandoff` reaches only the connector listener. The listeners of `MemberDeactivated` that end the member's work sessions, release their claims and close their asks do not run, so those sessions end at their lease. Access is not affected: the tokens are revoked and published, and console sessions end at the end of the run | Accepted: availability only. If claims must free at once, end the member's sessions in `deactivate_after_restore` | SRE; e84cfaa1 makes the inbox, the live hub, the placeholder asks and the lesson asks act on it too, with a rule test over every listener |
 | 3 | Info | `TICKET` admits a dotted name (`ana.garcia`), so an operator can still put a person's name in the journal text | Accepted: the runbook asks for an incident or change reference | SRE |
-| 4 | Info | A `service_account` line is listed for every `service_account.disabled` in the window, with no later enable checked, so an account the organization enabled again within the hour before the restored moment is disabled again | Accepted: it fails closed, and an admin enables it again | SRE |
+| 4 | Info | A `service_account` line is listed for every `service_account.disabled` in the window, with no later enable checked, so an account the organization enabled again within the hour before the restored moment is disabled again | Accepted: it fails closed, and an admin enables it again | SRE; fixed in 8354d173 (`service_account.enabled` journaled), re-reviewed |
 
-Also reviewed: the scope skip in `HandoffsApi.acknowledge_shown` (58a87e69, with 0970376d). A token without the
+Also reviewed: the scope skip in `HandoffsApi.acknowledge_shown` (58a87e69, with `0970376d`). A token without the
 `handoffs` scope acknowledges nothing; with it, each id still goes through `HandoffService.acknowledge`, which checks
 the scope and the receiver (`_receiving`), and the ids come from the caller's own pending list, which these commits
 do not change. 44 tests (unit `test_handoff_service.py`, PostgreSQL 17 `test_briefing_acknowledges_handoffs.py`), 2 of
@@ -1260,7 +1260,8 @@ a different notice counted as the same one, and an enable journaled as a disable
 3 of 3 caught: every admin told on a rerun, an account enabled again listed, and the whole receiver check removed.
 `dev sec scan`: gitleaks, osv-scanner, Trivy and zizmor clean; Semgrep `p/default` reported two `asyncpg-sqli`
 warnings in `e2e/scenarios/test_replica_crash.py:99` and `:120` (ae109e60, outside this review), both bound
-parameters with no value in the SQL text, routed to that file's author for a suppression with its reason.
+parameters with no value in the SQL text, routed to that file's author for a suppression with its reason; once
+suppressed, `dev sec scan` ran clean on all five checks.
 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
