@@ -311,7 +311,9 @@ def test_check_answers() -> None:
 
 
 def test_a_lockfile_under_a_whole_repository_claim_is_exempt_and_its_exact_claim_is_granted() -> None:
-    """AC-35: Ana holds ``**``; Ben's agent editing uv.lock (the default exempt list) meets no claim, and Ben's exact
+    """AC-35 (in part: the test marks the exact claim exempt itself).
+
+    Ana holds ``**``; Ben's agent editing uv.lock (the default exempt list) meets no claim, and Ben's exact
     claim on uv.lock is granted beside hers."""
     everything = path_claim(ANA, "**")
     assert check("uv.lock", [everything], caller=BEN).answer is PathAnswer.EXEMPT

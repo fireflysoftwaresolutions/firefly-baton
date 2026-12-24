@@ -179,6 +179,25 @@ async def test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larg
     assert granted.fencing_token > held.claim.fencing_token
 
 
+async def test_under_a_whole_repository_claim_a_lockfile_edit_meets_no_claim_and_its_exact_claim_is_granted() -> None:
+    """AC-35: with the default exempt list and Ana holding ``**`` (a maintainer's claim), Ben's agent's edit of uv.lock
+    is checked as exempt and claims nothing; Ben's exact claim on uv.lock is granted beside hers; a file the list does
+    not name still meets her claim."""
+    world = World()
+    world.store.roles[ANA.member_id] = ProjectRole.MAINTAINER  # type: ignore[index]
+    everything = await world.claim(ANA, "**")
+    assert everything.outcome is Outcome.GRANT
+
+    edit = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=["uv.lock"], auto_claim=True)
+    exact = await world.claim(BEN, "uv.lock")
+    other = await world.claim(BEN, "pyproject.toml")
+
+    assert ([answer.answer for answer in edit.paths], edit.claimed) == ([PathAnswer.EXEMPT], ())
+    assert exact.outcome is Outcome.GRANT
+    assert world.store.rows[everything.claim.id].state is ClaimState.GRANTED
+    assert other.outcome is Outcome.DENY
+
+
 async def test_a_release_promotes_the_waiter_with_a_new_larger_token_and_a_notice() -> None:
     world = World()
     held = await world.claim(BEN, "src/**")
