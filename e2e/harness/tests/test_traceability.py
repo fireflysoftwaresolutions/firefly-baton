@@ -24,6 +24,9 @@ RULES_CRITERIA = frozenset(f"AC-{number}" for number in range(469, 515)) - {"AC-
 # Its map of AC-515 to AC-521, a decision's deadline and an open import's identity map (requirements v56, D867).
 DEADLINE_AND_MAP_SECTION = "## Decision deadline and import map criteria"
 DEADLINE_AND_MAP_CRITERIA = frozenset(f"AC-{number}" for number in range(515, 522))
+# Every other v1 criterion without [e2e], one row each as the open criteria are proved (D903).
+OTHER_SECTION = "## Other v1 criteria"
+OTHER_STATES = frozenset({"proved", "in part", "release check"})
 SECTIONS = (
     (LOWER_LEVEL_SECTION, LOWER_LEVEL_CRITERIA),
     (RULES_SECTION, RULES_CRITERIA),
@@ -108,7 +111,7 @@ def test_the_map_lists_as_many_end_to_end_criteria_as_it_says() -> None:
     """The map's opening names its count ("The 43 criteria marked `[e2e]`"); a row added or lost must change it."""
     stated = re.search(r"^The (\d+) criteria marked `\[e2e\]`", STRATEGY.read_text(encoding="utf-8"), re.MULTILINE)
     assert stated is not None
-    lower = LOWER_LEVEL_CRITERIA | RULES_CRITERIA | DEADLINE_AND_MAP_CRITERIA
+    lower = LOWER_LEVEL_CRITERIA | RULES_CRITERIA | DEADLINE_AND_MAP_CRITERIA | set(other_rows())
     end_to_end = [key for key in mapped() if key.startswith("AC-") and key not in lower]
     assert len(end_to_end) == int(stated.group(1))
 
@@ -244,3 +247,92 @@ def test_a_test_file_naming_an_id_counts_and_this_file_does_not(tmp_path: Path) 
     (root / "console" / "e2e" / "notes.md").write_text("AC-10\n", encoding="utf-8")
 
     assert named_criteria(root) == {"AC-7", "AC-70", "AC-9", "AC-12"}
+
+
+def other_rows(text: str | None = None) -> dict[str, str]:
+    """The rows of the other v1 criteria section, by criterion; a criterion listed twice fails here."""
+    section = (text if text is not None else STRATEGY.read_text(encoding="utf-8")).split(OTHER_SECTION, 1)[1]
+    rows: dict[str, str] = {}
+    for line in section.split("\n## ", 1)[0].splitlines():
+        if found := _ROW.match(line):
+            assert found.group(1) not in rows, f"{found.group(1)} has two rows"
+            rows[found.group(1)] = line
+    return rows
+
+
+def other_row_problems(rows: dict[str, str], states: dict[str, str], root: Path = REPO_ROOT) -> list[str]:
+    """What is wrong with the other criteria's rows: a state outside the three, a proved or in part row that names no
+    test, a named test that does not exist or does not name its criterion, a proved row whose criterion the v1 list
+    keeps open, or a row in id order no more."""
+    problems = []
+    if list(rows) != sorted(rows, key=lambda identifier: int(identifier.split("-")[1])):
+        problems.append("rows out of id order")
+    for identifier, line in rows.items():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        state = cells[4] if len(cells) > 4 else ""
+        if state not in OTHER_STATES:
+            problems.append(f"{identifier}: state {state!r}")
+            continue
+        named = _ANY_TEST.findall(line)
+        if state != "release check" and not named:
+            problems.append(f"{identifier}: names no test")
+        for file, name in named:
+            path = root / file
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            if not text or (name and not re.search(rf"\bdef {name}\(", text)):
+                problems.append(f"{identifier}: {file}::{name} does not exist" if name else f"{identifier}: {file}")
+            elif not re.search(rf"\b{identifier}\b", text):
+                problems.append(f"{identifier}: {file} does not name it")
+        for file, title in spec_titles(line):
+            text = (root / file).read_text(encoding="utf-8") if (root / file).is_file() else ""
+            if not re.search(rf"\b(?:it|test)\(\s*['\"`]{re.escape(title)}['\"`]", text):
+                problems.append(f"{identifier}: {file} has no test {title!r}")
+        if state == "proved" and states.get(identifier) != "named":
+            problems.append(f"{identifier}: proved, but the v1 list marks it {states.get(identifier)}")
+    return problems
+
+
+def test_each_other_criterion_has_one_true_row_in_no_other_map() -> None:
+    rows = other_rows()
+    elsewhere = {
+        *(
+            identifier
+            for heading, _ in SECTIONS
+            for line in section_rows(heading)
+            if (found := _ROW.match(line))
+            for identifier in [found.group(1)]
+        ),
+        *mapped(SIGN_IN_MAP),
+    }
+    end_to_end = {key for key in mapped() if key not in set(rows)} - LOWER_LEVEL_CRITERIA - RULES_CRITERIA
+    assert sorted(set(rows) & (elsewhere | end_to_end)) == []
+    assert other_row_problems(rows, v1_criteria()) == []
+
+
+def test_an_other_criteria_row_fails_for_each_way_it_can_be_wrong(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    tests = root / "packages" / "server" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_a.py").write_text('def test_one():\n    """AC-7: proves it."""\n', encoding="utf-8")
+    good = "| AC-7 | R1.1 | `packages/server/tests/test_a.py::test_one` | unit | proved | |"
+    text = f"{OTHER_SECTION}\n\n| Criterion |\n{good}\n"
+    assert other_row_problems(other_rows(text), {"AC-7": "named"}, root) == []
+
+    gone = good.replace("test_one", "test_two")
+    other = "| AC-8 | R1.1 | `packages/server/tests/test_a.py::test_one` | unit | proved | |"
+    process = "| AC-9 | R1.1 | | release | release check | The release checklist |"
+    assert other_row_problems(other_rows(f"{OTHER_SECTION}\n{gone}\n"), {"AC-7": "named"}, root) == [
+        "AC-7: packages/server/tests/test_a.py::test_two does not exist"
+    ]
+    assert other_row_problems(other_rows(f"{OTHER_SECTION}\n{other}\n"), {"AC-8": "named"}, root) == [
+        "AC-8: packages/server/tests/test_a.py does not name it"
+    ]
+    assert other_row_problems(other_rows(text), {"AC-7": "open"}, root) == [
+        "AC-7: proved, but the v1 list marks it open"
+    ]
+    assert other_row_problems(other_rows(f"{OTHER_SECTION}\n{process}\n{good}\n"), {"AC-7": "named"}, root) == [
+        "rows out of id order"
+    ]
+    assert other_row_problems(other_rows(f"{OTHER_SECTION}\n{good.replace('proved', 'done')}\n"), {}, root) == [
+        "AC-7: state 'done'"
+    ]

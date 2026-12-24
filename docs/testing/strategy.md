@@ -16,6 +16,7 @@ it covers (AGENTS.md, "Tests").
 - [Acceptance criteria map](#acceptance-criteria-map)
 - [Criteria for rules that had none](#criteria-for-rules-that-had-none)
 - [Decision deadline and import map criteria](#decision-deadline-and-import-map-criteria)
+- [Other v1 criteria](#other-v1-criteria)
 - [Abuse case map](#abuse-case-map)
 - [Gaps and open decisions](#gaps-and-open-decisions)
 
@@ -319,6 +320,18 @@ each (D867), and `e2e/harness/tests/test_traceability.py` keeps this table true 
 | AC-519 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_an_identity_whose_records_the_import_applied_keeps_its_member` | unit | proved | |
 | AC-520 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_its_starter_or_an_admin_with_a_recent_sign_in_changes_the_map_under_create_imports_rules`, `packages/server/tests/unit/devkit/test_import_web.py::test_another_member_cannot_see_or_change_an_import_s_map` | unit | proved | |
 | AC-521 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_a_change_names_the_version_it_read`, `packages/server/tests/unit/devkit/test_import_service.py::test_an_ended_import_keeps_its_map` | unit | proved | |
+
+## Other v1 criteria
+
+Every other v1 criterion without `[e2e]`, as the open criteria are proved (D903): one row each, in id order. A test
+that proves its criterion whole names the id at the start of its docstring or in a comment above a console spec, and
+`e2e/harness/v1_criteria.txt` marks it named; `e2e/harness/tests/test_traceability.py` checks that each row's
+criterion is in no other map, that every test a row names exists and names the id, and that a proved row's criterion
+is marked named. **Proved**: the tests prove every part. **Release check**: the criterion is met by a release or
+process step, named in the gap, not by a test.
+
+| Criterion | Requirements | Tests | Level | State | Gap |
+| --- | --- | --- | --- | --- | --- |
 
 ## Abuse case map
 
