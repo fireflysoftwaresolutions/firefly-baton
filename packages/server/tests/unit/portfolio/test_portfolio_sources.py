@@ -333,6 +333,18 @@ async def test_a_dataset_claim_finds_its_projects_bound_dataset_source_by_namesp
     assert await find(ORG, payments, "sales", "orders") is None
 
 
+async def test_a_dataset_whose_name_extends_a_bound_tables_name_is_not_under_that_table(harness: Harness) -> None:
+    """Only an object storage prefix (an address ending in ``/``) holds the datasets under it: a table's address is a
+    prefix of another table's name without holding it."""
+    payments = await harness.register()
+    await harness.service.bind_source(
+        principal(ANA), payments, url="postgres://db.acme.example:5432/sales.public.orders", kind="dataset"
+    )
+    find = harness.service.dataset_source
+
+    assert await find(ORG, payments, "postgres://db.acme.example:5432", "sales.public.orders_2025") is None
+
+
 async def test_a_corpus_moves_to_a_new_version_on_each_add_and_remove(harness: Harness) -> None:
     sources = Sources(harness)
     project_id = await harness.register()
