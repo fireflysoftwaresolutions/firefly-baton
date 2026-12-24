@@ -110,8 +110,8 @@ the name an admin gave another provider); for Acme's Entra ID secret ending on M
 
 | When | Where | Notice |
 | --- | --- | --- |
-| From 30 days before the end date | The inbox, once; **Sign-in**, through the end date | "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." |
-| On the end date, the secret's last day | The inbox | "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new one." |
+| From 30 days before the end date | The inbox, once; **Sign-in**, until the day before the end date | "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." |
+| On the end date, the secret's last day | The inbox and **Sign-in** | "Acme's Entra ID secret ends today. Sign-in through Entra ID stops tomorrow until an admin enters a new one." |
 | After the end date | **Sign-in** | "Acme's Entra ID secret ended Mar 1, 2027. Sign-in through Entra ID stops until an admin enters a new one." |
 
 After the end date, sign-in through the provider fails, each refusal journaled with the reason `secret_ended`, until

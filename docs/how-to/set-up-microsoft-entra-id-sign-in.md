@@ -102,7 +102,8 @@ Then finish moving your organization:
 
 Thirty days before the date you entered, every admin gets an inbox notice such as
 "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." **Sign-in** shows the same notice
-through that date. On the date, the inbox notice says that the secret ends today; [Rotate keys and
+until the day before that date. On the date, the inbox and **Sign-in** say that the secret ends today, and after it
+**Sign-in** says that it ended; [Rotate keys and
 tokens](../operations/rotate-keys-and-tokens.md#the-identity-providers-client-secrets) quotes each notice. The page
 shows the secret's last 4 characters and its end date.
 
