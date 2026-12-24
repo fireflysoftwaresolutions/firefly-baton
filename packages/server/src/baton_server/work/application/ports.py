@@ -485,7 +485,9 @@ class PlanRepository(Protocol):
         """Ordered by ``updated_at`` descending, then id; bodies are not needed in lists."""
         ...
 
-    async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
+    async def revisions(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Revision]:
         """Newest first."""
         ...
 
@@ -797,6 +799,10 @@ class WorkHistory(Protocol):
         self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: AsOf
     ) -> Sequence[BoardRow]: ...
     async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf) -> Plan | None: ...
+    async def plans(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest, *, moment: AsOf) -> Page[Plan]:
+        """The plans the query matched at ``moment``, by ``updated_at`` descending then id."""
+        ...
+
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None: ...
     async def plan_human_ids(
         self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID], *, moment: AsOf

@@ -124,3 +124,64 @@ async def test_an_items_parts_before_it_existed_answer_404_with_the_moment(
         ]
     assert [answer.status_code for answer in answers] == [404] * 4
     assert all("did_not_exist_as_of" in answer.json() for answer in answers)
+
+
+async def test_a_plan_its_list_revisions_and_anchors_read_as_they_were(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    token = await issue(organization)
+    url = application.url
+    project = encode("prj", organization.project_id)
+    async with http(token) as rest:
+        before = await position(rest, url)
+        made = await rest.post(
+            f"{url}/v1/plans",
+            json={"kind": "plan", "title": "Churn study plan", "body": "## R1 Scope\nRetail only.", "project": project},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+        assert made.status_code == 201, made.text
+        plan = f"{url}/v1/plans/{made.json()['id']}"
+        moment = await position(rest, url)
+        revised = await rest.post(
+            f"{plan}/revisions",
+            json={
+                "body": "## R1 Scope\nRetail and wholesale.\n\n## R2 Method\nInterviews.",
+                "title": "Churn study plan, wider",
+                "reason": "Wholesale churn matters too.",
+                "base_version": 1,
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+        assert revised.status_code == 201, revised.text
+        reads = {
+            "plan": (plan, {}),
+            "plans": (f"{url}/v1/plans", {"project": project}),
+            "revisions": (f"{plan}/revisions", {}),
+            "anchors": (f"{plan}/anchors", {}),
+        }
+        now = {name: await rest.get(path, params=params) for name, (path, params) in reads.items()}
+        then = {
+            name: await rest.get(path, params={**params, "as_of": moment}) for name, (path, params) in reads.items()
+        }
+        earlier = await rest.get(plan, params={"as_of": before})
+        preview = await rest.get(f"{plan}/distribution", params={"as_of": moment})
+    assert {name: answer.status_code for name, answer in then.items()} == dict.fromkeys(reads, 200), then
+    assert {name: answer.headers["Baton-Journal-Position"] for name, answer in then.items()} == dict.fromkeys(
+        reads, moment
+    )
+    assert (now["plan"].json()["title"], then["plan"].json()["title"]) == (
+        "Churn study plan, wider",
+        "Churn study plan",
+    )
+    assert (now["plan"].headers["ETag"], then["plan"].headers["ETag"]) == ('"2"', '"1"')
+    assert [p["title"] for p in then["plans"].json()["items"]] == ["Churn study plan"]
+    assert [r["version"] for r in now["revisions"].json()["items"]] == [2, 1]
+    assert [r["version"] for r in then["revisions"].json()["items"]] == [1]
+    assert [anchor["anchor"] for anchor in now["anchors"].json()] == ["R1", "R2"]
+    assert [anchor["anchor"] for anchor in then["anchors"].json()] == ["R1"]
+    assert earlier.status_code == 404, earlier.text
+    assert "did_not_exist_as_of" in earlier.json()
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["errors"][0]["pointer"] == "/query/as_of"

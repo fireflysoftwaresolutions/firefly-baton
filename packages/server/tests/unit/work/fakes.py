@@ -901,7 +901,9 @@ class MemoryPlans:
         rows.sort(key=lambda p: (p.updated_at, p.id), reverse=True)
         return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda p: Cursor((None,), p.id))
 
-    async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
+    async def revisions(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Revision]:
         rows = sorted((r for (pid, _), r in self.revision_rows.items() if pid == plan_id), key=lambda r: -r.version)
         return page_of(rows[: page.limit + 1], page, lambda r: Cursor((r.version,), r.plan_id))
 
@@ -1041,6 +1043,9 @@ class MemoryWorkHistory:
 
     async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf) -> Plan | None:
         return await self._at(moment)[1].get(org_id, plan_id)
+
+    async def plans(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest, *, moment: AsOf) -> Page[Plan]:
+        return await self._at(moment)[1].list(org_id, query, page)
 
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None:
         return await self._at(moment)[1].get_by_human_id(org_id, human_id)

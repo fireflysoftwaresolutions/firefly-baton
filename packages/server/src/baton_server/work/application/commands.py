@@ -296,6 +296,8 @@ class GetPlan(Query[Body]):
     principal: Principal
     ref: str
     version: int | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -308,6 +310,8 @@ class ListPlans(Query[Body]):
     kind: str | None = None
     state: str | None = None
     text: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -316,12 +320,16 @@ class ListPlanRevisions(Query[Body]):
     ref: str
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class ListPlanAnchors(Query[list[Body]]):
     principal: Principal
     ref: str
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

@@ -1297,36 +1297,13 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
 
     async def list(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest) -> Page[Plan]:
         """``listPlans``: ``updated_at`` descending, then id; plans of the visible projects and initiatives."""
-        projects, initiatives = list(query.visible_projects), list(query.visible_initiatives)
-        if not projects and not initiatives:
+        if not query.visible_projects and not query.visible_initiatives:
             return Page([], None)
         order = sort("updated_at")
         after = position(page, PlanModel, org_id=org_id, sort_property="updated_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            visible: list[Any] = []
-            if projects:
-                visible.append(root.project_id.in_(projects))
-            if initiatives:
-                visible.append(root.initiative_id.in_(initiatives))
-            criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
-            if query.project_id is not None:
-                criteria.append(root.project_id == query.project_id)
-            if query.initiative_id is not None:
-                criteria.append(root.initiative_id == query.initiative_id)
-            if query.kind is not None:
-                criteria.append(root.kind == query.kind.value)
-            if query.state is not None:
-                criteria.append(root.state == query.state.value)
-            if query.text:
-                pattern = _contains(query.text)
-                criteria.append(
-                    or_(
-                        func.lower(root.title).like(pattern, escape="\\"),
-                        func.lower(root.human_id).like(pattern, escape="\\"),
-                    )
-                )
-            return statement.where(*criteria)
+            return statement.where(*_plan_criteria(root, org_id, query))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         plans = {plan.id: plan for plan in await self._plans(org_id, window.items)}
@@ -1354,23 +1331,37 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
             for row in rows
         ]
 
-    async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
-        """``listPlanRevisions``: newest first; the version is the whole key, so the cursor carries no id."""
+    async def revisions(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Revision]:
+        """``listPlanRevisions``: newest first; the version is the whole key, so the cursor carries no id. As of
+        ``moment``, the revisions recorded by then (revisions are never changed: their insert is their version)."""
         after = page.after.sort_key if page.after is not None else None
         if after is not None and (not isinstance(after, int) or isinstance(after, bool)):
             raise ValidationFailed("The cursor is not one this API returned.", errors=[("/cursor", "invalid cursor")])
-        criteria: list[Any] = [PlanRevisionModel.org_id == org_id, PlanRevisionModel.plan_id == plan_id]
-        if after is not None:
-            criteria.append(PlanRevisionModel.version < after)
-        rows = list(
-            await self._require_session().scalars(
-                select(PlanRevisionModel)
-                .where(*criteria)
-                .order_by(PlanRevisionModel.version.desc())
-                .limit(page.limit + 1)
-                .execution_options(populate_existing=True)
+        if moment is not None:
+            rows = await AsOfReader(self._require_session()).models(
+                PlanRevisionModel,
+                moment,
+                lambda t: and_(
+                    t.c.org_id == org_id, t.c.plan_id == plan_id, *([t.c.version < after] if after is not None else [])
+                ),
+                order_by=lambda c: [c.version.desc()],
+                limit=page.limit + 1,
             )
-        )
+        else:
+            criteria: list[Any] = [PlanRevisionModel.org_id == org_id, PlanRevisionModel.plan_id == plan_id]
+            if after is not None:
+                criteria.append(PlanRevisionModel.version < after)
+            rows = list(
+                await self._require_session().scalars(
+                    select(PlanRevisionModel)
+                    .where(*criteria)
+                    .order_by(PlanRevisionModel.version.desc())
+                    .limit(page.limit + 1)
+                    .execution_options(populate_existing=True)
+                )
+            )
         revisions = await self._revisions(org_id, rows[: page.limit])
         more = len(rows) > page.limit
         return Page(revisions, Cursor((revisions[-1].version,), None).encode() if more else None)
@@ -1379,6 +1370,33 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
         row = await self._require_session().get(PlanRevisionModel, (org_id, plan_id, version), populate_existing=True)
         found = await self._revisions(org_id, [row] if row is not None else [])
         return found[0] if found else None
+
+
+def _plan_criteria(root: Any, org_id: uuid.UUID, query: PlanQuery) -> list[Any]:
+    """A plan list's filter over a model's columns or a table's (``t.c``), now and as of a moment alike."""
+    visible: list[Any] = []
+    if query.visible_projects:
+        visible.append(root.project_id.in_(list(query.visible_projects)))
+    if query.visible_initiatives:
+        visible.append(root.initiative_id.in_(list(query.visible_initiatives)))
+    criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
+    if query.project_id is not None:
+        criteria.append(root.project_id == query.project_id)
+    if query.initiative_id is not None:
+        criteria.append(root.initiative_id == query.initiative_id)
+    if query.kind is not None:
+        criteria.append(root.kind == query.kind.value)
+    if query.state is not None:
+        criteria.append(root.state == query.state.value)
+    if query.text:
+        pattern = _contains(query.text)
+        criteria.append(
+            or_(
+                func.lower(root.title).like(pattern, escape="\\"),
+                func.lower(root.human_id).like(pattern, escape="\\"),
+            )
+        )
+    return criteria
 
 
 # -- labels, comments, watchers -----------------------------------------------------------------------------------
@@ -2074,6 +2092,23 @@ class SqlWorkHistory(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], Wor
 
     async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: Moment) -> Plan | None:
         return await self._plan(org_id, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == plan_id))
+
+    async def plans(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest, *, moment: Moment) -> Page[Plan]:
+        """``listPlans`` as of ``moment``: the plans that matched then, each with its revision and anchors of then, by
+        ``updated_at`` descending then id, with the same cursors."""
+        if not query.visible_projects and not query.visible_initiatives:
+            return Page([], None)
+        session = self._require_session()
+        rows, cursor = await keyset_as_of(
+            session,
+            PlanModel,
+            moment,
+            lambda t: and_(*_plan_criteria(t.c, org_id, query)),
+            page,
+            org_id=org_id,
+            keys=[AsOfKey("updated_at", descending=True)],
+        )
+        return Page(await _plan_projection(session, org_id, rows, moment), cursor)
 
     async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: Moment) -> Plan | None:
         return await self._plan(org_id, moment, lambda t: and_(t.c.org_id == org_id, t.c.human_id == human_id))

@@ -18,7 +18,7 @@ from pyfly.container import component, service
 
 from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
 from baton_protocol.problems import ProblemType
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -27,8 +27,15 @@ from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
-from baton_server.work.application.ports import Directory, Inbox, PlanQuery, PlanRepository, SearchIndex
-from baton_server.work.application.services import HIDING_KINDS, require_scope, seen_plans
+from baton_server.work.application.ports import (
+    Directory,
+    Inbox,
+    PlanQuery,
+    PlanRepository,
+    SearchIndex,
+    WorkHistory,
+)
+from baton_server.work.application.services import HIDING_KINDS, not_kept, require_scope, seen_plans
 from baton_server.work.application.views import Person, PlanView, RevisionView
 from baton_server.work.domain.ids import is_plan_id, new_human_id
 from baton_server.work.domain.imports import ImportedChange, original
@@ -75,12 +82,27 @@ class PlanDeps:
     clock: DatabaseClock
     inbox: Inbox | None = None
     approvals: PlanApprovals | None = None
+    history: WorkHistory | None = None
 
 
 @service
 class PlanService:
     def __init__(self, deps: PlanDeps) -> None:
         self._d = deps
+
+    def _history(self) -> WorkHistory:
+        """The history read behind ``as_of``; 422 while it is not bound."""
+        if self._d.history is None:
+            raise not_kept("plans")
+        return self._d.history
+
+    async def _then(self, org_id: uuid.UUID, plan: Plan, moment: AsOf) -> Plan:
+        """The plan as it stood at ``moment``, its revision and anchors of then; 404 ``did_not_exist_as_of`` when it
+        was created after it (checked once today's rights let the reader see it)."""
+        past = await self._history().plan(org_id, plan.id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("plan", moment.committed_at)
+        return past
 
     # -- shared steps --------------------------------------------------------------------------------------------
 
@@ -452,7 +474,10 @@ class PlanService:
         )
         return None
 
-    async def plan(self, principal: Principal, ref: str, *, version: int | None = None) -> PlanView:
+    async def plan(
+        self, principal: Principal, ref: str, *, version: int | None = None, moment: AsOf | None = None
+    ) -> PlanView:
+        """``getPlan``; as of ``moment``, the plan as it stood then, and a ``version`` it had by then."""
         plan = await self.resolve_plan(principal.org_id, ref)
         await self._plan_role(
             principal,
@@ -460,8 +485,12 @@ class PlanService:
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
+        if moment is not None:
+            plan = await self._then(principal.org_id, plan, moment)
         if version is None or version == plan.version:
             return await self._view(principal, plan)
+        if version > plan.version:
+            raise NotFound("plan version")
         revision = await self._d.plans.revision(principal.org_id, plan.id, version)
         if revision is None:
             raise NotFound("plan version")
@@ -479,7 +508,9 @@ class PlanService:
         kind: str | None = None,
         state: str | None = None,
         text: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[PlanView]:
+        """``listPlans``; as of ``moment``, the plans that matched then, each as it stood then."""
         require_scope(principal, Scope.READ)
         roles = await self._d.portfolio.roles(principal)
         initiatives = await self._d.portfolio.initiatives(principal)
@@ -492,7 +523,11 @@ class PlanService:
             state=parse_enum(PlanState, state, "/state") if state else None,
             text=text,
         )
-        page = await self._d.plans.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        wanted = PageRequest.of(limit, cursor)
+        if moment is None:
+            page = await self._d.plans.list(principal.org_id, query, wanted)
+        else:
+            page = await self._history().plans(principal.org_id, query, wanted, moment=moment)
         return Page([await self._view(principal, plan) for plan in page.items], page.next_cursor)
 
     async def revise_plan(
@@ -526,8 +561,9 @@ class PlanService:
         return await self._view(principal, plan)
 
     async def revisions(
-        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
     ) -> Page[RevisionView]:
+        """The plan's revisions, newest first; as of ``moment``, those recorded by then."""
         plan = await self.resolve_plan(principal.org_id, ref)
         await self._plan_role(
             principal,
@@ -535,7 +571,9 @@ class PlanService:
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
-        page = await self._d.plans.revisions(principal.org_id, plan.id, PageRequest.of(limit, cursor))
+        if moment is not None:
+            await self._then(principal.org_id, plan, moment)
+        page = await self._d.plans.revisions(principal.org_id, plan.id, PageRequest.of(limit, cursor), moment=moment)
         ids: set[uuid.UUID | None] = {r.member_id for r in page.items} | {
             r.reason.author_member_id for r in page.items if r.reason
         }
@@ -621,7 +659,8 @@ class PlanService:
         await self._record(principal, plan, events)
         return await self._view(principal, plan)
 
-    async def anchors(self, principal: Principal, ref: str) -> tuple[Plan, list[Anchor]]:
+    async def anchors(self, principal: Principal, ref: str, *, moment: AsOf | None = None) -> tuple[Plan, list[Anchor]]:
+        """The plan's anchors by first version; as of ``moment``, the anchors it had then."""
         plan = await self.resolve_plan(principal.org_id, ref)
         await self._plan_role(
             principal,
@@ -629,6 +668,8 @@ class PlanService:
             needed=ProjectRole.VIEWER,
             scope=Scope.READ,
         )
+        if moment is not None:
+            plan = await self._then(principal.org_id, plan, moment)
         return plan, sorted(plan.anchors.values(), key=lambda anchor: (anchor.first_version, anchor.anchor))
 
     async def verify_body(self, principal: Principal, ref: str, *, sha256: str) -> BodyCheck:

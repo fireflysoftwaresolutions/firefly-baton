@@ -40,6 +40,7 @@ from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.versions import etag
 from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
@@ -730,14 +731,16 @@ class WorkController:
         plan_id: PathVar[str],
         by: QueryParam[str | None] = None,
         reassign_not_started: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = PreviewDistribution(
-            current_principal(),
-            plan_id,
-            parse_by(by),
-            query_bool(reassign_not_started, "reassign_not_started") or False,
+        """A preview of a write, computed from the present: as of a past moment the handler answers 422."""
+        principal = current_principal()
+        by_keys, reassign = parse_by(by), query_bool(reassign_not_started, "reassign_not_started") or False
+        return await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: PreviewDistribution(principal, plan_id, by_keys, reassign, moment=moment),
         )
-        return json_answer(await self._queries.query(query))
 
     @post_mapping("/plans/{plan_id}/distribution")
     @pre_authorize(WORK)
@@ -985,18 +988,25 @@ class WorkController:
         q: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListPlans(
-            current_principal(),
-            limit=limit,
-            cursor=cursor,
-            project_id=query_id(project, "prj", "project"),
-            initiative_id=query_id(initiative, "ini", "initiative"),
-            kind=kind,
-            state=state,
-            text=q,
+        principal = current_principal()
+        project_id, initiative_id = query_id(project, "prj", "project"), query_id(initiative, "ini", "initiative")
+        return await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: ListPlans(
+                principal,
+                limit=limit,
+                cursor=cursor,
+                project_id=project_id,
+                initiative_id=initiative_id,
+                kind=kind,
+                state=state,
+                text=q,
+                moment=moment,
+            ),
         )
-        return json_answer(await self._queries.query(query))
 
     @post_mapping("/plans")
     @pre_authorize(PLANS)
@@ -1015,16 +1025,30 @@ class WorkController:
 
     @get_mapping("/plans/{plan_id}")
     @pre_authorize(READ)
-    async def get_plan(self, plan_id: PathVar[str], version: QueryParam[int | None] = None) -> Response:
-        body = await self._queries.query(GetPlan(current_principal(), plan_id, version))
-        return json_answer(body, version=body["version"])
+    async def get_plan(
+        self, plan_id: PathVar[str], version: QueryParam[int | None] = None, as_of: QueryParam[str | None] = None
+    ) -> Response:
+        principal = current_principal()
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(GetPlan(principal, plan_id, version, moment=moment)),
+        )
+        return JSONResponse(body, headers={**at.headers(), "ETag": etag(body["version"])})
 
     @get_mapping("/plans/{plan_id}/revisions")
     @pre_authorize(READ)
     async def list_plan_revisions(
-        self, plan_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        plan_id: PathVar[str],
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        return json_answer(await self._queries.query(ListPlanRevisions(current_principal(), plan_id, limit, cursor)))
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListPlanRevisions(principal, plan_id, limit, cursor, moment=moment)
+        )
 
     @post_mapping("/plans/{plan_id}/revisions")
     @pre_authorize(PLANS)
@@ -1056,8 +1080,11 @@ class WorkController:
 
     @get_mapping("/plans/{plan_id}/anchors")
     @pre_authorize(READ)
-    async def list_plan_anchors(self, plan_id: PathVar[str]) -> Response:
-        return json_answer(await self._queries.query(ListPlanAnchors(current_principal(), plan_id)))
+    async def list_plan_anchors(self, plan_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        return await self._past_or_now(
+            principal, as_of, lambda moment: ListPlanAnchors(principal, plan_id, moment=moment)
+        )
 
     @post_mapping("/plans/{plan_id}:verify-body")
     @pre_authorize(PLANS)

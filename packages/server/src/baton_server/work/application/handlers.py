@@ -455,7 +455,7 @@ class SearchHandler(_WorkHandler, QueryHandler[Search, Body]):
 class GetPlanHandler(_WorkHandler, QueryHandler[GetPlan, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetPlan) -> Body:
-        return await self._bodies.plan(await self._plans.plan(m.principal, m.ref, version=m.version))
+        return await self._bodies.plan(await self._plans.plan(m.principal, m.ref, version=m.version, moment=m.moment))
 
 
 @query_handler
@@ -474,6 +474,7 @@ class ListPlansHandler(_WorkHandler, QueryHandler[ListPlans, Body]):
                 kind=m.kind,
                 state=m.state,
                 text=m.text,
+                moment=m.moment,
             ),
         )
 
@@ -484,7 +485,8 @@ class ListPlanRevisionsHandler(_WorkHandler, QueryHandler[ListPlanRevisions, Bod
     @transactional(read_only=True)
     async def do_handle(self, m: ListPlanRevisions) -> Body:
         return await self._bodies.revision_page(
-            m.principal.org_id, await self._plans.revisions(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+            m.principal.org_id,
+            await self._plans.revisions(m.principal, m.ref, limit=m.limit, cursor=m.cursor, moment=m.moment),
         )
 
 
@@ -493,7 +495,7 @@ class ListPlanRevisionsHandler(_WorkHandler, QueryHandler[ListPlanRevisions, Bod
 class ListPlanAnchorsHandler(_WorkHandler, QueryHandler[ListPlanAnchors, list[Body]]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListPlanAnchors) -> list[Body]:
-        return self._anchors(await self._plans.anchors(m.principal, m.ref))
+        return self._anchors(await self._plans.anchors(m.principal, m.ref, moment=m.moment))
 
 
 class _PlanWorkHandler:
