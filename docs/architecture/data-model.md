@@ -2209,7 +2209,6 @@ CREATE TABLE lessons (
   anchor_errors     text[] NOT NULL DEFAULT '{}',
   anchor_activities text[] NOT NULL DEFAULT '{}',
   anchor_stack      text[] NOT NULL DEFAULT '{}',
-  anchor_resources  text[] NOT NULL DEFAULT '{}',   -- resource keys of the claim grammar: doc:, dataset:, named: (D535)
   first_seen        date NOT NULL,
   last_seen         date NOT NULL,
   superseded_by_lesson_id uuid,
@@ -2262,8 +2261,7 @@ placeholder into a member (`mergeMember`) re-points `recorded_by_member_id` and 
 
 Recall matches in the application: the active lessons of the organization and project (about 2,400 today) are
 cached per replica for 60 seconds, invalidated by `NOTIFY baton_lessons_changed`; file anchors are tested with
-`baton_protocol.paths.covers`, command anchors by word, error anchors by casefolded substring, resource anchors by
-the claim overlap rules of their kind ([claims.md](claims.md)) against the resources a claim or a check names.
+`baton_protocol.paths.covers`, command anchors by word, error anchors by casefolded substring.
 
 ## Journal
 
@@ -3845,6 +3843,11 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: lesson anchors on resources wait for a later release
+
+- **Removed:** `lessons.anchor_resources`, which no revision created: v1's lessons have no resource anchors (R29.1,
+  D631, D808); a later release adds the column back (F-iic6aey9h2wj). No revision changes.
 
 ### 2026-12-24: a session hears of others' claims on its place
 

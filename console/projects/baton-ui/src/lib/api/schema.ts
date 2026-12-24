@@ -7723,14 +7723,13 @@ export interface components {
             shared?: boolean;
             version: number;
         };
+        /** @description Anchors on resources (a dataset, a question or a document a claim or a check names, D535) are later (R29.1, D631): v1 has no resources anchor, and a lesson that sends one answers 422 validation. */
         LessonAnchors: {
             files?: string[];
             commands?: string[];
             errors?: string[];
             activities?: string[];
             stack?: string[];
-            /** @description Resource keys of multipurpose work in the claim grammar (docs/architecture/claims.md): a document or its part, a dataset, a question, topic or deliverable (D535, R29.1). The lesson is recalled when a claim or a check names a resource that overlaps one, by the claim overlap rules; a kind of work such as fact check is an activities anchor. A key that does not parse answers 422 validation at its pointer, and an address with a user, a password or a token-like query parameter 422 credentials-in-address (R42.5) */
-            resources?: string[];
         };
         LessonCreate: {
             scope: {

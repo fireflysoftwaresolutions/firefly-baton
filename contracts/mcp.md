@@ -276,6 +276,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: lesson anchors on resources wait for a later release
+
+- **Removed:** `$defs` `LessonAnchors.resources`, as openapi.yaml: a lesson that sends a resource anchor answers 422
+  validation in v1 (R29.1, D631, D808); a later release adds it back (F-iic6aey9h2wj).
+
 ### 2026-12-24: when a direct session is someone working
 
 - **Changed:** `$defs` `Briefing.live_sessions` lists a direct session only by `getPresence`'s rule, as `baton_who`

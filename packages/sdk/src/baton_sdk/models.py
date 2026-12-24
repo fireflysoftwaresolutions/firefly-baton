@@ -2432,12 +2432,13 @@ class Lesson(TypedDict):
 
 
 class LessonAnchors(TypedDict):
+    """Anchors on resources (a dataset, a question or a document a claim or a check names, D535) are later (R29.1, D..."""
+
     files: NotRequired[list[str]]
     commands: NotRequired[list[str]]
     errors: NotRequired[list[str]]
     activities: NotRequired[list[str]]
     stack: NotRequired[list[str]]
-    resources: NotRequired[list[str]]
 
 
 class LessonCreateScope(TypedDict):
