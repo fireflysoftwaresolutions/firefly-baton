@@ -274,7 +274,9 @@ class InboxService:
             kind=InboxKind.MENTION.value,
             ref_type=ref_type,
             ref_id=ref_id,
-            summary=f"You were mentioned in {ref}",
+            summary=f"You were mentioned in a comment on {ref_id.partition('#')[0]}"
+            if source_type == "comment"
+            else f"You were mentioned in {ref}",
             project_id=project_id,
         )
         return targets

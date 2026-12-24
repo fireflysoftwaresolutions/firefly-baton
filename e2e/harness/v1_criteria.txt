@@ -98,7 +98,7 @@ AC-95	named	Reconcile lists and repairs stale items
 AC-96	open	A merge closes the branch's items
 AC-97	named	A dependency cycle is refused
 AC-98	named	A parent with open children cannot be done
-AC-99	open	A mention notifies
+AC-99	named	A mention notifies
 AC-100	named	Search shows only what the reader may see
 AC-101	open	A changed approved plan goes back to draft
 AC-102	named	A revision with the same body keeps the approval

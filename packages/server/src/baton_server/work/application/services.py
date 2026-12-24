@@ -18,7 +18,7 @@ from typing import Any
 from pyfly.container import component, service
 
 from baton_protocol.canonical import format_time
-from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
+from baton_protocol.ids import InvalidTypeIdError, decode, encode, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockChanged, ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
@@ -1859,7 +1859,7 @@ class WorkService:
                 source_id=comment_id,
                 text=text,
                 project_id=item.project_id,
-                ref=f"item:{item.human_id}",
+                ref=_comment_ref(item, comment_id),
             )
             targets = _target_ids(found)
         comment, events = Comment.write(
@@ -1905,7 +1905,7 @@ class WorkService:
                 source_id=comment.id,
                 text=text,
                 project_id=item.project_id,
-                ref=f"item:{item.human_id}",
+                ref=_comment_ref(item, comment.id),
             )
             targets = _target_ids(found)
         stored = comment.version
@@ -2329,6 +2329,12 @@ def require_scope(principal: Principal, scope: Scope) -> None:
             slug=ProblemType.INSUFFICIENT_SCOPE,
             extensions={"scope": scope.value},
         )
+
+
+def _comment_ref(item: WorkItem, comment_id: uuid.UUID) -> str:
+    """Where a comment's mention points: the item, then ``#`` and the comment (ADR 0055), so a link opens the comment
+    and each comment gives its own mention."""
+    return f"item:{item.human_id}#{encode('cmt', comment_id)}"
 
 
 def _target_ids(found: Sequence[MentionTarget]) -> list[uuid.UUID]:
