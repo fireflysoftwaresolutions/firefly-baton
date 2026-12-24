@@ -126,7 +126,7 @@ _SURFACES = {
     "direct": "API",
 }
 _MCP_SURFACES = {
-    "claude-ai": "claude.ai or Claude Desktop",
+    "claude-ai": "claude.ai",  # claude.ai and Claude Desktop sign in through the same Claude connector (D791)
     "claude-desktop": "Claude Desktop",
     "chatgpt": "ChatGPT",
     "vscode": "VS Code",

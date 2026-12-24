@@ -135,7 +135,7 @@ def test_a_part_label_is_stored_in_nfc() -> None:
         ("claude-agent-sdk", "Claude Agent SDK"),
         ("openai-agents-sdk", "OpenAI Agents SDK"),
         ("direct", "API"),
-        ("mcp:claude-ai", "claude.ai or Claude Desktop"),
+        ("mcp:claude-ai", "claude.ai"),
         ("mcp:chatgpt", "ChatGPT"),
         ("mcp:vscode", "VS Code"),
         ("mcp:someone-else", "MCP client"),
