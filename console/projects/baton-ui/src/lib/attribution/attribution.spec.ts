@@ -46,8 +46,13 @@ describe('Attribution', () => {
     expect((await line({...base, member: lea, agent: null, device: {name: 'console', kind: 'web_console'}})).text).toBe('Lea Park · in the console');
   });
 
-  it('names a service account and the member it acts for', async () => {
+  it('names a service account and the member it acts for (AC-318 (in part: the server’s attribution and the CLI’s lane))', async () => {
     expect((await line({...base, service_account: {id: 'sa_1', name: 'forge'}, on_behalf_of: ana})).text).toBe('forge, for Ana Ruiz');
+  });
+
+  it('reads a lane’s record like its session’s line, with the lane after it (AC-318 (in part: the server’s attribution and the CLI’s lane))', async () => {
+    const review = {...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude_code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local' as const}, lane: {id: 'lan_review', label: 'review'}};
+    expect((await line(review)).text).toBe('Ben Okafor · Claude Code on ben-xps (lane review)');
   });
 
   it('says it is the reader’s other session, with its start', async () => {

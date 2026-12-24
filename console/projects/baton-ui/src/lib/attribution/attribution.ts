@@ -8,8 +8,9 @@ type Chain = AttributionRecord | HolderSummary;
 
 /**
  * Who did it, in one line, most human first: "Ana Ruiz · Claude Code on ana-mbp · session started 09:58".
- * Covers devices, connectors, cloud sessions, people in the console, service accounts acting for a member, the
- * reader's other session and erased members ("Former member 7").
+ * Covers devices, connectors, cloud sessions, people in the console, service accounts acting for a member, an
+ * agent's lane after its session's line ("Ben Okafor · Claude Code on ben-xps (lane review)"), the reader's other
+ * session and erased members ("Former member 7").
  */
 @Component({
   selector: 'bt-attribution',
@@ -63,7 +64,8 @@ export class AttributionLine {
     const chain = this.chain();
     if ((chain as AttributionRecord).service_account) return null;
     if (!chain.agent && !chain.device) return null;
-    return agentOnDevice(chain.agent, chain.device);
+    const lane = (chain as AttributionRecord).lane?.label;
+    return lane ? `${agentOnDevice(chain.agent, chain.device)} (lane ${lane})` : agentOnDevice(chain.agent, chain.device);
   });
 
   protected readonly started = computed(() => (this.showStart() || this.other() ? this.chain().session?.started_at ?? null : null));
