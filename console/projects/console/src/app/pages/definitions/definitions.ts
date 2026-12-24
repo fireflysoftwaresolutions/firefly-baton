@@ -156,8 +156,9 @@ export class DefinitionsPage {
     } catch (error) {
       if (this.latestOnly() !== latest) return;
       if (this.registry()) {
-        // The list shown stays, and so does the choice it answers.
+        // The list shown stays, and so does the choice it answers: it is no longer busy.
         this.latestOnly.set(!latest);
+        this.registryBusy.set(false);
         // The box may not have rendered the reader's click yet, so its binding sees no change: set it back too.
         const box = this.latestBox()?.nativeElement;
         if (box) box.checked = !latest;

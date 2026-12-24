@@ -72,9 +72,29 @@ describe('RunView', () => {
     const line = element.querySelector('.run-withdrawn') as HTMLElement;
     expect(visibleText(line.querySelector('.what'))).toBe('Withdrawn on Dec 21; this run stays on version 2, as its steps say.');
     expect(visibleText(line.querySelector('bt-authored-text'))).toContain('Step 4 asked for no independent check.');
+    // Its info icon centers on the line's first row of text.
+    const icon = line.querySelector('bt-icon')!.getBoundingClientRect();
+    const what = line.querySelector('.what') as HTMLElement;
+    const first = what.getBoundingClientRect().top + parseFloat(getComputedStyle(what).lineHeight) / 2;
+    expect(Math.abs(icon.top + icon.height / 2 - first)).toBeLessThan(1);
     // A safe state: an info line, never a warning.
     expect(line.querySelector('bt-icon')?.getAttribute('name') ?? line.querySelector('bt-icon')?.getAttribute('ng-reflect-name')).not.toBe('triangle-alert');
     await expectNoAxeViolations(element);
+  });
+
+  it('names under an approval line the inputs its approver had written (D869)', async () => {
+    const {element, step} = await render((host) => {
+      const one = run();
+      const first = one.steps[0];
+      const approval = first.approvals![0];
+      host.run.set({...one, steps: [{...first, approvals: [{...approval, approver_wrote: {count: 1, inputs: [{result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding', title: 'NL fees'}, version: 2}]}}]}, ...one.steps.slice(1)]});
+      host.focus.set(1);
+    });
+    const wrote = step(1).querySelector('.approval-wrote') as HTMLElement;
+    expect(visibleText(wrote)).toBe('Omar Haddad wrote 1 of its inputs: NL fees.');
+    const approval = step(1).querySelector('.approval') as HTMLElement;
+    expect(approval.compareDocumentPosition(wrote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(element.querySelectorAll('.approval-wrote').length).toBe(1);
   });
 
   it('says nothing of a withdrawn version while the run’s version stands', async () => {

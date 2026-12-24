@@ -232,6 +232,8 @@ describe('Types and playbooks', () => {
       expect(only().checked).toBe(true);
       expect(rows().length).toBe(5);
       expect(visibleText(element.querySelector('.reg-failed .heading'))).toBe('baton could not load every version');
+      // The list it keeps is no longer busy.
+      expect(element.querySelector('.defs-reg')?.getAttribute('aria-busy')).toBeNull();
     });
 
     it('shows the list of the last choice when two answers arrive out of order', async () => {
