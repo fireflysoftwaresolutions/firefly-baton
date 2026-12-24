@@ -146,6 +146,21 @@ def playbook_problems(playbook: Json, known: Known) -> list[Problem]:
     return found
 
 
+def dropped_requirements(playbook: Json, template: Json, item_type: str) -> list[Problem]:
+    """The checks ``template`` requires on a result kind that no step of ``playbook`` asks for, at the template's
+    minimum: a playbook adds requirements, never removes them (ADR 0034 decision 4). A check without a result kind
+    joins the steps that end the work whatever the playbook says (D760), so no step needs to name it."""
+    asked = [check for step in _list(playbook, "steps") for check in _list(step, "checks")]
+    found: list[Problem] = []
+    for required in _list(template, "required_checks"):
+        kind, on, least = required.get("kind"), required.get("on"), int(required.get("min", 1))
+        if on is None:
+            continue
+        if not any(c.get("kind") == kind and c.get("on") == on and int(c.get("min", 1)) >= least for c in asked):
+            found.append(("/steps", f"the {item_type} template requires a {kind} check on {on}: no step asks for it"))
+    return found
+
+
 def item_type_problems(item_type: Json, known: Known) -> list[Problem]:
     found: list[Problem] = []
     if item_type.get("procedure") not in known.playbooks:

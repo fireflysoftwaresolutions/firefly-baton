@@ -43,7 +43,7 @@ from baton_server.registry.application.ports import (
 from baton_server.registry.application.validation import compile_schema, pointer_of, registry_refs
 from baton_server.registry.domain.documents import SchemaDocument
 from baton_server.registry.domain.item_types import ItemType, require_key
-from baton_server.registry.domain.procedures import Known
+from baton_server.registry.domain.procedures import Known, dropped_requirements
 from baton_server.registry.domain.refs import (
     DEFINITION_KINDS,
     PAYLOAD_KINDS,
@@ -490,7 +490,21 @@ class RegistryService:
                     errors=[("/name", "no such item type")],
                 )
             document = self._as_template(document, item_type)
+        if kind is SchemaKind.PLAYBOOK:
+            await self._require_template_kept(principal.org_id, document)
         return await self._publish(principal, family, document, reason, project_id=project_id, based_on=based_on)
+
+    async def _require_template_kept(self, org_id: uuid.UUID, playbook: Mapping[str, Any]) -> None:
+        """A playbook of an item type keeps every check the type's current template requires on a result kind
+        (R16.14, ADR 0034): 422 naming each one it drops."""
+        name = playbook.get("item_type")
+        item_type = await self._d.item_types.get(org_id, name) if isinstance(name, str) else None
+        template = await self._d.documents.get(org_id, item_type.template_ref) if item_type is not None else None
+        if item_type is None or template is None:
+            return
+        dropped = dropped_requirements(playbook, template.document, item_type.key)
+        if dropped:
+            raise _invalid("A playbook can add requirements, never remove them.", dropped, "/document")
 
     async def _publish(
         self,
