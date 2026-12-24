@@ -64,7 +64,9 @@ on the same cluster.
   can turn triggers off, which the external checkpoint sink covers.
 - **Backups.** Base backups daily and WAL archiving (`archive_timeout = 60s`) through pgBackRest or WAL-G, which set
   `archive_command` in their own include file. Keep backups and WAL at most 30 days, so an erased text leaves them
-  within the erasure window; a restore re-applies every `member.erased` before writes open.
+  within the erasure window; a restore re-applies every `member.erased` before writes open, except an erasure a
+  legal hold holds, whose member stays deactivated until the hold ends
+  ([restore runbook](../../docs/operations/runbooks/restore.md), step 5).
 - **Disk.** Journal partitions are created three months ahead and dropped when retention empties them; the server's
   maintenance jobs do both.
 

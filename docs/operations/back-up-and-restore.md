@@ -22,8 +22,18 @@ The [restore runbook](runbooks/restore.md) has every step. In short:
 1. Restore the base backup and replay the archived write-ahead log up to the moment you choose.
 2. Apply again every member erasure recorded after the moment you restored, so erased data does not come back: list
    them with `deploy/postgres/erasures.sql` from a database that still holds the later journal, then run
-   `baton-server erasures reapply erasures.jsonl` on the restored one. It exits with `0` once none waits.
-3. Verify the journal and the state before anyone writes:
+   `baton-server erasures reapply erasures.jsonl` on the restored one. It exits with `0` once none waits. Writes
+   stay closed while a line says `last admin` or `failed`: for `last admin`, make another active person that
+   organization's admin with `baton-server admins add <org_ id> <mbr_ id> --reason "…"`, then run `erasures reapply`
+   again. Only a `held` line may wait: its member, under a legal hold, is deactivated already, and the erasure runs
+   when you run the command again after the hold ends. Delete `erasures.jsonl` from the server host once the command
+   exits with `0`.
+3. Apply again every revocation recorded after that moment, so revoked tokens, devices, and delegations,
+   deactivations, and lowered roles do not come back: list them with `deploy/postgres/revocations.sql` from the same
+   database, then run `baton-server revocations reapply revocations.jsonl`. When no database holds the journal after
+   the restored moment, run `baton-server revocations reapply --all-tokens` instead, which revokes every token and
+   connector sign-in. Either way it ends every console session. Delete `revocations.jsonl` once it exits with `0`.
+4. Verify the journal and the state before anyone writes:
 
    ```bash
    baton journal verify --project acme/eu-fee-launch
@@ -33,7 +43,7 @@ The [restore runbook](runbooks/restore.md) has every step. In short:
 
    The first exits with `0` when the chain verifies against the checkpoint sink; the others when the state agrees
    with the journal, and with `3` and the first difference otherwise.
-4. Open writes: start the replicas.
+5. Open writes: start the replicas.
 
 ## Prove it before each release: the restore drill
 

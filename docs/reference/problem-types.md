@@ -72,7 +72,7 @@ code of [Exit codes](exit-codes.md).
 | `queue-full` | 50 requests already wait for this part | Try again later, or ask the holder directly |
 | `claim-no-longer-held` | The claim ended, or moved to someone else, before your action; your fencing token is old | Read who holds it now; claim again if it is free |
 | `confirmation-required` | Breaking a claim of an active session needs a confirmation | Confirm the break, or wait |
-| `root-claim-needs-maintainer` | A pattern that covers the whole repository needs a maintainer in a project that enforces claims | Claim narrower paths, or ask a maintainer |
+| `root-claim-needs-maintainer` | Claiming a whole folder, repository, or other source needs a maintainer of the project or an organization admin, because the project enforces claims. The detail names the source's kind and the project | Claim the part you work on, or ask a maintainer |
 | `invalid-path` | A path is absolute, has `..`, or is otherwise not a repository path | Use a relative path inside the repository |
 | `invalid-pattern` | A pattern uses `?`, `[ ]`, `{ }`, `!`, or `\`, or is too long | Use literal names, `*` within a name, and `**` across folders |
 | `too-many-patterns` | More than 100 patterns in one claim | Split the claim |

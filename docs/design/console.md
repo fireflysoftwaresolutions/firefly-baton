@@ -1141,8 +1141,10 @@ label on every screen, whichever chat app its session runs in (R46.9).
   no session today is not listed, unless claims are parked for them or wait in their pending handoff: then their
   card has one row, **No live session · 2 claims parked for their next session in EU fee launch**, or **No live
   session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills.
-- **A person directly** (a console sign-in, or the CLI outside an agent): the row sits in that person's card like a
-  session row, with the person's mark and no agent badge, the person's name on the first line and where on a second
+- **A person directly** (a console sign-in, or the CLI outside an agent) has a row only while that direct session
+  holds a claim, runs a step, or has written within the organization's `idle_after_minutes` (a take, a comment, a status; D726): a
+  console sign-in that only reads, or a work item lock alone, has none, and the person's locks show on the device
+  entry. The row sits in that person's card like a session row, with the person's mark and no agent badge, the person's name on the first line and where on a second
   muted line, **in a terminal on lea-mbp** or **in the console**, each line cut on its own; the row's button is named
   with both lines whole (**Lea Park in a terminal on lea-mbp**). Working in, Doing and Last seen follow the session rules (**Nowhere yet** before a source is named). The
   context line never counts a direct record as an agent: Lea Park with Claude Cowork and her terminal counts 1 agent.
