@@ -472,8 +472,8 @@ class BoardService:
         if by is not LaneBy.PLAN:
             return {}
         org_id = principal.org_id
-        ids = sorted({card.plan_id for card in placed if card.plan_id is not None})
-        found = [plan for plan in [await self._d.plans.plan_by_id(org_id, p) for p in ids] if plan is not None]
+        ids = {card.plan_id for card in placed if card.plan_id is not None}
+        found = list((await self._d.plans.plans_by_id(org_id, ids)).values()) if ids else []
         seen = await seen_plans(self._d.portfolio, principal, found)
         return {plan.id: plan for plan in found if plan.id in seen}
 

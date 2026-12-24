@@ -648,15 +648,13 @@ class WorkService:
         role_teams = {h.team_id for i in items for h in (*i.consulted, *i.informed) if h.team_id is not None}
         if role_teams:
             teams.update(await self._d.directory.team_names(org_id, role_teams))
-        found_plans: list[Plan] = []
-        for plan_id in {i.plan_id for i in items if i.plan_id is not None}:
-            plan = (
-                await self._d.plans.get(org_id, plan_id)
-                if moment is None
-                else await self.history().plan(org_id, plan_id, moment=moment)
-            )
-            if plan is not None:
-                found_plans.append(plan)
+        plan_ids = {i.plan_id for i in items if i.plan_id is not None}
+        found_plans: list[Plan]
+        if moment is None:  # the page's plans in one read
+            found_plans = list((await self._d.plans.many(org_id, plan_ids)).values())
+        else:
+            past = [await self.history().plan(org_id, plan_id, moment=moment) for plan_id in plan_ids]
+            found_plans = [plan for plan in past if plan is not None]
         # An item names its plan only to a reader who may see the plan: an initiative's plan holds the items linked to
         # the initiative, of any project, so a reader of the item may not see the plan (R1.5).
         seen = await seen_plans(self._d.portfolio, principal, found_plans)

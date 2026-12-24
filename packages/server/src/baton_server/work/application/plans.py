@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -174,6 +174,10 @@ class PlanService:
 
     async def plan_by_id(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
         return await self._d.plans.get(org_id, plan_id)
+
+    async def plans_by_id(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Plan]:
+        """The plans of ``plan_ids`` that exist, by id, in one read."""
+        return await self._d.plans.many(org_id, plan_ids)
 
     async def view(self, principal: Principal, plan: Plan) -> PlanView:
         return await self._view(principal, plan)

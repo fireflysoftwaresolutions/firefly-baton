@@ -4,14 +4,17 @@ person sets them."""
 
 import asyncio
 import dataclasses
+import uuid
+from collections.abc import Collection, Mapping
 
 import pytest
 
 from baton_protocol.ids import encode
 from baton_server.shared.kernel.errors import PersonRequired, StaleVersion
-from baton_server.work.application.board import BoardDeps, BoardService
+from baton_server.work.application.board import BoardDeps, BoardFilters, BoardService
 from baton_server.work.application.ports import BoardScopeKind, WipLimit
 from baton_server.work.domain.items import ItemState
+from baton_server.work.domain.plans import Plan
 from packages.server.tests.unit.work.test_plan_work import Plans
 from packages.server.tests.unit.work.test_work_services import ANA, ANAS_AGENT, SESSION_TOKEN, TEAM, Harness, principal
 
@@ -74,3 +77,32 @@ async def test_an_agent_is_refused_with_the_page_of_the_board_whose_limits_its_p
             await service.put_limits(agent, kind=kind, scope_id=scope, limits=limits, based_on=None)
         pages.append(refused.value.extensions["how"]["console_path"])
     assert pages == ["/projects/acme/payments/work", f"/org/teams/{encode('team', TEAM)}"]
+
+
+async def test_a_board_by_plan_reads_the_plans_of_its_page_in_one_read(board: tuple[Harness, BoardService]) -> None:
+    """The page's plans come in one batched read for the lanes and one for the cards shown, however many plans the
+    page holds."""
+    harness, service = board
+    plans = Plans(harness)
+    titles = ("Q1 close", "Q2 close", "Q3 close")
+    for title in titles:
+        plan = await plans.plan(title=title)
+        item = await harness.new(f"Export for {title}", by=ANA)
+        await plans.work.add_work(
+            principal(ANA), plan, items=[item], runs=[], reason="the export belongs with the close"
+        )
+    reads: list[tuple[str, int]] = []
+    one, many = harness.plans.get, harness.plans.many
+
+    async def get(org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
+        reads.append(("get", 1))
+        return await one(org_id, plan_id)
+
+    async def batched(org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Plan]:
+        reads.append(("many", len(plan_ids)))
+        return await many(org_id, plan_ids)
+
+    harness.plans.get, harness.plans.many = get, batched
+    view = await service.board(principal(ANA), BoardFilters(project_id=harness.project, by="plan"))
+    assert sorted(lane.label.partition(" ")[2] for lane in view.lanes if lane.kind == "plan") == list(titles)
+    assert reads == [("many", 3), ("many", 3)]  # the lanes, then the cards shown: no read per plan

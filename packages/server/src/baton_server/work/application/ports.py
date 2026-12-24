@@ -459,6 +459,10 @@ class PlanRepository(Protocol):
         the last revision with a changed body (``last_revised_by_member_id``)."""
         ...
 
+    async def many(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Plan]:
+        """The plans of ``plan_ids`` that exist, by id, in one read; no read for none."""
+        ...
+
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None: ...
     async def get_imported_by_path(self, org_id: uuid.UUID, path: str) -> Plan | None:
         """The imported plan or doc whose ``path_hint`` is ``path`` (an unversioned devkit file has no human id)."""

@@ -1210,6 +1210,12 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
         found = await self._where(org_id, PlanModel.id == plan_id)
         return found[0] if found else None
 
+    async def many(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Plan]:
+        """The plans of ``plan_ids`` that exist, by id, in one query (``plans_pkey``)."""
+        if not plan_ids:
+            return {}
+        return {plan.id: plan for plan in await self._where(org_id, PlanModel.id.in_(sorted(set(plan_ids))))}
+
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
         found = await self._where(org_id, PlanModel.human_id == human_id)
         return found[0] if found else None

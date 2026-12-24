@@ -846,6 +846,10 @@ class MemoryPlans:
     async def get(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
         return copy.deepcopy(self.rows.get(plan_id))
 
+    async def many(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Plan]:
+        wanted = set(plan_ids)
+        return {p.id: copy.deepcopy(p) for p in self.rows.values() if p.org_id == org_id and p.id in wanted}
+
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
         return next((copy.deepcopy(p) for p in self.rows.values() if p.human_id == human_id), None)
 
