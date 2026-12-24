@@ -3834,8 +3834,11 @@ ADR 0016.
   its latest external checkpoint (lost acknowledged entries) before the service opens for writes.
 - **Erasure survives a restore.** Base backups and WAL are kept at most 30 days, the erasure window of ADR 0016, so
   an erased text leaves the backups within it. A restore re-applies every `member.erased` entry of each
-  organization chain (the erasure procedure above) before the service opens for writes; the monthly drill erases a
-  canary member and checks the restored copy after that step.
+  organization chain (the erasure procedure above) with `baton-server erasures reapply`, and the service opens for
+  writes only when no line answers `last admin` (fixed with `baton-server admins add`) or `failed`. A `held` line,
+  a member under a legal hold, may wait: the member is deactivated already, and only the erasure runs once the hold
+  ends. The list is deleted from the server host once the command exits 0 (while `held` lines wait, after the run
+  that follows the hold). The monthly drill erases a canary member and checks the restored copy after that step.
 - **Revocations survive a restore.** Next, `deploy/postgres/revocations.sql` lists, from a database that still holds
   the journal past the restored moment, the token, device and delegation revocations, the deactivations, the lowered
   roles and the connector watermarks recorded from an hour before it, and `baton-server revocations reapply` applies
