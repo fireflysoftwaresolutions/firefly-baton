@@ -97,8 +97,8 @@ the chat board in v1 (R57.11): a reader who asks for it gets a link to the conso
 
 **Documents, datasets and questions** (R43, R46.3). A chat or Cowork session claims document sections, cell ranges,
 slides, dataset tables and partitions, questions and topics, so the pills name the part as a person does (**3 Fees by
-country**, `sales.orders`, `question:eu-fees-de`) and the popover and the accessible name give the document, the kind,
-**advisory** and the lease. The lapse time of each claim comes from its own `lease_end` (ADR 0040):
+country**, **Dataset: sales.orders**, **Question: eu-fees-de**), and the popover and the accessible name give the
+document, the kind, **advisory**, and the lease. The lapse time of each claim comes from its own `lease_end` (ADR 0040):
 
 | Claim held by a chat or Cowork session | Said in its popover and accessible name |
 | --- | --- |
@@ -133,9 +133,9 @@ EU fee launch first: Lea in Claude Desktop, inline at 480 to 760 px (the prototy
 │ ● (BO🤖) Ben Okafor · Claude Cowork         Fact check, step 6 of 8           │
 │      EU fee benchmarks                                                        │
 │ ● (BO🤖) Ben Okafor · Codex on ben-xps      Recompute EU volumes on v13       │
-│      sales.orders  (🔒 sales.orders) (⧗ 3 Fees by country)                    │
+│      sales.orders  (🔒 Dataset: sales.orders) (⧗ 3 Fees by country)           │
 │ ● (AR🤖) Ana Ruiz · Claude in claude.ai     Rechecks DE and FR fees for step 6 │
-│      EU fee benchmarks  (🔒 question:eu-fees-de) (3 findings)                 │
+│      EU fee benchmarks  (🔒 Question: eu-fees-de) (3 findings)                │
 │ ○ (AR🤖) Ana Ruiz · Claude Code on ana-mbp  No activity for 18 min            │
 │ ◌ (CL🤖) Cara Lind · Claude Code on the web  Its claim lapses at 10:43        │
 └───────────────────────────────────────────────────────────────────────────────┘
@@ -148,7 +148,7 @@ Ben in Cowork, a handoff of a section (states `ben` and `ben-accepted`):
 │ 1 thing waits for you: a handoff from Lea Park                                │
 │ │ [✉] Handoff from Lea Park                                                  │ │
 │ │     Lea Park · Claude Cowork, ends at 01:50                                │ │
-│ │ (🔒 3 Fees by country) (🔒 question:eu-fees-de)                            │ │
+│ │ (🔒 3 Fees by country) (🔒 Question: eu-fees-de)                           │ │
 │ │ “DE and NL are drafted; FR waits for a current source.”                    │ │
 │ │ Give the claims to                                                         │ │
 │ │ (•) This Cowork session — active now, and it works on documents            │ │
@@ -156,9 +156,10 @@ Ben in Cowork, a handoff of a section (states `ben` and `ben-accepted`):
 │ │ [Accept handoff]  Decline…                                                 │ │
 ```
 
-After accepting, the card leaves, a success line says **Accepted. This Cowork session holds 3 Fees by country and
-`question:eu-fees-de`.**, the context line reads **Nothing waits for you; your Cowork session holds 3 Fees by country
-now**, the pills appear under **You · Claude Cowork, this chat**, and focus moves to the Who works here heading.
+After accepting, the card leaves, a success line says **Accepted. Your Cowork session holds EU fee report.docx › 3
+Fees by country and Question: eu-fees-de now.**, the context line reads **Nothing waits for you; your Cowork session
+holds 3 Fees by country now**, the pills appear under **You · Claude Cowork, this chat**, and focus moves to the Who
+works here heading.
 
 Payments second, for the code journeys (states `pay` and `pay-chat-only`): a conflict card (**Ben holds a file your
 agent asked for**, the pill `src/**/*.sql`, **Ask Ben to hand it over**, **Wait**) and Ana's handoff of Refunds API with
@@ -185,7 +186,7 @@ member presses, and the host's prompt is the confirmation.
 | Hand it over | Someone waits for your claim | `baton_handoff` with `receiver` the waiter (or the person who asked) and `claims` that claim; the claim keeps its holder until they accept, and the card leaves while the handoff carries it | **Ben gets 3 Fees by country after accepting the handoff. This Cowork session keeps it until then.** | **Handed over. Ben Okafor gets 3 Fees by country after accepting.** |
 | Not yet | Someone waits for your claim and asked for it: only with an open request (`waiting_for_me[].request`) | `baton_answer` on that request, with `text` | Opens a field in place, labeled **Answer to Ben** and prefilled **Not yet: I still need 3 Fees by country. I will hand it over when I reach a stopping point.** (1 to 2,000 characters), with **Send not yet** and **Cancel** | **Answered Ben: not yet. Ben stays first in line.** The card folds to one line while the same request is answered: **Ben waits for 3 Fees by country. You answered at 10:44: “Not yet: …”** with a quiet **Hand it over** |
 | Wait | Your conflict | none: the reader's waiting claim (`my_waits`) is the wait | — | **Waiting. Your agent keeps its place in line.** The card folds to one line: **Ben holds a file your agent asked for. You are first in line.** with a quiet **Ask Ben to hand it over** |
-| Accept handoff | Handoff | `baton_handoff_respond` `accept` with `session`, the session picked (D63, D66, R35.12) | **Give the claims to** and the outcome line, as the console's [Where accepted claims go](console.md#where-accepted-claims-go): the reader's live sessions in the project, coding sessions first, the latest active coding session preselected; **This chat** can be picked, never preselected for git paths (D71; for claims that are not git paths it is preselected when no coding session is live, D93), with **They end 10 minutes after this chat's last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets `src/api/users.py`.**; with no coding session live, **Your next coding session in Payments** is preselected and the claims park (R35.13) | **Accepted. This Cowork session holds 3 Fees by country and question:eu-fees-de now.** (in Payments: **Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now.** (parked: **Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments.**)). The handoff leaves; the claims appear under the session that got them, or as parked under You |
+| Accept handoff | Handoff | `baton_handoff_respond` `accept` with `session`, the session picked (D63, D66, R35.12) | **Give the claims to** and the outcome line, as the console's [Where accepted claims go](console.md#where-accepted-claims-go): the reader's live sessions in the project, coding sessions first, the latest active coding session preselected; **This chat** can be picked, never preselected for git paths (D71; for claims that are not git paths it is preselected when no coding session is live, D93), with **They end 10 minutes after this chat's last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets `src/api/users.py`.**; with no coding session live, **Your next coding session in Payments** is preselected and the claims park (R35.13) | **Accepted. Your Cowork session holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.** (in Payments: **Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now.** (parked: **Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments.**)). The handoff leaves; the claims appear under the session that got them, or as parked under You |
 | Decline… | Handoff | `baton_handoff_respond` `decline` with `reason` | Opens a reason field in place (10 to 2,000 characters), labeled **Why are you declining? Ana sees this.**, the computed consequence (**Ana's session is live, so the claims go back to it. Ben Okafor keeps waiting behind her.**) and **Decline handoff** | **Declined. The claims went back to Ana Ruiz's session.** |
 | Release | Your own claim | `baton_release` with the claim's fencing token | — (the host's prompt is enough for a release of one's own) | **Released 2 Market size.** and the pill leaves; if someone waited: **Released 3 Fees by country. Ben Okafor holds it now.** (in Payments: **Released docs/architecture.md. Ben Okafor still shares it.**) |
 | Ask … to hand it over | Your conflict; another person's claim (its row menu) | `baton_request_handoff` with `text` | Opens a message field prefilled **Could you hand sales.orders to me when you reach a stopping point?** (in Payments: **Could you hand src/ledger/0043_export_cursor.sql to me…**) (1 to 2,000 characters) and **Send request**. A claim already in a handoff cannot be asked for, so the button is absent there | **Asked Ben Okafor. You hear back in this chat and in your baton inbox.** |
@@ -232,7 +233,7 @@ never says it told anyone.
 | Approvals did not load | `baton_inbox` failed while `baton_board` answered | Nothing about approvals is shown or counted; the next read is in 60 seconds. The rest of the board is unchanged |
 | Handoff, no coding session live | The reader's only live session in the project is this chat | The context line: **1 thing waits for you: a handoff from Ana Ruiz**. **Give the claims to** preselects **Your next coding session in Payments** (**You have no coding session live. baton parks the claims for you until 18:42.**); **This chat** is the other choice |
 | Handoff of documents and questions (D93) | A handoff that carries no git path, the reader's latest live session is this Cowork session | **This Cowork session** is preselected; the line says the claims last 60 minutes after its last call (Ben's board above) |
-| After accepting a handoff of documents (Ben) | `baton_handoff_respond` answered and the next `baton_board` came back | The handoff card is gone; the context line reads **Nothing waits for you; your Cowork session holds 3 Fees by country now** with the success line **Accepted. This Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now.** above Who works here; the two bars show first under This Cowork session, **new from Lea Park** after their lease; focus moves to the Who works here heading |
+| After accepting a handoff of documents (Ben) | `baton_handoff_respond` answered and the next `baton_board` came back | The handoff card is gone; the context line reads **Nothing waits for you; your Cowork session holds 3 Fees by country now** with the success line **Accepted. Your Cowork session holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.** above Who works here; the two bars show first under This Cowork session, **new from Lea Park** after their lease; focus moves to the Who works here heading |
 | Mixed handoff, only this chat live (D96, AC-260) | A handoff with a git path and a document part | **Split them** is preselected: the git path parks for the next coding session, the part goes to this chat; **This chat** (all of them) is the other choice |
 | A project without a repository | EU fee launch | Session lines have no branch slot; the empty state: **No one is working in EU fee launch right now.** **Ask Claude to claim a section for you, like 'claim 3 Fees by country in EU fee report.docx'.** |
 | No project | The session has no project and none was given | **Which project?** **Ask for a project's board, such as 'show the baton board for EU fee launch'.** |
