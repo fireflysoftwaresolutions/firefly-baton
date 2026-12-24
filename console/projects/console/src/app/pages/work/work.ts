@@ -39,7 +39,7 @@ import {AddItemDialog, type AddedItem} from '../../ui/add-item/add-item-dialog';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
 import {TimeControlButton} from '../../ui/time-control';
 import {rememberColumns, rememberedColumns} from './board-columns';
-import {DEFAULT_COLUMNS, allCards, cardsOf, columnsFrom, columnsOf, columnsParam, hiddenColumns, hiddenNote, kindOf, lanesOf, shortDate, workContext} from './work-model';
+import {DEFAULT_COLUMNS, allCards, assigneeWords, cardsOf, columnsFrom, columnsOf, columnsParam, hiddenColumns, hiddenNote, kindOf, lanesOf, shortDate, workContext} from './work-model';
 import {givePeople, giveTeams, type GiveSources} from './give-choices';
 import {WorkTabs} from './work-tabs';
 
@@ -442,7 +442,10 @@ export class WorkPage {
       request.responsible = this.assigneeOf(lane);
       if (card.responsible && request.responsible !== null) {
         const name = lane?.label ?? 'them';
-        needsReason ??= {heading: `Give “${card.title}” to ${name}?`, lead: `${card.responsible.member?.display_name ?? 'The team'} is told, with your reason.`, label: 'Why, shown to the people it changes', action: `Give it to ${name}`};
+        const holder = card.responsible.member?.display_name ?? 'The team';
+        needsReason ??= this.isReaderLane(lane)
+          ? {heading: `Take “${card.title}”?`, lead: `${holder} is told, with your reason. If you may not give it to yourself, it becomes your request to take it.`, label: 'Why, shown to the people it changes', action: 'Take it'}
+          : {heading: `Give “${card.title}” to ${name}?`, lead: `${holder} is told, with your reason.`, label: 'Why, shown to the people it changes', action: `Give it to ${name}`};
       }
     }
     if (needsReason) {
@@ -462,6 +465,11 @@ export class WorkPage {
     this.reasonDialog()?.close();
     this.pending.set(null);
     void this.send(pending.move, request);
+  }
+
+  /** The reader's own lane: a move into it takes the work, or asks to take it. */
+  private isReaderLane(lane: Board['lanes'][number] | undefined): boolean {
+    return lane?.kind === 'person' && !!lane.holder?.member && lane.holder.member.id === this.readerId();
   }
 
   private assigneeOf(lane: Board['lanes'][number] | undefined): AssigneeWrite | null {
@@ -488,6 +496,17 @@ export class WorkPage {
     });
     try {
       const answer = await firstValueFrom(this.api.post('/v1/items/{itemId}:move', {path: {itemId: move.card.id}, body: request, idempotencyKey: newIdempotencyKey()}));
+      // A move into the reader's own lane that the assignment rule does not allow opened a take request instead: the
+      // card stays where it was, marked, and the toast names who decides.
+      if (answer.take_request) {
+        const holder = allCards(before).find((one) => one.id === move.card.id)?.responsible;
+        this.board.set(this.replace(before, answer.card));
+        const to = answer.take_request.to;
+        const decider = to.member?.display_name ?? to.team?.name ?? 'The one who answers for it';
+        const until = holder ? `it stays with ${assigneeWords(holder)}` : 'nobody has it';
+        this.toasts.show(`You asked to take “${move.card.title}”. ${decider} decides; until then ${until}.`);
+        return;
+      }
       const after = this.board();
       if (after) this.board.set(this.replace(after, answer.card));
       const warning = answer.warnings.find((one) => one.code === 'over_wip_limit')?.text;

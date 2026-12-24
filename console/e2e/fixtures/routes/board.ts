@@ -192,6 +192,30 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
     if (request.responsible !== undefined) {
       const lock = lockOf(card.id) ?? (other?.lock ? other.lock.holder.display_name.split(' ')[0] : null);
       if (lock) return (problem(409, 'item-locked', {detail: `${lock} is working on it: ask for a handoff instead.`}), true);
+      // A contributor who moves someone else's card into their own lane may not assign it to themselves: the move
+      // opens a request to take it, which Lea decides as EU fee launch's maintainer, and the card stays where it was.
+      const self = members[reader].id;
+      if (!other && reader !== 'lea' && request.responsible?.member === self && card.responsible?.member && card.responsible.member.id !== self) {
+        const asked = {...card, take_requested: true, take_requested_by: ref(reader)};
+        workState.cards = workState.cards.map((one) => (one.id === card.id ? {...one, take_requested_by: ref(reader)} : one));
+        const takeRequest = {
+          id: `req_take_${card.id}`,
+          kind: 'take',
+          project: LAUNCH,
+          subject: `item:${card.id}`,
+          run: null,
+          from: {member: ref(reader), agent: null},
+          to: {member: ref('lea'), team: null, agent: null},
+          text: {text: (request as {assignment_reason?: string}).assignment_reason ?? ''},
+          due_at: '2026-12-22T09:42:05Z',
+          state: 'open',
+          created_at: '2026-12-21T09:42:05Z',
+          version: 1,
+          take: {unit: `item:${card.id}`, for: 'person', decider_basis: 'maintainer', passed_over: []},
+        };
+        json(200, {item: {id: card.id}, card: asked, take_request: takeRequest, warnings: []});
+        return true;
+      }
       const to = request.responsible;
       const person = to?.member ? (Object.keys(members) as Person[]).find((one) => members[one].id === to.member) : undefined;
       next.responsible = !to ? null : to.team ? assignee({team: 'payments'}) : person ? assignee({person}) : card.responsible;

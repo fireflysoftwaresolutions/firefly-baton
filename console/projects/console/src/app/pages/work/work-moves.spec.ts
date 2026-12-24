@@ -41,7 +41,23 @@ const card = (id: string, title: string, holder: typeof ben, extra: Partial<Boar
   ...extra,
 });
 const doc3 = card('DOC-3', 'Fee table summary', ben);
-const dat5 = card('DAT-5', 'DE fee volumes', cara, {type: 'analysis', source: {id: 'src_o', kind: 'dataset', name: 'sales.orders'}, accountable: person(lea)} as Partial<BoardCard>);
+const dat5 = card('DAT-5', 'DE fee volumes', cara, {type: 'analysis', source: {id: 'src_o', kind: 'dataset', name: 'sales.orders'}});
+/** Ben's request to take DAT-5, which Lea decides because she answers for it (MoveResult.take_request). */
+const takeDat5 = {
+  id: 'req_01jfb0q4z6x8n2m4k6h8g0f2t5',
+  kind: 'take',
+  project: 'prj_eu',
+  subject: 'item:DAT-5',
+  run: null,
+  from: {member: ben, agent: null},
+  to: {member: lea, team: null, agent: null},
+  text: {text: 'I have the DE volumes open'},
+  due_at: '2026-12-22T09:42:05Z',
+  state: 'open',
+  created_at: '2026-12-21T09:42:05Z',
+  version: 1,
+  take: {unit: 'item:DAT-5', for: 'person', decider_basis: 'accountable', passed_over: []},
+};
 
 const STATES: BoardCard['state'][] = ['ready', 'in_progress', 'blocked', 'in_review', 'done'];
 const LABELS: Record<string, string> = {ready: 'Ready', in_progress: 'In progress', blocked: 'Blocked', in_review: 'In review', done: 'Done'};
@@ -176,7 +192,7 @@ describe('WorkPage moves', () => {
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Moved “Fee table summary” to Blocked.');
   });
 
-  it('gives a card dragged to another person’s lane to that person, with the reason, and sends no transition (AC-313 (in part: a move into the mover’s own lane))', async () => {
+  it('gives a card dragged to another person’s lane to that person, with the reason, and sends no transition (AC-313 (in part: the journal entry and notice, which the server makes))', async () => {
     const {fixture, element, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), lea);
     await drag('DOC-3', 'Ready, Cara Lind');
     // Ben has it: the board asks first, naming who is told.
@@ -192,6 +208,26 @@ describe('WorkPage moves', () => {
     });
     expect(sent).toEqual({base_version: 3, responsible: {member: 'mbr_cara'}, assignment_reason: 'Cara has the DE figures'});
     expect(placeOf('DOC-3')).toBe('Ready, Cara Lind');
+  });
+
+  it('asks to take a card dragged into the mover’s own lane, leaves it in its lane marked, and says who decides (AC-313 (in part: the journal entry and notice, which the server makes))', async () => {
+    const {fixture, element, cardEl, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), ben);
+    await drag('DAT-5', 'Ready, Ben Okafor (you)');
+    // Cara has it: Ben asks to take it, with his reason, which baton turns into a take request when he may not assign it.
+    const dialog = element.querySelector('bt-reason-dialog dialog[open]')!;
+    expect(visibleText(dialog.querySelector('h1'))).toBe('Take “DE fee volumes”?');
+    expect(moves()).toEqual([]);
+    await giveReason('I have the DE volumes open');
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...dat5, take_requested: true, take_requested_by: ben}, take_request: takeDat5, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 3, responsible: {member: 'mbr_ben'}, assignment_reason: 'I have the DE volumes open'});
+    // The request changes nobody's work: the card is back in Cara's lane, marked, and the toast names who decides.
+    expect(placeOf('DAT-5')).toBe('Ready, Cara Lind');
+    expect(visibleText(cardEl('DAT-5'))).toContain('Ben asks to take');
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('You asked to take “DE fee volumes”. Lea Park decides; until then it stays with Cara Lind.');
   });
 });
 
