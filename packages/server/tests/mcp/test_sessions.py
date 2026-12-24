@@ -305,3 +305,30 @@ async def test_a_device_token_naming_its_direct_session_is_refused_and_its_agent
     assert (answer["slug"], answer["status"]) == ("forbidden", 403)
     assert answer["detail"].startswith("A direct session is the person's own, not an agent's")
     assert not posted.is_error, text_of(posted)
+
+
+async def test_a_status_posted_at_mcp_in_a_session_the_cli_started_is_journaled_mcp_device(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """An entry carries the trust of the call that wrote it (events.md "Trust levels", D752): the session started
+    with the device token over the server's own start, the status was posted through baton_status_post."""
+    token = await issue(organization)
+    session = await start_session(token, organization)
+    async with connected(application.url, token, MODERN) as client:
+        posted = await client.call_tool(
+            "baton_status_post", {"session": encode("ses", session), "text": "Drafting the Q3 summary"}
+        )
+    assert not posted.is_error, text_of(posted)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        started = await connection.fetchval(
+            "SELECT trust FROM sessions WHERE org_id = $1 AND id = $2", organization.id, session
+        )
+        trusts = await connection.fetch(
+            "SELECT trust FROM journal_entries WHERE org_id = $1 AND type = 'status.posted'", organization.id
+        )
+    assert started != "mcp_device"
+    assert [row["trust"] for row in trusts] == ["mcp_device"]

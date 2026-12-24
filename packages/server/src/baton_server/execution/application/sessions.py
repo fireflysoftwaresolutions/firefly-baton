@@ -196,6 +196,9 @@ class SessionService(ConsoleSessionStarter):
 
     @staticmethod
     def attribution_of(session: Session, trust: TrustLevel | None = None) -> Attribution:
+        """Who wrote in the session's name: its member, agent, device and session, with ``trust``, the writing call's
+        (contracts/events.md "Trust levels", D752: a write at ``/mcp`` is ``mcp_device`` in a session the hooks
+        started); the session's starting trust only for the session's own start."""
         return Attribution(
             org_id=session.org_id,
             trust=trust or session.trust,
@@ -286,11 +289,11 @@ class SessionService(ConsoleSessionStarter):
 
         async def write() -> None:
             await self._sessions.add(session)
-            await self._record(session, events, self.attribution_of(session))
+            await self._record(session, events, self.attribution_of(session, principal.trust))
 
-        adoption = await self._written(session, write)
+        adoption = await self._written(session, write, principal.trust)
         if adoption is not None and adoption.remaining:
-            await self._adopt_after_commit(session, tell=False)
+            await self._adopt_after_commit(session, principal.trust, tell=False)
         token = await self._issue(principal, session)
         return StartedSession(session, token, False, project, adoption)
 
@@ -356,13 +359,15 @@ class SessionService(ConsoleSessionStarter):
             raise ValidationFailed("No such source.", errors=[("/place/source", "unknown source")])
         return ref
 
-    async def _written(self, session: Session, write: Callable[[], Awaitable[None]]) -> Adoption | None:
+    async def _written(
+        self, session: Session, write: Callable[[], Awaitable[None]], trust: TrustLevel
+    ) -> Adoption | None:
         """Write the session row, after the park key and the parked claims' scope locks when the session adopts
-        them (P16: the lock order puts every advisory lock before a row lock)."""
+        them (P16: the lock order puts every advisory lock before a row lock); ``trust`` is the calling write's."""
         if self._adoption is None:
             await write()
             return None
-        return await self._adoption.adopt(session, self.attribution_of(session), write)
+        return await self._adoption.adopt(session, self.attribution_of(session, trust), write)
 
     async def _resume(
         self,
@@ -382,21 +387,22 @@ class SessionService(ConsoleSessionStarter):
 
         async def write() -> None:
             await self._sessions.save(session)
-            await self._record(session, events, self.attribution_of(session))
+            await self._record(session, events, self.attribution_of(session, principal.trust))
 
-        adoption = await self._written(session, write)
+        adoption = await self._written(session, write, principal.trust)
         if adoption is not None and adoption.remaining:
-            await self._adopt_after_commit(session, tell=False)
+            await self._adopt_after_commit(session, principal.trust, tell=False)
         return StartedSession(session, await self._issue(principal, session), True, project, adoption)
 
-    async def _adopt_after_commit(self, session: Session, *, tell: bool) -> None:
+    async def _adopt_after_commit(self, session: Session, trust: TrustLevel, *, tell: bool) -> None:
         """P16's later batches, once the calling unit commits (claims.md P16): the scopes a start left beyond its 50,
-        or every parked claim of a session back from stale, which ``tell`` announces with a session notice. A failure
-        there is logged by pyfly and never undoes the start or the beat."""
+        or every parked claim of a session back from stale, which ``tell`` announces with a session notice; journaled
+        with the trust of the call that started them. A failure there is logged by pyfly and never undoes the start
+        or the beat."""
         adoption = self._adoption
         if adoption is None or session.member_id is None or session.project_id is None:
             return
-        attribution = self.attribution_of(session)
+        attribution = self.attribution_of(session, trust)
 
         async def told(batch: Adoption) -> None:
             if batch.claims:
@@ -706,9 +712,9 @@ class SessionService(ConsoleSessionStarter):
             checked = await self._place_in(principal, place, session.project_id)
             events.extend(session.change_place(checked))
         await self._sessions.heartbeat(session)
-        await self._record(session, events, self.attribution_of(session))
+        await self._record(session, events, self.attribution_of(session, principal.trust))
         if was_stale and session.state is not SessionState.STALE:
-            await self._adopt_after_commit(session, tell=True)
+            await self._adopt_after_commit(session, principal.trust, tell=True)
         return session
 
     async def work_of(self, session: Session) -> SessionWork | None:
@@ -746,7 +752,7 @@ class SessionService(ConsoleSessionStarter):
         session = await self.acting(principal, session_id)
         events = session.change_hooks_state(hooks_state)
         await self._sessions.save(session)
-        await self._record(session, events, self.attribution_of(session))
+        await self._record(session, events, self.attribution_of(session, principal.trust))
         return session
 
     # -- end ---------------------------------------------------------------------------------------------------------
@@ -1019,7 +1025,7 @@ class SessionService(ConsoleSessionStarter):
             scope_patterns=scope_patterns,
         )
         await self._lanes.add(lane)
-        await self._record(session, [event], self.attribution_of(session))
+        await self._record(session, [event], self.attribution_of(session, principal.trust))
         return lane
 
     async def end_lane(
@@ -1032,7 +1038,7 @@ class SessionService(ConsoleSessionStarter):
         await self.refuse_marked_viewer(principal, session.project_id)
         event = lane.end(now=await self._clock.now(), outcome=outcome)
         await self._lanes.save(lane)
-        await self._record(session, [event], self.attribution_of(session))
+        await self._record(session, [event], self.attribution_of(session, principal.trust))
         return lane
 
     async def end_lane_by_host(
@@ -1043,7 +1049,7 @@ class SessionService(ConsoleSessionStarter):
             return None
         event = lane.end(now=await self._clock.now(), outcome=outcome)
         await self._lanes.save(lane)
-        await self._record(session, [event], self.attribution_of(session))
+        await self._record(session, [event], self.attribution_of(session, principal.trust))
         return lane
 
     async def post_status(self, principal: Principal, session_id: uuid.UUID, text: str) -> StatusBlock:
@@ -1060,7 +1066,7 @@ class SessionService(ConsoleSessionStarter):
             now=await self._clock.now(),
         )
         await self._statuses.add(block)
-        await self._record(session, [event], self.attribution_of(session))
+        await self._record(session, [event], self.attribution_of(session, principal.trust))
         return block
 
     async def write_log_line(
