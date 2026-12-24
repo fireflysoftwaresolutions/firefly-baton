@@ -1,9 +1,10 @@
 """A playbook run's pinned procedure and the stored facts its criteria are decided from (ADR 0034).
 
-``Procedures`` reads the version a run pins from the registry (a reference never changes, so each replica keeps the
-versions it read, ADR 0038), and a step's facts from the ledger (its results, the checks on them, its approvals and
-uncited findings) and coordination (the kinds of the claims its session holds). The domain's
-``execution.domain.procedures`` decides what the step still needs from them.
+``Procedures`` reads the version a run pins from the registry and the template version of the item the run serves
+(a reference never changes, so each replica keeps the versions it read, ADR 0038), joins the template's requirements
+into the steps where they can hold (decision 4, D760), and reads a step's facts from the ledger (its results, the
+checks on them, its approvals and uncited findings) and coordination (the kinds of the claims its session holds). The
+domain's ``execution.domain.procedures`` decides what the step still needs from them.
 """
 
 from __future__ import annotations
@@ -15,7 +16,12 @@ from typing import Final
 
 from pyfly.container import service
 
-from baton_server.execution.application.ports import CoordinationGateway, LedgerGateway, PlaybookRegistry
+from baton_server.execution.application.ports import (
+    CoordinationGateway,
+    ItemDirectory,
+    LedgerGateway,
+    PlaybookRegistry,
+)
 from baton_server.execution.domain.procedures import (
     NO_OPEN_CLAIMS,
     RESULTS_PRESENT,
@@ -24,6 +30,7 @@ from baton_server.execution.domain.procedures import (
     ResultFact,
     StepDefinition,
     StepFacts,
+    TemplateRequirements,
 )
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.ledger.application.api import EvidenceApproval
@@ -50,27 +57,61 @@ def approvals_given(approvals: Sequence[EvidenceApproval], since: dt.datetime | 
 
 @service
 class Procedures:
-    def __init__(self, registry: PlaybookRegistry, ledger: LedgerGateway, coordination: CoordinationGateway) -> None:
+    def __init__(
+        self,
+        registry: PlaybookRegistry,
+        ledger: LedgerGateway,
+        coordination: CoordinationGateway,
+        items: ItemDirectory,
+    ) -> None:
         self._registry = registry
         self._ledger = ledger
         self._coordination = coordination
+        self._items = items
         self._versions: dict[tuple[uuid.UUID, str], Procedure] = {}
+        self._templates: dict[tuple[uuid.UUID, str], TemplateRequirements] = {}
+        self._joined: dict[tuple[uuid.UUID, str, str], Procedure] = {}
 
-    async def of(self, run: ProgressRun) -> Procedure | None:
-        """The version the run is pinned to, withdrawn or not (D114); None for a run without a playbook."""
+    def _keep[K, V](self, cache: dict[K, V], key: K, value: V) -> V:
+        if len(cache) >= CACHED_VERSIONS:
+            cache.clear()
+        cache[key] = value
+        return value
+
+    async def pinned(self, run: ProgressRun) -> Procedure | None:
+        """The version the run is pinned to, withdrawn or not (D114), as the playbook states it; None for a run
+        without a playbook. Its transitions are the run's; what its steps need is ``of``'s."""
         if run.playbook_ref is None:
             return None
         key = (run.org_id, run.playbook_ref)
         found = self._versions.get(key)
+        return found or self._keep(self._versions, key, await self._registry.pinned(run.org_id, run.playbook_ref))
+
+    async def of(self, run: ProgressRun) -> Procedure | None:
+        """The pinned version with the requirements of the template the run's item follows now joined into its steps
+        (D760); the version as it is for a run that serves no item or an item without a template."""
+        procedure = await self.pinned(run)
+        if procedure is None or run.item_id is None:
+            return procedure
+        template_ref = (await self._items.template_refs(run.org_id, [run.item_id])).get(run.item_id)
+        if template_ref is None:
+            return procedure
+        key = (run.org_id, procedure.ref, template_ref)
+        found = self._joined.get(key)
         if found is None:
-            found = await self._registry.pinned(run.org_id, run.playbook_ref)
-            if len(self._versions) >= CACHED_VERSIONS:
-                self._versions.clear()
-            self._versions[key] = found
+            template = self._templates.get((run.org_id, template_ref))
+            if template is None:
+                template = self._keep(
+                    self._templates,
+                    (run.org_id, template_ref),
+                    await self._registry.item_template(run.org_id, template_ref),
+                )
+            found = self._keep(self._joined, key, procedure.joined(template))
         return found
 
     async def definition(self, run: ProgressRun, step: Step) -> StepDefinition | None:
-        """The playbook step a run step instantiates; None for a step without one."""
+        """The playbook step a run step instantiates, with what the item's template adds to it; None for a step
+        without one."""
         if step.definition_key is None:
             return None
         procedure = await self.of(run)

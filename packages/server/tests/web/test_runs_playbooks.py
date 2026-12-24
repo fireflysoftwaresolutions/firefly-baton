@@ -366,6 +366,29 @@ def test_market_research_collects_and_extracts_only_after_the_optional_steps_its
     assert answer(move(client, bens, "extract", "start", who="ben"), "transitionStep", 200)["state"] == "running"
 
 
+def test_extracting_from_named_sources_answers_one_instance_per_source(world: Slice, client: PyFlyTestClient) -> None:
+    """D761: "extract findings with citations" runs once per source; the start names the sources, and every other
+    move that names parts answers 422 at /parts."""
+    done = (StepState.DONE, "done")
+    run = answer(start(client, session_of(client)), "startPlaybookRun", 201)
+    arrange(world, run, frame=done, collect=done, **{"plan-sources": done, "screen": done})
+
+    first = answer(
+        move(client, run, "extract", "start", parts=["Pricing pages", "Merchant forums"]), "transitionStep", 200
+    )
+
+    assert (first["instance"], first["part"], first["state"]) == (1, "Pricing pages", "running")
+    read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
+    extracts = [found for found in read["steps"] if found["definition_key"] == "extract"]
+    assert [(found["instance"], found["part"], found["state"]) for found in extracts] == [
+        (1, "Pricing pages", "running"),
+        (2, "Merchant forums", "pending"),
+    ]
+    assert all(found["part"] is None for found in read["steps"] if found["definition_key"] != "extract")
+    closing = move(client, run, "extract", "close", glyph="✓", text="Six findings", parts=["Pricing pages"])
+    assert [error["pointer"] for error in answer(closing, "transitionStep", 422)["errors"]] == ["/parts"]
+
+
 def test_a_skipped_step_answers_its_reason_with_its_author(client: PyFlyTestClient) -> None:
     """R28.3: a step skipped at the start says why and who skipped it; reopened, it no longer does."""
     reason = "The corpus EU fee benchmarks was planned before the run."

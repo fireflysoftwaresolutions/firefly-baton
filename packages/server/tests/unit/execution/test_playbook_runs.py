@@ -17,7 +17,7 @@ from baton_server.execution.application.procedures import approvals_given
 from baton_server.execution.domain.sessions import EndReason
 from baton_server.execution.domain.work import ProgressRun, RunState, StepState
 from baton_server.identity.application.api import Agent
-from baton_server.ledger.application.api import EvidenceApproval, EvidenceResult, StepEvidence
+from baton_server.ledger.application.api import EvidenceApproval, EvidenceCheck, EvidenceResult, StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
@@ -491,3 +491,113 @@ def test_approvals_count_by_member_since_the_step_started_and_after_the_newest_r
     assert given(("approved", BEN, 30), ("approved", BEN, 20), ("approved", ANA, 15)) == 2
     assert given(("approved", BEN, 30), ("rejected", ANA, 20), ("approved", ANA, 15)) == 1
     assert given(("approved", BEN, 30), ("approved", ANA, 5)) == 1
+
+
+# -- the item template's requirements, one instance per part, an approval nobody can give ------------------------------
+
+RESEARCH_ITEM = "RS-ihu5cyodam50"
+REPORT_BY_CHAPTER: dict[str, Any] = {
+    "ref": "baton:playbook/report-by-chapter@1",
+    "name": "report-by-chapter",
+    "title": "A report written chapter by chapter",
+    "start": "outline",
+    "steps": [
+        {
+            "key": "outline",
+            "name": "Outline the report",
+            "performer": {"role": "contributor"},
+            "checks": [],
+            "transitions": [{"on": "done", "to": "chapters"}],
+        },
+        {
+            "key": "chapters",
+            "name": "Write a chapter",
+            "performer": {"role": "contributor"},
+            "instances": "many",
+            "checks": [],
+            "entry_criteria": [{"type": "step_closed", "step": "outline"}],
+            "transitions": [{"on": "done", "to": "end"}],
+        },
+    ],
+}
+
+
+async def by_chapter(world: World, *parts: str) -> tuple[Principal, ProgressRun]:
+    world.playbooks_registry.documents[REPORT_BY_CHAPTER["ref"]] = REPORT_BY_CHAPTER
+    principal, run = await started(world, "report-by-chapter")
+    await close(world, principal, run, "outline", text="Three chapters agreed")
+    first = step_of(run, "chapters")
+    await world.runs.transition_step(principal, run.id, first.id, "start", parts=parts)
+    return principal, await world.runs.run(principal, run.id)
+
+
+async def test_a_run_of_an_item_holds_its_step_to_the_item_templates_requirements() -> None:
+    world = World()
+    world.items.add(RESEARCH_ITEM, PROJECT.project_id, template="baton:item-type/research@1")
+    principal, run = await started(world, "single-step", item=RESEARCH_ITEM)
+    work = step_of(run, "work")
+    finding = EvidenceResult(uuid.uuid4(), "finding", "recorded")
+    world.ledger.evidence[work.id] = StepEvidence(results=(finding,))
+    error = await refused(ProblemType.EXIT_CRITERIA_UNMET, close(world, principal, run, "work"))
+    assert error.extensions["missing"] == ["1 passed fact_check check on finding by someone independent"]
+    checked = EvidenceCheck(uuid.uuid4(), "fact_check", finding.id, passed=True, independent=True)
+    world.ledger.evidence[work.id] = StepEvidence(results=(finding,), checks=(checked,))
+    assert (await close(world, principal, run, "work")).state is StepState.DONE
+    assert (await world.runs.run(principal, run.id)).state is RunState.DONE
+
+
+async def test_a_step_started_with_parts_runs_one_instance_per_part_and_the_run_ends_after_the_last() -> None:
+    world = World()
+    principal, run = await by_chapter(world, "Market size", "Pricing")
+    first, second = (step for step in run.steps if step.definition_key == "chapters")
+    assert first.part is not None
+    assert (first.instance, first.state, first.part.text) == (1, StepState.RUNNING, "Market size")
+    assert (second.number, second.instance, second.state) == (3, 2, StepState.PENDING)
+    assert second.part is not None
+    assert second.part.text == "Pricing"
+    assert second.assignee_member_id == first.assignee_member_id == ANA
+    (added,) = [entry for entry in journal(world, "step.added") if entry.get("part_text")]
+    assert (added["number"], added["instance"], added["part_text"]) == (3, 2, str(second.part.text_id))
+    await close(world, principal, run, "chapters", text="Market size written")
+    run = await world.runs.run(principal, run.id)
+    assert (run.state, run.step(second.id).state) == (RunState.RUNNING, StepState.PENDING)
+    await world.runs.transition_step(principal, run.id, second.id, "start")
+    await world.runs.transition_step(principal, run.id, second.id, "close", glyph="✓", text="Pricing written")
+    assert (await world.runs.run(principal, run.id)).state is RunState.DONE
+
+
+async def test_parts_are_named_only_by_the_start_of_a_step_of_instances_many() -> None:
+    world = World()
+    world.playbooks_registry.documents[REPORT_BY_CHAPTER["ref"]] = REPORT_BY_CHAPTER
+    principal, run = await started(world, "report-by-chapter")
+    outline = step_of(run, "outline")
+    with pytest.raises(ValidationFailed) as one:
+        await world.runs.transition_step(principal, run.id, outline.id, "start", parts=("Intro",))
+    assert one.value.extensions["errors"] == [{"pointer": "/parts", "message": "a step of instances one"}]
+    assert outline.state is StepState.PENDING
+    await world.runs.transition_step(principal, run.id, outline.id, "start")
+    with pytest.raises(ValidationFailed) as closing:
+        await world.runs.transition_step(
+            principal, run.id, outline.id, "close", glyph="✓", text="Outline agreed", parts=("Intro",)
+        )
+    assert closing.value.extensions["errors"] == [{"pointer": "/parts", "message": "start only"}]
+
+
+async def test_a_step_body_names_the_part_its_instance_works_on() -> None:
+    world = World()
+    _, run = await by_chapter(world, "Market size", "Pricing")
+    bodies = await world.views.steps(ORG, run, run.steps, START)
+    assert [body["part"] for body in bodies] == [None, "Market size", "Pricing"]
+
+
+async def test_an_approval_no_member_can_give_now_says_so_in_the_steps_needs() -> None:
+    world = World()
+    principal, run = await started(world)
+    frame = step_of(run, "frame")
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+    world.inbox.approvers[frame.id] = frozenset({BEN})
+    asked = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
+    assert {"type": "approval", "detail": "1 approval by maintainer"} in asked.needs
+    world.inbox.approvers[frame.id] = frozenset()
+    nobody = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
+    assert {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"} in nobody.needs

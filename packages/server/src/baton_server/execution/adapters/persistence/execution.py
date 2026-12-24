@@ -1134,6 +1134,7 @@ def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
         "optional": step.optional,
         "outcome": step.outcome,
         "session_id": step.session_id,
+        "part_text_id": text_id(step.part, "run_steps.part_text_id"),
     }
 
 
@@ -1443,6 +1444,7 @@ class SqlRuns(
             [model.goal_text_id for model in models]
             + [model.end_reason_text_id for model in models]
             + [step.skip_reason_text_id for step in steps]
+            + [step.part_text_id for step in steps]
             + [
                 uuid.UUID(step.evidence["text_id"])
                 for step in steps
@@ -1493,6 +1495,7 @@ class SqlRuns(
                     optional=step.optional,
                     outcome=step.outcome,
                     session_id=step.session_id,
+                    part=texts.get(step.part_text_id) if step.part_text_id else None,
                 )
             )
         return [

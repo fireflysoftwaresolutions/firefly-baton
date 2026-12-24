@@ -47,6 +47,7 @@ from baton_server.execution.domain.procedures import (
     input_values,
     landings,
     needs_of,
+    without_approvers,
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import (
@@ -639,7 +640,7 @@ class PlaybookRuns:
         procedure = await self._procedures.of(run)
         found: dict[uuid.UUID, StepDetail] = {}
         for step in steps:
-            definition = await self._procedures.definition(run, step)
+            definition = procedure.step(step.definition_key) if procedure is not None else None
             if definition is None or procedure is None:
                 continue
             current = step.state in (StepState.RUNNING, StepState.BLOCKED, StepState.UNVERIFIED) or (
@@ -651,9 +652,14 @@ class PlaybookRuns:
                 if current and step.state is not StepState.PENDING
                 else []
             )
+            needs = needs_of(run, step, definition, facts)
+            if any(need.type == "approval" for need in needs) and not await self._inbox.step_approvers(
+                run.org_id, step.id
+            ):
+                needs = without_approvers(needs)
             found[step.id] = StepDetail(
                 outcomes=definition.outcomes,
-                needs=tuple(need.body() for need in needs_of(run, step, definition, facts)),
+                needs=tuple(need.body() for need in needs),
                 marks=tuple(marks),
                 last_checkpoint=latest.get(step.id),
                 results=tuple(result.id for result in facts.results) if current else None,

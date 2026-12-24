@@ -174,6 +174,11 @@ class InboxApi:
         owner, when nobody may (D121). Idempotent: call it again whenever who may approve can have changed."""
         return await self.steps.open_requests(org_id, step_id)
 
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """Who may approve the step now, as its approval requests would go to them; none when nobody may, so its
+        needs say so (D121)."""
+        return await self.steps.approvers(org_id, step_id)
+
     async def withdraw_step_approval_requests(
         self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str = STEP_LEFT_RUNNING
     ) -> int:

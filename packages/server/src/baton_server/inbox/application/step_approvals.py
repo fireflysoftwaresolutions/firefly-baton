@@ -140,6 +140,12 @@ class StepApprovalService:
 
     # -- the trigger the playbook runs call --------------------------------------------------------------------------
 
+    async def approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The members ``open_requests`` would ask: the eligible holders of what the step's approvals name; none for
+        a step that takes no approvals."""
+        state = await self._facts.get().step_approval(org_id, step_id)
+        return await self.eligible(org_id, state) if state is not None else frozenset()
+
     async def open_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
         state = await self._facts.get().step_approval(org_id, step_id)
         if state is None or not state.running or state.approvals_needed <= 0:

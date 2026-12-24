@@ -670,6 +670,15 @@ async def test_other_contexts_find_items_by_their_human_ids(harness: Harness) ->
     assert found[first].project_id == harness.project
 
 
+async def test_other_contexts_read_the_template_version_each_item_follows(harness: Harness) -> None:
+    """A run serving an item meets the requirements of the item's template beside its playbook (ADR 0034)."""
+    human_id = await harness.new("Export invoices")
+    item = (await harness.service.item(principal(BEN), human_id)).item
+    directory = ItemDirectory(harness.items, MemoryPlans())
+    found = await directory.template_refs(ORG, [item.id, uuid.uuid4()])
+    assert found == {item.id: "baton:item-type/task@1"}
+
+
 async def test_an_items_spent_time_is_what_the_ledger_lets_the_reader_see(harness: Harness) -> None:
     human_id = await harness.new()
     item = (await harness.service.item(principal(BEN), human_id)).item

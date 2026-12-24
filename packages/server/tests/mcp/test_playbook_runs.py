@@ -104,8 +104,9 @@ async def test_a_frame_step_closes_only_with_an_outcome_it_declares_then_waits_f
     waiting = body(closed)
     assert waiting["state"] == "running"
     assert [need["type"] for need in waiting["needs"]] == ["approval"]
-    assert "Needs: approval (1 approval by maintainer)." in text_of(closed)
-    assert "Approval requests are open" in text_of(closed)
+    # the project has no maintainer yet, so nobody is asked and the step says so (D121)
+    assert "Needs: approval (1 approval by maintainer: no member can give it now)." in text_of(closed)
+    assert "No member can approve it now, so no request is open" in text_of(closed)
 
 
 async def test_a_checkpoint_is_the_steps_last_and_a_new_session_resumes_the_step_from_it(
@@ -200,6 +201,39 @@ async def test_another_persons_agent_neither_checkpoints_resumes_nor_reassigns_t
     assert problem(checkpoint)["slug"] == "forbidden"
     assert problem(resumed)["slug"] == "forbidden"
     assert problem(reassigned)["slug"] == "session-not-eligible"
+
+
+async def test_the_one_step_of_a_research_item_needs_the_fact_check_and_criterion_its_template_requires(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """ADR 0034 decision 4 (D760): the single-step procedure takes the requirements of the template the item follows,
+    read through the running server from the item and the registry."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    async with http(token) as rest:
+        added = await rest.post(
+            f"{application.url}/v1/items",
+            json={
+                "type": "research",
+                "title": "EU refurbished phones",
+                "project": encode("prj", organization.project_id),
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    assert added.status_code == 201, added.text
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        arguments = {"session": session, "name": "single-step", "project": key_of(organization)}
+        run = body(await client.call_tool("baton_playbook_start", {**arguments, "item": added.json()["id"]}))
+        moves = {"session": session, "run": run["id"], "step": run["steps"][0]["id"], "action": "start"}
+        begun = body(await client.call_tool("baton_step", moves))
+    assert begun["needs"] == [
+        {"type": "check", "detail": "1 passed fact_check check on finding by someone independent"},
+        {
+            "type": "criterion",
+            "detail": "Every finding has at least one citation, and every citation passed a fact check.",
+        },
+    ]
 
 
 def step_of(run: dict[str, Any], key: str) -> dict[str, Any]:

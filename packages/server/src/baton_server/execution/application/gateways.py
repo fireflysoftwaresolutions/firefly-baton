@@ -36,7 +36,12 @@ from baton_server.execution.application.ports import (
     TakeGateway,
     TakeRequest,
 )
-from baton_server.execution.domain.procedures import Procedure
+from baton_server.execution.domain.procedures import (
+    Procedure,
+    RequiredApproval,
+    RequiredCheck,
+    TemplateRequirements,
+)
 from baton_server.execution.domain.work import Decision, ProgressRun
 from baton_server.identity.application.api import (
     Agent,
@@ -375,6 +380,9 @@ class InboxDecisions(InboxGateway):
     async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
         return await self._inbox.get().withdraw_step_approval_requests(org_id, step_id, reason)
 
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return await self._inbox.get().step_approvers(org_id, step_id)
+
     async def notify(
         self,
         org_id: uuid.UUID,
@@ -517,6 +525,9 @@ class WorkItems(ItemDirectory):
         found = await self._items.get().item_summaries(org_id, item_ids)
         return {item_id: summary.project_id for item_id, summary in found.items()}
 
+    async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return await self._items.get().template_refs(org_id, item_ids) if item_ids else {}
+
 
 SUPERSEDED_PLAN = "superseded"
 
@@ -595,3 +606,13 @@ class RegistryPlaybooks(PlaybookRegistry):
 
     async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
         return procedure_of(await self._registry.get().pinned_playbook(org_id, ref))
+
+    async def item_template(self, org_id: uuid.UUID, template_ref: str) -> TemplateRequirements:
+        template = await self._registry.get().template_of(org_id, template_ref)
+        return TemplateRequirements(
+            checks=tuple(RequiredCheck(check.kind, check.on, check.min) for check in template.required_checks),
+            approvals=tuple(
+                RequiredApproval(approval.count, approval.role) for approval in template.required_approvals
+            ),
+            done_when=template.done_when,
+        )

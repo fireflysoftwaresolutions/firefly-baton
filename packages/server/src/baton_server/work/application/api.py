@@ -144,6 +144,12 @@ class ItemDirectory:
             for item in found.values()
         }
 
+    async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """The template version each item follows now (``template_ref``), for the items that follow one: what a run
+        serving the item must meet beside its playbook (ADR 0034 decision 4)."""
+        found = await self._items.many(org_id, item_ids)
+        return {item.id: item.template_ref for item in found.values() if item.template_ref is not None}
+
     async def responsible_items(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None = None
     ) -> Sequence[uuid.UUID]:

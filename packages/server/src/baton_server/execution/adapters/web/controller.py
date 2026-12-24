@@ -636,6 +636,7 @@ class ExecutionController:
             reason=body.reason,
             base_version=body.base_version,
             outcome=body.outcome,
+            parts=tuple(body.parts or ()),
         )
         return await self._gateway.send(request, command, Answer)
 

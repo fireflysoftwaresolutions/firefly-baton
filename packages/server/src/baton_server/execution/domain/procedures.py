@@ -14,7 +14,7 @@ import math
 import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, cast
 
 from pyfly.domain import ValueObject
@@ -96,6 +96,47 @@ class RequiredCheck(ValueObject):
 class RequiredApproval(ValueObject):
     count: int
     role: str
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateRequirements(ValueObject):
+    """What the template of the item a run serves requires of the work (R41.3): checks by kind, approvals by role and
+    done-when criteria, which join the playbook's steps where they can hold (``Procedure.joined``, D760)."""
+
+    checks: tuple[RequiredCheck, ...] = ()
+    approvals: tuple[RequiredApproval, ...] = ()
+    done_when: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.checks or self.approvals or self.done_when)
+
+
+def _union_checks(own: Sequence[RequiredCheck], joined: Iterable[RequiredCheck]) -> tuple[RequiredCheck, ...]:
+    """The playbook's checks, each raised to the template's minimum for the same kind and result kind, then the
+    template's others: a playbook adds requirements, never removes them (ADR 0034 decision 4)."""
+    merged = {(check.kind, check.on): check for check in own}
+    for check in joined:
+        found = merged.get((check.kind, check.on))
+        merged[(check.kind, check.on)] = check if found is None else replace(found, min=max(found.min, check.min))
+    return tuple(merged.values())
+
+
+def _union_approvals(
+    own: Sequence[RequiredApproval], joined: Iterable[RequiredApproval]
+) -> tuple[RequiredApproval, ...]:
+    merged = {approval.role: approval for approval in own}
+    for approval in joined:
+        found = merged.get(approval.role)
+        merged[approval.role] = approval if found is None else replace(found, count=max(found.count, approval.count))
+    return tuple(merged.values())
+
+
+def _union_criteria(own: Sequence[Criterion], done_when: Iterable[str]) -> tuple[Criterion, ...]:
+    """The playbook's exit criteria, then each done-when criterion of the template it does not state already, as a
+    ``criterion`` a person checks."""
+    stated = {str(criterion.get("text")) for criterion in own if criterion.type == CRITERION}
+    added = [Criterion.of({"type": CRITERION, "text": text}) for text in dict.fromkeys(done_when) if text not in stated]
+    return (*own, *added)
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +225,37 @@ class StepDefinition(ValueObject):
     def approval_role(self) -> str | None:
         return self.approvals[0].role if self.approvals else None
 
+    @property
+    def ends(self) -> bool:
+        """One of its outcomes leads to ``end``: the step that finishes the work."""
+        return any(to == END for _, to in self.transitions)
+
+    def joined(self, template: TemplateRequirements, required_kinds: Collection[str]) -> StepDefinition:
+        """The step with the template's requirements that can hold on it (D760): a check on a result kind when the
+        step requires results of that kind; when it leads to ``end``, a check without a kind or on a kind no step of
+        the procedure requires (``required_kinds``), the approvals and the done-when criteria; every one of them
+        with ``from_template``."""
+        produces = {result.kind for result in self.results}
+        if self.from_template:
+            checks, approvals, done_when = template.checks, template.approvals, template.done_when
+        else:
+            checks = tuple(
+                check
+                for check in template.checks
+                if (check.on is not None and check.on in produces)
+                or (self.ends and (check.on is None or check.on not in required_kinds))
+            )
+            approvals = template.approvals if self.ends else ()
+            done_when = template.done_when if self.ends else ()
+        if not (checks or approvals or done_when):
+            return self
+        return replace(
+            self,
+            checks=_union_checks(self.checks, checks),
+            approvals=_union_approvals(self.approvals, approvals),
+            exit=_union_criteria(self.exit, done_when),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Procedure(ValueObject):
@@ -217,6 +289,14 @@ class Procedure(ValueObject):
 
     def step(self, key: str | None) -> StepDefinition | None:
         return next((step for step in self.steps if step.key == key), None)
+
+    def joined(self, template: TemplateRequirements) -> Procedure:
+        """Each step's effective requirements: the union of the playbook step's and those of the item template that
+        can hold on it (ADR 0034 decision 4, D760); the version itself without template requirements."""
+        if not template:
+            return self
+        required = {result.kind for step in self.steps for result in step.results}
+        return replace(self, steps=tuple(step.joined(template, required) for step in self.steps))
 
     def plan(self, *, skip: Collection[str] = ()) -> list[Step]:
         """The run's steps in the playbook's order, one per playbook step (the first instance of a ``many`` step),
@@ -421,6 +501,17 @@ def _required_needs(definition: StepDefinition, facts: StepFacts) -> list[Need]:
     return needs
 
 
+NO_APPROVER: Final = "no member can give it now"
+
+
+def without_approvers(needs: Sequence[Need]) -> list[Need]:
+    """``Step.needs`` when no member may approve the step now: its approval need names the role and says that no
+    member can give it (D121)."""
+    return [
+        replace(need, detail=f"{need.detail}: {NO_APPROVER}") if need.type == "approval" else need for need in needs
+    ]
+
+
 def approval_need(definition: StepDefinition, facts: StepFacts) -> Need | None:
     missing = definition.approvals_needed - facts.approvals
     if missing <= 0:
@@ -469,6 +560,26 @@ def first_criterion(definition: StepDefinition, needs: Sequence[Need], *, entry:
     criteria = definition.entry if entry else definition.exit
     matching = next((c for c in criteria if c.statement == first.criterion), None)
     return matching.body() if matching is not None else first.statement()
+
+
+def joined_outcome(
+    run: ProgressRun, definition: StepDefinition, *, closing: tuple[uuid.UUID, str] | None = None
+) -> str | None:
+    """The outcome the step's transitions fire on once every instance is closed or skipped (ADR 0034 decision 1,
+    D761): the outcome every closed instance chose, else the first of the step's declared outcomes that any of them
+    chose, or the forward one when every instance was skipped; None while an instance is open. ``closing`` reads the
+    run as if that instance closed now with that outcome."""
+    states: list[tuple[StepState, str | None]] = [
+        (StepState.DONE, closing[1]) if closing is not None and step.id == closing[0] else (step.state, step.outcome)
+        for step in run.steps
+        if step.definition_key == definition.key
+    ]
+    if not states or any(state not in (StepState.DONE, StepState.SKIPPED) for state, _ in states):
+        return None
+    chosen = {outcome for state, outcome in states if state is StepState.DONE and outcome is not None}
+    if len(chosen) == 1:
+        return next(iter(chosen))
+    return next((outcome for outcome in definition.outcomes if outcome in chosen), definition.forward)
 
 
 def past_skipped(procedure: Procedure, run: ProgressRun, to: str) -> str:

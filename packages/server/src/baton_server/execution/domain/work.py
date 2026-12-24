@@ -22,8 +22,11 @@ from baton_server.shared.kernel.errors import (
     ValidationFailed,
 )
 from baton_server.shared.kernel.events import EntryDraft, TextField
+from baton_server.shared.kernel.ids import uuid7
 
 MAX_STEPS = 500
+MAX_PARTS = 100
+"""The parts a step of instances many may name as it starts (``StepTransition.parts``)."""
 
 
 class ActivityState(StrEnum):
@@ -330,6 +333,8 @@ class Step(Entity[uuid.UUID]):
     """The outcome it closed with (done, skipped); None while open."""
     session_id: uuid.UUID | None = None
     """The session that runs it, for resumption when that session ends (ADR 0037)."""
+    part: TextField | None = None
+    """For an instance of a step of instances many started with parts: the part it works on (D761)."""
 
     @property
     def awaiting_approvals(self) -> bool:
@@ -658,19 +663,20 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             step.accountable_member_id = step.accountable_member_id or default_accountable or self.owner_member_id
             self.steps.append(step)
             known.add(number)
-            events.append(
-                self._step_event(
-                    step,
-                    "step.added",
-                    {
-                        "run": self.id,
-                        "number": number,
-                        "kind_of_work": step.kind_of_work,
-                        "estimate_minutes": step.estimate_minutes,
-                        "depends_on": list(step.depends_on),
-                    },
-                )
-            )
+            payload: dict[str, Any] = {
+                "run": self.id,
+                "number": number,
+                "kind_of_work": step.kind_of_work,
+                "estimate_minutes": step.estimate_minutes,
+                "depends_on": list(step.depends_on),
+            }
+            if step.part is not None:
+                payload |= {
+                    "definition_key": step.definition_key,
+                    "instance": step.instance,
+                    "part_text": step.part.text_id,
+                }
+            events.append(self._step_event(step, "step.added", payload, (step.part,) if step.part is not None else ()))
         return events
 
     def add_steps(self, steps: Sequence[Step], default_accountable: uuid.UUID | None = None) -> list[EntryDraft]:
@@ -873,6 +879,52 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                     other.needs_recheck = True
                     flagged.append(other.id)
         return flagged
+
+    def name_parts(self, step_id: uuid.UUID, parts: Sequence[TextField]) -> list[EntryDraft]:
+        """A step of instances many names the parts of the work it covers as it starts, in the start's unit (D761,
+        ADR 0034): it is the first instance and works on the first part; one pending step for each other part is
+        added after the run's steps, with the same playbook step, name, dependencies, assignee and accountable,
+        numbered by instance in the parts' order, each journaled ``step.added`` with its part in ``texts``. 422 at
+        ``/parts`` for a step of instances one, one that has other instances, one that is not pending, and parts
+        that are not 1 to 100 different names."""
+        self._require_live("start")
+        step = self.step(step_id)
+        if step.definition_key is None or step.instance is None:
+            raise ValidationFailed(
+                "Only a step whose playbook step has instances many names its parts.",
+                errors=[("/parts", "a step of instances one")],
+            )
+        if any(other.definition_key == step.definition_key and other.id != step.id for other in self.steps):
+            raise ValidationFailed(
+                "The step has its instances already: its parts were named when its first instance started.",
+                errors=[("/parts", "the step has other instances")],
+            )
+        if step.state is not StepState.PENDING:
+            raise ValidationFailed("A step names its parts as it starts.", errors=[("/parts", "start only")])
+        names = [part.text for part in parts]
+        if not 1 <= len(names) <= MAX_PARTS or len(set(names)) != len(names):
+            raise ValidationFailed(
+                f"Name 1 to {MAX_PARTS} different parts.", errors=[("/parts", f"1 to {MAX_PARTS} different names")]
+            )
+        step.part = parts[0]
+        added: list[Step] = []
+        for instance, part in enumerate(parts[1:], start=step.instance + 1):
+            sibling = Step(
+                id=uuid7(),
+                number=0,
+                name=step.name,
+                kind_of_work=step.kind_of_work,
+                depends_on=step.depends_on,
+                accountable_member_id=step.accountable_member_id,
+                definition_key=step.definition_key,
+                instance=instance,
+                performer=step.performer,
+                optional=step.optional,
+                part=part,
+            )
+            sibling.hold(step.responsible)
+            added.append(sibling)
+        return self._append_steps(added)
 
     def follow(self, to: str) -> list[EntryDraft]:
         """The run follows a closed step's transition (ADR 0034 decision 5): each closed instance of the step ``to``

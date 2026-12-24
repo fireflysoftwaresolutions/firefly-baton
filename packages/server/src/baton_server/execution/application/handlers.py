@@ -724,6 +724,7 @@ class TransitionStepHandler(CommandHandler[TransitionStep, Body]):
             results=command.results,
             reason=command.reason,
             outcome=command.outcome,
+            parts=command.parts,
         )
         return (await self._views.steps(command.principal, run, [step]))[0]
 

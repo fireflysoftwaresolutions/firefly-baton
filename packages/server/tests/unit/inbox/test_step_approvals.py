@@ -117,6 +117,19 @@ async def test_when_nobody_may_approve_no_request_opens_and_the_owner_is_told_on
     assert [(n.member_id, n.ref_id) for n in notices] == [(BEN, encode("stp", STEP))]
 
 
+async def test_who_may_approve_a_step_is_read_without_asking_anyone_and_is_nobody_for_a_producer_only(
+    harness: Harness,
+) -> None:
+    """The step's needs read who may approve it (D121): the members its requests would go to, and none opened."""
+    org_id = principal(ANA).org_id
+    assert await harness.api.step_approvers(org_id, STEP) == {ANA}
+    harness.facts.steps[STEP] = state(harness, role="maintainer")
+    harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
+    assert await harness.api.step_approvers(org_id, STEP) == frozenset()
+    assert await harness.api.step_approvers(org_id, uuid.uuid4()) == frozenset()  # a step that takes no approvals
+    assert (harness.requests.rows, [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]) == ({}, [])
+
+
 # -- answers -----------------------------------------------------------------------------------------------------
 
 

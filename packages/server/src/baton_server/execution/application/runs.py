@@ -36,6 +36,7 @@ from baton_server.execution.domain.procedures import (
     entry_needs,
     exit_needs,
     first_criterion,
+    joined_outcome,
     past_skipped,
 )
 from baton_server.execution.domain.work import (
@@ -74,6 +75,8 @@ from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole
 from baton_server.shared.kernel.versions import require_version
 
 NOTE_LIMIT = 2000
+PART_LIMIT = 200
+"""A part a step of instances many names as it starts (``StepTransition.parts``)."""
 ASSIGNED_TO_YOU = "baton: a run step was assigned to you"
 TAKEN_FROM_YOU = "baton: a run step you held is now someone else's"
 HANDS_CHANGED = "baton: a run step you follow changed hands"
@@ -670,14 +673,19 @@ class RunService:
         results: tuple[uuid.UUID, ...] = (),
         reason: str | None = None,
         outcome: str | None = None,
+        parts: Sequence[str] = (),
     ) -> tuple[ProgressRun, Step]:
         """The assignee or the run's owner moves a step. A playbook step starts only once its entry criteria hold
         (409 ``entry-criteria-unmet``) and closes with its forward outcome only once its exit criteria hold (409
         ``exit-criteria-unmet``); when only its approvals are missing it keeps the evidence, stays running and its
-        approval requests are opened (ADR 0034 decision 4, ADR 0043 decision 9). A close follows the outcome's
-        transition: an earlier step reopens, ``end`` ends the run once nothing runs. From a session of another
+        approval requests are opened (ADR 0034 decision 4, ADR 0043 decision 9). A start of a step of instances many
+        may name its ``parts``: one instance per part, this step the first (D761; 422 at ``/parts`` with another
+        event or on another step). A close or a skip follows the step's transition once every instance of it is
+        closed or skipped: an earlier step reopens, ``end`` ends the run once nothing runs. From a session of another
         project than the run's, an event that runs the step or closes it with evidence answers 409
         ``run-in-another-project`` before anything is stored (R54.12)."""
+        if parts and event != "start":
+            raise ValidationFailed("Only a start names the parts of a step.", errors=[("/parts", "start only")])
         run = await self.writable_run(principal, run_id)
         if event in RUNS_THE_STEP:
             await self._sessions.require_run_project(principal, run)
@@ -713,12 +721,20 @@ class RunService:
             waits = await self._require_exit(principal, run, step, definition)
         now = await self._clock.now()
         evidence = await self._text(principal, "evidence", text, NOTE_LIMIT) if text else None
+        named = [await self._text(principal, "part", part, PART_LIMIT) for part in parts]
         based_on = run.revision
         before = step.state
+        # the parts are named as the step starts, in its unit: its other instances are added, then it starts
+        events = run.name_parts(step_id, named) if named else []
         if waits:
-            events = run.hold_for_approvals(step_id, glyph=glyph, text=evidence, results=results)
+            events += run.hold_for_approvals(step_id, glyph=glyph, text=evidence, results=results)
         else:
-            events = run.transition_step(
+            landing = (
+                joined_outcome(run, definition, closing=(step.id, chosen))
+                if definition is not None and event == "close" and chosen is not None
+                else None
+            )
+            events += run.transition_step(
                 step_id,
                 event,
                 now=now,
@@ -728,19 +744,18 @@ class RunService:
                 reason=await self._text(principal, "reason", reason, NOTE_LIMIT) if reason else None,
                 outcome=chosen,
                 outcomes=definition.outcomes if definition is not None else (DONE_OUTCOME,),
-                transition_to=definition.target(chosen) if definition is not None and chosen is not None else None,
+                transition_to=definition.target(landing) if definition is not None and landing is not None else None,
                 session_id=principal.session_id
                 or (run.session_id if principal.member_id == run.owner_member_id else None),
             )
-            if definition is not None and event == "close" and step.outcome is not None:
+            # a skip moves the work on as a close with the forward outcome does (an approval sent back in an earlier
+            # pass is pending again when the proof before it is skipped on the next one); a step of instances many
+            # moves on once its last instance is closed or skipped
+            moved = definition is not None and (event == "skip" or (event == "close" and step.outcome is not None))
+            outcome_of_all = joined_outcome(run, definition) if moved and definition is not None else None
+            if definition is not None and outcome_of_all is not None:
                 events += await self._follow(
-                    principal.org_id, run, definition.target(step.outcome), now, by=principal.member_id
-                )
-            if definition is not None and event == "skip":
-                # a skip moves the work on as a close with the forward outcome does: an approval sent back in an
-                # earlier pass is pending again when the proof before it is skipped on the next one
-                events += await self._follow(
-                    principal.org_id, run, definition.target(definition.forward), now, by=principal.member_id
+                    principal.org_id, run, definition.target(outcome_of_all), now, by=principal.member_id
                 )
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
@@ -794,7 +809,7 @@ class RunService:
         ``by``, the member whose close or approval took it there."""
         if target is None:
             return []
-        procedure = await self._procedures.of(run) if self._procedures is not None else None
+        procedure = await self._procedures.pinned(run) if self._procedures is not None else None
         if procedure is not None:
             target = past_skipped(procedure, run, target)
         if target != END:
@@ -882,6 +897,7 @@ class RunService:
         if outcome is None:
             events = run.release_hold(step.id)
         else:
+            landing = joined_outcome(run, definition, closing=(step.id, outcome))
             events = run.transition_step(
                 step.id,
                 "close",
@@ -891,9 +907,10 @@ class RunService:
                 results=held.results,
                 outcome=outcome,
                 outcomes=definition.outcomes,
-                transition_to=definition.target(outcome),
+                transition_to=definition.target(landing) if landing is not None else None,
             )
-            events += await self._follow(run.org_id, run, definition.target(outcome), now, by=attribution.member_id)
+            if landing is not None:
+                events += await self._follow(run.org_id, run, definition.target(landing), now, by=attribution.member_id)
         await self._runs.save(run, based_on)
         await self._record_as(run.org_id, attribution, run.project_id, events)
         reason = STEP_APPROVED if approved else STEP_LEFT_RUNNING

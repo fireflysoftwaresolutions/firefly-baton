@@ -219,6 +219,7 @@ async def test_a_checkpoint_note_reaches_the_model_framed() -> None:
         ({"text": "half", "outcome": "done"}, "/outcome"),
         ({"text": "half", "results": [encode("res", uuid.uuid4())]}, "/results"),
         ({"text": "half", "base_version": 3}, "/base_version"),
+        ({"text": "half", "parts": ["Pricing pages"]}, "/parts"),
     ],
 )
 @pytest.mark.asyncio
@@ -247,6 +248,7 @@ async def test_a_resume_restarts_the_step_in_the_callers_session_on_its_version(
         ({"glyph": "✓"}, "/glyph"),
         ({"outcome": "done"}, "/outcome"),
         ({"results": [encode("res", uuid.uuid4())]}, "/results"),
+        ({"parts": ["Pricing pages"]}, "/parts"),
     ],
 )
 @pytest.mark.asyncio
@@ -256,6 +258,24 @@ async def test_a_resume_refuses_what_it_cannot_record(arguments: dict[str, Any],
         await RunTools(kit).step(call_of("baton_step", {"run": RUN, "step": STEP, "action": "resume", **arguments}))  # type: ignore[arg-type]
     assert refused_at(refused.value) == [pointer]
     assert kit.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_waits_for_an_approval_no_member_can_give_says_no_request_is_open() -> None:
+    need = {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"}
+    _, _, answer = await stepped(
+        {"action": "close", "glyph": "✓", "text": "Questions written."}, Kit(step_body(needs=[need]))
+    )
+    assert "Needs: approval (1 approval by maintainer: no member can give it now)." in answer.text
+    assert "No member can approve it now, so no request is open" in answer.text
+    assert "Approval requests are open" not in answer.text
+
+
+@pytest.mark.asyncio
+async def test_a_start_sends_the_parts_it_names_one_instance_each() -> None:
+    command, _, _ = await stepped({"action": "start", "parts": ["Pricing pages", "Merchant forums"]})
+    assert isinstance(command, TransitionStep)
+    assert (command.event, command.parts) == ("start", ("Pricing pages", "Merchant forums"))
 
 
 @pytest.mark.asyncio

@@ -51,7 +51,7 @@ from baton_server.shared.kernel.assignment import DIRECT_HOST, Holder
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
-from baton_server.shared.kernel.text import frame
+from baton_server.shared.kernel.text import frame, sanitize_inline
 from baton_server.shared.kernel.work_units import RunItem, UnitRoles, step_work_unit
 
 TEXT_LIMIT = 2000
@@ -854,6 +854,7 @@ def step_body(
         "version": step.version,
         "definition_key": step.definition_key,
         "instance": step.instance,
+        "part": sanitize_inline(step.part.text) if step.part is not None else None,
         "performer": step.performer.body() if step.performer is not None else None,
         "outcomes": list(detail.outcomes) if detail is not None else [DONE_OUTCOME],
         "transitions": [dict(transition) for transition in detail.transitions] if detail is not None else [],

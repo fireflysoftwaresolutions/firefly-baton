@@ -22,7 +22,12 @@ from baton_server.execution.application.ports import (
     SessionProject,
     SourceRef,
 )
-from baton_server.execution.domain.procedures import Procedure
+from baton_server.execution.domain.procedures import (
+    Procedure,
+    RequiredApproval,
+    RequiredCheck,
+    TemplateRequirements,
+)
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
     Activity,
@@ -967,12 +972,17 @@ class Ledger:
         return self.commits.get(session_id, [])[:limit]
 
 
+ONE_APPROVER = frozenset({uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000a9900")})
+
+
 class Inbox:
     def __init__(self) -> None:
         self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
         self.told: list[tuple[uuid.UUID, str, str, str]] = []
         self.opened: list[uuid.UUID] = []
         """Steps whose approval requests were opened, in order."""
+        self.approvers: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+        """Who may approve each step now (``step_approvers``); a step not named has one approver."""
         self.withdrawn: list[tuple[uuid.UUID, str]] = []
         self.reasons: list[tuple[uuid.UUID, str | None, uuid.UUID | None]] = []
         """Each entry's reason and its author, in the order ``told`` holds them."""
@@ -987,6 +997,9 @@ class Inbox:
     async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
         self.withdrawn.append((step_id, reason))
         return 0
+
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return self.approvers.get(step_id, ONE_APPROVER)
 
     async def notify(
         self,
@@ -1037,6 +1050,8 @@ class Items:
         self.by_human: dict[str, uuid.UUID] = {}
         self.projects: dict[uuid.UUID, uuid.UUID | None] = {}
         self.served: dict[uuid.UUID, RunItem] = {}
+        self.templates: dict[uuid.UUID, str] = {}
+        """The template version each item follows (``template_refs``)."""
         self.plans: dict[str, uuid.UUID] = {}
         self.plan_facts_by_id: dict[uuid.UUID, PlanTakeFacts] = {}
         self.created: list[tuple[str, str, uuid.UUID, str | None]] = []
@@ -1079,11 +1094,16 @@ class Items:
     async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
         return {item_id: self.served[item_id] for item_id in item_ids if item_id in self.served}
 
-    def add(self, human_id: str, project_id: uuid.UUID | None = None) -> uuid.UUID:
+    def add(self, human_id: str, project_id: uuid.UUID | None = None, *, template: str | None = None) -> uuid.UUID:
         item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
         self.by_human[human_id] = item_id
         self.projects[item_id] = project_id
+        if template is not None:
+            self.templates[item_id] = template
         return item_id
+
+    async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {item_id: self.templates[item_id] for item_id in item_ids if item_id in self.templates}
 
     async def item_projects(
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
@@ -1098,6 +1118,7 @@ class Items:
 
 
 PLAYBOOKS = Path(__file__).resolve().parents[5] / "contracts" / "playbooks"
+ITEM_TYPES = PLAYBOOKS.parent / "schemas" / "item-types"
 
 
 class Playbooks:
@@ -1119,6 +1140,16 @@ class Playbooks:
     async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
         self.reads.append(ref)
         return Procedure.of(ref, "ab" * 32, self.documents[ref])
+
+    async def item_template(self, org_id: uuid.UUID, template_ref: str) -> TemplateRequirements:
+        """The built-in item type of contracts/schemas/item-types the reference names."""
+        name = template_ref.split("/", 1)[1].split("@", 1)[0]
+        document = json.loads((ITEM_TYPES / f"{name}.v1.json").read_text())
+        return TemplateRequirements(
+            checks=tuple(RequiredCheck(c["kind"], c.get("on"), c.get("min", 1)) for c in document["required_checks"]),
+            approvals=tuple(RequiredApproval(a["count"], a["role"]) for a in document["required_approvals"]),
+            done_when=tuple(document["done_when"]),
+        )
 
 
 class Checkpoints:

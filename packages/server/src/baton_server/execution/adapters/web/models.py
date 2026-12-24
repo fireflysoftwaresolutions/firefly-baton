@@ -162,6 +162,10 @@ class AssignmentChangeBody(Strict):
         return self
 
 
+StepPart = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")]
+"""A part of the work one instance of a step of instances many works on (``StepTransition.parts``)."""
+
+
 class StepTransitionBody(Strict):
     event: Literal["start", "block", "unblock", "close", "unverify", "review_pass", "skip", "reopen"]
     glyph: Literal["✓", "⚠", "✗"] | None = None
@@ -170,6 +174,7 @@ class StepTransitionBody(Strict):
     reason: Annotated[str, Field(max_length=2000)] | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
     outcome: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")] | None = None
+    parts: Annotated[list[StepPart], Field(min_length=1, max_length=100)] | None = None
 
 
 class ApprovalCreateBody(Strict):

@@ -6,11 +6,12 @@ key): the run pinned to one playbook version, each step routed to the member or 
 (``mbr_`` or ``agt_`` ids, decoded as the REST body's), else by capability (R45.2, R46.3). ``baton_run`` sends
 ``getRun``: the run with its playbook version and every step's state, what it still needs, its evidence, approvals
 and last checkpoint. ``baton_run_carry`` sends ``carryRun`` into the session the call names. ``baton_step`` sends
-``transitionStep`` for ``start`` (entry criteria), ``close`` (exit criteria, with its glyph, text, results and named
-``outcome``), ``block`` and ``skip`` (with the reason in ``text``), on the step's ``base_version`` when given (R49.3,
-R49.4); ``checkpoint`` sends ``postCheckpoint`` with ``text`` as the resume note and answers the step with that
-checkpoint as its last; ``resume`` sends ``resumeStep`` in the caller's session (R52.7, R52.8). A step is any part of
-the work: a literature search, a draft section, a data cleaning pass or a code change.
+``transitionStep`` for ``start`` (entry criteria; ``parts`` names one instance per part of a step of instances many,
+D761), ``close`` (exit criteria, with its glyph, text, results and named ``outcome``), ``block`` and ``skip`` (with
+the reason in ``text``), on the step's ``base_version`` when given (R49.3, R49.4); ``checkpoint`` sends
+``postCheckpoint`` with ``text`` as the resume note and answers the step with that checkpoint as its last; ``resume``
+sends ``resumeStep`` in the caller's session (R52.7, R52.8). A step is any part of the work: a literature search, a
+draft section, a data cleaning pass or a code change.
 
 An argument the action cannot record (a glyph on a checkpoint, a text on a resume) is refused at its pointer, never
 dropped. Text a person or agent wrote (a checkpoint's note, a playbook's criterion) reaches the model framed.
@@ -35,6 +36,7 @@ from baton_server.execution.application.commands import (
     StartPlaybookRun,
     TransitionStep,
 )
+from baton_server.execution.domain.procedures import NO_APPROVER
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
@@ -48,8 +50,8 @@ TRANSITIONS = {"start": "start", "close": "close", "block": "block", "skip": "sk
 REASONED = ("block", "skip")  # their text is the transition's reason; a close's is its evidence
 # The arguments each action cannot record: given, they answer 422 at their pointer.
 UNRECORDED = {
-    "checkpoint": ("glyph", "outcome", "results", "base_version"),
-    "resume": ("text", "glyph", "outcome", "results"),
+    "checkpoint": ("glyph", "outcome", "results", "base_version", "parts"),
+    "resume": ("text", "glyph", "outcome", "results", "parts"),
 }
 PLAYBOOK = {"display_name": "the playbook"}
 APPROVAL = "approval"
@@ -113,12 +115,23 @@ def waits_for_approvals(step: Mapping[str, Any]) -> bool:
     return step.get("state") == "running" and bool(needs) and all(need.get("type") == APPROVAL for need in needs)
 
 
+def nobody_approves(step: Mapping[str, Any]) -> bool:
+    """Its approval need says that no member can give it now (D121): no request opened."""
+    needs = cast("list[Mapping[str, Any]]", step.get("needs") or [])
+    return any(need.get("type") == APPROVAL and str(need.get("detail")).endswith(NO_APPROVER) for need in needs)
+
+
 def step_text(step: Mapping[str, Any], *, closing: bool = False) -> str:
     lines = Lines(1500).add(f"Step {step_line(step).removeprefix('- ')}.")
     needs = cast("list[Mapping[str, Any]]", step.get("needs") or [])
     if needs:
         lines.add("Needs: " + "; ".join(need_label(need) for need in needs) + ".")
-    if closing and waits_for_approvals(step):
+    if closing and waits_for_approvals(step) and nobody_approves(step):
+        lines.add(
+            "No member can approve it now, so no request is open; a holder of the role in the project must approve "
+            "it, and the run's owner was told."
+        )
+    elif closing and waits_for_approvals(step):
         lines.add("Approval requests are open to the members who may approve it; their approval closes it.")
     checkpoint = step.get("last_checkpoint")
     if isinstance(checkpoint, Mapping):
@@ -228,6 +241,7 @@ class RunTools(ToolSet):
                 reason=text if reasoned else None,
                 base_version=call.get("base_version"),
                 outcome=call.text("outcome"),
+                parts=tuple(cast("list[str]", call.get("parts") or [])),
             )
             step = await self._kit.send(call, transition)
         return ToolAnswer(step, step_text(step, closing=action == "close"), position_meta())

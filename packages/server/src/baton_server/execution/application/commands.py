@@ -312,6 +312,7 @@ class TransitionStep(Command[Body]):
     reason: str | None = None
     base_version: int | None = None
     outcome: str | None = None
+    parts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

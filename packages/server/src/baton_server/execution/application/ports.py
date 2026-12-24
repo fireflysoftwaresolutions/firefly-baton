@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from baton_server.coordination.application.api import LockCause
 from baton_server.execution.domain.calibration import CalibrationSample
-from baton_server.execution.domain.procedures import Procedure
+from baton_server.execution.domain.procedures import Procedure, TemplateRequirements
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, SessionState, StatusBlock
 from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, StepCheckpoint
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
@@ -720,6 +720,11 @@ class PlaybookRegistry(Protocol):
         """The version a running run is pinned to, withdrawn or not."""
         ...
 
+    async def item_template(self, org_id: uuid.UUID, template_ref: str) -> TemplateRequirements:
+        """What the item template version ``template_ref`` requires (its checks, approvals and done-when criteria),
+        withdrawn or not: the items that follow it keep it."""
+        ...
+
 
 class ItemDirectory(Protocol):
     """Work items as the contract names them, by human id (``T-…``), and the plans runs belong to, from the work
@@ -735,6 +740,10 @@ class ItemDirectory(Protocol):
         self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, uuid.UUID | None]:
         """Each known item's project; None for an item of an initiative only."""
+        ...
+
+    async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """The template version each item follows, for the known items that follow one."""
         ...
 
 
@@ -778,6 +787,11 @@ class InboxGateway(Protocol):
 
     async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
         """Withdraw the step's open approval requests with ``reason`` (``step_left_running``, ``step_approved``)."""
+        ...
+
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The members who may approve the step now, as its approval requests go to them; none when nobody may
+        (D121)."""
         ...
 
     async def notify(

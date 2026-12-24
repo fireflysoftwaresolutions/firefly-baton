@@ -442,6 +442,38 @@ async def test_a_run_reads_back_with_its_steps_dependencies_and_texts(execution:
     assert live == run
 
 
+async def test_each_instance_of_a_many_step_reads_back_with_the_part_it_works_on(
+    execution: Any, organization: Any
+) -> None:
+    """D761: a step of instances many that names its parts saves one run step per part, each with its part's text."""
+    session = session_of(organization)
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        goal = await stored(organization, "goal", "Size the market for fee pricing")
+        extract = Step(uuid.uuid4(), 1, "Extract findings with citations", definition_key="extract", instance=1)
+        run = ProgressRun(organization.id, uuid.uuid4(), session.id, organization.member_id, goal, T0, steps=[extract])
+        await runs.add(run)
+        return run
+
+    async def name_parts(run_id: uuid.UUID) -> None:
+        run = await runs.get(organization.id, run_id)
+        assert run is not None
+        based_on = run.revision
+        parts = [await stored(organization, "part", name) for name in ("Pricing pages", "Merchant forums")]
+        run.name_parts(run.steps[0].id, parts)
+        await runs.save(run, based_on)
+
+    run = await in_unit(settings(organization), add)
+    await in_unit(settings(organization), lambda: name_parts(run.id))
+    got = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert got is not None
+    assert [(step.number, step.instance, step.part.text if step.part else None) for step in got.steps] == [
+        (1, 1, "Pricing pages"),
+        (2, 2, "Merchant forums"),
+    ]
+
+
 async def test_a_run_whose_session_retention_released_reads_back_with_none(
     baton: Any, execution: Any, organization: Any
 ) -> None:
