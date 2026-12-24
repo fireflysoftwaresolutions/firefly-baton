@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from mcp.server.caching import CacheHint
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 from pyfly.container import component
@@ -26,6 +27,7 @@ from baton_server.shared.web.principal import SCOPE_PERMISSION, BatonPermissionE
 PREFIX = "baton://sessions/"
 SUFFIX = "/briefing"
 MARKDOWN = "text/markdown"
+CACHE_HINT = CacheHint(ttl_ms=30_000, scope="private")
 
 
 @component
@@ -36,6 +38,9 @@ class BriefingResource(ResourceReader):
 
     def handles(self, uri: str) -> bool:
         return uri.startswith(PREFIX) and uri.endswith(SUFFIX)
+
+    def cache_hint(self, uri: str) -> CacheHint:
+        return CACHE_HINT
 
     async def read(self, uri: str) -> Sequence[ReadResourceContents]:
         principal = optional_principal()

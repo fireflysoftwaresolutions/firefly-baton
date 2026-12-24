@@ -15,6 +15,7 @@ from functools import cached_property
 from typing import Any
 
 from mcp.server.apps import APP_MIME_TYPE
+from mcp.server.caching import CacheHint
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from pyfly.container import component
 from pyfly.logging import get_logger
@@ -26,6 +27,8 @@ from baton_server.integration.mcp.settings import McpProperties
 log = get_logger(__name__)
 
 BOARD_URI = "ui://baton/board"
+# The app changes only with a release; it is private like every other read, as the contract names no scope.
+CACHE_HINT = CacheHint(ttl_ms=3_600_000, scope="private")
 
 NOT_INSTALLED = """<!DOCTYPE html>
 <html lang="en">
@@ -63,6 +66,9 @@ class BoardResource(ResourceReader):
 
     def handles(self, uri: str) -> bool:
         return uri == BOARD_URI
+
+    def cache_hint(self, uri: str) -> CacheHint:
+        return CACHE_HINT
 
     @cached_property
     def html(self) -> str:

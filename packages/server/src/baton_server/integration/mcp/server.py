@@ -4,7 +4,8 @@ the ``/mcp`` endpoint on pyfly's portable streamable HTTP transport (ADR 0010, A
 - ``BatonMcpServer`` keeps pyfly's registry (``McpServer.registry``, the MCP SDK's low-level server with its
   ``tools/*``, ``resources/*`` and ``prompts/*`` handlers) and answers them from the contract: ``tools/list`` gives
   each served tool with its own schemas and annotations, ``tools/call`` goes to the ``ToolDispatcher``, resources and
-  prompts to their readers. The MCP Apps extension is advertised for the live board (``ui://baton/board``).
+  prompts to their readers; a resource read carries its reader's cache hint (each resource has its own ``ttlMs``,
+  so no one hint for ``resources/read`` fits). The MCP Apps extension is advertised for the live board (``ui://baton/board``).
 - ``McpEndpoint`` is ``McpTransport.from_server`` over that registry: JSON answers, no server push; 2025-11-25
   clients get a protocol session in the shared SQL store (``pyfly_mcp_sessions``), 2026-07-28 clients send their
   version and metadata on every request and call ``server/discover``. Hosts and origins are explicit, bodies are at
@@ -26,7 +27,7 @@ from typing import Any
 
 from mcp import types
 from mcp.server.apps import Apps
-from mcp.server.caching import CacheHint, validate_cache_hints
+from mcp.server.caching import CacheHint, apply_cache_hint, validate_cache_hints
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 from mcp.shared.exceptions import MCPError
@@ -97,6 +98,7 @@ class BatonMcpServer(McpServer):
         self.registry.cache_hints = CACHE_HINTS
         # tools/list answers the host's profile (D173), which the request's client, credential and URL decide.
         self.registry.add_request_handler("tools/list", types.PaginatedRequestParams, self._listed_tools)
+        self.registry.add_request_handler("resources/read", types.ReadResourceRequestParams, self._hinted_read)
         self._catalog = catalog
         self._dispatcher = dispatcher
         self._readers = tuple(readers)
@@ -122,10 +124,20 @@ class BatonMcpServer(McpServer):
 
     async def read_resource(self, uri: Any, context: Any = None) -> Iterable[ReadResourceContents]:
         text = str(uri)
-        for reader in self._readers:
-            if reader.handles(text):
-                return await reader.read(text)
-        raise ResourceNotFoundError(f"Unknown resource: {text}")
+        reader = self._reader_of(text)
+        if reader is None:
+            raise ResourceNotFoundError(f"Unknown resource: {text}")
+        return await reader.read(text)
+
+    async def _hinted_read(self, ctx: Any, params: types.ReadResourceRequestParams) -> types.ReadResourceResult:
+        """pyfly's ``resources/read`` answer, with the cache hint of the reader that answered it."""
+        result = await self._native_read(ctx, params)
+        text = str(params.uri)
+        reader = self._reader_of(text)
+        return result if reader is None else apply_cache_hint(result, reader.cache_hint(text))
+
+    def _reader_of(self, uri: str) -> ResourceReader | None:
+        return next((reader for reader in self._readers if reader.handles(uri)), None)
 
     async def list_prompts(self) -> list[types.Prompt]:
         return [prompt for prompt in self._catalog.prompts if prompt.name in self._prompts]

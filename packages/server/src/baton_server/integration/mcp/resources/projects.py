@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import unquote
 
+from mcp.server.caching import CacheHint
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 from pyfly.container import component
@@ -32,6 +33,8 @@ NOTE = "/note"
 POLICY = "/policy"
 MARKDOWN = "text/markdown"
 JSON = "application/json"
+NOTE_CACHE_HINT = CacheHint(ttl_ms=60_000, scope="private")
+POLICY_CACHE_HINT = CacheHint(ttl_ms=300_000, scope="private")
 NOTE_LIMIT = 6000
 SECTION_QUOTE = 1500
 
@@ -63,6 +66,9 @@ class ProjectResources(ResourceReader):
 
     def handles(self, uri: str) -> bool:
         return uri.startswith(PREFIX) and (uri.endswith(NOTE) or uri.endswith(POLICY))
+
+    def cache_hint(self, uri: str) -> CacheHint:
+        return POLICY_CACHE_HINT if uri.endswith(POLICY) else NOTE_CACHE_HINT
 
     async def read(self, uri: str) -> Sequence[ReadResourceContents]:
         principal = optional_principal()
