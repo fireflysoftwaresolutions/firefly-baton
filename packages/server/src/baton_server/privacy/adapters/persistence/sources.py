@@ -284,16 +284,18 @@ class DeviceRequestRecords(_Source):
 
 @repository
 class PersonConfirmationRecords(_Source):
-    """The member's person confirmations (ADR 0047): what was asked and how it ended, never the query's and the
-    body's digests, as the tokens leave out their hashes."""
+    """The member's person confirmations (ADR 0047): what was asked and how it ended, with baton's summary of the
+    change as getPersonConfirmation shows it to her (null once erased: the erasure of a member its path names erases
+    it), never the query's and the body's digests, as the tokens leave out their hashes."""
 
     category = "person_confirmations"
     statements = (
         (
             "person_confirmation",
             "pcf",
-            "SELECT c.id, c.device_id, c.operation, c.method, c.path, c.state, c.summary_text_id, c.created_at, "
-            "c.expires_at, c.decided_at, c.used_at FROM baton.person_confirmations c "
+            "SELECT c.id, c.device_id, c.operation, c.method, c.path, c.state, c.summary_text_id, s.body AS summary, "
+            "c.created_at, c.expires_at, c.decided_at, c.used_at FROM baton.person_confirmations c "
+            "LEFT JOIN baton.texts s ON s.org_id = c.org_id AND s.id = c.summary_text_id "
             "WHERE c.org_id = :org_id AND c.member_id = :member_id ORDER BY c.created_at, c.id",
         ),
     )

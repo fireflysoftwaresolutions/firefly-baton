@@ -10,9 +10,11 @@ and erasure"), in the erasure's unit:
   their copies on her notices of them; the reasons of her project grants, in every version and in the entries that
   set or removed them; every text of the journal entries about her that her export holds (whose subject is her member
   record, such as an unlinked identity or a read of her history, or whose payload names her, such as a team removal);
-  and the reason of any other notice of hers that no other member's notice carries. Each loses its body and salt
-  (``erased_at`` set, the commitment kept, so the entries and their chain still verify), found on ``texts_pkey`` by
-  the records' ids. Reasons on shared work, and a team fan-out's one reason, stay with their authors, as the
+  the reason of any other notice of hers that no other member's notice carries; and the summary of every person
+  confirmation whose path names her, a change another member confirmed to her record, which names her by name (a
+  summary also names the members its body sets, which the row does not keep: those go with the row a day after it
+  expires). Each loses its body and salt (``erased_at`` set, the commitment kept, so the entries and their chain still
+  verify), found on ``texts_pkey`` by the records' ids. Reasons on shared work, and a team fan-out's one reason, stay with their authors, as the
   processing notice says.
 
 Search documents, idempotency rows and imports keep no history, so nothing else holds their old values; a grant's
@@ -76,7 +78,11 @@ OTHERS_TEXTS: Final = (
     "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) WHERE e.org_id = :org_id "
     "AND e.subject_type = 'member' AND e.subject_id = :member_text "
     "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.baton_member_payload_entries(:member_id) p "
-    "CROSS JOIN LATERAL jsonb_array_elements(p.text_refs) AS x (ref)))"
+    "CROSS JOIN LATERAL jsonb_array_elements(p.text_refs) AS x (ref) "
+    # the summaries of the person confirmations whose path names her (another member's change to her record): each
+    # summary names her by her name; the confirmations of a day and a few minutes, on the organization's range
+    "UNION ALL SELECT c.summary_text_id FROM baton.person_confirmations c WHERE c.org_id = :org_id "
+    "AND strpos(c.path, :member_typeid) > 0))"
 )
 NAMING: Final = (
     "SELECT m.id, m.identity_map, m.report FROM baton.imports m WHERE m.org_id = :org_id AND EXISTS "
@@ -116,10 +122,13 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
         params = {"org_id": org_id, "member_id": member_id}
         documents = (await session.execute(text(SEARCH), params)).rowcount  # type: ignore[attr-defined]
         keys = (await session.execute(text(IDEMPOTENCY), params)).rowcount  # type: ignore[attr-defined]
-        texts = (
-            await session.execute(text(OTHERS_TEXTS), {**params, "member_text": str(member_id), "ref_type": REF_TYPE})
-        ).rowcount  # type: ignore[attr-defined]
         member = encode("mbr", member_id)
+        texts = (
+            await session.execute(
+                text(OTHERS_TEXTS),
+                {**params, "member_text": str(member_id), "member_typeid": member, "ref_type": REF_TYPE},
+            )
+        ).rowcount  # type: ignore[attr-defined]
         rows = (await session.execute(text(NAMING), {"org_id": org_id, "member": member})).mappings().all()
         for row in rows:
             identities = mapped_to(row["identity_map"] or {}, member)

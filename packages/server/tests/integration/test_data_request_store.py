@@ -381,7 +381,9 @@ async def test_her_inbox_items_carry_the_reason_a_person_gave_with_its_body_unti
     assert "The coding moves to Ben" not in json.dumps(data, default=str)
 
 
-async def confirmation(baton: Any, org: Any, member_id: uuid.UUID, summary: str) -> uuid.UUID:
+async def confirmation(
+    baton: Any, org: Any, member_id: uuid.UUID, summary: str, path: str = "/v1/items/itm_x:transition"
+) -> uuid.UUID:
     """A person confirmation the member approved, with its summary text and its query and body digests."""
     confirmation_id, summary_id = uuid.uuid4(), uuid.uuid4()
     async with baton.transaction("baton_app", org.id) as connection:
@@ -397,13 +399,14 @@ async def confirmation(baton: Any, org: Any, member_id: uuid.UUID, summary: str)
         await connection.execute(
             "INSERT INTO baton.person_confirmations (org_id, id, member_id, device_id, operation, method, path, "
             "query_sha256, body_sha256, summary_text_id, state, expires_at, decided_at) VALUES ($1, $2, $3, $4, "
-            "'transitionItem', 'POST', '/v1/items/itm_x:transition', sha256(''::bytea), sha256('{}'::bytea), $5, "
+            "'transitionItem', 'POST', $6, sha256(''::bytea), sha256('{}'::bytea), $5, "
             "'approved', now() + interval '5 minutes', now())",
             org.id,
             confirmation_id,
             member_id,
             org.device_id,
             summary_id,
+            path,
         )
     return confirmation_id
 
@@ -439,9 +442,37 @@ async def test_a_members_export_lists_their_person_confirmations_without_the_dig
         "operation",
         "path",
         "state",
+        "summary",
         "summary_text_id",
         "used_at",
     ], "the query's and the body's digests stay out"
+
+
+async def test_her_confirmations_carry_their_summary_until_a_member_their_path_names_is_erased(
+    baton: Any, context: Any, organization: Any
+) -> None:
+    """The summary is baton's words for the change, as getPersonConfirmation showed them to her; one that names a
+    member erased since (her deactivation of Ben, whose id its path holds) loses its body at his erasure, so neither
+    her copy nor the console reads his name any more."""
+    ben = await add_ben(baton, organization)
+    own = await confirmation(baton, organization, organization.member_id, "Move the survey item to done")
+    about_ben = await confirmation(
+        baton,
+        organization,
+        organization.member_id,
+        "Deactivate Ben",
+        path=f"/v1/members/{encode('mbr', ben)}:deactivate",
+    )
+    sweep = context.get_bean(SqlErasureSweep)
+    await in_unit(settings(organization), lambda: sweep.sweep(organization.id, ben, "former member 1"))
+    source = context.get_bean(PersonConfirmationRecords)
+
+    records = await in_unit(
+        settings(organization), lambda: source.records(organization.id, organization.member_id), read_only=True
+    )
+
+    summaries = {record["id"]: record["summary"] for record in records}
+    assert summaries == {encode("pcf", own): "Move the survey item to done", encode("pcf", about_ben): None}
 
 
 async def add_text(connection: Any, org: Any, text_id: uuid.UUID, author: uuid.UUID, body: str) -> None:
