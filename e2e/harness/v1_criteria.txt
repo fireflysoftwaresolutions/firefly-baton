@@ -235,7 +235,7 @@ AC-235	named	The console's time control shows the past without actions
 AC-236	named	[e2e] A replica killed mid-transaction leaves one effect after the retry
 AC-237	named	[e2e] A step interrupted by a crash is resumed from its checkpoint
 AC-238	open	A replica shuts down without breaking requests
-AC-239	open	An open circuit breaker fails at once
+AC-239	named	An open circuit breaker fails at once
 AC-240	open	A restore meets the recovery targets
 AC-241	open	A budget miss blocks the release
 AC-242	named	A new organization has the built-in types and playbooks
@@ -262,7 +262,7 @@ AC-262	named	Connect Claude works for a member on any individual plan
 AC-263	named	The lesson reach counts only who may see the project
 AC-264	named	The Run view shows a run and changes nothing
 AC-265	named	The Run view has the time control
-AC-266	open	The packages need no managed settings
+AC-266	named	The packages need no managed settings
 AC-267	open	Codex cloud works with the member's connector token
 AC-268	named	An agent without the skill is told to check before it edits
 AC-269	open	Each surface has a page for an individual account
@@ -356,7 +356,7 @@ AC-357	named	A viewer reads and never writes
 AC-358	named	Revoking a grant hands the work over
 AC-359	open	A chat saves a new plan, and chat hosts list the core set
 AC-360	open	A member is found by email, and an import that maps others needs the admin token
-AC-361	open	An import with a broken audit chain says so and exits 3
+AC-361	named	An import with a broken audit chain says so and exits 3
 AC-362	named	A server failure says whether to run the command again
 AC-363	named	A team move names every handoff it creates
 AC-364	named	A person in several organizations chooses one
