@@ -7511,6 +7511,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -7519,7 +7520,7 @@ paths:
         roles: any member who may see the resource; admin or auditor with a reason for another member's session ended more
           than 24 hours ago (D51)
         viewer: reads
-      x-baton-problems: [reason-required]
+      x-baton-problems: [reason-required, session-ended]
   /v1/sessions/{sessionId}/events:
     post:
       operationId: postSessionEvent
@@ -7556,6 +7557,7 @@ paths:
         scopes: [claims]
         roles: the session
         viewer: reads
+      x-baton-problems: [session-ended]
   /v1/sessions/{sessionId}/heartbeat:
     post:
       operationId: heartbeatSession
@@ -7577,6 +7579,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -7589,6 +7592,7 @@ paths:
         scopes: [claims]
         roles: the session
         viewer: reads
+      x-baton-problems: [session-ended]
   /v1/sessions/{sessionId}:end:
     post:
       operationId: endSession
