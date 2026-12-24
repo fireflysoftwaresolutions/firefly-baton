@@ -67,7 +67,13 @@ U8 = {
             results=[{"kind": "report", "min": 1}],
             exit_criteria=[{"type": "results_valid"}],
         ),
-        step("validate", "Validate the data", ["done"], {"done": "charts"}),
+        step(
+            "validate",
+            "Validate the data",
+            ["done"],
+            {"done": "charts"},
+            entry_criteria=[{"type": "step_closed", "step": "fact-check"}],
+        ),
         step(
             "charts",
             "Build the charts",
@@ -130,8 +136,9 @@ async def test_a_change_request_sends_the_work_back_an_unverified_close_holds_th
 ) -> None:
     """AC-366: in U-8 "Fact check" closes with changes requested, "Validate the data" closes unverified, "Build the
     charts" needs "Validate the data" closed, and the optional "Translate" is never reached. The change request
-    closes the fact check without its exit gate, a recorded report, and sends the work back to "Write the report";
-    only the passing close needs that gate; the charts do not start until the unverified close is confirmed; once
+    closes the fact check without its exit gate, a recorded report, and sends the work back to "Write the report",
+    and "Validate the data", which needs the fact check closed, cannot start on it; only the passing close needs that
+    gate; the charts do not start until the unverified close is confirmed; once
     nothing runs or waits, baton skips "Translate" with its fixed reason in its own words and ends U-8 done."""
     await in_team(baton, organization, organization.member_id, "member")
     admin, ana = await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN_SCOPES), await issue(organization)
@@ -154,6 +161,10 @@ async def test_a_change_request_sends_the_work_back_an_unverified_close_holds_th
         {"event": "close", "glyph": "✗", "text": "Two fees are wrong.", "outcome": "changes_requested"},
     )
     sent_back = await run.states()
+    early = await run.move("validate", {"event": "start"})
+    assert early.status_code == 409, early.text  # a change request closes the fact check without passing it
+    assert early.json()["criterion"] == {"type": "step_closed", "step": "fact-check"}
+    assert "step 2. Fact check closed with passed" in early.json()["detail"]
 
     await run.moved("write", {"event": "start"})
     await run.moved("write", {"event": "close", "glyph": "✓", "text": "The fees are corrected."})

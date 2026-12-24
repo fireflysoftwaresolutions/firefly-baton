@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Final
 
 from pyfly.container import service
@@ -28,7 +28,9 @@ from baton_server.execution.domain.procedures import (
     NO_OPEN_CLAIMS,
     REQUESTER,
     RESULTS_PRESENT,
+    STEP_CLOSED,
     CheckFact,
+    Criterion,
     Procedure,
     ResultFact,
     StepDefinition,
@@ -156,7 +158,17 @@ class Procedures:
             open_claim_kinds=kinds,
             uncited_findings=evidence.uncited_findings,
             earlier=tuple(earlier),
+            forward=await self._forward(run, criteria),
         )
+
+    async def _forward(self, run: ProgressRun, criteria: Iterable[Criterion]) -> tuple[tuple[str, str], ...]:
+        """The forward outcome of each step a ``step_closed`` criterion names without an outcome (D957)."""
+        keys = dict.fromkeys(str(c.get("step")) for c in criteria if c.type == STEP_CLOSED and not c.get("outcome"))
+        procedure = await self.of(run) if keys else None
+        if procedure is None:
+            return ()
+        named = ((key, procedure.step(key)) for key in keys)
+        return tuple((key, found.forward) for key, found in named if found is not None)
 
     async def _approvals_by_role(
         self, run: ProgressRun, definition: StepDefinition, approvers: frozenset[uuid.UUID]

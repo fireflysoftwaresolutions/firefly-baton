@@ -363,6 +363,11 @@ class StepFacts(ValueObject):
     open_claim_kinds: frozenset[str] = field(default_factory=frozenset[str])
     uncited_findings: int = 0
     earlier: tuple[tuple[str, tuple[ResultFact, ...]], ...] = ()
+    forward: tuple[tuple[str, str], ...] = ()
+    """The forward outcome of each step a ``step_closed`` criterion names without an outcome, by key."""
+
+    def forward_of(self, key: str) -> str | None:
+        return next((outcome for name, outcome in self.forward if name == key), None)
 
     def counted(self, kind: str, results: Iterable[ResultFact] | None = None) -> list[ResultFact]:
         return [
@@ -392,12 +397,20 @@ class Need(ValueObject):
         return {key: _thawed(value) for key, value in self.criterion}
 
 
-def _closed(run: ProgressRun, key: str, outcome: str | None) -> bool:
-    """Every instance of the step closed (with ``outcome`` when named). A close left unverified does not count until
-    it is confirmed (``review_pass``) or the step is closed again with its evidence (D229)."""
+def _closed(run: ProgressRun, key: str, outcome: str | None, forward: str | None) -> bool:
+    """Every instance of the step closed: with ``outcome`` when named, else never with an outcome other than its
+    ``forward`` one, so a close with changes requested does not count (D957); a skip, or a confirmed close, records
+    no outcome and counts. A close left unverified does not count until it is confirmed (``review_pass``) or the step
+    is closed again with its evidence (D229)."""
     instances = [step for step in run.steps if step.definition_key == key]
     return bool(instances) and all(
-        step.state.closed and step.state is not StepState.UNVERIFIED and (outcome is None or step.outcome == outcome)
+        step.state.closed
+        and step.state is not StepState.UNVERIFIED
+        and (
+            step.outcome == outcome
+            if outcome is not None
+            else forward is None or step.outcome is None or step.outcome == forward
+        )
         for step in instances
     )
 
@@ -418,9 +431,10 @@ def _criterion_need(criterion: Criterion, run: ProgressRun, facts: StepFacts) ->
     statement = criterion.statement
     if kind == STEP_CLOSED:
         key, outcome = str(criterion.get("step")), criterion.get("outcome")
-        if _closed(run, key, outcome):
+        forward = None if outcome else facts.forward_of(key)
+        if _closed(run, key, outcome, forward):
             return None
-        detail = f"{_label(run, key)} closed" + (f" with {outcome}" if outcome else "")
+        detail = f"{_label(run, key)} closed" + (f" with {outcome or forward}" if outcome or forward else "")
         if _unverified(run, key):
             detail += ", confirmed or closed again with evidence (it closed unverified)"
         return Need(kind, detail, statement)
