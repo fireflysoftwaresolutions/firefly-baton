@@ -5,8 +5,9 @@ Who may do what (``x-baton-authorization`` of each operation):
 
 - **ask**: a member for their own data; an admin for anyone's. An erasure is the person's own decision: a token an
   agent holds answers 403 ``person-required``. A member has at most one open request of each kind (409).
-- **read and list**: the member their own requests; admins and auditors every request of the organization. Anyone
-  else's request answers 404, as an unknown one does.
+- **read and list**: the member their own requests; admins and auditors every request of the organization, as the
+  person only: a token an agent holds reads its member's own requests, whatever the member's role, as another
+  member's history is read only by the person (D135). Anyone else's request answers 404, as an unknown one does.
 - **answer**: an admin with a recent sign-in (console sign-in under 15 minutes old, or the admin token); during a
   legal hold an approval answers 409 ``legal-hold``; a refusal needs a reason (422 ``reason-required``), which the
   member reads in their inbox.
@@ -52,7 +53,8 @@ REFUSED = "An admin refused your request to erase your personal data."
 
 
 def _reads_everyone(principal: Principal) -> bool:
-    return principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR)
+    """Every member's requests are read by an admin or an auditor acting as the person, never by an agent's token."""
+    return principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR) and channel_of(principal) is Channel.PERSON
 
 
 def _member_of(principal: Principal) -> uuid.UUID:

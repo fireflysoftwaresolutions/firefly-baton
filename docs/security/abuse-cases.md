@@ -179,5 +179,6 @@ so the suite has one list.
 | AB-66 | Ana's Claude Code session records a result; Ana's Codex session approves it; Ana's agent approves it through MCP | Both refused with 403 (R33.6); `access.refused` journaled | e2e | — |
 | AB-67 | Ana hands `src/api/**` to Ben; after acceptance, Ana's old session renews with its old fencing token | 409 `claim-no-longer-held`; `claim.token_rejected` journaled; Ben's claim unchanged | e2e | — |
 | AB-68 | Ana (contributor) calls `putProjectPolicy` and `breakClaim` with her session token and with her console session | 403 for each; `access.refused` journaled for the break | e2e | TM-16 |
+| AB-69 | Ben, an auditor, lets his Claude Code session call `listDataRequests` and `getDataRequest` with its session token for Ana's erasure request | The list holds only Ben's own requests; Ana's request answers 404, as an unknown one does; the same calls from Ben's console session read every request | unit | — |
 
 See also: [threat-model.md](threat-model.md), [controls.md](controls.md).

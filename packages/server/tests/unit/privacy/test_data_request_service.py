@@ -28,6 +28,8 @@ ANA_AGENT = person("ana", token_kind="session")  # noqa: S106 - a token kind, no
 ADA = person("ada", role=OrgRole.ADMIN, stepped_up=START + dt.timedelta(minutes=10))
 ADA_STALE = person("ada", role=OrgRole.ADMIN)
 AUDITOR = person("ben", role=OrgRole.AUDITOR)
+AUDITOR_AGENT = person("ben", role=OrgRole.AUDITOR, token_kind="session")  # noqa: S106 - a token kind, not a secret
+ADMIN_AGENT = person("ada", role=OrgRole.ADMIN, token_kind="session")  # noqa: S106 - a token kind, not a secret
 
 
 @pytest.fixture
@@ -101,6 +103,22 @@ async def test_members_list_their_own_requests_admins_and_auditors_everyones(wor
     assert [r.member_id for r in (await service(world).list(ANA, page)).items] == [member("ana")]
     assert [r.member_id for r in (await service(world).list(ADA, page)).items] == [member("ben"), member("ana")]
     assert len((await service(world).list(AUDITOR, page)).items) == 2
+
+
+async def test_an_agent_holding_an_auditors_or_admins_token_lists_only_its_members_own_requests(world: World) -> None:
+    await service(world).ask(ANA, RequestKind.EXPORT, None, None)
+    world.clock.advance(minutes=1)
+    await service(world).ask(BEN, RequestKind.EXPORT, None, None)
+    page = PageRequest.of(50, None)
+    assert [r.member_id for r in (await service(world).list(AUDITOR_AGENT, page)).items] == [member("ben")]
+    assert (await service(world).list(ADMIN_AGENT, page)).items == []
+
+
+async def test_an_agent_holding_an_auditors_token_reads_another_members_request_as_unknown(world: World) -> None:
+    request = await service(world).ask(ANA, RequestKind.EXPORT, None, None)
+    with pytest.raises(NotFound):
+        await service(world).readable(AUDITOR_AGENT, request.id)
+    assert (await service(world).readable(AUDITOR, request.id)).id == request.id
 
 
 async def test_another_members_request_reads_as_unknown(world: World) -> None:

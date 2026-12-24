@@ -747,7 +747,10 @@ handoff proposal of that device takes. Both need a race test with a concurrent n
 
 **4. Data requests (D387): approved.** A member asks for their own data, an admin for anyone's; an erasure is the
 person's own (`person-required` for agent-held tokens); one open request per kind. Members read their own, admins and
-auditors all, others get 404. The answer needs `scope:admin`, the admin role and a sign-in under 15 minutes; a legal
+auditors all as the person (the console, the admin token, the device CLI's reads), others get 404. A token an agent
+holds reads only its member's own requests whatever the member's role, so an auditor's or an admin's agent never lists
+who asked to be exported or erased (`test_an_agent_holding_an_auditors_or_admins_token_lists_only_its_members_own_requests`,
+`test_an_agent_holding_an_auditors_token_reads_another_members_request_as_unknown`). The answer needs `scope:admin`, the admin role and a sign-in under 15 minutes; a legal
 hold refuses an approval; a refusal needs a reason, stored through `TextStore`. The link and the download are the
 person's alone; the reference is 256 random bits, kept as its SHA-256, compared with `hmac.compare_digest`, replaced
 by a new link, and cleared with the artifact at the one download or when the 24-hour window ends
