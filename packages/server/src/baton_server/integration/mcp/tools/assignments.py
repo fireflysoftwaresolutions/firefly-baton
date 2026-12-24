@@ -33,7 +33,7 @@ from baton_server.inbox.application.commands import AnswerRequest, DeclineReques
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
-from baton_server.integration.mcp.text import Lines, assignee_name, member_name, name
+from baton_server.integration.mcp.text import Lines, assignee_name, member_name, name, quoted
 from baton_server.integration.mcp.tools.chat import own_chat_session
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.support import model
@@ -78,6 +78,8 @@ def counted(count: int, noun: str) -> str:
 
 
 def unit_line(unit: Mapping[str, Any]) -> str:
+    """One unit of work: an item, or a step with what it is for (its run's item, else its run's goal, quoted as the
+    author's text) and the open step it waits for (R57.15)."""
     accountable = unit.get("accountable")
     line = (
         f"- {name(unit.get('id'))} {name(unit.get('title'), 160)} ({name(unit.get('state'))}; responsible "
@@ -86,9 +88,23 @@ def unit_line(unit: Mapping[str, Any]) -> str:
         + (f"; due {name(unit.get('due_date'), 20)}" if unit.get("due_date") else "")
         + ("; overdue" if unit.get("overdue") else "")
         + (f"; {counted(unit['take_requests_open'], 'take request')}" if unit.get("take_requests_open") else "")
+        + _purpose(unit)
         + ")"
     )
     return line
+
+
+def _purpose(unit: Mapping[str, Any]) -> str:
+    item = cast("Mapping[str, Any] | None", unit.get("item"))
+    waits = cast("Mapping[str, Any] | None", unit.get("waits_for"))
+    text = ""
+    if item:
+        text += f"; for {name(item.get('id'))} {name(item.get('title'), 160)}"
+    elif unit.get("run_goal"):
+        text += f"; run goal {quoted(unit['run_goal'], 200)}"
+    if waits:
+        text += f"; waits for {name(waits.get('number'))} {name(waits.get('name'), 120)}"
+    return text
 
 
 def warning_lines(body: Mapping[str, Any]) -> list[str]:
