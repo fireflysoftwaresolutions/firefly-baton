@@ -33,6 +33,8 @@ Use this runbook when `alembic upgrade head` hangs, fails, or a release starts a
    go on.
 3. If a revision failed, read its error, fix the cause and run `alembic upgrade head` again: revisions are
    forward-only, so roll forward with a new revision when the fix is in the schema. Never edit an applied revision.
+   The error `revision 0046 found its tables busy for 30 seconds; run alembic upgrade again` needs no fix: run
+   `alembic upgrade head` again at a time of low traffic.
 4. Keep the old release's replicas running until the migration is at head: the expand step keeps them working.
 
 ## Verification

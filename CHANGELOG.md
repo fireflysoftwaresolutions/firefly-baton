@@ -5,7 +5,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## Unreleased
 
-The first release of firefly baton.
+The first release of firefly baton. To move a deployment of an earlier build to it, follow
+[Upgrade a deployment](docs/operations/upgrade.md): run the migrations at a time of low traffic, and run
+`alembic upgrade head` again if revision `0046` reports that its tables were busy for 30 seconds.
 
 ### Added
 
@@ -66,7 +68,7 @@ The first release of firefly baton.
   answer `person-required` inside an agent session.
 - **Import from devkit.** `baton import devkit` brings a devkit handoff repository into baton with its ids, versions,
   and history, with a dry run first and only the changes on a second run. A stopped import resumes with the same
-  command, `baton import abandon` ends one that will not complete, and the report counts the audit records baton
+  command, `baton import abandon` ends one that cannot complete, and the report counts the audit records baton
   could not verify, or `--refuse-unverified` refuses them; a new how-to walks an admin through importing a whole
   team's repository. Each member imports a shared handoff repository with their own audit trail: the machine they
   run it on maps to them without `--map`, and every other machine's trail is left out and named. baton takes an

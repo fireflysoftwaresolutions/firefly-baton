@@ -37,6 +37,18 @@ docker run --rm --env PYFLY_DATA_RELATIONAL_URL --entrypoint alembic \
   ghcr.io/fireflysoftwaresolutions/firefly-baton-server:<version> upgrade head
 ```
 
+From a release before revision `0046`, which adds organization sign-in, run the migrations at a time of low traffic.
+`0046` changes 10 tables that hold rows, among them `organizations`, `team_members`, and the console's sign-in
+tables, and it waits for a moment when no request is using any of them. Requests wait for it less than a second
+once it has them. Under steady traffic it can find them busy for 30 seconds and stop with this error:
+
+```text
+revision 0046 found its tables busy for 30 seconds; run alembic upgrade again
+```
+
+Nothing is lost: the database stays at the last revision that completed, and the old replicas keep serving. Run
+`alembic upgrade head` again, at a quieter moment if the error repeats.
+
 ## 2. Check the revision
 
 ```bash
