@@ -687,6 +687,25 @@ async def test_the_briefing_lists_the_members_claims_held_by_their_other_session
     assert lines[start + 1 : start + 3] == ["- question:eu-pricing-de (exclusive)", "- src/api/** (shared, parked)"]
 
 
+async def test_the_briefing_names_a_claim_of_others_by_the_patterns_its_conflict_body_carries(
+    harness: Harness,
+) -> None:
+    ben = {"member": {"display_name": "Ben Okafor"}}
+    harness.sources.claims = [  # the contract's Conflict bodies, as coordination answers them
+        {"holder": ben, "patterns": ["docs/fees/france.md"], "mode": "exclusive"},
+        {"holder": ben, "patterns": ["data/eu/**", "data/uk/**"], "mode": "shared"},
+    ]
+
+    briefing = await harness.briefing.compose(principal(ANA, session=ANA_SESSION), ANA_SESSION)
+
+    lines = briefing.text.splitlines()
+    start = lines.index("Claims of others on your branch scope:")
+    assert lines[start + 1 : start + 3] == [
+        "- Ben Okafor holds docs/fees/france.md (exclusive)",
+        "- Ben Okafor holds data/eu/**, data/uk/** (shared)",
+    ]
+
+
 async def test_the_briefing_names_the_members_unverified_steps_with_their_last_checkpoint(harness: Harness) -> None:
     harness.clock.current = dt.datetime(2026, 12, 23, 11, 30, tzinfo=dt.UTC)
     harness.sources.steps = [

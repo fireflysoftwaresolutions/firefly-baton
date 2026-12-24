@@ -388,8 +388,11 @@ class BriefingService:
         listed("Other live sessions here", live, session_entry)
 
         def claim_entry(record: Mapping[str, Any]) -> Entry:
+            """A ``Conflict`` body: its holder, then every pattern it covers (a named resource's key is its one
+            pattern), then its mode."""
             holder = _str(_get(record, "holder", "member", "display_name"), "another member")
-            key = _str(record.get("resource_key") or record.get("pattern"), "a resource")
+            patterns = [pattern for pattern in record.get("patterns") or () if isinstance(pattern, str) and pattern]
+            key = ", ".join(patterns) or _key(record)
             mode = _str(record.get("mode"), "exclusive")
             reason = _get(record, "reason", "text")
             authored = (reason, holder, None) if isinstance(reason, str) and reason else None
