@@ -177,6 +177,7 @@ type = "published_interface"
 containers = [
     "baton_server.identity",
     "baton_server.portfolio",
+    "baton_server.registry",
     "baton_server.work",
     "baton_server.execution",
     "baton_server.coordination",

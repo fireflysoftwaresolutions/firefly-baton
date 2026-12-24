@@ -46,6 +46,7 @@ LEGAL_TREE = {
         "from baton_server.identity.domain import model\n"
         "from baton_server.work.application import api\n"
         "from baton_server.work.domain.events import item_done\n"
+        "from baton_server.registry.application import api as registry\n"
     ),
     "baton_server/identity/adapters/__init__.py": "",
     "baton_server/identity/adapters/persistence/__init__.py": "",
@@ -63,6 +64,10 @@ LEGAL_TREE = {
     "baton_server/work/application/__init__.py": "",
     "baton_server/work/application/api.py": "from baton_server.work.application import handlers\n",
     "baton_server/work/application/handlers.py": "",
+    "baton_server/registry/__init__.py": "",
+    "baton_server/registry/application/__init__.py": "",
+    "baton_server/registry/application/api.py": "from baton_server.registry.application import loading\n",
+    "baton_server/registry/application/loading.py": "",
     "baton_sdk/__init__.py": "import httpx\nfrom baton_protocol import paths\n",
     "baton_sdk/integrations/__init__.py": "",
     "baton_sdk/integrations/claude_agent_sdk.py": (
@@ -98,6 +103,12 @@ VIOLATIONS = [
         "baton_server/identity/application/handlers.py",
         "from baton_server.work.application import handlers",
         id="3-context-imports-another-contexts-internals",
+    ),
+    pytest.param(
+        3,
+        "baton_server/identity/application/handlers.py",
+        "from baton_server.registry.application import loading",
+        id="3-context-imports-the-registrys-internals",
     ),
     pytest.param(
         2,
