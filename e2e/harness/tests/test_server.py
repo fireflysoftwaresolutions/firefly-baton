@@ -42,6 +42,29 @@ def test_starts_when_meta_answers_and_stops_the_process(tmp_path: Path) -> None:
     )
 
 
+def test_entering_a_started_server_is_refused_and_leaves_the_first_process_alone(tmp_path: Path) -> None:
+    """``with BatonServer(...).start() as server`` would start a second process on the same port and log: it fails to
+    bind, and the first outlives the test because the stop reaches only the second. The second start is refused."""
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", STAND_IN])
+    server.start(timeout=20)
+    try:
+        with pytest.raises(RuntimeError, match="already started"), server:
+            pass
+        assert server.ready()
+    finally:
+        server.stop()
+    assert not server.ready()
+
+
+def test_a_stopped_server_starts_again_as_a_restarted_replica(tmp_path: Path) -> None:
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", STAND_IN])
+    server.start(timeout=20)
+    server.stop()
+    with server:
+        assert server.ready()
+    assert not server.ready()
+
+
 def test_a_missing_entry_point_means_the_server_is_not_built(tmp_path: Path) -> None:
     missing = "import sys; sys.stderr.write(\"ModuleNotFoundError: No module named 'baton_server.main'\"); sys.exit(1)"
     server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", missing])
@@ -54,6 +77,7 @@ def test_a_server_that_crashes_is_a_failure_not_a_missing_slice(tmp_path: Path) 
     server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", crash])
     with pytest.raises(RuntimeError, match="exited with 3"):
         server.start(timeout=20)
+    assert server.stop() is None  # the failed start holds no process, so a retry is not refused as a second start
 
 
 # The stand-in, deaf to the stop request: a replica that a kill takes down as a crash does, with no shutdown at all.

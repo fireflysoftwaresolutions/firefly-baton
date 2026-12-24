@@ -103,13 +103,22 @@ class BatonServer:
         return self.settings.public_url
 
     def start(self, *, timeout: float = STARTUP_SECONDS) -> Self:
+        """Start the process and wait until it answers. Refused while this server holds a process: a second one on
+        the same port and log fails to bind, the first answers its readiness check, and ``stop`` reaches only the
+        second, so the first outlives the test. Enter the server with ``with`` or call ``start`` and ``stop``, never
+        both; ``stop`` first to start it again."""
+        if self._process is not None:
+            raise RuntimeError(
+                f"baton-server is already started on {self.url}; enter BatonServer with `with` or call start() and "
+                "stop(), never both, and stop() it before starting it again"
+            )
         process = processes.Background(self.command, cwd=REPO_ROOT, env=self.settings.environment(), log=self.log)
         self._process = process
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if not process.running():
                 output = process.output()
-                process.stop()
+                self._release(process)
                 _raise_if_not_built(output, "the server entry point (baton_server.main)")
                 raise RuntimeError(
                     f"baton-server exited with {process.process.returncode} before it was ready; {self.log}"
@@ -117,8 +126,13 @@ class BatonServer:
             if self.ready():
                 return self
             time.sleep(0.2)
-        process.stop()
+        self._release(process)
         raise RuntimeError(f"baton-server was not ready within {timeout:g} s; see {self.log}")
+
+    def _release(self, process: processes.Background) -> None:
+        """Stop a process that never became ready and hold none, so the server can be started again."""
+        process.stop()
+        self._process = None
 
     def ready(self) -> bool:
         try:
