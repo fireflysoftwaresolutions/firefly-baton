@@ -95,7 +95,6 @@ def test_the_marked_caller_carries_the_refusal_and_reads_stay_unmarked() -> None
     item = "/v1/items/DOC-ihu5cyodam75"
     assert marked(member, "PATCH", item).viewer_refused
     assert not marked(member, "GET", item).viewer_refused
-    assert marked(member, "PATCH", item).with_lane(uuid.uuid4()).viewer_refused  # kept on the lane's principal
     assert not dataclasses.replace(member).viewer_refused
 
 

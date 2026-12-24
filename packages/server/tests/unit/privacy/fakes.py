@@ -47,6 +47,14 @@ def person(
     )
 
 
+def _finished_before(row: DataRequest, cutoff: dt.datetime) -> bool:
+    """The retention query's rule: a completed request that ended before ``cutoff``, or a refused or failed one asked
+    for before it."""
+    if row.state is RequestState.COMPLETED:
+        return row.completed_at is not None and row.completed_at < cutoff
+    return row.state in (RequestState.REFUSED, RequestState.FAILED) and row.created_at < cutoff
+
+
 class MemoryRequests:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, DataRequest] = {}
@@ -97,7 +105,8 @@ class MemoryRequests:
         due = [
             r
             for r in self.rows.values()
-            if r.org_id == org_id and (r.awaits_work(now) or (r.download_until is not None and r.download_until <= now))
+            if r.org_id == org_id
+            and ((r.due_for_work and not r.held(now)) or (r.download_until is not None and r.download_until <= now))
         ]
         return [r.id for r in sorted(due, key=lambda r: (r.created_at, r.id))][:limit]
 
@@ -115,7 +124,7 @@ class MemoryRequests:
         return len(mine)
 
     async def delete_finished_before(self, org_id: uuid.UUID, cutoff: dt.datetime) -> int:
-        gone = [rid for rid, row in self.rows.items() if row.org_id == org_id and row.finished_before(cutoff)]
+        gone = [rid for rid, row in self.rows.items() if row.org_id == org_id and _finished_before(row, cutoff)]
         for rid in gone:
             del self.rows[rid]
         return len(gone)

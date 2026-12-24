@@ -334,10 +334,3 @@ def _validation_reason(cause: BaseException | None) -> RefusalReason:
     if isinstance(cause, jwt.MissingRequiredClaimError) and cause.claim == "exp":
         return RefusalReason.EXPIRED
     return RefusalReason.SIGNATURE
-
-
-def login_hint_domain(login_hint: str | None) -> str | None:
-    """What logs keep of a ``login_hint``: its domain only, never the address (personal data)."""
-    if login_hint is None or login_hint.count("@") != 1:
-        return None
-    return sanitize_inline(login_hint.rsplit("@", 1)[1], 253)

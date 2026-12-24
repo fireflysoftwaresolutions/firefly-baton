@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from baton_server.knowledge.application.briefing import _FOLDING as SERVICE_FOLDING
-from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT, BriefingSection, compose, compose_text
+from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT, BriefingSection, compose
 from baton_server.knowledge.domain.lessons import ImportedLesson, Lesson, LessonAnchors, LessonChanges, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery, match_lesson, rank
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -309,7 +309,7 @@ def test_the_briefing_frames_every_authored_text_and_sanitizes_every_name() -> N
         BriefingSection("Pending handoffs", [("from {}", (HOSTILE,), (HOSTILE, "Ana\nEvil", "member"))], 0),
         BriefingSection("Your Now items", [("{} {}", ("T-i1jk00abcdef", HOSTILE), None)], 0),
     ]
-    text = compose_text(sections, header="baton briefing for acme/payments")
+    text = compose(sections, header="baton briefing for acme/payments").text
     assert "‮" not in text
     assert "rm -rf" in text
     assert text.count("[baton: text by") == 1
@@ -322,7 +322,7 @@ def test_the_briefing_frames_every_authored_text_and_sanitizes_every_name() -> N
 
 def test_the_briefing_shows_five_entries_per_list_and_counts_the_rest() -> None:
     entries = [("{}", (f"T-i1jk00abcd{n:02d}",), None) for n in range(5)]
-    text = compose_text([BriefingSection("Locked by others", entries, 7)], header="h")
+    text = compose([BriefingSection("Locked by others", entries, 7)], header="h").text
     assert text.count("T-i1jk00abcd") == 5
     assert "and 7 more" in text
 
@@ -330,7 +330,7 @@ def test_the_briefing_shows_five_entries_per_list_and_counts_the_rest() -> None:
 def test_the_briefing_text_stays_within_two_thousand_characters() -> None:
     long = "x" * 900
     sections = [BriefingSection(f"List {n}", [("{}", (long,), (long, "Ana", None))], 0) for n in range(6)]
-    text = compose_text(sections, header="h")
+    text = compose(sections, header="h").text
     assert len(text) <= BRIEFING_LIMIT
 
 
@@ -340,7 +340,7 @@ def test_when_even_short_frames_do_not_fit_whole_entries_go_and_every_frame_stay
         BriefingSection(f"List {n}", [("from {}", (name,), (HOSTILE * 20, name, None)) for _ in range(5)], 3)
         for n in range(8)
     ]
-    text = compose_text(sections, header="h")
+    text = compose(sections, header="h").text
     assert len(text) <= BRIEFING_LIMIT
     assert text.count("«") == text.count("»")
 

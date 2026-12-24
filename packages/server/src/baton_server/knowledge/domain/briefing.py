@@ -140,10 +140,3 @@ def compose(
     text = "\n".join(_render(present, header, framed, visible, folded))
     shown = {section.title: 0 if i in folded else visible[i] for i, section in enumerate(present)}
     return ComposedText(text, shown)
-
-
-def compose_text(
-    sections: Sequence[BriefingSection], *, header: str, reserve: int = 0, adopted: AdoptedClaims | None = None
-) -> str:
-    """:func:`compose`'s text alone."""
-    return compose(sections, header=header, reserve=reserve, adopted=adopted).text

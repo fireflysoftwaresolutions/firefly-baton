@@ -242,11 +242,10 @@ def test_an_added_entry_journals_its_version_and_reference() -> None:
 def test_an_entry_is_ended_once_and_stays_in_the_versions_before() -> None:
     found = entry(version=2)
     events = found.remove(version=5)
-    assert (found.removed_in_version, found.in_version(4), found.in_version(5)) == (5, True, False)
+    assert found.removed_in_version == 5
     assert dict(events[0].payload)["corpus_version"] == 5
     with pytest.raises(TransitionNotAllowed):
         found.remove(version=6)
-    assert not entry(version=3).in_version(2)
 
 
 # -- the services ----------------------------------------------------------------------------------------------------

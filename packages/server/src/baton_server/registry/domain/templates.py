@@ -9,7 +9,7 @@ version builds: required fields present, each value of its kind, nothing undecla
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
@@ -137,10 +137,3 @@ class ItemTemplate:
             "required": [field.name for field in self.fields if field.required],
             "additionalProperties": False,
         }
-
-    def missing_required(self, values: Mapping[str, Any]) -> list[str]:
-        """The required fields ``values`` lacks (absent or null), in the template's order."""
-        return [field.name for field in self.fields if field.required and values.get(field.name) is None]
-
-    def field_names(self) -> Sequence[str]:
-        return [field.name for field in self.fields]

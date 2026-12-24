@@ -159,10 +159,6 @@ class DataRequest(AggregateRoot[uuid.UUID]):
         """An export the job took whose lease has not ended: the replica that took it may still be reading it."""
         return self.lease_end is not None and now < self.lease_end
 
-    def awaits_work(self, now: dt.datetime) -> bool:
-        """What the job's pass takes at ``now``: work due for it that no take holds."""
-        return self.due_for_work and not self.held(now)
-
     def start(self) -> None:
         self._require("start")
         self.state = RequestState.RUNNING
@@ -241,15 +237,6 @@ class DataRequest(AggregateRoot[uuid.UUID]):
         self.artifact_ref_hash = None
         self.download_until = None
         return self._entry("data_request.expired", kind=False)
-
-    # -- retention -----------------------------------------------------------------------------------------------
-
-    def finished_before(self, cutoff: dt.datetime) -> bool:
-        """A completed, refused or failed request that ended (or, refused or failed, was asked for) before
-        ``cutoff``."""
-        if self.state is RequestState.COMPLETED:
-            return self.completed_at is not None and self.completed_at < cutoff
-        return self.state in (RequestState.REFUSED, RequestState.FAILED) and self.created_at < cutoff
 
     def _require_requested_export(self, event: str) -> None:
         if (self.kind, self.state) != (RequestKind.EXPORT, RequestState.REQUESTED):

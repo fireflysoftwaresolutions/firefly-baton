@@ -185,16 +185,6 @@ def test_an_ended_window_expires_once_and_a_downloaded_export_never() -> None:
     assert downloaded.expire(NOW + dt.timedelta(days=2)) is None
 
 
-def test_retention_takes_finished_requests_only() -> None:
-    later = NOW + dt.timedelta(days=1)
-    assert completed_export().finished_before(later)
-    assert not completed_export().finished_before(NOW)
-    refused = asked(RequestKind.ERASURE)
-    refused.answer(approve=False, by_member_id=ADA, reason=reason())
-    assert refused.finished_before(later)
-    assert not asked(RequestKind.ERASURE).finished_before(later)
-
-
 def failed_tries(export: DataRequest, tries: int) -> list[object]:
     """``tries`` passes of the job whose read fails: each takes the export (counting the try), then fails it."""
     outcomes: list[object] = []
@@ -236,10 +226,7 @@ def test_a_take_counts_the_try_and_holds_the_export_past_the_snapshots_limit() -
     assert export.take_export(NOW) == NOW + dt.timedelta(minutes=11)
 
     assert (export.attempts, export.lease_end) == (1, NOW + dt.timedelta(minutes=11))
-    assert (export.held(NOW + dt.timedelta(minutes=10)), export.awaits_work(NOW + dt.timedelta(minutes=10))) == (
-        True,
-        False,
-    )
+    assert export.held(NOW + dt.timedelta(minutes=10))
     with pytest.raises(TransitionNotAllowed):
         export.take_export(NOW + dt.timedelta(minutes=10))
     with pytest.raises(TransitionNotAllowed):
@@ -251,7 +238,7 @@ def test_a_take_after_a_replica_died_during_its_read_counts_the_next_try() -> No
     export.take_export(NOW)
     ended = NOW + dt.timedelta(minutes=11)
 
-    assert export.awaits_work(ended)
+    assert not export.held(ended)
     assert export.take_export(ended) == ended + dt.timedelta(minutes=11)
     assert export.attempts == 2
 
@@ -275,13 +262,6 @@ def test_the_completion_clears_the_lease() -> None:
     export.start()
     export.complete(NOW + dt.timedelta(minutes=2))
     assert export.lease_end is None
-
-
-def test_a_failed_export_is_kept_as_long_as_a_refused_request() -> None:
-    export = asked(RequestKind.EXPORT)
-    failed_tries(export, 5)
-    assert export.finished_before(NOW + dt.timedelta(days=1))
-    assert not export.finished_before(NOW)
 
 
 def test_a_reference_is_43_characters_and_only_its_digest_matches() -> None:

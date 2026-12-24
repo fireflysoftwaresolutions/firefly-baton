@@ -80,12 +80,6 @@ class CorpusEntry(AggregateRoot[uuid.UUID]):
     def live(self) -> bool:
         return self.removed_in_version is None
 
-    def in_version(self, version: int) -> bool:
-        """The entry belongs to the list of corpus ``version``."""
-        return self.added_in_version <= version and (
-            self.removed_in_version is None or self.removed_in_version > version
-        )
-
     def remove(self, *, version: int) -> list[DomainEvent]:
         """End the entry in corpus ``version`` (the version the removal moves the corpus to)."""
         if self.removed_in_version is not None:

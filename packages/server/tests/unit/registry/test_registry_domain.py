@@ -441,14 +441,6 @@ def test_the_fields_schema_requires_the_required_fields_and_types_each_value() -
     assert schema_problems(schema) == []
 
 
-def test_the_required_fields_a_newer_template_adds_are_those_an_item_lacks() -> None:
-    older = ItemTemplate.of({**BRIEF, "fields": BRIEF["fields"][1:]})
-    newer = ItemTemplate.of(BRIEF)
-    assert newer.missing_required({"size": 3}) == ["market"]
-    assert newer.missing_required({"market": "EU"}) == []
-    assert older.missing_required({}) == []
-
-
 # -- playbooks -------------------------------------------------------------------------------------------------------
 
 

@@ -24,7 +24,6 @@ from baton_server.identity.adapters.oidc.discovery import (
     authorization_url,
     discover,
     exchange,
-    login_hint_domain,
     metadata_from,
     provider_code,
     provider_validator,
@@ -227,12 +226,10 @@ def test_a_fresh_sign_in_asks_for_login_except_at_google() -> None:
     assert (google["prompt"], google["max_age"]) == ("select_account", "0")
 
 
-def test_a_login_hint_over_254_characters_is_not_sent_and_logs_keep_its_domain_only() -> None:
+def test_a_login_hint_over_254_characters_is_not_sent() -> None:
     long_hint = "a" * 250 + "@acme.example"
     assert "login_hint" not in query(authorization_url(METADATA, OIDC, redirect_uri="r", state="s", nonce="n",
                                                        code_challenge="c", login_hint=long_hint))  # fmt: skip
-    assert login_hint_domain("omar@acme.example") == "acme.example"
-    assert login_hint_domain("not-an-email") is None
 
 
 # -- the code exchange -----------------------------------------------------------------------------------------------

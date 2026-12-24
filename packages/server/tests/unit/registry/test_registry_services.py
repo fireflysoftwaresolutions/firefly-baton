@@ -488,7 +488,7 @@ async def test_an_admin_creates_a_type_with_its_first_template(harness: Harness)
     view = await harness.service.create_item_type(
         harness.admin(), key="market-brief", name="Market brief", prefix="MB", template=BRIEF, reason=REASON
     )
-    assert (str(view.item_type.template_ref), view.template.field_names()) == (
+    assert (str(view.item_type.template_ref), [field.name for field in view.template.fields]) == (
         "org:item-type/market-brief@1",
         ["market"],
     )

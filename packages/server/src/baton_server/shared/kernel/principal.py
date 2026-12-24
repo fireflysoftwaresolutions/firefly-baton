@@ -149,33 +149,6 @@ class Principal:
             trust=self.trust,
         )
 
-    def with_lane(self, lane_id: uuid.UUID | None) -> Principal:
-        return Principal(
-            org_id=self.org_id,
-            kind=self.kind,
-            scopes=self.scopes,
-            trust=self.trust,
-            surface=self.surface,
-            member_id=self.member_id,
-            service_account_id=self.service_account_id,
-            agent_id=self.agent_id,
-            device_id=self.device_id,
-            device_label=self.device_label,
-            session_id=self.session_id,
-            token_id=self.token_id,
-            token_kind=self.token_kind,
-            console_session_id=self.console_session_id,
-            org_role=self.org_role,
-            project_ids=self.project_ids,
-            step_up_until=self.step_up_until,
-            on_behalf_of=self.on_behalf_of,
-            lane_id=lane_id,
-            extra=dict(self.extra),
-            confirmation_required=self.confirmation_required,
-            viewer_refused=self.viewer_refused,
-            console_reach=self.console_reach,
-        )
-
 
 @runtime_checkable
 class CallerAuthenticator(Protocol):

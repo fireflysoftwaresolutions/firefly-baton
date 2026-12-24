@@ -558,7 +558,13 @@ class MemoryCorpus:
         self, org_id: uuid.UUID, source_id: uuid.UUID, version: int, page: PageRequest
     ) -> Page[CorpusEntry]:
         rows = sorted(
-            (e for e in self.rows.values() if e.source_id == source_id and e.in_version(version)),
+            (
+                e
+                for e in self.rows.values()
+                if e.source_id == source_id
+                and e.added_in_version <= version
+                and (e.removed_in_version is None or e.removed_in_version > version)
+            ),
             key=lambda e: (e.added_at, e.id),
         )
         rows = _after(rows, page, None)
