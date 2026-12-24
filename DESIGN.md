@@ -281,8 +281,9 @@ first the controls that change the view (time, filter, group by), then at most o
 reads like a report: the answer is the layout under the header.
 
 ```text
-Board                                                       [⟲ Now ▾] [Filter]
-4 people and 5 agent sessions in EU fee launch
+EU fee launch
+Live                                                        [⟲ Now ▾] [Filter]
+4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country
 ```
 
 The context line names counts with what they count, never a total without its subject, in about 90 characters at
@@ -291,46 +292,100 @@ hover to show the rest, it takes two balanced lines, and only a line longer than
 
 ### Navigation
 
-Three groups in the order of a working day: **Now** (Board, My work, Inbox), the **project** (Overview, Work, Plans,
-Claims map, Trace, Lessons, Policy) and the **organization** (Teams, Members, Agents and devices, Data requests,
-Types and playbooks). The pages of one record sit under its header as **page tabs**: a project's Overview,
-Milestones, Members, Sources and Settings; a plan's Who does what, The plan and Changes; the inbox's To you, Done and
-Sent by you; Types, Playbooks and Registry. Project and organization headings are disclosure buttons; the organization group starts
-collapsed for members; the group of the current page always opens. The state is remembered per browser.
+The console has seven modules: **You** (Inbox, My work, My agents), the five of a project (Overview, Work, Live,
+History, Settings), and the **Organization**. The sidebar shows them in three zones, always in the same order: the
+reader's own links, the place they work in (a project, All projects, or the organization), and the foot that leads
+to the other place. From the sidebar alone a person can tell whose area they are in, which module is open, and how
+to reach the other place. The zones are told apart by their structure, not by headings.
+[docs/design/console.md](docs/design/console.md#information-architecture) has the module map, the routes, the icons
+and who sees each link.
 
-- The current item: `--selected` background, semibold label, `aria-current="page"`. No side bar, no amber.
-- **The rail** (64 px, default from 760 to 1099 px, and wherever the reader collapses the sidebar): icons only, a
-  line between groups, each item named for screen readers and in a tooltip on hover and focus, counts as a small
-  badge. The toggle sits at the bottom of the sidebar: "Collapse sidebar" or "Expand sidebar."
-- **Phone**: a menu button opens the sidebar as a modal sheet from the left; the header keeps the mark, the project
-  switcher, a search button, the inbox and the person menu.
+```text
+┌ in a project ─────────────────┐   ┌ in the organization ──────────┐
+│ (LP) Lea Park                 │   │ (LP) Lea Park                 │
+│  Inbox                     12 │   │  Inbox                     12 │
+│  My work                      │   │  My work                      │
+│  My agents                    │   │  My agents                    │
+│                               │   │                               │
+│ ┌───────────────────────────┐ │   │ ┌───────────────────────────┐ │
+│ │ [EU] EU fee launch      ▾ │ │   │ │ (⌂) Acme                ▾ │ │
+│ │      Payments team        │ │   │ │     8 people              │ │
+│ │ ───────────────────────── │ │   │ │ ───────────────────────── │ │
+│ │  Overview                 │ │   │ │  People                   │ │
+│ │  Work                     │ │   │ │  Teams                    │ │
+│ │  Live                     │ │   │ │  Agents and devices       │ │
+│ │  History                  │ │   │ │  Work types               │ │
+│ │  Settings                 │ │   │ │  Data requests            │ │
+│ └───────────────────────────┘ │   │ │  Sign-in                  │ │
+│                               │   │ └───────────────────────────┘ │
+│ ───────────────────────────── │   │ ───────────────────────────── │
+│  Acme            Organization │   │  ← Back to EU fee launch      │
+│  Collapse sidebar             │   │  Collapse sidebar             │
+└───────────────────────────────┘   └───────────────────────────────┘
+```
 
-Each view answers one question:
+1. **You**, at the top on the sidebar's own background: the reader's avatar and name, then **Inbox** with its count,
+   **My work** and **My agents**. It is the same in every place, so it never reads as part of a project. Your data
+   is in the person menu.
+2. **The place you work in**, one framed block (`--surface`, a 1 px `--line` border, `--radius-md`). Its top is the
+   place switcher: a tile, the place's name, one line under it, and a chevron that opens the place menu. The tile's
+   shape names the kind of place: a rounded square with the project's initials, a circle with `building-2` for the
+   organization, `layers` for All projects. Under a hairline, the place's links:
+   - **A project** (the line names its team): Overview, Work, Live, History and Settings, always these five in this
+     order.
+   - **All projects** (the line reads **5 in Acme**): Live and History only, across every project. Overview and
+     Settings need one project.
+   - **The organization** (the line reads **8 people**): People, Teams and Work types for everyone; Agents and
+     devices, Data requests and Sign-in for admins too.
+3. **The foot** leads to the other place: **Acme**, with the muted word Organization, from a project or All projects;
+   **Back to EU fee launch** (the last project) from the organization. Under it, **Collapse sidebar**.
 
-| View | Its one question |
-| --- | --- |
-| Board | Who and which agents work on what right now, and what waits for me? |
-| My work | What am I and my agents responsible for, and where does each stand? |
-| Inbox | What waits for me, and what do I do about it? |
-| Overview | What is this project, where does its work live, and where does it stand? |
-| Milestones | What does the project aim at, by when, and is it on track? |
-| Project members | Who may work here, with which role, and where does the role come from? |
-| Sources | Where does this project's work live, and what in it is claimed now? |
-| Project settings | What are this project's settings, and who may change them? |
-| Work | What is open, who has it, and what is in the way? |
-| Plans | Which plans does this project follow, and is each one covered? |
-| Who does what | Who does which part of this plan, who answers for it, and is it covered? |
-| Claims map | Who holds which part, and who waits for it? |
-| Trace | Who and what made this result? |
-| Lessons | Which lessons should the whole project learn? |
-| Policy | What are this project's rules? |
-| Teams | Which teams does Acme have, who leads each, and what do they own? |
-| A team | Who is in it, with which agents, what can each do, and how much room do they have? |
-| Members | Who is in Acme, in which team, with which devices and agents? |
-| My agents | Which agents act for me, and on which computer or in which chat? |
-| Data requests | What does baton hold about me, and what happens to it? |
-| Types and playbooks | Which kinds of work and steps does Acme define? |
-| Choose an organization | In which of my organizations do I work now? |
+Each module answers one question, and does nothing that another module owns:
+
+| Zone | Module | What it is for | Its one question | Its views |
+| --- | --- | --- | --- | --- |
+| You | **Inbox** | Everything that waits for the reader: handoffs, requests to take, approvals, decisions, lessons to confirm. The console's home | What waits for me, and what do I do about it? | To you, Done, Sent by you |
+| You | **My work** | What the reader and their agents are responsible for, in every project | What am I and my agents responsible for, and where does each stand? | — |
+| You | **My agents** | The agents that act for the reader, under their computer or their chats, and connecting a new one | Which agents act for me, and on which computer or in which chat? | — |
+| Project | **Overview** | The project's front page: what it is, where it stands, and its handoff note. It lists no people and no work; it links to Work and Live | What is this project, and where does it stand? | — |
+| Project | **Work** | What has to be done and who does each part; **Give to…** is the one way to change who does it | What has to be done, who is responsible for each part, and what is in the way? | Board (a lane per person), List, Plans, Milestones |
+| Project | **Live** | Who and which agents work right now, the parts each holds (the amber baton) and who waits. It assigns nothing | Who works right now, what does each hold, and who waits? | People, In use |
+| Project | **History** | What the project produced, and the trace of each result; **Look up** finds one. It changes nothing | What did this project produce, and who and what made each result? | Results; a result's trace |
+| Project | **Settings** | How the project works. Maintainers change it; everyone reads it | How does this project work, who is in it, where does its work live, and what do its agents follow? | General, Members, Sources, Claim rules, Agent lessons |
+| All projects | **Live** | One row per project: who works there now and the first wait | Where in Acme do people work now, and who waits? | — |
+| All projects | **History** | Every project's results, with a Project column | What did Acme's projects produce, and who and what made each result? | — |
+| Organization | **People** | Who is in Acme | Who is in Acme, in which team, with which role? | — |
+| Organization | **Teams** | Acme's teams, their leads and their projects | Which teams does Acme have, who leads each, and what do they own? | A team's page |
+| Organization | **Agents and devices** | Every computer and chat app that acts for someone in Acme (admins) | Which computers and chats act for Acme's people, and for whom? | — |
+| Organization | **Work types** | The kinds of work Acme defines, their templates and their playbooks | Which kinds of work, and which steps, does Acme define? | Work item types, Playbooks |
+| Organization | **Data requests** | Requests for a copy or the erasure of someone's data (admins) | Who asked for their data, and what happens to it? | — |
+| Organization | **Sign-in** | How Acme's people sign in: the provider, its test, domains and rules (admins) | Who signs Acme's people in, and does it work? | — |
+
+Sign in, Choose an organization and Approve a device are gates outside the modules, shown without the shell.
+
+- **Views are page tabs, never sidebar links.** The views of one module, in the table's last column, sit under its
+  page header as page tabs. An object's pages are page tabs too: a work item's Details, Run and Changes, a plan's Who
+  does what, The plan and Changes. Another object is never a tab: it is a link or a side sheet.
+- **The place block is the only scope control.** The header has no project switcher; filters narrow what a module
+  lists inside its place and never change the place. Choosing another project in the place menu keeps the module
+  and its view (Live, In use in EU fee launch becomes Live, In use in Payments); a module the new place does not
+  have opens its home.
+- **Where people start.** Everyone opens on the Inbox. The place is the last one used in this browser; the first
+  time, organization admins and auditors start in All projects, everyone else in their team's first active project.
+- **It never jumps.** The block paints at once from the URL, or the last place, with its name and its links; the
+  team line and counts fill in after. A link into another place names it (**Open in Payments**), and the block
+  changes visibly when it is followed.
+- **The current link:** `--selected` background, semibold label, `aria-current="page"`. No side bar, no amber.
+- **Names for screen readers:** each zone is a `<section>` with its accessible name (**You**, **Project EU fee
+  launch**, **All projects**, **Acme organization**), so a screen reader hears the structure a sighted reader sees.
+- **The rail** (64 px, from 760 to 1099 px and wherever the reader collapses the sidebar): the reader's icons, a
+  line, the place's tile as a button that opens the place menu, the place's icons, and the foot's icon. Each icon has
+  its tooltip on hover and focus and its accessible name; the Inbox count is a small badge. The toggle at the foot
+  reads **Collapse sidebar** or **Expand sidebar**.
+- **Phone** (below 760 px): the header's menu button opens the same three zones as a modal sheet from the left. Each
+  page's trail names the place, so the place is never only in the hidden sidebar.
+- **Keyboard:** `g i` Inbox, `g m` My work, `g o` Overview, `g w` Work, `g l` Live, `g h` History, `g s` Settings,
+  `p` the place menu.
 
 ### Progressive disclosure
 
@@ -518,9 +573,9 @@ capacity, never time, and never ranks people.
 - **Optimistic updates with Undo** for changes that are safe to reverse: mark as read, release your own claim, move a
   card, take a loose item. The page changes at once; the toast offers Undo; a refusal puts the row back and says why
   in place. Changes that affect someone else (break, end, revoke, remove) use a dialog and wait for the server.
-- **Keyboard**: every control is native; `/` and Cmd or Ctrl and K open the palette; `g b`, `g i`, `g c`, `g w`, `g t`
-  go to Board, Inbox, Claims map, Work and Trace; arrows move in lists and on the board; Escape closes the top
-  overlay; focus returns to what opened it.
+- **Keyboard**: every control is native; `/` and Cmd or Ctrl and K open the palette; the `g` keys go to the modules
+  and `p` opens the place menu ([Navigation](#navigation)); arrows move in lists and on the board; Escape closes the
+  top overlay; focus returns to what opened it.
 - **Skeleton loading**: the real parts at their real size in a skeleton tone (`aria-busy`, `inert`, one polite status
   "Loading the board…"), so nothing moves when data arrives.
 - **Motion**: 150 ms for hover, press, chips and tooltips, 200 ms for popovers, toasts and sheets, 250 ms for a claim
