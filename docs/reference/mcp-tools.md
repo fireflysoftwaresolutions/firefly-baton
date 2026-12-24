@@ -529,7 +529,6 @@ Requests, decisions, mentions, pending handoffs, delegated items and notices add
 | `kind` | one of `request`, `decision`, `approval`, `mention`, `handoff`, `delegated_item`, `team_assignment`, `contention`, `break`, `session_ended`, `change_not_applied`, `notice` | no | Only items of this kind (listInbox kind); approval lists open approval requests, step approvals included |
 | `cursor` | string | no | — |
 | `limit` | integer | no | — |
-| `as_of` | string | no | Read as of a past moment: a journal position or an RFC 3339 time. The answer's \_meta carries io.firefly.baton/journal\_position; others' sessions ended over 24 hours before need an admin or auditor. |
 
 Returns `InboxList`. REST: `listInbox`. Scopes: `read`.
 
@@ -1043,7 +1042,6 @@ Reads a team: each person with their agents, availability, capacity and load as 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
 | `team` | string | yes | — |
-| `as_of` | string | no | Read as of a past moment: a journal position or an RFC 3339 time. The answer's \_meta carries io.firefly.baton/journal\_position; others' sessions ended over 24 hours before need an admin or auditor. |
 
 Returns `TeamView`. REST: `reportTeam`. Scopes: `read`.
 
@@ -1056,7 +1054,6 @@ Reads what a lead needs about one project: milestones, open work by state and pe
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
 | `project` | string | yes | — |
-| `as_of` | string | no | Read as of a past moment: a journal position or an RFC 3339 time. The answer's \_meta carries io.firefly.baton/journal\_position; others' sessions ended over 24 hours before need an admin or auditor. |
 
 Returns `ProjectOverview`. REST: `reportProjectOverview`. Scopes: `read`.
 
