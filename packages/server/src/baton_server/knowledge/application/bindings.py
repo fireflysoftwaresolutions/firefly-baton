@@ -224,21 +224,39 @@ class ContextTeamViewSources(TeamViewSources):
         ]
 
     async def session_lines(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
-        return await self._execution.get().session_lines(principal, since, project_ids, member_id)
+        return await self._execution.get().session_lines(principal, since, project_ids, member_id, moment=moment)
 
     async def results_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
-        found = await self._ledger.get().results_since(principal, since, project_ids, member_id)
+        found = await self._ledger.get().results_since(principal, since, project_ids, member_id, moment=moment)
         return [Contribution(result.id, result.member_id, result.project_id) for result in found]
 
     async def handoffs_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
         """Each handoff counts for the member the standup is about, else for its sender (R31.2)."""
-        found = await self._handoffs.get().since(principal, since, project_ids, member_id)
+        found = await self._handoffs.get().since(principal, since, project_ids, member_id, moment=moment)
         return [
             Contribution(handoff.id, member_id or handoff.sender.member_id, handoff.project_id) for handoff in found
         ]
@@ -253,16 +271,22 @@ class ContextTeamViewSources(TeamViewSources):
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
         return await self._execution.get().last_session_line(principal, project_ids, moment=moment)
 
-    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
-        return await self._execution.get().live_places(org_id, project_id)
+    async def live_places(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[Mapping[str, Any]]:
+        return await self._execution.get().live_places(org_id, project_id, moment=moment)
 
-    async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
-        sessions = await self._execution.get().live_session_count(org_id, project_id)
-        claims = await self._coordination.get().active_claim_count(org_id, project_id)
+    async def live_counts(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> tuple[int, int]:
+        sessions = await self._execution.get().live_session_count(org_id, project_id, moment=moment)
+        claims = await self._coordination.get().active_claim_count(org_id, project_id, moment=moment)
         return sessions, claims
 
-    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]:
-        return await self._ledger.get().latest_commits(org_id, project_id, limit)
+    async def latest_commits(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None
+    ) -> Sequence[str]:
+        return await self._ledger.get().latest_commits(org_id, project_id, limit, moment=moment)
 
 
 @component

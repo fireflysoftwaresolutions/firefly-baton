@@ -951,8 +951,11 @@ class ResultService:
             cursor = page.next_cursor
         return found[:TEAM_VIEW_LIMIT]
 
-    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> list[str]:
-        """The SHAs of the project's latest commit results, newest first (the note's generated part, R21.4)."""
+    async def latest_commits(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None
+    ) -> list[str]:
+        """The SHAs of the project's latest commit results, newest first (the note's generated part, R21.4); as of
+        ``moment``, of those recorded by then."""
         page = await self._results.list(
             org_id,
             ResultQuery(
@@ -962,5 +965,6 @@ class ResultService:
                 kind=ResultKind.COMMIT,
             ),
             PageRequest.of(limit, None),
+            moment=moment,
         )
         return [r.details.sha for r in page.items if r.details.sha is not None]

@@ -54,8 +54,8 @@ class KnowledgeNoteFacts(NoteFactsSource):
     def __init__(self, knowledge: Provider[KnowledgeApi]) -> None:
         self._knowledge = knowledge
 
-    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> NoteFacts:
-        return await self._knowledge.get().note_facts.note_facts(org_id, project_id)
+    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> NoteFacts:
+        return await self._knowledge.get().note_facts.note_facts(org_id, project_id, moment=moment)
 
 
 @component

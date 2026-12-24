@@ -385,9 +385,13 @@ class PortfolioApi:
             raise Forbidden("Contributors or maintainers of a member project change its records (R22.2).")
         return access
 
-    async def initiative_risks(self, principal: Principal, initiative_id: uuid.UUID) -> Sequence[Risk]:
-        view = await self._service.initiative(principal, initiative_id)
-        return view.risks
+    async def initiative_scope(
+        self, principal: Principal, initiative_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> tuple[frozenset[uuid.UUID], Sequence[Risk]]:
+        """The initiative's member projects and its risks, for a reader of one member project (404 otherwise); as of
+        ``moment``, as they stood then (404 ``did_not_exist_as_of`` for an initiative created after it)."""
+        view = await self._service.initiative(principal, initiative_id, moment=moment)
+        return frozenset(workstream.project_id for workstream in view.workstreams), view.risks
 
     async def initiative_summaries(
         self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID], *, moment: AsOf | None = None

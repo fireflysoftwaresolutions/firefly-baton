@@ -163,6 +163,8 @@ class ReportStandup(Query[Body | str]):
     member_id: uuid.UUID | None = None
     time_zone: str | None = None
     markdown: bool = False
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,8 @@ class ReportProject(Query[Body | str]):
     project_id: uuid.UUID | None = None
     initiative_id: uuid.UUID | None = None
     markdown: bool = False
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

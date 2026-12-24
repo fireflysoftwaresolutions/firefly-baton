@@ -871,8 +871,23 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
             order=[WorkItemModel.updated_at.desc()],
         )
 
-    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
-        """Distinct linked branches of open items, in name order (``work_items_branch_ix``)."""
+    async def open_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[str]:
+        """Distinct linked branches of open items, in name order (``work_items_branch_ix``); as of ``moment``, of the
+        items open then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                WorkItemModel,
+                moment,
+                lambda t: and_(
+                    t.c.org_id == org_id,
+                    t.c.project_id == project_id,
+                    t.c.linked_branch.is_not(None),
+                    is_open(t.c.state),
+                ),
+            )
+            return sorted({row.linked_branch for row in past if row.linked_branch is not None})
         rows = await self._require_session().scalars(
             select(WorkItemModel.linked_branch)
             .where(

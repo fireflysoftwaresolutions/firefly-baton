@@ -24,10 +24,7 @@ _PARAMETER = re.compile(r"\{[^}]+\}")
 
 WAITING: frozenset[str] = frozenset(
     {
-        "getNote",
         "listInbox",
-        "reportProject",
-        "reportStandup",
     }
 )
 """The contract's reads that take ``AsOf`` and refuse it until their contexts read their tables as of a moment."""

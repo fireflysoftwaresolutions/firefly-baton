@@ -378,7 +378,9 @@ def unique_places(places: Iterable[Mapping[str, Any]]) -> tuple[Mapping[str, Any
 class NoteFactsSource(Protocol):
     """Counts other contexts own (work items, sessions, claims); wired by the composition root."""
 
-    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> NoteFacts: ...
+    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> NoteFacts:
+        """The note's generated part; as of ``moment``, from the records as they stood then."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)

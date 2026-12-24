@@ -11,7 +11,7 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.journal.application.api import Entry
+from baton_server.journal.application.api import AsOf, Entry
 from baton_server.knowledge.application.api import ImportHistory, KnowledgeApi
 from baton_server.knowledge.application.bodies import KnowledgeBodies
 from baton_server.knowledge.application.briefing import BriefingService
@@ -59,6 +59,7 @@ from packages.server.tests.unit.registry.fakes import seeded_registry
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.unit.work.fakes import (
     FakeCoordination,
+    MemoryBoardLimits,
     MemoryComments,
     MemoryGraph,
     MemoryItems,
@@ -67,6 +68,7 @@ from packages.server.tests.unit.work.fakes import (
     MemoryPlans,
     MemorySearch,
     MemoryWatches,
+    MemoryWorkHistory,
 )
 from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
@@ -139,6 +141,7 @@ class Harness:
         search = MemorySearch()
         locks = FakeCoordination()
         work_plans = MemoryPlans()
+        self.history = MemoryWorkHistory(items, work_plans, MemoryBoardLimits())
         self.work = WorkService(
             WorkDeps(
                 items=items,
@@ -155,6 +158,7 @@ class Harness:
                 registry=seeded_registry(ORG, portfolio_api, self.journal, self.clock),
                 assignments=ItemAssignments(self.directory, portfolio_api, work_plans, locks, MemoryLoad(items)),
                 plans=work_plans,
+                history=self.history,
             )
         )
         plans = PlanService(
@@ -751,6 +755,24 @@ async def test_the_project_report_flags_blocked_work_as_at_risk(harness: Harness
     )
     assert (report.health, report.blockers, report.in_progress) == ("at_risk", [blocked], [moving])
     assert [p.display_name for p in report.team] == ["Ben"]
+
+
+async def test_a_project_report_as_of_a_moment_ends_its_window_at_the_moment(harness: Harness) -> None:
+    """Three days ago the task was not due yet; today it is overdue: the report as of then is on track."""
+    today = (await harness.clock.now()).date()
+    due = today - dt.timedelta(days=1)
+    await harness.work.create_item(
+        principal(BEN), NewItem(type="task", title="Send the survey", project_id=harness.project, due_date=due)
+    )
+    harness.history.take(1)
+    then = AsOf(position=1, committed_at=await harness.clock.now() - dt.timedelta(days=3), head=1)
+    past = await harness.reports.project_report(
+        principal(BEN), project_id=harness.project, initiative_id=None, days=7, moment=then
+    )
+    present = await harness.reports.project_report(
+        principal(BEN), project_id=harness.project, initiative_id=None, days=7
+    )
+    assert (past.health, present.health) == ("on_track", "off_track")
 
 
 async def test_the_overview_shows_only_visible_projects_with_their_now_count() -> None:

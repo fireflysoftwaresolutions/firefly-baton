@@ -243,6 +243,7 @@ class ReportStandupHandler(_ReportHandler, QueryHandler[ReportStandup, Body | st
             project_id=query.project_id,
             member_id=query.member_id,
             time_zone=query.time_zone,
+            moment=query.moment,
         )
         if not query.markdown:
             return standup_body(report)
@@ -257,7 +258,11 @@ class ReportProjectHandler(_ReportHandler, QueryHandler[ReportProject, Body | st
     @transactional(read_only=True)
     async def do_handle(self, query: ReportProject) -> Body | str:
         report = await self._reports.project_report(
-            query.principal, project_id=query.project_id, initiative_id=query.initiative_id, days=query.days
+            query.principal,
+            project_id=query.project_id,
+            initiative_id=query.initiative_id,
+            days=query.days,
+            moment=query.moment,
         )
         if not query.markdown:
             return await self._bodies.project(query.principal, report)

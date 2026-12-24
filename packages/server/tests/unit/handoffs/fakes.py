@@ -135,11 +135,13 @@ class MemoryHandoffs:
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: Any = None,
     ) -> list[Handoff]:
         """As ``SqlHandoffs.since``: created or decided at or after ``since``, in ``project_ids``, the member's as its
         sender, receiving member or decider, newest first by the later of the two times, then id (descending)."""
 
-        def moment(h: Handoff) -> dt.datetime:
+        def latest(h: Handoff) -> dt.datetime:
             return max(h.created_at, h.decided_at) if h.decided_at is not None else h.created_at
 
         def members(h: Handoff) -> set[uuid.UUID | None]:
@@ -150,10 +152,10 @@ class MemoryHandoffs:
             for h in self.rows.values()
             if h.org_id == org_id
             and h.project_id in set(project_ids)
-            and moment(h) >= since
+            and latest(h) >= since
             and (member_id is None or member_id in members(h))
         ]
-        return [copy.deepcopy(h) for h in sorted(found, key=lambda h: (moment(h), h.id), reverse=True)]
+        return [copy.deepcopy(h) for h in sorted(found, key=lambda h: (latest(h), h.id), reverse=True)]
 
 
 class MemoryPeople:

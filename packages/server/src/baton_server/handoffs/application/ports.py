@@ -94,10 +94,12 @@ class HandoffRepository(Protocol):
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[Handoff]:
         """Handoffs created or decided at or after ``since`` in ``project_ids`` (none for an empty collection), the
         member's as sender, receiving member or decider when ``member_id`` is given; newest first by the later of
-        the two times, then id."""
+        the two times, then id. As of ``moment``, as they stood then."""
         ...
 
 

@@ -239,8 +239,14 @@ class ReportService:
         return WhoReport(moment.committed_at if moment is not None else await self._clock.now(), rows)
 
     async def _transitions(
-        self, principal: Principal, project_ids: Sequence[uuid.UUID], since: dt.datetime, member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        project_ids: Sequence[uuid.UUID],
+        since: dt.datetime,
+        member_id: uuid.UUID | None,
+        moment: AsOf | None = None,
     ) -> list[Any]:
+        """The items' transitions since ``since``; as of ``moment``, those committed by then."""
         found: list[Any] = []
         for project_id in project_ids:
             page = await self._journal.entries(
@@ -249,6 +255,7 @@ class ReportService:
                     project_id=project_id, member_id=member_id, type_prefixes=("item.transitioned",), since=since
                 ),
                 PageRequest(limit=TRANSITION_PAGE),
+                position=moment.position if moment is not None else None,
             )
             found.extend(e for e in page.items if e.type == "item.transitioned" and e.recorded_at >= since)
         return found
@@ -261,8 +268,10 @@ class ReportService:
         project_id: uuid.UUID | None,
         member_id: uuid.UUID | None,
         time_zone: str | None,
+        moment: AsOf | None = None,
     ) -> StandupReport:
-        """What happened since a time, per member and project (R31.2)."""
+        """What happened since a time, per member and project (R31.2); as of ``moment`` (ADR 0036), what happened
+        from that time up to the moment."""
         require_scope(principal, Scope.READ)
         if since.tzinfo is None:
             raise ValidationFailed("since carries a time zone.", errors=[("/since", "no time zone")])
@@ -272,7 +281,7 @@ class ReportService:
         def entry(member: uuid.UUID | None, project: uuid.UUID | None) -> StandupEntry:
             return entries.setdefault((member, project), StandupEntry(None, project))
 
-        transitions = await self._transitions(principal, projects, since, member_id)
+        transitions = await self._transitions(principal, projects, since, member_id, moment)
         items = await self._work.summaries(principal.org_id, {uuid.UUID(t.subject_id) for t in transitions})
         for transition in transitions:
             item = items.get(uuid.UUID(transition.subject_id))
@@ -289,11 +298,11 @@ class ReportService:
             )
             if target is not None and item.human_id not in target:
                 target.append(item.human_id)
-        for result in await self._sources.results_since(principal, since, projects, member_id):
+        for result in await self._sources.results_since(principal, since, projects, member_id, moment=moment):
             entry(result.member_id, result.project_id).results.append(result.id)
-        for handoff in await self._sources.handoffs_since(principal, since, projects, member_id):
+        for handoff in await self._sources.handoffs_since(principal, since, projects, member_id, moment=moment):
             entry(handoff.member_id, handoff.project_id).handoffs.append(handoff.id)
-        for line in await self._sources.session_lines(principal, since, projects, member_id):
+        for line in await self._sources.session_lines(principal, since, projects, member_id, moment=moment):
             member_ref = cast("Mapping[str, Any]", line.get("attribution", {})).get("member")
             member = _member_uuid(member_ref)
             project = _project_uuid(line.get("project"))
@@ -305,9 +314,17 @@ class ReportService:
         return StandupReport(since, time_zone or "UTC", ordered)
 
     async def project_report(
-        self, principal: Principal, *, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None, days: int
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        days: int,
+        moment: AsOf | None = None,
     ) -> ProjectReport:
-        """Health with its reason, progress, done, in progress, next, blockers, risks and team over N days (R31.3)."""
+        """Health with its reason, progress, done, in progress, next, blockers, risks and team over N days (R31.3).
+        As of ``moment`` (ADR 0036), the N days up to the moment's commit time, with the items, the initiative's
+        projects and its risks as they stood then; who may see them is read as it is now."""
         require_scope(principal, Scope.READ)
         if not 1 <= days <= MAX_DAYS:
             raise ValidationFailed("days is 1 to 90.", errors=[("/days", "range")])
@@ -315,17 +332,17 @@ class ReportService:
             raise ValidationFailed("Report on one project or one initiative.", errors=[("/project", "one scope")])
         risks: list[Any] = []
         if initiative_id is not None:
-            access = await self._portfolio.require_initiative(principal, initiative_id, write=False)
+            members, found = await self._portfolio.initiative_scope(principal, initiative_id, moment=moment)
             visible = await self._portfolio.visible_projects(principal)
-            projects = sorted(p for p in access.project_ids if p in visible)
-            risks = list(await self._portfolio.initiative_risks(principal, initiative_id))
+            projects = sorted(p for p in members if p in visible)
+            risks = list(found)
         else:
             projects = await self._scope(principal, project_id)
-        now = await self._clock.now()
+        now = moment.committed_at if moment is not None else await self._clock.now()
         since = now - dt.timedelta(days=days)
-        transitions = await self._transitions(principal, projects, since, None)
+        transitions = await self._transitions(principal, projects, since, None, moment)
         done_ids = {uuid.UUID(t.subject_id) for t in transitions if t.payload.get("to") == "done"}
-        listing = await self._work.open_items(principal, projects, initiative_id=initiative_id)
+        listing = await self._work.open_items(principal, projects, initiative_id=initiative_id, moment=moment)
         done = sorted(s.human_id for s in (await self._work.summaries(principal.org_id, done_ids)).values())
         in_progress = sorted(i.human_id for i in listing if i.state.value in ("in_progress", "in_review"))
         blockers = sorted(i.human_id for i in listing if i.state.value == "blocked")

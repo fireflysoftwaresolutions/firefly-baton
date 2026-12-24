@@ -138,8 +138,11 @@ class LedgerApi:
         """The results recorded since ``since`` (as of ``moment``, those recorded by then) for the reports."""
         return await self._results.results_since(principal, since, project_ids, member_id, moment=moment)
 
-    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> list[str]:
-        return await self._results.latest_commits(org_id, project_id, limit)
+    async def latest_commits(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None
+    ) -> list[str]:
+        """The SHAs of the project's latest commit results; as of ``moment``, of those recorded by then."""
+        return await self._results.latest_commits(org_id, project_id, limit, moment=moment)
 
     # -- approvals -----------------------------------------------------------------------------------------------
 

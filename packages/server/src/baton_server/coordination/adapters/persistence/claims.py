@@ -776,8 +776,19 @@ class ClaimRepository(
         total = int(rows[0].total) if rows else 0
         return (await self._claims(rows))[: max(limit, 0)], total
 
-    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
-        """How many live granted claims the project holds, counted in SQL (``claims_project_live_ix``)."""
+    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None) -> int:
+        """How many live granted claims the project holds, counted in SQL (``claims_project_live_ix``); as of
+        ``moment``, the granted versions valid then that were live at its commit time."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                ClaimModel,
+                moment,
+                lambda t: and_(
+                    t.c.org_id == org_id, t.c.project_id == project_id, t.c.state == ClaimState.GRANTED.value
+                ),
+            )
+            claims = await self._claims_as_of(org_id, past, moment)
+            return sum(1 for claim in claims if claim.live(moment.committed_at))
         statement = _with_liveness(
             select(func.count())
             .select_from(ClaimModel)

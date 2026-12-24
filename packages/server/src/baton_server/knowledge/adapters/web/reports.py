@@ -116,18 +116,24 @@ class ReportController:
         member: QueryParam[str | None] = None,
         tz: QueryParam[str | None] = None,
         format: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        moment = query_time(since, "since")
-        assert moment is not None  # noqa: S101 - since is required
-        query = ReportStandup(
-            current_principal(),
-            moment,
+        start = query_time(since, "since")
+        assert start is not None  # noqa: S101 - since is required
+        principal = current_principal()
+        project_id, member_id, markdown = (
             query_id(project, "prj", "project"),
             query_id(member, "mbr", "member"),
-            tz,
             markdown_wanted(format),
         )
-        return _answer(await self._queries.query(query))
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(
+                ReportStandup(principal, start, project_id, member_id, tz, markdown, moment=moment)
+            ),
+        )
+        return _answer(found, at)
 
     @get_mapping("/project")
     @pre_authorize(READ)
@@ -137,15 +143,22 @@ class ReportController:
         project: QueryParam[str | None] = None,
         initiative: QueryParam[str | None] = None,
         format: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ReportProject(
-            current_principal(),
-            days,
+        principal = current_principal()
+        project_id, initiative_id, markdown = (
             query_id(project, "prj", "project"),
             query_id(initiative, "ini", "initiative"),
             markdown_wanted(format),
         )
-        return _answer(await self._queries.query(query))
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(
+                ReportProject(principal, days, project_id, initiative_id, markdown, moment=moment)
+            ),
+        )
+        return _answer(found, at)
 
     @get_mapping("/overview")
     @pre_authorize(READ)

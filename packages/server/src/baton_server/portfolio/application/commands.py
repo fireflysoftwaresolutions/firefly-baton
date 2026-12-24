@@ -229,6 +229,8 @@ class ListProjectGrants(Query[list[Body]]):
 class GetNote(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

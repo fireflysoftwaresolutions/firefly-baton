@@ -906,8 +906,11 @@ class HandoffService:
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[Handoff]:
-        """The standup's handoffs (R31.2): created or decided since ``since`` in the projects the caller may see. An
+        """The standup's handoffs (R31.2): created or decided since ``since`` in the projects the caller may see, as
+        of ``moment`` as they stood then. An
         admin in the console gets every member's, or ``member_id``'s; anyone else only its own member's (ADR 0029,
         "Visibility": a handoff is named to its sender, its receiver and admins; D135 for tokens agents hold)."""
         require_scope(principal, Scope.READ)
@@ -921,7 +924,7 @@ class HandoffService:
         projects = [project for project in projects if principal.can_see_project(project)]
         if not projects:
             return []
-        return await self._handoffs.since(principal.org_id, since, projects, member_id)
+        return await self._handoffs.since(principal.org_id, since, projects, member_id, moment=moment)
 
     async def pending_for(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> list[Handoff]:
         if principal.member_id is None:

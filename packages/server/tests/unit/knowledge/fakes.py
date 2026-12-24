@@ -304,17 +304,35 @@ class FakeTeamSources:
         return [{**row, "claims": list(row.get("claims") or [])[:claims_per_session]} for row in self.rows]
 
     async def session_lines(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: Any = None,
     ) -> Sequence[Mapping[str, Any]]:
         return self.lines
 
     async def results_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: Any = None,
     ) -> Sequence[Contribution]:
         return self.results
 
     async def handoffs_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: Any = None,
     ) -> Sequence[Contribution]:
         return self.handoffs
 
@@ -328,13 +346,17 @@ class FakeTeamSources:
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
         return {}
 
-    async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
+    async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None) -> tuple[int, int]:
         return self.counts
 
-    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
+    async def live_places(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None
+    ) -> Sequence[Mapping[str, Any]]:
         return self.places
 
-    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]:
+    async def latest_commits(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: Any = None
+    ) -> Sequence[str]:
         return self.commits[:limit]
 
 

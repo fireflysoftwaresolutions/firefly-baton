@@ -117,8 +117,8 @@ class ClaimReader(Protocol):
         absent), counted without loading them."""
         ...
 
-    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
-        """How many live granted claims the project holds."""
+    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> int:
+        """How many live granted claims the project holds; as of ``moment``, how many were live then."""
         ...
 
     async def live_of_sessions(

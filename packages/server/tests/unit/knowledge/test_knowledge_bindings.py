@@ -238,7 +238,9 @@ class TeamHandoffs:
     def __init__(self) -> None:
         self.sent = SentHandoff(uuid.UUID("0193e2a4-5b1c-7d2e-8f00-40ff00000001"), ANA)
 
-    async def since(self, principal: Principal, since: dt.datetime, project_ids: Any, member_id: Any) -> Any:
+    async def since(
+        self, principal: Principal, since: dt.datetime, project_ids: Any, member_id: Any, *, moment: Any = None
+    ) -> Any:
         return [self.sent]
 
 

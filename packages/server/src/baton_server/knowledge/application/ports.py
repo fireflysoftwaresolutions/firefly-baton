@@ -336,17 +336,41 @@ class TeamViewSources(Protocol):
         ...
 
     async def session_lines(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
-        """``SessionLogLine`` representations since a time, oldest first."""
+        """``SessionLogLine`` representations since a time, oldest first; as of ``moment``, those written by then."""
         ...
 
     async def results_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
-    ) -> Sequence[Contribution]: ...
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
+    ) -> Sequence[Contribution]:
+        """The results recorded since a time; as of ``moment``, those recorded by then."""
+        ...
+
     async def handoffs_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
-    ) -> Sequence[Contribution]: ...
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
+    ) -> Sequence[Contribution]:
+        """The handoffs created or decided since a time; as of ``moment``, as they stood then."""
+        ...
+
     async def latest_status(
         self, principal: Principal, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
@@ -359,15 +383,25 @@ class TeamViewSources(Protocol):
         """The newest ``SessionLogLine`` per project; as of ``moment``, the newest written by then."""
         ...
 
-    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
-        """The ``WorkPlace`` body of each live session of the project that names a place (ADR 0047)."""
+    async def live_places(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[Mapping[str, Any]]:
+        """The ``WorkPlace`` body of each live session of the project that names a place (ADR 0047); as of
+        ``moment``, of the sessions live then."""
         ...
 
-    async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
-        """``(live sessions, active claims)`` of a project, for the generated part of the note (R21.4)."""
+    async def live_counts(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> tuple[int, int]:
+        """``(live sessions, active claims)`` of a project, for the generated part of the note (R21.4); as of
+        ``moment``, those live then."""
         ...
 
-    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]: ...
+    async def latest_commits(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None
+    ) -> Sequence[str]:
+        """The SHAs of the project's latest commit results; as of ``moment``, of those recorded by then."""
+        ...
 
 
 # -- the team view and the project overview (R31.6, R31.7, R58.9) --------------------------------------------------

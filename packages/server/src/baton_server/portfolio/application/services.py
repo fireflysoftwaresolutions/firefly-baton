@@ -808,10 +808,13 @@ class PortfolioService:
 
     # -- notes ---------------------------------------------------------------------------------------------------
 
-    async def note(self, principal: Principal, project_id: uuid.UUID) -> NoteView:
+    async def note(self, principal: Principal, project_id: uuid.UUID, *, moment: AsOf | None = None) -> NoteView:
+        """The project's note; as of ``moment``, its sections and generated part as they stood then, with the role
+        the caller holds now (404 ``did_not_exist_as_of`` for a project created after it)."""
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        sections = list(await self._d.notes.sections(principal.org_id, project_id))
-        facts = await self._d.note_facts.note_facts(principal.org_id, project_id)
+        await self._existed(principal.org_id, project_id, moment)
+        sections = list(await self._d.notes.sections(principal.org_id, project_id, moment=moment))
+        facts = await self._d.note_facts.note_facts(principal.org_id, project_id, moment=moment)
         return NoteView(project_id, sections, facts)
 
     async def write_note_section(

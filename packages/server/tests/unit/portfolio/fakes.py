@@ -524,7 +524,7 @@ class FixedNoteFacts:
     def __init__(self) -> None:
         self.facts = NoteFacts(open_items=0, now_items=0, live_sessions=0, active_claims=0)
 
-    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> NoteFacts:
+    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Any = None) -> NoteFacts:
         return self.facts
 
 

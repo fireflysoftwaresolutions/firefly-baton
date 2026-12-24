@@ -321,9 +321,12 @@ class CoordinationApi:
         queues = {scope: WaitingQueue(readable(queue, visible)) for scope, queue in waiting.items()}
         return {claim.id: queue_length(claim, queues.get(claim.scope, WaitingQueue(()))) for claim in claims}
 
-    async def active_claim_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
-        """How many live claims the project holds (the note's generated part), counted in SQL."""
-        return await self._reader.live_count(org_id, project_id)
+    async def active_claim_count(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> int:
+        """How many live claims the project holds (the note's generated part), counted in SQL; as of ``moment``, how
+        many were live then."""
+        return await self._reader.live_count(org_id, project_id, moment=moment)
 
     def _require_views(self) -> ClaimViews:
         if self._views is None:

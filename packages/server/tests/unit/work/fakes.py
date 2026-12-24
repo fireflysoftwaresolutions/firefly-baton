@@ -256,7 +256,9 @@ class MemoryItems:
             if i.project_id == project_id and i.state.value == "in_progress"
         ]
 
-    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
+    async def open_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[str]:
         return sorted(
             {
                 i.linked_branch

@@ -482,7 +482,8 @@ class ListProjectGrantsHandler(_PortfolioHandler, QueryHandler[ListProjectGrants
 class GetNoteHandler(_PortfolioHandler, QueryHandler[GetNote, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetNote) -> Body:
-        return await self._bodies.note(m.principal.org_id, await self._p.note(m.principal, m.project_id))
+        note = await self._p.note(m.principal, m.project_id, moment=m.moment)
+        return await self._bodies.note(m.principal.org_id, note)
 
 
 @query_handler

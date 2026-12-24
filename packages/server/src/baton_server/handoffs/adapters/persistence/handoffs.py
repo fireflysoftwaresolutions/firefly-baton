@@ -330,25 +330,42 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: Moment | None = None,
     ) -> list[Handoff]:
         """Handoffs created or decided at or after ``since`` in ``project_ids``, the member's as sender, receiving
-        member or decider when ``member_id`` is given; newest first by the later of the two times, then id."""
+        member or decider when ``member_id`` is given; newest first by the later of the two times, then id. As of
+        ``moment``, the versions valid then: a handoff decided after it counts by its creation alone."""
         if not project_ids:
             return []
-        latest = func.greatest(HandoffModel.created_at, func.coalesce(HandoffModel.decided_at, HandoffModel.created_at))
-        criteria: list[Any] = [
-            HandoffModel.project_id.in_(list(project_ids)),
-            or_(HandoffModel.created_at >= since, HandoffModel.decided_at >= since),
-        ]
-        if member_id is not None:
-            criteria.append(
-                or_(
-                    HandoffModel.sender_member_id == member_id,
-                    HandoffModel.receiver_member_id == member_id,
-                    HandoffModel.decided_by_member_id == member_id,
+        wanted = list(project_ids)
+
+        def latest(c: Any) -> Any:
+            return func.greatest(c.created_at, func.coalesce(c.decided_at, c.created_at))
+
+        def criteria(c: Any) -> list[Any]:
+            found: list[Any] = [c.project_id.in_(wanted), or_(c.created_at >= since, c.decided_at >= since)]
+            if member_id is not None:
+                found.append(
+                    or_(
+                        c.sender_member_id == member_id,
+                        c.receiver_member_id == member_id,
+                        c.decided_by_member_id == member_id,
+                    )
                 )
+            return found
+
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                HandoffModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, *criteria(t.c)),
+                order_by=lambda c: [latest(c).desc(), c.id.desc()],
             )
-        return await self._where(org_id, *criteria, order=(latest.desc(), HandoffModel.id.desc()))
+            return await self._handoffs_as_of(org_id, past, moment)
+        return await self._where(
+            org_id, *criteria(HandoffModel), order=(latest(HandoffModel).desc(), HandoffModel.id.desc())
+        )
 
     async def pending_for(
         self,

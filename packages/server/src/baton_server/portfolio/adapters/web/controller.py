@@ -541,14 +541,16 @@ class PortfolioController:
 
     @get_mapping("/projects/{project_id}/note")
     @pre_authorize(READ)
-    async def get_note(self, project_id: PathVar[str], format: QueryParam[str | None] = None) -> Response:
+    async def get_note(
+        self, project_id: PathVar[str], format: QueryParam[str | None] = None, as_of: QueryParam[str | None] = None
+    ) -> Response:
         if format not in (None, "json"):
             raise ValidationFailed(
                 "The note answers JSON here; its Markdown form is the project report's.",
                 errors=[("/query/format", "json")],
             )
-        query = GetNote(current_principal(), path_id(project_id, "prj", "project"))
-        return json_answer(await self._queries.query(query))
+        principal, project = current_principal(), path_id(project_id, "prj", "project")
+        return await self._past_or_now(principal, as_of, lambda moment: GetNote(principal, project, moment))
 
     @put_mapping("/projects/{project_id}/note/sections/{section}")
     @pre_authorize(WORK)

@@ -851,6 +851,12 @@ class ExecutionApi:
         sites = await self._run_rows.step_sites(org_id, step_ids) if step_ids else {}
         return {step_id: kind for step_id, (_, _, kind, _) in sites.items() if kind is not None}
 
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        """The run of each of these steps that exists, in one read (``Result.run``, ``Request.run``); a step never
+        moves to another run, so the answer holds at any past moment too."""
+        sites = await self._run_rows.step_sites(org_id, step_ids) if step_ids else {}
+        return {step_id: run_id for step_id, (run_id, _, _, _) in sites.items()}
+
     async def planned(
         self,
         principal: Principal,
@@ -1125,8 +1131,11 @@ class ExecutionApi:
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[dict[str, Any]]:
-        """The session log lines of the projects since ``since``, oldest first."""
+        """The session log lines of the projects since ``since``, oldest first; as of ``moment``, those written by
+        then."""
         visible = await self.sessions.visible_projects(principal)
         lines: list[SessionLogLine] = []
         for project_id in sorted(set(project_ids) & visible):
@@ -1138,6 +1147,7 @@ class ExecutionApi:
                     project_id=project_id,
                     member_id=member_id,
                     since=since,
+                    moment=moment,
                 )
                 lines.extend(page.items)
                 if page.next_cursor is None:
@@ -1172,27 +1182,33 @@ class ExecutionApi:
         bodies = await self._views.log_lines(principal.org_id, list(found.values()))
         return dict(zip(found.keys(), bodies, strict=True))
 
-    async def live_session_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
-        """How many live sessions work in the project (the note's generated part)."""
+    async def live_session_count(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> int:
+        """How many live sessions work in the project (the note's generated part); as of ``moment``, how many were
+        live then."""
         count = 0
         cursor: str | None = None
         while True:
             page = await self._session_rows.list(
-                org_id, SessionFilter(project_id=project_id), PageRequest.of(500, cursor)
+                org_id, SessionFilter(project_id=project_id), PageRequest.of(500, cursor), moment=moment
             )
             count += len(page.items)
             if page.next_cursor is None:
                 return count
             cursor = page.next_cursor
 
-    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[dict[str, Any]]:
+    async def live_places(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> list[dict[str, Any]]:
         """Where the project's live sessions work (the note's generated part, ``NoteGenerated.places``, ADR 0047): the
-        ``WorkPlace`` body of each live session that names a place, in the sessions' order."""
+        ``WorkPlace`` body of each live session that names a place, in the sessions' order; as of ``moment``, of the
+        sessions live then."""
         places: list[WorkPlace] = []
         cursor: str | None = None
         while True:
             page = await self._session_rows.list(
-                org_id, SessionFilter(project_id=project_id), PageRequest.of(500, cursor)
+                org_id, SessionFilter(project_id=project_id), PageRequest.of(500, cursor), moment=moment
             )
             places.extend(
                 session.place for session in page.items if session.place is not None and not session.place.empty

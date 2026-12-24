@@ -478,8 +478,11 @@ class WorkApi:
         """Open, Now and done items of the project; as of ``moment``, then."""
         return await self._items.counts(org_id, project_id, moment=moment)
 
-    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
-        return await self._items.open_branches(org_id, project_id)
+    async def open_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[str]:
+        """Distinct linked branches of the project's open items; as of ``moment``, of the items open then."""
+        return await self._items.open_branches(org_id, project_id, moment=moment)
 
     async def summaries(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemSummary]:
         found = await self._items.many(org_id, item_ids)
@@ -489,9 +492,15 @@ class WorkApi:
         }
 
     async def open_items(
-        self, principal: Principal, project_ids: Collection[uuid.UUID], *, initiative_id: uuid.UUID | None = None
+        self,
+        principal: Principal,
+        project_ids: Collection[uuid.UUID],
+        *,
+        initiative_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> list[WorkItem]:
-        """Every open item of the projects (or of the initiative) the caller may see, for the reports (R31.3)."""
+        """Every open item of the projects (or of the initiative) the caller may see, for the reports (R31.3); as of
+        ``moment``, the items open then, as they stood then."""
         roles = await self._portfolio.roles(principal)
         initiatives = await self._portfolio.initiatives(principal)
         query = ItemQuery(
@@ -505,7 +514,11 @@ class WorkApi:
         found: list[WorkItem] = []
         cursor: str | None = None
         while len(found) < OPEN_ITEMS_LIMIT:
-            page = await self._items.list(principal.org_id, query, PageRequest.of(500, cursor))
+            page = (
+                await self.service.history().items(principal.org_id, query, PageRequest.of(500, cursor), moment=moment)
+                if moment is not None
+                else await self._items.list(principal.org_id, query, PageRequest.of(500, cursor))
+            )
             found.extend(page.items)
             if page.next_cursor is None:
                 break

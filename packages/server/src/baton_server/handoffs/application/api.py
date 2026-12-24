@@ -21,6 +21,7 @@ from baton_server.handoffs.application.services import HandoffService
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.handoffs.domain.handoffs import Handoff
 from baton_server.identity.domain.events import MemberDeactivated, TeamMemberLowered, TeamMemberRemoved
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.events import ProjectTeamChanged, ProjectWorkRightLost
 from baton_server.shared.kernel.principal import Principal
 
@@ -51,10 +52,12 @@ class HandoffsApi:
         since: dt.datetime,
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None = None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[Handoff]:
         """The handoffs of a period for the standup (R31.2), newest first: every member's for an admin in the
-        console, else the caller's own member's (``HandoffService.since``)."""
-        return await self._handoffs.since(principal, since, project_ids, member_id)
+        console, else the caller's own member's (``HandoffService.since``); as of ``moment``, as they stood then."""
+        return await self._handoffs.since(principal, since, project_ids, member_id, moment=moment)
 
     async def acknowledge_shown(self, principal: Principal, handoff_ids: Sequence[uuid.UUID]) -> None:
         """A briefing showed these pending handoffs to their receiver: each proposed one becomes acknowledged."""
