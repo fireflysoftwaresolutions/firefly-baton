@@ -107,7 +107,8 @@ def replace_member_file(path: Path, text: str) -> None:
 class FileLock:
     """An exclusive lock on a lock file, between processes and between threads of one process.
 
-    Held only around a read-modify-write of a small file, never across a network call.
+    Held only around a read-modify-write of a small file, never across a hook's network call. The header helper's
+    lock is the one held across a session start, so that runs at once start one session.
     """
 
     _thread_locks: ClassVar[dict[str, threading.Lock]] = {}

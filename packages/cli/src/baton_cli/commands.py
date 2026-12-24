@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from baton_cli.context import CONFLICT, DONE, FAIL_CLOSED, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
 from baton_cli.hook.buffer import OutageBuffer
+from baton_cli.hook.files import FileLock
 from baton_cli.hook.git import Repository
 from baton_cli.hook.origin import load_logins, mcp_origin, normalize_origin
 from baton_cli.hook.outage import OutageWindow
@@ -40,6 +41,9 @@ NO_MCP_SERVER = (
 )
 """Codex's helper without ``--url`` would follow the default login to another server after a logout or a login."""
 REFUSED_SESSION_TOKEN = frozenset({"session-ended", "token-expired", "token-revoked"})
+MCP_SESSIONS_LOCK = "mcp-sessions.lock"
+HOST_SESSION_WAIT = 10.0
+"""How long a header helper run waits for another run's start of a host session: the client's own read timeout."""
 """The server's answers to a session token that never works again: the session ended (409), or the token expired or
 was revoked (401)."""
 PRINTABLE, REFUSED, DIRECT = "printable", "refused", "direct"
@@ -469,7 +473,17 @@ def _host_session_token(context: Context, origin: str, host_kind: str) -> str | 
     """The token of the host's own session for ``origin``: the stored one while the helper may print it, else a new
     session's, started with the device token, which replaces the host's entry in ``mcp-sessions.json``. A token the
     server refused leaves the credential store, which on macOS and Windows would keep it for good; the token of a
-    direct session stays, as the person's terminal still uses it."""
+    direct session stays, as the person's terminal still uses it.
+
+    Runs at once start one session: each holds the helper's lock from reading the stored session to keeping the new
+    one, so the second reads the first's. A run that waited out the client's whole timeout goes on without it."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(TimeoutError):
+            held.enter_context(FileLock(context.data / MCP_SESSIONS_LOCK, timeout=HOST_SESSION_WAIT))
+        return _stored_or_new_host_session_token(context, origin, host_kind)
+
+
+def _stored_or_new_host_session_token(context: Context, origin: str, host_kind: str) -> str | None:
     session = context.host_session(origin, host_kind)
     token = read_secret(session_item(origin, session), context.environment) if session else None
     if session and token:

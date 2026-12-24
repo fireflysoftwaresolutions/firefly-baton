@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -981,6 +982,38 @@ def test_mcp_headers_reuses_the_hosts_session_while_it_lives(
     assert len(api.calls("startSession")) == 1
     assert [call.headers["authorization"] for call in api.calls("getSession")] == [f"Bearer {HOST_TOKEN}"]
     assert api.violations == []
+
+
+def test_two_mcp_headers_runs_at_once_start_one_host_session(baton: Run, server: FakeServer) -> None:
+    """Two helper runs with no stored session: the second waits for the first's start and prints its token, so no
+    unused session shows in Live until it ends."""
+    second_start = threading.Event()
+    starts: list[Recorded] = []
+    outputs: list[tuple[int, str, str]] = []
+    racers: list[threading.Thread] = []
+
+    def start(request: Recorded) -> Reply:
+        starts.append(request)
+        if len(starts) == 1:
+            racer = threading.Thread(target=lambda: outputs.append(baton("mcp-headers", *_codex(server.origin))))
+            racers.append(racer)
+            racer.start()
+            second_start.wait(timeout=1.0)  # a second start arrives in this window only while the runs race
+        else:
+            second_start.set()
+        token = {"token": HOST_TOKEN, "token_info": {"kind": "session"}}
+        return Reply(201, {"session": {"id": HOST_SESSION}, "session_token": token})
+
+    server.routes[("POST", "/v1/sessions")] = start
+    server.routes[("GET", f"/v1/sessions/{HOST_SESSION}")] = Reply(200, {"id": HOST_SESSION, "host_kind": "codex"})
+
+    first = baton("mcp-headers", *_codex(server.origin))
+    racers[0].join(timeout=30)
+
+    printed = (0, json.dumps({"Authorization": f"Bearer {HOST_TOKEN}"}) + "\n", "")
+    assert [first, *outputs] == [printed, printed]
+    assert len(starts) == 1
+    assert _mcp_sessions(Path(baton.environment["BATON_DATA_DIR"])) == {server.origin: {"codex": HOST_SESSION}}
 
 
 def _named(baton: Baton, origin: str, named_by: str) -> None:
