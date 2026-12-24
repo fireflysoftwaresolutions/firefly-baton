@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 
 from baton_server.shared.persistence import maintenance
-from baton_server.shared.persistence.maintenance import MaintenanceJobs
+from baton_server.shared.persistence.maintenance import HistoryRetentionError, MaintenanceJobs
 from packages.server.tests.integration.units import slice_of
 
 
@@ -119,7 +119,8 @@ async def test_one_organizations_refused_retention_leaves_the_others_to_run(
     baton: Any, jobs: MaintenanceJobs, old_month: dt.date, make_organization: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A legal hold set between the job's read of it and the batch makes the definer function refuse that
-    organization; the organizations after it in the night's order still lose their expired history."""
+    organization; the organizations after it in the night's order still lose their expired history, and the run
+    then ends failed, naming the organizations it could not prune, so a night where they all fail is no success."""
     first, second = sorted([await make_organization(baton) for _ in range(2)], key=lambda org: org.id)
     await set_organization(baton, first, retention_months=3, legal_hold=True)
     await set_organization(baton, second, retention_months=3)
@@ -133,10 +134,14 @@ async def test_one_organizations_refused_retention_leaves_the_others_to_run(
     # the hold lands after the job read it: every organization reads as free
     monkeypatch.setattr(maintenance, "_LEGAL_HOLD", text("SELECT false WHERE CAST(:org_id AS uuid) IS NOT NULL"))
 
-    await jobs.remove_expired_history()
+    with pytest.raises(HistoryRetentionError, match=r"history retention failed for \d+ of \d+ organizations") as ended:
+        await jobs.remove_expired_history()
 
     assert await kept(baton, second) == (0, 0)
     assert await kept(baton, first) == held
+    assert first.id in ended.value.failed
+    assert second.id not in ended.value.failed
+    assert ended.value.removed >= 6  # the second's three versions and three positions
 
 
 async def test_history_retention_runs_only_for_the_organization_the_transaction_set_and_never_under_a_hold(

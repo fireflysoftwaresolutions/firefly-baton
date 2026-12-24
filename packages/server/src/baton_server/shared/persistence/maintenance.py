@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -64,6 +64,19 @@ _log = get_logger(__name__)
 
 JOURNAL_RETENTION = None
 """The retention of a cleanup that follows the organization's journal retention (``retention_months``)."""
+
+
+class HistoryRetentionError(RuntimeError):
+    """The night's history retention failed for some organizations: each kept its history for the next night, the
+    others' was removed. Raised once every organization ran, so the scheduler logs the run as failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"history retention failed for {len(failed)} of {organizations} organizations "
+            f"({removed} rows removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,8 +252,13 @@ class MaintenanceJobs:
         and the retention indexes it took 376 s, each batch rescanning the months it had emptied (112 ms at the
         median). The ttl of an hour leaves room for slower disks,
         a cold cache and an organization of many times the data set, and stays far inside the day between runs; a run
-        cut at it keeps the batches it committed, and the next night goes on from the mark."""
+        cut at it keeps the batches it committed, and the next night goes on from the mark.
+
+        An organization whose batch fails is logged and left for the next night while the others run; once they all
+        ran, :class:`HistoryRetentionError` names the organizations that failed, so the scheduler reports the run as
+        failed and a night where every organization failed never reads as a success."""
         removed = 0
+        failed: list[uuid.UUID] = []
         organizations = await _in_unit(
             TransactionSettings.resolver("history-retention"), self._organizations, read_only=True
         )
@@ -268,6 +286,9 @@ class MaintenanceJobs:
                 # one organization's refusal (a legal hold set after the read above) or failure keeps its history
                 # for the next night; the organizations after it still run, as the session retention does
                 _log.exception("history retention failed", org_id=str(org_id))
+                failed.append(org_id)
+        if failed:
+            raise HistoryRetentionError(failed, len(organizations), removed)
         return removed
 
     async def _clean(self, cleanups: list[Cleanup]) -> int:
