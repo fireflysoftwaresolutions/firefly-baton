@@ -243,6 +243,9 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     expect(visibleText(element.querySelector('bt-banner'))).toContain('You are no longer an admin of Acme, so whom to ask did not change.');
     expect(element.querySelector('.choice')).toBeNull();
     expect(element.querySelector('.savebar')).toBeNull();
+    // No way to change what the reader may no longer change; the admins are named and found in People instead.
+    expect([...element.querySelectorAll('a')].map((one) => visibleText(one))).not.toContain('Change whom to ask');
+    expect(element.querySelector('.admins a')?.getAttribute('href')).toBe('/org/people?role=admin');
   });
 
   it('says someone changed it meanwhile, asks the page to read it again, and keeps the admin’s choice', async () => {

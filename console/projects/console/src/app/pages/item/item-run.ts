@@ -248,7 +248,7 @@ export class ItemRun {
       const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId: chosen}, query: {as_of}, headers: minPosition(min_position)}));
       const projectId = item?.project?.id ?? run.project ?? null;
       const [results, inbox, playbooks] = await Promise.all([
-        this.resultsOf(item, run, as_of),
+        this.resultsOf(item, run, as_of, min_position),
         this.time.active() || !projectId
           ? Promise.resolve(null)
           : firstValueFrom(this.api.get('/v1/inbox', {query: {done: false, kind: 'approval', project: projectId, limit: 100}})).catch(() => null),
@@ -274,14 +274,14 @@ export class ItemRun {
   }
 
   /** The run's results: the item's, of the run's steps; a run with no item reads each step's results. */
-  private async resultsOf(item: WorkItem | null, run: Run, as_of: string | undefined): Promise<Result[]> {
+  private async resultsOf(item: WorkItem | null, run: Run, as_of: string | undefined, min_position: number | undefined): Promise<Result[]> {
     if (item) {
-      return firstValueFrom(this.api.get('/v1/results', {query: {item: item.id, limit: 100, as_of}}))
+      return firstValueFrom(this.api.get('/v1/results', {query: {item: item.id, limit: 100, as_of}, headers: minPosition(min_position)}))
         .then((page) => page.items)
         .catch(() => [] as Result[]);
     }
     const ids = run.steps.flatMap((one) => one.results ?? []).slice(0, 50);
-    const found = await Promise.all(ids.map((resultId) => firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId}})).catch(() => null)));
+    const found = await Promise.all(ids.map((resultId) => firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId}, headers: minPosition(min_position)})).catch(() => null)));
     return found.filter((one): one is Result => !!one);
   }
 

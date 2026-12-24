@@ -63,12 +63,12 @@ export function nowWords(device: Device, sessions: readonly Session[], now: Date
   return {state: null, text: device.kind === 'connector' ? 'No call yet' : 'No session yet', warn: false};
 }
 
-/** The agents that ran sessions on a device, each named once, in the order they first ran. */
 /** An agent as My agents names it: a chat agent by its app ("Claude in claude.ai", D284), else its product. */
 export function sessionAgentName(session: Session): string {
   return session.device.kind === 'connector' ? chatAgentName(session.agent) : agentName(session.agent);
 }
 
+/** The agents that ran sessions on a device, each named once, in the order they first ran. */
 export function agentsOn(sessions: readonly Session[]): string[] {
   const names: string[] = [];
   // The reader herself in a terminal (host_kind direct) is no agent that ran there (D726).

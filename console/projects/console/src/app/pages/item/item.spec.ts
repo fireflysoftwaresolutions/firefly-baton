@@ -306,8 +306,9 @@ describe('ItemPage', () => {
     );
     expect(rereads()).toHaveLength(1);
     expect(positions.get(rereads()[0])).toBe('1204917');
-    // The list it reads the run from is as new, too.
+    // The list it reads the run from is as new, too, and so are the run's results.
     expect(positions.get(requested.find((url) => url.startsWith('/v1/runs?'))!)).toBe('1204917');
+    expect(positions.get(requested.find((url) => url.startsWith('/v1/results?'))!)).toBe('1204917');
   });
 
   it('says in Details what done still needs and where its run stands, with a link to the run', async () => {

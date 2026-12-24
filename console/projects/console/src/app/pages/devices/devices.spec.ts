@@ -16,6 +16,9 @@ const agentOn = (id: string, host_kind: string, label: string, on: Device): Agen
 const code = agentOn('agt_code', 'claude_code', 'Claude Code', mbp);
 const cowork = agentOn('agt_cowork', 'claude', 'Claude Cowork', claude);
 
+/** The page the last render made, for its route guard. */
+let page$: DevicesPage;
+
 async function render(role: 'admin' | 'member', connectors: boolean, devices: readonly Device[] = [mbp], connect?: string, scope?: 'everyone', agents: readonly Agent[] | 'fails' = [code], sessionsStatus = 200, org?: Organization | 'fails') {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
@@ -23,6 +26,7 @@ async function render(role: 'admin' | 'member', connectors: boolean, devices: re
   answer('/v1/me', me(role));
   await signedIn;
   const fixture = TestBed.createComponent(DevicesPage);
+  page$ = fixture.componentInstance;
   if (connect) fixture.componentRef.setInput('connect', connect);
   if (scope) fixture.componentRef.setInput('scope', scope);
   for (let round = 0; round < 5; round++) {
@@ -126,6 +130,19 @@ describe('DevicesPage', () => {
     const on = await render('member', true, [mbp], undefined, undefined, [code], 200, {...organization(true), surfaces: {claude_connectors: true, chatgpt_app: true, api_tokens: true}});
     expect(on.querySelector('bt-surfaces')).toBeNull();
     expect(on.querySelector('.agents-by-place')).not.toBeNull();
+  });
+
+  it('answers Stay when the reader closes the leave question with Escape, so the route stays put', async () => {
+    const element = await render('admin', true, [mbp], undefined, 'everyone');
+    (element.querySelector('input[name="whom-to-ask"]:not(:checked)') as HTMLInputElement).click();
+    await new Promise((resolve) => setTimeout(resolve));
+    const leaving = page$.confirmLeave();
+    expect(leaving).toBeInstanceOf(Promise);
+    const dialog = [...element.querySelectorAll('dialog')].find((one) => one.getAttribute('aria-labelledby') === 'leave-title')!;
+    expect(dialog.open).toBe(true);
+    dialog.dispatchEvent(new Event('cancel', {cancelable: true}));
+    dialog.close();
+    await expect(Promise.race([leaving, new Promise((resolve) => setTimeout(() => resolve('unanswered'), 200))])).resolves.toBe(false);
   });
 
   it('offers an admin Whom to ask under the organization’s device list, and says in its place when the surfaces could not load', async () => {

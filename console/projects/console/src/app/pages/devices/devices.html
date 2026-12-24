@@ -348,7 +348,8 @@
   }
 </bt-sheet>
 
-<dialog #leaveDialog aria-labelledby="leave-title">
+<!-- Escape closes it without a choice: that is Stay, so the route guard always gets its answer. -->
+<dialog #leaveDialog aria-labelledby="leave-title" (close)="leave(false)">
   <div class="dlg">
     <h1 id="leave-title">Leave without saving whom to ask?</h1>
     <p>Whom to ask stays as it is saved; your choice is lost.</p>

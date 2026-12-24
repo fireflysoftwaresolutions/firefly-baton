@@ -123,13 +123,14 @@
     @if (membersAdmins(); as line) {
       <p class="admins">
         <span class="admins-line">{{ line }}</span>
-        @if (!session.isAdmin()) {
+        @if (!session.isAdmin() || demoted()) {
           <a class="btn" routerLink="/org/people" [queryParams]="{role: 'admin'}">See them in People</a>
         }
       </p>
     }
     <!-- The lead already says the admins switch them: no second line saying so. -->
-    @if (session.isAdmin()) {
+    <!-- baton said the reader is no longer an admin (a 403): no way to change it, whatever the session still says. -->
+    @if (session.isAdmin() && !demoted()) {
       <p class="change"><a routerLink="/org/devices" fragment="surfaces">Change whom to ask</a></p>
     }
   </section>
