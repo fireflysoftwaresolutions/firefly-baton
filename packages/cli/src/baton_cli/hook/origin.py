@@ -146,10 +146,16 @@ def forget_login(data_dir: Path, origin: str) -> str | None:
         return default if isinstance(default, str) else None
 
 
+def environment_token(environment: Mapping[str, str]) -> str | None:
+    """``BATON_TOKEN`` without the white space around it; None when it is unset or blank, so that every reader takes
+    a blank variable for an unset one, as the choice of the server does."""
+    return environment.get("BATON_TOKEN", "").strip() or None
+
+
 def select_origin(data_dir: Path, environment: Mapping[str, str]) -> Selection:
     """Where a call goes, and with which token source, following the module's rules."""
     url = environment.get("BATON_URL", "").strip()
-    token = environment.get("BATON_TOKEN", "").strip()
+    token = environment_token(environment)
     if token:
         if not url:
             return Selection(None, TOKEN_WITHOUT_URL_WARNING)

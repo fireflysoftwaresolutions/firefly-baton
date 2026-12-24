@@ -18,7 +18,7 @@ from baton_cli.context import INVALID, UNREACHABLE, CommandError, Context
 from baton_cli.credentials import installation_id
 from baton_cli.hook.buffer import BufferedEvent, OutageBuffer
 from baton_cli.hook.files import FileLock, read_json, write_json
-from baton_cli.hook.origin import load_logins
+from baton_cli.hook.origin import environment_token, load_logins
 from baton_sdk import BatonClient, BatonProblemError, BatonUnavailableError
 from baton_sdk.models import ReplayBatch, ReplayResult
 
@@ -31,7 +31,7 @@ def main(context: Context, *, origin: str | None) -> int:
     _, logins = load_logins(context.data)
     login = logins.get(target)
     organization = (
-        login.organization_id if login else ("environment" if context.environment.get("BATON_TOKEN") else None)
+        login.organization_id if login else ("environment" if environment_token(context.environment) else None)
     )
     if organization is None:
         raise CommandError(f"no login for {target}", INVALID)

@@ -26,6 +26,7 @@ from typing import Any
 
 from baton_cli.hook.files import data_dir, ensure_private_dir
 from baton_cli.hook.kernel_keyring import KernelKeyring, KeyctlError
+from baton_cli.hook.origin import environment_token
 from baton_cli.hook.secrets import INSTALLATION, Item, read_secret
 
 MAX_SECRET_LENGTH = 1280
@@ -54,7 +55,7 @@ class CredentialStore:
 
     @property
     def _from_environment(self) -> bool:
-        return bool(self._environment.get("BATON_TOKEN"))
+        return environment_token(self._environment) is not None
 
     def get(self, item: Item) -> str | None:
         return read_secret(item, self._environment)
@@ -150,7 +151,7 @@ def installation_id(environment: Mapping[str, str] | None = None) -> str:
         value = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         value = ""
-    store = None if variables.get("BATON_TOKEN") else CredentialStore(variables)
+    store = None if environment_token(variables) else CredentialStore(variables)
     if not _valid(value):
         stored = store.get(INSTALLATION) if store is not None else None
         value = stored if stored and _valid(stored) else random.token_hex(16)

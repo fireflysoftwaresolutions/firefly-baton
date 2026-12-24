@@ -75,6 +75,16 @@ def test_the_heartbeat_renews_with_the_session_token_and_reports_activity(
     assert sleeps == [30.0, 30.0, 30.0]
 
 
+def test_a_blank_baton_token_leaves_the_heartbeat_on_the_session_token(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    seen = _beats(server, Reply(204))
+
+    run(live.path, os.getpid(), {**sandbox, "BATON_TOKEN": "  "}, sleep=lambda _: None, beats=1)
+
+    assert seen[0].headers["authorization"] == "Bearer btn_ses_secret"
+
+
 def test_the_heartbeat_stops_when_the_host_process_is_gone(
     live: SessionCache, server: FakeServer, sandbox: dict[str, str]
 ) -> None:

@@ -78,6 +78,23 @@ def test_with_baton_token_nothing_is_stored_and_the_environment_token_is_read() 
     assert store.description() == "environment (BATON_TOKEN), nothing stored"
 
 
+@pytest.mark.parametrize("blank", ["  ", "\t\n"])
+def test_a_blank_baton_token_is_unset_so_the_store_keeps_tokens(environment: dict[str, str], blank: str) -> None:
+    """A blank BATON_TOKEN is unset, as every command reads it to choose the server: tokens are stored."""
+    store = CredentialStore({**environment, "BATON_TOKEN": blank})
+
+    store.set(session_item(ORIGIN, "ses_1"), "btn_ses_secret", expires_in=60)
+
+    assert store.get(session_item(ORIGIN, "ses_1")) == "btn_ses_secret"
+    assert store.description() == f"keyring backend {TEST_BACKEND}"
+
+
+def test_with_a_blank_baton_token_the_installation_id_is_the_stored_one(environment: dict[str, str]) -> None:
+    CredentialStore(environment).set(INSTALLATION, "a" * 32, expires_in=None)
+
+    assert installation_id({**environment, "BATON_TOKEN": "  "}) == "a" * 32
+
+
 def test_the_installation_id_is_random_kept_and_also_in_the_state_folder(
     environment: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

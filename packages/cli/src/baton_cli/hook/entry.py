@@ -24,7 +24,7 @@ from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.debug import debug
 from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, blob_hashes, ignored_paths, resolve_repository
-from baton_cli.hook.origin import Selection, load_logins, select_origin
+from baton_cli.hook.origin import Selection, environment_token, load_logins, select_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.policy import offline_answer
 from baton_cli.hook.secrets import device_item, read_secret, session_item
@@ -563,7 +563,7 @@ class HookRun:
         login = logins.get(origin)
         if login is not None and login.organization_id:
             return login.organization_id
-        return "environment" if self.environment.get("BATON_TOKEN") else None
+        return "environment" if environment_token(self.environment) else None
 
     def _render(self, event: HookEvent, decision: Decision, text: str) -> str:
         return render(self.declared, event.event, decision, text)

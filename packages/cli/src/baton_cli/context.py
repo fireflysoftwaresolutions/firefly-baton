@@ -24,7 +24,7 @@ from typing import Any, TextIO, cast
 
 from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, resolve_repository
-from baton_cli.hook.origin import select_origin
+from baton_cli.hook.origin import environment_token, select_origin
 from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
 from baton_sdk import BatonClient, BatonProblemError
 
@@ -125,7 +125,7 @@ class Context:
     def agent_session_token(self, origin: str) -> str | None:
         """The token of the agent session this command runs in (``BATON_SESSION``), when the device stores it."""
         session = self.environment.get("BATON_SESSION")
-        if not session or self.environment.get("BATON_TOKEN"):
+        if not session or environment_token(self.environment):
             return None
         return read_secret(session_item(origin, session), self.environment)
 
@@ -225,7 +225,7 @@ class Context:
         started = client.start_session(cast(Any, body))
         session = started["session"]["id"]
         secret = (started.get("session_token") or {}).get("token")
-        if secret and not self.environment.get("BATON_TOKEN"):
+        if secret and not environment_token(self.environment):
             try:
                 CredentialStore(self.environment).set(session_item(client.origin, session), secret, expires_in=43_200)
             except CredentialStoreError as error:

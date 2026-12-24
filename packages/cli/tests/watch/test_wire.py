@@ -90,6 +90,15 @@ def _conflict(client_seq: int, path: str = "pricing/eu.xlsx") -> dict[str, Any]:
     }
 
 
+def test_a_blank_baton_token_leaves_the_watch_on_the_device_token(data: Path, sandbox: dict[str, str]) -> None:
+    from baton_cli.watch.device import device_token
+
+    origin = "https://baton.acme.dev"
+    CredentialStore(sandbox).set(device_item(origin), "btn_dev_secret", expires_in=None)
+
+    assert device_token(data, origin, {**sandbox, "BATON_TOKEN": "  "}) == "btn_dev_secret"
+
+
 def test_a_save_is_sent_with_the_device_token_and_a_conflict_is_shown_as_the_server_words_it(
     data: Path, folder: WatchedFolder, api: ApiServer, sandbox: dict[str, str]
 ) -> None:

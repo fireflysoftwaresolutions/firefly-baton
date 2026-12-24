@@ -388,6 +388,29 @@ def _claims_while_session_ended(server: FakeServer) -> None:
     server.routes[("POST", "/v1/sessions")] = _new_session()
 
 
+def test_a_blank_baton_token_leaves_the_direct_session_token_stored(baton: Run, server: FakeServer) -> None:
+    """A blank BATON_TOKEN is unset, as when the command chose the server and the device token: the session's token
+    is stored, so the session's own calls use it."""
+    baton.environment["BATON_TOKEN"] = "  "  # noqa: S105 (a blank variable)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_direct")
+    server.routes[("POST", "/v1/claims")] = Reply(
+        200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": [], "text": ""}
+    )
+
+    code, _, err = baton("claim", "src/api/**", "--reason", "refund refactor")
+
+    assert (code, err) == (0, "")
+    assert server.requests[-2].headers["authorization"] == "Bearer btn_dev_secret"
+    assert read_secret(session_item(server.origin, NEW_SESSION), baton.environment) == "btn_ses_direct"
+
+
+def test_a_blank_baton_token_leaves_the_agent_sessions_token_in_use(baton: Run, server: FakeServer) -> None:
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_agent", expires_in=60)
+    context = Context({**baton.environment, "BATON_SESSION": SESSION, "BATON_TOKEN": "  "}, out=io.StringIO())
+
+    assert context.agent_session_token(server.origin) == "btn_ses_agent"
+
+
 def test_a_command_whose_direct_session_ended_runs_once_more_in_a_new_session(baton: Run, server: FakeServer) -> None:
     """ADR 0037 decision 3: the server refused before changing anything, so the command runs again in a new one."""
     (Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json").write_text(

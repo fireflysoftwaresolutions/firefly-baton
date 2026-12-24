@@ -16,7 +16,7 @@ from baton_cli.context import CONFLICT, DONE, FAIL_CLOSED, INVALID, NOT_FOUND, U
 from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.files import FileLock
 from baton_cli.hook.git import Repository
-from baton_cli.hook.origin import load_logins, mcp_origin, normalize_origin
+from baton_cli.hook.origin import environment_token, load_logins, mcp_origin, normalize_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.secrets import read_secret, session_item
 from baton_cli.resolve import member_id
@@ -401,7 +401,7 @@ def mcp_headers(context: Context, host: str | None = None, url: str | None = Non
         context, origin = _mcp_server(context, url)
     except CommandError as error:
         return _no_token(context, str(error))
-    if context.environment.get("BATON_TOKEN", "").strip():
+    if environment_token(context.environment):
         # Nothing stores a session token for BATON_TOKEN: a session started here would stay unused for its 12 hours.
         return _no_token(context, NO_MCP_SESSION_FROM_ENVIRONMENT)
     claude_code = context.environment.get("CLAUDE_CODE_MCP_SERVER_URL")
@@ -444,7 +444,7 @@ def _mcp_server(context: Context, url: str | None) -> tuple[Context, str]:
             chosen = normalize_origin(chosen)
         if chosen != origin:
             raise CommandError(f"{refused}: BATON_URL names {chosen}")
-    elif context.environment.get("BATON_TOKEN", "").strip():
+    elif environment_token(context.environment):
         # BATON_TOKEN belongs to the server BATON_URL names; --url never stands in for it (D745, C-DX-03)
         raise CommandError(f"{refused}: BATON_TOKEN is set without BATON_URL")
     _, logins = load_logins(context.data)

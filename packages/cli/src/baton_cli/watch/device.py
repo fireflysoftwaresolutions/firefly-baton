@@ -12,11 +12,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from baton_cli.context import NOT_SIGNED_IN, CommandError
+from baton_cli.hook.origin import environment_token
 from baton_cli.hook.secrets import device_item, read_secret
 
 
 def device_token(data: Path, origin: str, environment: Mapping[str, str]) -> str:
-    named = environment.get("BATON_TOKEN")
+    named = environment_token(environment)
     if named:
         return named
     token = read_secret(device_item(origin), environment)

@@ -19,6 +19,7 @@ from typing import Any, cast
 from baton_cli.context import Context
 from baton_cli.hook.entry import problem_slug
 from baton_cli.hook.files import read_json
+from baton_cli.hook.origin import environment_token
 from baton_cli.hook.secrets import device_item, read_secret, session_item
 from baton_cli.hook.transport import Unreachable, call
 
@@ -79,7 +80,7 @@ def run(
         session, origin = data.get("session"), data.get("origin")
         if data.get("ended") or not isinstance(session, str) or not isinstance(origin, str) or not is_alive(host):
             return 0
-        token = environment.get("BATON_TOKEN") or read_secret(session_item(origin, session), environment)
+        token = environment_token(environment) or read_secret(session_item(origin, session), environment)
         token = token or read_secret(device_item(origin), environment)
         if not token:
             return 0
@@ -201,7 +202,7 @@ def replay_if_buffered(context: Context, origin: str) -> None:
     from baton_cli.replay import main as replay
 
     login = load_logins(context.data)[1].get(origin)
-    organization = login.organization_id if login else ("environment" if context.environment.get("BATON_TOKEN") else "")
+    organization = login.organization_id if login else ("environment" if environment_token(context.environment) else "")
     if organization and OutageBuffer(context.data, organization).pending(now=time.time()):
         quiet = Context(context.environment, out=io.StringIO(), err=io.StringIO())
         replay(quiet, origin=origin)
