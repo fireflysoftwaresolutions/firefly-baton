@@ -11,8 +11,8 @@ deactivation and demotion, a later watermark of Ana's connector client, and one 
 held (a token, a device, a delegation and two members created after it, and Fay with a watermark). It also journals the
 sign-in changes (an organization has one provider at a time): Ana's company sign-in provider turned off, Kim's
 organization's provider turned off and removed, Lee's turned off and on again, Bob's identity link revoked, a verified
-domain removed, the cleaner service account disabled, the porter service account disabled and then enabled again, a
-legal hold set on Ana's organization and released on Zed's, and
+domain removed, the cleaner service account disabled, the porter service account disabled, which revoked its token,
+and then enabled again, a legal hold set on Ana's organization and released on Zed's, and
 Zed's provider turned off, which his organization still requires in the backup; and one sign-in change of each kind
 for what the backup never held.
 ``deploy/postgres/revocations.sql`` lists them from the restored moment on, and the command applies them to the
@@ -29,6 +29,8 @@ restored backup:
   provider turned on again stays as the backup holds it, with no line; Zed's provider stays on, ``still required``, and
   Zed is told; the legal holds are applied again, set and released, and Zed is told of the release, as the
   runbook's check of each release line finds it in the live journal;
+- the porter account, enabled again, stays active, but the token its disable revoked is revoked again: sent to
+  ``baton-server`` running on the restored backup, it answers 401 ``token-revoked``;
 - Ana's console session ends;
 - a second run finds every revocation applied already, and tells Zed nothing again while his notice is open;
 - ``--all-tokens`` then revokes the two tokens nobody revoked, the bot's among them, and moves the watermark of every
@@ -44,18 +46,23 @@ import json
 import re
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.identity.domain.tokens import RevocationReason, TokenKind, generate_token
 from packages.server.tests.integration.test_erasure_reapply_after_restore import add_person, back_up, drop
 from packages.server.tests.integration.test_identity_erasure import add_text
 from packages.server.tests.integration.test_jobs_command import JOB_SECONDS, server_environment
+from packages.server.tests.integration.test_shutdown import STARTUP_SECONDS
+from packages.server.tests.mcp.support import free_port
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNBOOK = ROOT / "docs/operations/runbooks/restore.md"
@@ -86,6 +93,8 @@ class Ids:
     cleaner: uuid.UUID
     cleaner_token: uuid.UUID
     porter: uuid.UUID
+    porter_token: uuid.UUID
+    porter_secret: str
     zed_org: Any
     kim_org: Any
     lee_org: Any
@@ -108,6 +117,7 @@ class Restored:
     live: Any
     listing: str
     since: dt.datetime
+    porter_answer: tuple[int, str | None]
 
 
 async def journal(connection: Any, org: Any, kind: str, subject_type: str, subject_id: Any, payload: Any) -> None:
@@ -292,6 +302,16 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any, kim_org: Any, l
             cleaner_token,
             cleaner,
         )
+        porter_secret = generate_token(TokenKind.SERVICE)
+        porter_token = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.tokens (org_id, id, kind, token_hash, subject_service_account_id, scopes, family_id, "
+            "expires_at) VALUES ($1, $2, 'service', $3, $4, ARRAY['read'], $2, now() + interval '30 days')",
+            org.id,
+            porter_token,
+            porter_secret.token_hash,
+            porter,
+        )
         await connection.execute(
             "UPDATE baton.members SET org_role = 'admin' WHERE org_id = $1 AND id = ANY($2::uuid[])", org.id, [bob, cy]
         )
@@ -337,6 +357,8 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any, kim_org: Any, l
         cleaner,
         cleaner_token,
         porter,
+        porter_token,
+        porter_secret.plaintext,
         zed_org,
         kim_org,
         lee_org,
@@ -370,6 +392,9 @@ async def after_the_backup(source: Any, org: Any, ids: Ids) -> tuple[dt.datetime
         await journal(connection, org, "domain.removed", "domain", ids.domain, {"domain": f"{org.slug}.test"})
         await journal(connection, org, "service_account.disabled", "service_account", ids.cleaner, {})
         await journal(connection, org, "service_account.disabled", "service_account", ids.porter, {})
+        # As updateServiceAccount journals a disable: the account, then each token it revoked, in the same unit.
+        revoked = {"reason": RevocationReason.ADMIN.value}
+        await journal(connection, org, "token.revoked", "token", ids.porter_token, revoked)
         await journal(connection, org, "org.legal_hold_set", "org", org.id, {})
         await journal(connection, org, "identity_provider.disabled", "identity_provider", later["provider"], {})
         await journal(connection, org, "identity_link.revoked", "identity_link", later["link"], {})
@@ -436,6 +461,45 @@ def outcomes(completed: subprocess.CompletedProcess[str]) -> dict[str, str]:
     return {f"{noun.split(' ')[0]} {subject}": outcome for outcome, noun, subject in found}
 
 
+def ready(url: str) -> bool:
+    try:
+        return httpx.get(f"{url}/v1/meta", timeout=2).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def answer_to_bearer(database: Any, secret: str, folder: Path) -> tuple[int, str | None]:
+    """The status and problem slug of ``GET /v1/me`` with ``secret`` as its bearer, from ``baton-server`` started as
+    an operator starts it on ``database``, its scheduler off so no job writes there while the other tests read it."""
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    environment = {
+        **server_environment(database),
+        "PYFLY_SCHEDULING_ENABLED": "false",
+        "PYFLY_SERVER_HOST": "127.0.0.1",
+        "PYFLY_SERVER_PORT": str(port),
+        "PYFLY_MANAGEMENT_SERVER_PORT": str(port),
+        "PYFLY_BATON_PUBLIC_URL": url,
+    }
+    path = folder / "baton-server.log"
+    with path.open("wb") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "baton_server.main"], env=environment, stdout=log, stderr=subprocess.STDOUT
+        )
+        try:
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while not ready(url):
+                if process.poll() is not None or time.monotonic() > deadline:
+                    log.flush()
+                    pytest.fail(f"baton-server did not start: {path.read_text(errors='replace')[-3000:]}")
+                time.sleep(0.2)
+            answered = httpx.get(f"{url}/v1/me", headers={"Authorization": f"Bearer {secret}"}, timeout=10)
+        finally:
+            process.kill()
+            process.wait()
+    return answered.status_code, answered.json().get("slug")
+
+
 @pytest.fixture(scope="module")
 def restored(
     database_factory: Callable[..., Any], make_organization: Callable[[Any], Any], tmp_path_factory: Any
@@ -490,6 +554,8 @@ def restored(
         watermark_after_first = backup.run(watermark_of_ana())
         gus_watermark = backup.run(watermark_of_gus())
         second = revocations(backup, str(listing))
+        # Before --all-tokens, which revokes every token anyway.
+        porter_answer = answer_to_bearer(backup, ids.porter_secret, tmp_path_factory.mktemp("server"))
         before_everything = backup.run(now())
         everything = revocations(backup, "--all-tokens")
         yield Restored(
@@ -507,6 +573,7 @@ def restored(
             source,
             listing.read_text(encoding="utf-8"),
             since,
+            porter_answer,
         )
     finally:
         asyncio.run(drop(source.cluster, backup_name))
@@ -540,6 +607,7 @@ def named(ids: Ids, org: Any) -> dict[str, str]:
         "link": f"identity {encode('lnk', ids.link)}",
         "domain": f"domain {encode('dom', ids.domain)}",
         "cleaner": f"service {encode('sva', ids.cleaner)}",
+        "porter's token": f"token {encode('tok', ids.porter_token)}",
         "hold": f"legal {encode('org', org.id)}",
         "zed's hold": f"legal {encode('org', ids.zed_org.id)}",
         "later provider": f"sign-in {encode('idp', later['provider'])}",
@@ -578,6 +646,7 @@ def test_each_kind_the_backup_holds_is_revoked_again_and_each_it_never_held_is_a
         lines["link"]: "revoked again",
         lines["domain"]: "revoked again",
         lines["cleaner"]: "revoked again",
+        lines["porter's token"]: "revoked again",
         lines["hold"]: "applied again",
         lines["zed's hold"]: "applied again",
         lines["later provider"]: "absent",
@@ -588,7 +657,7 @@ def test_each_kind_the_backup_holds_is_revoked_again_and_each_it_never_held_is_a
     assert encode("idp", restored.ids.providers["again"]) not in restored.first.stdout, "turned on again: no line"
     assert str(restored.ids.porter) not in restored.listing, "enabled again after its disable: not listed"
     assert re.search(
-        r"^30 revocations: 13 revoked again, 1 revoked again with no successor, 2 applied again, 1 already revoked, "
+        r"^31 revocations: 14 revoked again, 1 revoked again with no successor, 2 applied again, 1 already revoked, "
         r"10 absent, 1 still required, 2 last admin; 1 console session ended$",
         restored.first.stdout,
         re.M,
@@ -832,6 +901,31 @@ def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything
         ("org.legal_hold_set", "system"),
         ("service_account.disabled", "system"),
     ]
+
+
+def test_an_account_enabled_again_stays_active_and_the_token_its_disable_revoked_answers_401(
+    restored: Restored,
+) -> None:
+    """The composition end to end: the restore keeps the porter account active (its last change is the enable), and
+    applies again the token.revoked its disable journaled, so the token answers 401 for its revocation, not for a
+    disabled account, from a server running on the restored backup."""
+    backup, org, ids = restored.backup, restored.org, restored.ids
+
+    async def state() -> tuple[Any, ...]:
+        async with backup.connect() as connection:
+            row = await connection.fetchrow(
+                "SELECT a.status, t.revoked_reason, t.revoked_at < $3, (SELECT array_agg(e.trust ORDER BY e.seq) "
+                "FROM baton.journal_entries e WHERE e.org_id = t.org_id AND e.type = 'token.revoked' "
+                "AND e.subject_id = t.id::text) FROM baton.service_accounts a JOIN baton.tokens t "
+                "ON t.org_id = a.org_id AND t.subject_service_account_id = a.id WHERE a.org_id = $1 AND a.id = $2",
+                org.id,
+                ids.porter,
+                restored.before_everything,
+            )
+        return tuple(row)
+
+    assert backup.run(state()) == ("active", "admin", True, ["system"]), "revoked again from the list, as system"
+    assert restored.porter_answer == (401, "token-revoked")
 
 
 def test_a_legal_hold_released_again_tells_every_active_admin_once_citing_the_entry(restored: Restored) -> None:
