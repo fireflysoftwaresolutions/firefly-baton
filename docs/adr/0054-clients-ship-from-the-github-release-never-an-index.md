@@ -106,10 +106,11 @@ install checks on Windows runners verify the last one before anything is publish
    scripts, written for a local copy of the release, install and run on the three systems.
 
    > **Amended** (2026-12-24, the Security engineer's distribution review, threat model "Changes the contracts must
-   > carry" item 15): releasing only pushes the tag, and `dev release` creates no GitHub release; the release
-   > workflow creates the tag's release as a draft itself and stops before it uploads a file when that release is
-   > already published, or when a draft holds a file the workflow did not build, since with immutable releases a
-   > release published before its files stays locked half filled. The install scripts refuse `BATON_INSTALL_DIR` and
+   > carry" item 15): the release workflow fills only a draft, the one `dev release --draft` created with the
+   > CHANGELOG notes or one it creates for a tag pushed without it; it stops before it uploads a file when the tag's
+   > release is already published, refuses a draft holding a file it did not build, and checks the uploaded set
+   > before it publishes, since with immutable releases a release published before its files stays locked half
+   > filled. The install scripts refuse `BATON_INSTALL_DIR` and
    > `BATON_BIN_DIR` values a shell would read as code in the profile line they write (exit 2). `baton doctor`'s
    > install check reads each of the four distributions in the CLI's environment, so a protocol or an SDK installed
    > by name beside a release CLI is reported ([packaging.md](../../contracts/packaging.md#the-install-scripts)).

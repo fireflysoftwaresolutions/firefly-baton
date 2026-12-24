@@ -231,9 +231,10 @@ on an index. Third-party packages come from PyPI, each pinned by hash from uv.lo
 Every file also has a build provenance attestation in the repository's attestation store
 (`gh attestation verify <file> --repo fireflysoftwaresolutions/firefly-baton`). The release is created as a draft,
 filled, attested and then published; the repository has immutable releases on, so no published file and no release
-tag can change. Releasing only pushes the tag (`dev release` creates no GitHub release): the release workflow creates
-the tag's release as a draft itself, and stops before it uploads anything when that release is already published, or
-when a draft holds a file the workflow did not build. A release published before its files would stay locked half
+tag can change. The release workflow fills only a draft: the one `dev release --draft` created with the CHANGELOG
+notes, or, for a tag pushed without one, a draft it creates itself. It stops before it uploads anything when the
+tag's release is already published, refuses a draft holding a file it did not build, and checks that the draft holds
+exactly the files it uploaded before it publishes, since a release published before its files would stay locked half
 filled. A wrong release is followed by a new patch release.
 
 ### Wheel metadata
@@ -445,8 +446,9 @@ verify`, `SHA256SUMS` and the cosign signature.
 
 - **Added:** the install scripts refuse `BATON_INSTALL_DIR` and `BATON_BIN_DIR` values a shell would read as code
   in a profile line (exit 2), as the scripts already do.
-- **Changed:** releasing only pushes the tag; the release workflow creates the draft itself and stops when the tag's
-  release is already published or a draft holds a file it did not build.
+- **Changed:** the release workflow fills only a draft (the one `dev release --draft` created, or its own), stops when
+  the tag's release is already published, refuses a draft holding a file it did not build, and checks the uploaded
+  set before it publishes.
 - **Changed:** `baton doctor`'s install check covers each of the four distributions in the CLI's environment, so a
   protocol or SDK installed by name beside a release CLI is reported
   ([ADR 0054](../docs/adr/0054-clients-ship-from-the-github-release-never-an-index.md), decision 7 as amended).
