@@ -32,7 +32,7 @@ AC-27	named	A handoff to an offline member waits for them
 AC-28	named	An unaccepted handoff expires and frees its claims
 AC-29	named	The first acceptance of a team handoff wins
 AC-30	named	[e2e] A lead breaks a stale claim
-AC-31	open	A break without the right or the reason is refused
+AC-31	named	A break without the right or the reason is refused
 AC-32	named	A policy change is versioned and validated
 AC-33	open	A kind that needs no claim is not checked
 AC-34	named	Advise warns, lets the edit through and grants only intent

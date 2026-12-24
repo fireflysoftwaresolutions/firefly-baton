@@ -304,9 +304,9 @@ async def test_a_list_names_only_claims_of_projects_the_reader_may_see(web: Web)
 
 
 async def test_a_break_needs_a_maintainer_and_its_refusal_is_recorded_after_the_rollback(web: Web) -> None:
-    """AC-31 (in part: the 422 never says "10 to 500 characters"): Ana, a contributor, breaks Ben's claim and gets 403,
-    and the refused break is recorded; Lea, a maintainer, breaks it with the reason "stale" and gets 422 on the
-    reason, and the claim stays held."""
+    """AC-31: Ana, a contributor, breaks Ben's claim and gets 403, and the refused break is recorded; Lea, a
+    maintainer, breaks it with the reason "stale" and gets 422 saying a reason needs 10 to 500 characters, and the
+    claim stays held."""
     held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
     body = {"reason": "the holder is away for the week"}
     refused = web.client.post(f"/v1/claims/{held['claim']['id']}:break", json=body, headers=bearer("ana"))
@@ -320,6 +320,7 @@ async def test_a_break_needs_a_maintainer_and_its_refusal_is_recorded_after_the_
 
     problem = answer(short, "breakClaim", 422)
     assert [error["pointer"] for error in problem["errors"]] == ["/reason"]
+    assert (problem["slug"], problem["detail"]) == ("reason-required", "A break reason is 10 to 500 characters.")
     assert next(iter(web.world.store.rows.values())).state is ClaimState.GRANTED
 
 

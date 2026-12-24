@@ -100,9 +100,12 @@ class ClaimTokenBody(BaseModel):
 
 
 class ClaimBreakBody(BaseModel):
+    """The reason's length is the break's own rule: a reason outside 10 to 500 characters answers its own problem,
+    ``reason-required``, from the claims service (R7.7), not the body's generic one."""
+
     model_config = ConfigDict(extra="forbid")
 
-    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)]
+    reason: str
     confirm_active: bool = False
 
 
