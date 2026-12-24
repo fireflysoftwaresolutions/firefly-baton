@@ -18008,7 +18008,53 @@ components:
           description: 'The user@machine identities the records name that the identity map does not; each becomes an
             import placeholder. An audit record''s own actor is not one: an audit record is its chain''s machine''s
             (D653)'
-        secrets_redacted: {type: integer}
+        secrets_redacted:
+          type: integer
+          minimum: 0
+          description: 'Every redaction in the imported text: each [redacted:<rule>] marker the importer sent and each
+            secret the server found and redacted itself (ADR 0015 decision 8). An audit record''s text is never
+            stored, so it counts none'
+        secrets:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            properties:
+              source_file:
+                type: string
+                minLength: 1
+                maxLength: 500
+                description: The record's source_file, as the importer sent it (the note, plan or item file)
+              source_id:
+                type: string
+                minLength: 1
+                maxLength: 300
+                description: The record's source_id, such as T-ihu5cyodam75, P-… or a project key for its note
+              kind:
+                type: string
+                pattern: ^[a-z0-9-]{1,40}$
+                description: 'The id of the rule that matched, never the value: github-pat, github-fine-grained-pat,
+                  github-oauth, github-app-token, gitlab-pat, aws-access-token, gcp-api-key, slack-token,
+                  stripe-access-token, anthropic-api-key, openai-api-key, jwt, baton-token, private-key,
+                  generic-api-key, or another rule id an importer names in its marker'
+              found_by:
+                type: string
+                enum: [importer, server]
+                description: 'importer: the importer redacted it on the member''s machine, so the value never left it;
+                  server: the server found it in what it received, so the value reached baton (never stored) and the
+                  person should replace the secret'
+              count:
+                type: integer
+                minimum: 1
+                description: The redactions of this rule in this record found by this side, over the record's
+                  payload and changelog
+            required: [source_file, source_id, kind, found_by, count]
+            additionalProperties: false
+          description: 'Where the import found secrets (R32.10): one entry per record, rule and side that found it,
+            in source_file, source_id, kind, then found_by order (importer first). Filled at each batch and at the
+            completion, by a dry run as by an import. At most 2000 entries, the first in that order; the counts of the entries add up to
+            secrets_redacted unless entries were left out. An audit record adds no entry. Never the value, and never
+            more of the text than the rule id'
         chain_breaks:
           type: array
           items:
@@ -18101,7 +18147,7 @@ components:
           additionalProperties: false
           description: 'Whom the imported lessons reach (R32.13, D98), counted when the report runs: by a dry run in
             its batches, by an import at each batch and at its completion'
-      required: [counts, unmapped_identities, secrets_redacted, chain_breaks, older_than_retention,
+      required: [counts, unmapped_identities, secrets_redacted, secrets, chain_breaks, older_than_retention,
         unverified_audit_records, problems]
       additionalProperties: false
     InboxItem:
