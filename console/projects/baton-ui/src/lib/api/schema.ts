@@ -429,7 +429,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Next release: Exchange a platform workload token for a runner token (RFC 8693)
+         * Later: Exchange a platform workload token for a runner token (RFC 8693)
          * @description Accepted only from runner environments an admin mapped (R38.8, D30); the member named by the token must be active.
          */
         post: operations["exchangeToken"];
@@ -1512,10 +1512,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Next release: List mapped cloud runner environments */
+        /** Later: List mapped cloud runner environments */
         get: operations["listRunnerEnvironments"];
         put?: never;
-        /** Next release: Map a cloud runner environment to the organization (R38.8) */
+        /** Later: Map a cloud runner environment to the organization (R38.8) */
         post: operations["createRunnerEnvironment"];
         delete?: never;
         options?: never;
@@ -1536,7 +1536,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Next release: Enable, disable or rename a runner environment */
+        /** Later: Enable, disable or rename a runner environment */
         patch: operations["updateRunnerEnvironment"];
         trace?: never;
     };
@@ -2999,7 +2999,7 @@ export interface paths {
         };
         /**
          * Live presence per device: sessions and the claims and locks they hold (R27.2)
-         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim or a lock (Session.claims_held above 0), and a device left with no session and no lock is left out (D726): a console sign-in that holds nothing is not presence. A listed direct session is the person's own, never an agent: Live counts no agent for it.
+         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim (Session.claims_held above 0), runs a step, or has written in the last idle_after_minutes of its organization (a journal entry names it whose subject is not the session itself: a take, a comment, a status), as of the read's moment (D726): a console sign-in that only reads, or a work item lock alone, does not list it (the member's locks show on the device entry, Presence.devices[].locks). A device left with no listed session and no lock is left out. A listed direct session is the person's own, never an agent: Live and baton who count no agent for it.
          */
         get: operations["getPresence"];
         put?: never;
@@ -4371,7 +4371,7 @@ export interface paths {
         };
         /**
          * Every live session with member, agent, device, project, place (a source and a part), step and claims (R31.1)
-         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim (Session.claims_held above 0) or runs a step (run_step not null), as of the read's moment (D726): a console sign-in that holds nothing is not someone working. A listed direct session is the person's own, never an agent: Live and baton who count no agent for it.
+         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim (Session.claims_held above 0), runs a step (run_step not null), or has written in the last idle_after_minutes of its organization (a journal entry names it whose subject is not the session itself: a take, a comment, a status), as of the read's moment (D726): a console sign-in that only reads, or a work item lock alone, does not list it (the member's locks show on the device entry, Presence.devices[].locks). A listed direct session is the person's own, never an agent: Live and baton who count no agent for it.
          */
         get: operations["reportWho"];
         put?: never;
@@ -5596,7 +5596,7 @@ export interface components {
             note_current_state?: components["schemas"]["AuthoredText"] | null;
             now_items: components["schemas"]["WorkItem"][];
             locked_by_others: components["schemas"]["WorkItem"][];
-            /** @description At most 3 other live sessions, the newest first (D649): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all */
+            /** @description At most 3 other live sessions, the newest first, a direct session only by the rule of getPresence (D649, D726): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all */
             live_sessions: components["schemas"]["Session"][];
             claims_by_others: components["schemas"]["Conflict"][];
             lessons: components["schemas"]["LessonRecall"][];
@@ -14435,8 +14435,6 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -14451,7 +14449,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -22734,8 +22731,6 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -22750,7 +22745,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -22802,10 +22796,7 @@ export interface operations {
     };
     getImport: {
         parameters: {
-            query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
-            };
+            query?: never;
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
                 "Baton-Min-Position"?: components["parameters"]["MinPosition"];
@@ -22821,7 +22812,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {

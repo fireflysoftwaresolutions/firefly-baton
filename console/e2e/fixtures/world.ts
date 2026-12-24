@@ -784,6 +784,7 @@ export function buildWorld(reader: Person = 'lea'): World {
             addressee: ref('lea'),
             state: 'open',
             automatic: false,
+            due_at: null,
             created_at: at(-32),
             version: 1,
           },
@@ -800,6 +801,8 @@ export function buildWorld(reader: Person = 'lea'): World {
             addressee: ref('lea'),
             state: 'open',
             automatic: false,
+            // Its inbox item ends at the same time (worlds/inbox.ts).
+            due_at: '2026-12-21T16:00:00Z',
             created_at: at(-15),
             version: 1,
           },
