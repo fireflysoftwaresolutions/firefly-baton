@@ -6,6 +6,7 @@ The slice holds the platform filters, the console filter and a probe controller 
 console must never shadow; the build is a small folder written by the test, shaped like ``ng build console``'s.
 """
 
+import base64
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -197,20 +198,20 @@ def _no_settings_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYFLY_BATON_CONSOLE_DIR", raising=False)
 
 
-def test_the_root_answers_the_consoles_index_to_revalidate(client: PyFlyTestClient) -> None:
+def test_the_root_answers_the_consoles_index_never_to_be_stored(client: PyFlyTestClient) -> None:
     response = client.get("/", headers={"Accept": BROWSER})
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert text(response) == INDEX
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_a_console_route_falls_back_to_the_index(client: PyFlyTestClient) -> None:
     for path in ("/board", "/p/acme/market-study/claims", "/confirm/pcf_01hzx", "/device"):
         response = client.get(path)
         assert (path, response.status_code, text(response)) == (path, 200, INDEX)
-        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["cache-control"] == "no-store"
 
 
 def test_a_page_whose_last_segment_looks_like_a_file_still_opens_in_the_browser(client: PyFlyTestClient) -> None:
@@ -240,14 +241,11 @@ def test_a_hashed_bundle_is_served_with_a_year_of_immutable_cache(client: PyFlyT
 
 
 def test_a_copied_asset_without_a_hash_is_revalidated(client: PyFlyTestClient) -> None:
-    for path in (
-        "/favicon.svg",
-        "/brand/logos/firefly-baton-compact-reversed.svg",
-        "/icon-maskable-512.png",
-        "/index.html",
-    ):
+    for path in ("/favicon.svg", "/brand/logos/firefly-baton-compact-reversed.svg", "/icon-maskable-512.png"):
         response = client.get(path)
         assert (path, response.status_code, response.headers["cache-control"]) == (path, 200, "no-cache")
+    index = client.get("/index.html")
+    assert (index.status_code, index.headers["cache-control"]) == (200, "no-store"), "a nonce is never reused"
 
 
 def test_the_servers_own_prefixes_reach_their_routes_even_from_a_browser(client: PyFlyTestClient) -> None:
@@ -321,6 +319,43 @@ def test_a_rebuilt_index_gets_the_policy_of_its_new_import_map(client: PyFlyTest
     assert text(response) == rebuilt + "\n"
     assert "'sha256-4g3VGQigHAGZDC8u6H0Bnqu3V5EatBIwcYS+GPtw7rA='" in response.headers["content-security-policy"]
     assert IMPORT_MAP_HASH not in response.headers["content-security-policy"]
+
+
+NONCED = INDEX.replace("<bt-root></bt-root>", '<bt-root ngCspNonce="BATON_CSP_NONCE"></bt-root>')
+"""A build whose root element carries the nonce placeholder the server replaces (ngCspNonce)."""
+
+
+def nonce_of(response: pyfly_client.TestResponse) -> str:
+    """The nonce the page's root element names."""
+    page = text(response)
+    start = page.index('ngCspNonce="') + len('ngCspNonce="')
+    return page[start : page.index('"', start)]
+
+
+def test_every_index_answer_carries_a_fresh_nonce_in_the_page_and_the_report_only_style_policy(
+    client: PyFlyTestClient, folder: Path
+) -> None:
+    """The stricter style policy runs first as Content-Security-Policy-Report-Only: style-src allows the page's own
+    nonce, at least 128 bits and new for every answer, and no inline style; the enforced policy is unchanged."""
+    (folder / "index.html").write_text(NONCED, encoding="utf-8")
+
+    answers = [client.get(path, headers={"Accept": BROWSER}) for path in ("/", "/board", "/index.html", "/")]
+
+    nonces = [nonce_of(answer) for answer in answers]
+    assert len(set(nonces)) == len(nonces)
+    for answer, nonce in zip(answers, nonces, strict=True):
+        assert "BATON_CSP_NONCE" not in text(answer)
+        assert len(base64.urlsafe_b64decode(nonce + "=" * (-len(nonce) % 4))) >= 16
+        trial = directives(answer.headers["content-security-policy-report-only"])
+        assert trial["style-src"] == f"'self' 'nonce-{nonce}'"
+        assert trial["script-src"] == f"'self' {IMPORT_MAP_HASH}"
+        assert trial["report-uri"] == "/v1/csp-reports"
+        assert directives(answer.headers["content-security-policy"])["style-src"] == "'self' 'unsafe-inline'"
+
+
+def test_a_bundle_carries_no_report_only_policy(client: PyFlyTestClient) -> None:
+    for path in ("/main-ISZMU5GI.js", "/favicon.svg"):
+        assert "content-security-policy-report-only" not in client.get(path).headers, path
 
 
 async def test_with_the_console_turned_off_the_root_stays_the_apis() -> None:

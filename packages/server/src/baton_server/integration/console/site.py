@@ -5,8 +5,8 @@ each file, and the Content-Security-Policy of its answers.
   (``/mcp/all`` included), ``/.well-known`` and ``/actuator``, matched by whole segments, so ``/authors`` is a
   console route.
 - **Cache:** the bundles ``ng build`` names by their content (``main-ISZMU5GI.js``, ``chunk-B7n-n9W8.js``,
-  ``styles-V2NV2SWX.css``) keep a year, immutable; ``index.html`` and the assets copied as they are (favicons, logos,
-  the web manifest) are revalidated on every use.
+  ``styles-V2NV2SWX.css``) keep a year, immutable; the assets copied as they are (favicons, logos, the web
+  manifest) are revalidated on every use; ``index.html`` is never stored, since each answer carries its own nonce.
 - **Console routes:** a path with no file answers ``index.html``, so a reload of ``/board`` or ``/confirm/pcf_…``
   opens the console there; a missing file the browser asks for as a script, a style or an image (its last segment
   ends in an asset's extension and the request does not accept HTML) answers 404 instead of a page.
@@ -16,7 +16,12 @@ each file, and the Content-Security-Policy of its answers.
   nested route such as ``/p/acme/market-study``, so ``base-uri`` cannot be ``'none'``), Trusted Types for every
   script sink. Angular adds
   component styles as ``<style>`` elements and three templates set a static ``style`` attribute, which Chrome blocks
-  under ``style-src 'self'``, so styles allow ``'unsafe-inline'``; scripts never do (C-FE-01).
+  under ``style-src 'self'``, so the enforced policy's styles allow ``'unsafe-inline'`` (D237); scripts never do
+  (C-FE-01).
+- **Style trial:** each ``index.html`` answer gets a fresh nonce (128 bits from ``secrets``) in place of
+  ``NONCE_PLACEHOLDER`` (the root element's ``ngCspNonce``, so Angular's ``<style>`` elements carry it) and in a
+  ``Content-Security-Policy-Report-Only`` header whose ``style-src`` allows that nonce and no inline style, its
+  violations reported to ``/v1/csp-reports``.
 """
 
 from __future__ import annotations
@@ -24,13 +29,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+import secrets
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
 SERVER_PREFIXES = ("/v1", "/auth", "/mcp", "/.well-known", "/actuator")
 IMMUTABLE = "public, max-age=31536000, immutable"
 REVALIDATE = "no-cache"
+NEVER_STORED = "no-store"
 INDEX = "index.html"
+NONCE_PLACEHOLDER = "BATON_CSP_NONCE"
+"""What ``index.html``'s root element names as its ``ngCspNonce``; every answer replaces it with its own nonce."""
+REPORTS_PATH = "/v1/csp-reports"
+NONCE_BYTES = 16
 
 # A bundle named by its content: an 8-character hash before the extension, as ng build's outputHashing writes it.
 _HASHED_BUNDLE = re.compile(r"-[A-Za-z0-9_-]{8}\.(?:js|mjs|css)$")
@@ -71,20 +82,29 @@ def inline_script_hashes(html: str) -> tuple[str, ...]:
     return tuple(hashes)
 
 
-def content_security_policy(script_hashes: Sequence[str]) -> str:
-    """The console's policy, allowing the inline scripts of its ``index.html`` by ``script_hashes``."""
+def new_nonce() -> str:
+    """A CSP nonce for one answer: 128 bits from ``secrets``, URL-safe base64 (a CSP ``base64-value``)."""
+    return secrets.token_urlsafe(NONCE_BYTES)
+
+
+def content_security_policy(script_hashes: Sequence[str], *, style_nonce: str | None = None) -> str:
+    """The console's policy, allowing the inline scripts of its ``index.html`` by ``script_hashes``. With
+    ``style_nonce``, the stricter style policy: styles only from the origin or with that nonce, its violations
+    reported to ``REPORTS_PATH``."""
     scripts = " ".join(["'self'", *(f"'{value}'" for value in script_hashes)])
-    return "; ".join(
-        (
-            "default-src 'self'",
-            f"script-src {scripts}",
-            "style-src 'self' 'unsafe-inline'",
-            "connect-src 'self'",
-            "object-src 'none'",
-            "base-uri 'self'",
-            "form-action 'self'",
-            "frame-ancestors 'none'",
-            "require-trusted-types-for 'script'",
-            "trusted-types angular",
-        )
-    )
+    styles = f"'self' 'nonce-{style_nonce}'" if style_nonce is not None else "'self' 'unsafe-inline'"
+    directives = [
+        "default-src 'self'",
+        f"script-src {scripts}",
+        f"style-src {styles}",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+        "require-trusted-types-for 'script'",
+        "trusted-types angular",
+    ]
+    if style_nonce is not None:
+        directives.append(f"report-uri {REPORTS_PATH}")
+    return "; ".join(directives)

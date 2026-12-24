@@ -129,6 +129,19 @@ SIGN_IN_ATTEMPTS_HELD: Final = MetricDefinition(
     "last 10 minutes and not yet taken by a callback, as this replica last counted them; NaN until a count succeeds "
     "and after one fails",
 )
+CSP_REPORTS: Final = MetricDefinition(
+    "baton_csp_reports_total",
+    "counter",
+    "Console Content-Security-Policy violation reports this replica took (reportCspViolation), by effective "
+    "directive (a CSP directive name, else other) and disposition (enforce, report, else other)",
+    ("directive", "disposition"),
+)
+CSP_REPORTS_DROPPED: Final = MetricDefinition(
+    "baton_csp_reports_dropped_total",
+    "counter",
+    "Console Content-Security-Policy violation reports this replica dropped with 429: their client address or the "
+    "replica had spent its bucket (30 at once then one every 2 seconds per address, 600 a minute per replica)",
+)
 
 METRICS: Final[tuple[MetricDefinition, ...]] = (
     LISTEN_DOWN,
@@ -144,6 +157,8 @@ METRICS: Final[tuple[MetricDefinition, ...]] = (
     JOB_SCHEDULED_SINCE,
     SIGN_IN_STARTS_RATE_LIMITED,
     SIGN_IN_ATTEMPTS_HELD,
+    CSP_REPORTS,
+    CSP_REPORTS_DROPPED,
 )
 
 SIGN_IN_ROUTES: Final = frozenset({"/auth/login", "/auth/broker/authorize"})
@@ -218,6 +233,17 @@ class BatonMetrics:
         if route not in SIGN_IN_ROUTES:
             raise ValueError("a sign-in route is /auth/login or /auth/broker/authorize")
         self._sign_in_refusals().labels(route=route).inc()
+
+    def csp_report(self, directive: str, disposition: str) -> None:
+        """A console violation report taken, by its reduced directive and disposition (never free text)."""
+        definition = CSP_REPORTS
+        counter = self._registry.counter(definition.name, definition.description, list(definition.labels))
+        counter.labels(directive=directive, disposition=disposition).inc()
+
+    def csp_report_dropped(self) -> None:
+        """A console violation report dropped with 429 by the address's or the replica's bucket."""
+        definition = CSP_REPORTS_DROPPED
+        self._registry.counter(definition.name, definition.description, list(definition.labels)).inc()
 
     def _sign_in_refusals(self) -> Any:
         definition = SIGN_IN_STARTS_RATE_LIMITED

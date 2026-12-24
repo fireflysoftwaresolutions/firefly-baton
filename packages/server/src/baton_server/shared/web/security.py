@@ -91,6 +91,7 @@ PUBLIC_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/auth/broker/authorize"),
         ("POST", "/auth/broker/token"),
         ("GET", "/auth/broker/jwks"),
+        ("POST", "/v1/csp-reports"),
     }
 )
 

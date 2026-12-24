@@ -17,6 +17,7 @@ unchanged. The filters in front of this one add ``Referrer-Policy: no-referrer``
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -29,16 +30,17 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
-from starlette.types import Scope
 
 from baton_server.configuration import BatonProperties
 from baton_server.integration.console.site import (
     INDEX,
-    REVALIDATE,
+    NEVER_STORED,
+    NONCE_PLACEHOLDER,
     cache_control,
     content_security_policy,
     inline_script_hashes,
     is_server_path,
+    new_nonce,
     opens_as_page,
 )
 from baton_server.shared.kernel.errors import NotFound
@@ -52,45 +54,70 @@ READS = frozenset({"GET", "HEAD"})
 _log = get_logger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class BuiltIndex:
+    """``index.html`` as the build holds it now: its text and the hashes of its inline scripts."""
+
+    key: tuple[int, int]
+    html: str
+    script_hashes: tuple[str, ...]
+
+
 class ConsoleFiles(StaticFiles):
     """The built console's folder, with its cache policy, the fallback to ``index.html`` and its
     Content-Security-Policy."""
 
     def __init__(self, folder: Path) -> None:
         super().__init__(directory=folder, follow_symlink=False)
-        self._policy: tuple[tuple[int, int], str] | None = None
+        self._index_read: BuiltIndex | None = None
 
     async def answer(self, request: Request) -> Response:
         """The file at the request's path, or ``index.html`` for a console route; ``NotFound`` for a missing asset."""
         path = self.get_path(request.scope)
+        if Path(path).as_posix() == INDEX:
+            return await self._index(request)
         try:
             response = await self.get_response(path, request.scope)
-            cache = cache_control(Path(path).as_posix())
         except HTTPException:
             if not opens_as_page(request.url.path, request.headers.get("accept", "")):
                 raise NotFound("file") from None
-            response = await self._index(request.scope)
-            cache = REVALIDATE
-        response.headers["Cache-Control"] = cache
+            return await self._index(request)
+        response.headers["Cache-Control"] = cache_control(Path(path).as_posix())
         response.headers["Content-Security-Policy"] = await self.policy()
         return response
 
     async def policy(self) -> str:
-        """The policy of the current ``index.html``, worked out again when a rebuild changed the file."""
-        full_path, found = await asyncio.to_thread(self.lookup_path, INDEX)
-        if found is None:
-            return content_security_policy(())
-        key = (found.st_mtime_ns, found.st_size)
-        if self._policy is None or self._policy[0] != key:
-            html = await asyncio.to_thread(Path(full_path).read_text, encoding="utf-8")
-            self._policy = (key, content_security_policy(inline_script_hashes(html)))
-        return self._policy[1]
+        """The enforced policy of the current ``index.html``, worked out again when a rebuild changed the file."""
+        built = await self._built()
+        return content_security_policy(built.script_hashes if built is not None else ())
 
-    async def _index(self, scope: Scope) -> Response:
+    async def _built(self) -> BuiltIndex | None:
+        """The current ``index.html``, read again only when a rebuild changed the file; None without one."""
         full_path, found = await asyncio.to_thread(self.lookup_path, INDEX)
         if found is None:
+            return None
+        key = (found.st_mtime_ns, found.st_size)
+        if self._index_read is None or self._index_read.key != key:
+            html = await asyncio.to_thread(Path(full_path).read_text, encoding="utf-8")
+            self._index_read = BuiltIndex(key, html, inline_script_hashes(html))
+        return self._index_read
+
+    async def _index(self, request: Request) -> Response:
+        """``index.html`` with a nonce of its own: in the page in place of ``NONCE_PLACEHOLDER`` and in the stricter
+        style policy, sent as ``Content-Security-Policy-Report-Only`` (the style trial, D237); never stored."""
+        built = await self._built()
+        if built is None:
             raise NotFound("file")
-        return self.file_response(full_path, found, scope)
+        nonce = new_nonce()
+        page = built.html.replace(NONCE_PLACEHOLDER, nonce).encode()
+        response = Response(page if request.method != "HEAD" else b"", media_type="text/html")
+        response.headers["Content-Length"] = str(len(page))
+        response.headers["Cache-Control"] = NEVER_STORED
+        response.headers["Content-Security-Policy"] = content_security_policy(built.script_hashes)
+        response.headers["Content-Security-Policy-Report-Only"] = content_security_policy(
+            built.script_hashes, style_nonce=nonce
+        )
+        return response
 
 
 @component
