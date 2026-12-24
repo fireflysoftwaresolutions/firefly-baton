@@ -1,6 +1,7 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {Tips} from '../tooltip/tooltip';
 import {PartTree, type PartNode} from './part-tree';
 
 const parts: PartNode[] = [
@@ -93,6 +94,23 @@ describe('PartTree', () => {
       expect(document.scrollWidth).toBeGreaterThan(document.clientWidth);
       expect(getComputedStyle(document).textOverflow).toBe('ellipsis');
     }
+  });
+
+  it('shows a cut document name whole in the tooltip on hover and when its row has focus', async () => {
+    const fixture = TestBed.createComponent(NarrowHost);
+    await fixture.whenStable();
+    const tips = TestBed.inject(Tips);
+    tips.watch();
+    const row = fixture.nativeElement.querySelector('[role=treeitem]') as HTMLElement;
+    const document = row.querySelector('.within .doc') as HTMLElement;
+    expect(document.scrollWidth).toBeGreaterThan(document.clientWidth);
+    document.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
+    expect(tips.current()).toBe('EU fee report.docx');
+    tips.hide();
+    row.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(tips.current()).toBe('EU fee report.docx');
+    tips.hide();
   });
 
   it('puts the link before a part, the kind of record before the start, and quiets what the reader cannot see', async () => {

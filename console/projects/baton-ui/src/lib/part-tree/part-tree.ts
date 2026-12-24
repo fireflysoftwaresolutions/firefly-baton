@@ -98,7 +98,7 @@ const MORE_PREFIX = '\u0000more:';
               }
               <!-- A part's document is cut first, never the part: "EU fee re… › 3 Fees by country". -->
               <span class="trunc" [class.split]="!!node.within" [class.key]="node.key" [class.plain]="node.plain" [class.quiet]="node.quiet" [id]="domId(node.id) + '-n'" dir="auto"
-                >@if (node.within) {<span class="within"><span class="doc">{{ node.within }}</span><span class="sep" aria-hidden="true"> › </span></span><span class="part">{{ node.name }}</span>} @else {{{ node.name }}}</span
+                >@if (node.within) {<span class="within"><span class="doc trunc">{{ node.within }}</span><span class="sep" aria-hidden="true"> › </span></span><span class="part trunc">{{ node.name }}</span>} @else {{{ node.name }}}</span
               >
               @if (node.tag) {
                 <span class="chip neutral">{{ node.tag }}</span>
@@ -173,7 +173,8 @@ const MORE_PREFIX = '\u0000more:';
         display: flex;
         min-width: 0;
       }
-      /* The document shrinks long before the part does, so the part stays whole while it fits. */
+      /* The document shrinks long before the part does, so the part stays whole while it fits; each is a cut text (.trunc),
+         which the console's tooltip shows whole on hover and when the row has focus. */
       .tree .trunc.split > .within {
         display: flex;
         flex: 0 1000 auto;
