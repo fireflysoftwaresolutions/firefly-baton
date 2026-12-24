@@ -121,7 +121,7 @@ describe('MembersPage', () => {
     const payments = {id: 'team_payments', name: 'Payments', archived: false, version: 1, members: ['mbr_lea', 'mbr_ana', 'mbr_ben', 'mbr_tom'].map((id) => ({member: {id, display_name: id}, role: 'member' as const}))} as Team;
     const ledger = {id: 'team_ledger', name: 'Ledger', archived: false, version: 1, members: [{member: {id: 'mbr_cara', display_name: 'Cara Lind'}, role: 'lead' as const}]} as Team;
     const element = await render('member', [payments, ledger], [person('mbr_ben', 'Ben Okafor', 'member'), person('mbr_tom', 'Tom Nguyen', 'member'), person('mbr_cara', 'Cara Lind', 'member')]);
-    expect(visibleText(element.querySelector('.page-head .context'))).toBe('The Payments team has 4 members.');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('4 of Acme’s 5 people: your team, Payments. Admins see everyone.');
     const names = [...element.querySelectorAll('.org-members .row-item .cell:first-child')].map((cell) => visibleText(cell));
     expect(names.map((name) => name.replace(/^[A-Z]{2} /, ''))).toEqual(['Ana Ruiz', 'Ben Okafor', 'Lea Park (you)', 'Tom Nguyen']);
     expect(element.querySelector('.org-members.with-actions')).toBeNull();

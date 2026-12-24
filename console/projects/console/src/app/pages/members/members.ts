@@ -132,7 +132,7 @@ export class MembersPage {
     if (this.failure() && !this.members()) return 'baton could not load the members';
     if (!this.members()) return 'Loading the members…';
     if (this.filtered()) return `${count(this.people().length, this.filtered()!)} in ${this.organization()}`;
-    if (this.scoped()) return teamsContext(this.readerTeams(), this.people().length);
+    if (this.scoped()) return teamsContext(this.readerTeams(), this.people().length, this.organization(), (this.members() ?? []).filter((member) => member.kind === 'person' && member.status === 'active').length);
     return membersContext(this.organization(), this.members() ?? []);
   });
   protected readonly successors = computed(() =>

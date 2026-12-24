@@ -58,7 +58,7 @@ test.describe('Members', () => {
     await world('full', 'ben');
     await signIn(page, '/org/people');
     // Ben is in the Payments team only: People shows its four people, never Cara's Ledger team (console.md, People).
-    await expect(page.locator('.page-head .context')).toHaveText('The Payments team has 4 members.');
+    await expect(page.locator('.page-head .context')).toHaveText('4 of Acme’s 8 people: your team, Payments. Admins see everyone.');
     await expect(page.locator('.org-members .row-item').filter({hasText: 'Cara Lind'})).toHaveCount(0);
     await expect(page.locator('.org-members .row-item')).toHaveCount(4);
     const ben = page.locator('.org-members .row-item').filter({hasText: 'Ben Okafor'});
