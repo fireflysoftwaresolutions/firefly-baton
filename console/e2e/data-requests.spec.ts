@@ -58,6 +58,16 @@ test.describe('Data requests', () => {
     await expect(page.getByText('No erasure waits for an admin')).toBeVisible();
   });
 
+  test('shows each request’s name whole on a phone, on up to two lines beside its state', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'A phone has no hover to read a cut name.');
+    await world('full', 'lea');
+    await signIn(page, '/org/data-requests');
+    const names = page.locator('.data-list .row-item > .cell:first-child .trunc');
+    await expect(names.filter({hasText: 'asks to erase their data'})).toHaveCount(1);
+    const cut = await names.evaluateAll((all) => all.filter((name) => name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1).map((name) => name.textContent?.trim()));
+    expect(cut).toEqual([]);
+  });
+
   test('explains erasure before it is asked', async ({page, world}) => {
     await world('empty', 'ana');
     await signIn(page, '/my-data');
