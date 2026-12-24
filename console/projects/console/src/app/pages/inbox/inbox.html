@@ -111,7 +111,7 @@
   <bt-sheet [open]="!!selection() || missing()" (closed)="close()" fill>
     <span sheet-title>{{ missing() ? 'Not in your inbox' : sheetTitle() }}</span>
     @if (!missing() && detail()?.titleChips()?.length) {
-      <span sheet-chips class="sheet-chips">
+      <span sheet-chips class="sheet-chips chips">
         @for (one of detail()!.titleChips(); track one.group + one.state) {
           <bt-state-chip [group]="$any(one.group)" [state]="$any(one.state)" [label]="one.label" />
         }

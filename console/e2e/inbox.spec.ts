@@ -219,6 +219,17 @@ test.describe('Inbox', () => {
     await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 
+  test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_approval');
+    const chips = page.locator('dialog.sheet .sheet-head bt-state-chip');
+    await expect(chips).toHaveText(['Passed', 'Observed']);
+    const [passed, observed] = [await chips.nth(0).boundingBox(), await chips.nth(1).boundingBox()];
+    // The design system's gap between chips (--space-2), on one line or when they wrap.
+    if (observed!.y === passed!.y) expect(observed!.x - (passed!.x + passed!.width)).toBeGreaterThanOrEqual(8);
+    else expect(observed!.y - (passed!.y + passed!.height)).toBeGreaterThanOrEqual(8);
+  });
+
   test('declines a handoff with a reason and says where the claims go', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
