@@ -24,7 +24,8 @@
   per erasure) runs the same steps for a member whose ``member.erased`` entry the replaced database held, after
   identity deactivates again a member the restored database holds active (to the successor the original deactivation
   named, or to nobody, and then every admin is told), and completes their approved erasure request if the restored
-  database holds one, so the job finds it done.
+  database holds one, so the job finds it done. A legal hold makes only the erasure wait: the deactivation is applied
+  again at once.
 
 Every fact is attributed to ``system``.
 """
@@ -99,17 +100,22 @@ class Reapplied(StrEnum):
     ABSENT = "absent"
     """The restored database does not hold the member: they joined after the recovery point."""
     HELD = "held"
-    """Their organization is under a legal hold in the restored database."""
+    """Their organization is under a legal hold in the restored database: a member it holds active is deactivated
+    again all the same (a deactivation touches no personal data), and only the erasure waits for the hold to end."""
     FAILED = "failed"
 
 
-def no_successor_notice(pseudonym_no: int) -> str:
+def no_successor_notice(pseudonym_no: int | None) -> str:
     """What every admin reads about a member deactivated again after a restore with no successor, by the pseudonym
-    the erasure gave: their name is gone."""
-    return (
-        f"former member {pseudonym_no} was deactivated again after a restore, with no successor: their open work "
-        "(items, claims and runs) stays with them until you hand it to another member."
-    )
+    the erasure gave: their name is gone. Under a legal hold the erasure waits and gives no pseudonym yet, so the
+    notice names nobody: the inbox item refers to the member."""
+    work = "their open work (items, claims and runs) stays with them until you hand it to another member."
+    if pseudonym_no is None:
+        return (
+            "a member was deactivated again after a restore, with no successor, and their erasure waits for the "
+            f"organization's legal hold to end: {work}"
+        )
+    return f"former member {pseudonym_no} was deactivated again after a restore, with no successor: {work}"
 
 
 def _json_value(value: object) -> Any:
@@ -246,11 +252,12 @@ class DataRequestWork:
     ) -> Reapplied:
         """Apply again an erasure a restore lost: the member's erasure was journaled in the database the restore
         replaced, after the restored recovery point. The member's row is locked first, as the job's approval and a
-        reactivation lock it. A member the restored database does not hold, or holds erased, needs nothing; a legal
-        hold leaves it to the people who set it. A member still active there was deactivated after that point too: an
-        erasure follows a deactivation (D579), so identity deactivates them again first, handing their work to
-        ``successor_id``, the successor the original deactivation named, when the restored database holds that
-        member as an active person, else to nobody, and then every admin is told. Then the member is erased in the
+        reactivation lock it. A member the restored database does not hold, or holds erased, needs nothing. A member
+        still active there was deactivated after that point too: an erasure follows a deactivation (D579), so identity
+        deactivates them again first, handing their work to ``successor_id``, the successor the original deactivation
+        named, when the restored database holds that member as an active person, else to nobody, and then every admin
+        is told. A legal hold leaves the erasure to the people who set it, but not the deactivation, which touches no
+        personal data: a held member never signs in again while the hold lasts. Then the member is erased in the
         job's order, and their approved erasure request, if the restored database holds one, completes as the job
         would complete it."""
         found = await self._people.lock_member(org_id, member_id)
@@ -258,12 +265,15 @@ class DataRequestWork:
             return Reapplied.ABSENT
         if found.status == "erased":
             return Reapplied.ALREADY_ERASED
-        if (await self._people.organization(org_id)).legal_hold:
-            return Reapplied.HELD
         outcome = Reapplied.REAPPLIED
         if found.status == "active":
             successor = await self._people.deactivate_after_restore(org_id, member_id, successor_id)
             outcome = Reapplied.DEACTIVATED if successor is not None else Reapplied.NO_SUCCESSOR
+        if (await self._people.organization(org_id)).legal_hold:
+            # The deactivation touches no personal data, so it never waits: only the erasure does.
+            if outcome is Reapplied.NO_SUCCESSOR:
+                await self._tell_admins(org_id, member_id, no_successor_notice(None))
+            return Reapplied.HELD
         request = await self._approved_erasure(org_id, member_id)
         if request is not None:
             request.start()
@@ -271,9 +281,12 @@ class DataRequestWork:
         if request is not None:
             await self._complete_erasure(request)
         if outcome is Reapplied.NO_SUCCESSOR:
-            admins = [admin for admin in await self._people.active_admin_ids(org_id) if admin != member_id]
-            await self._notices.tell_admins(org_id, admins, member_id, no_successor_notice(pseudonym_no))
+            await self._tell_admins(org_id, member_id, no_successor_notice(pseudonym_no))
         return outcome
+
+    async def _tell_admins(self, org_id: uuid.UUID, member_id: uuid.UUID, summary: str) -> None:
+        admins = [admin for admin in await self._people.active_admin_ids(org_id) if admin != member_id]
+        await self._notices.tell_admins(org_id, admins, member_id, summary)
 
     async def _approved_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID) -> DataRequest | None:
         """The member's approved erasure request, its row locked, or None."""

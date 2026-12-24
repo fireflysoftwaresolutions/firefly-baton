@@ -136,12 +136,41 @@ async def test_a_member_the_restored_database_does_not_hold_needs_nothing(world:
 
 
 async def test_a_legal_hold_leaves_the_erasure_to_the_people_who_set_it(world: World) -> None:
+    """A deactivation touches no personal data: she leaves again at once, and only her erasure waits for the hold."""
     world.people.organization_row.legal_hold = True
 
     assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.HELD
 
+    assert world.people.deactivated == [(member("ana"), member("ada"))]
     assert world.people.erased == []
+    assert world.sweep.calls == []
+    assert world.notices.to_admins == []
+
+
+async def test_a_held_member_with_no_successor_is_deactivated_and_the_admins_are_told_without_a_pseudonym(
+    world: World,
+) -> None:
+    world.people.organization_row.legal_hold = True
+    world.people.admins = [member("ada"), member("ana")]
+
+    assert await work(world).reapply(ORG, member("ana"), member("zoe")) is Reapplied.HELD
+
+    assert world.people.deactivated == [(member("ana"), member("zoe"))]
+    assert world.people.erased == []
+    ((admins, about, summary),) = world.notices.to_admins
+    assert (admins, about) == ((member("ada"),), member("ana"))
+    assert summary.startswith("a member was deactivated again after a restore, with no successor")
+    assert "legal hold" in summary
+
+
+async def test_a_held_member_deactivated_in_the_restored_database_is_left_deactivated(world: World) -> None:
+    world.people.organization_row.legal_hold = True
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.HELD
+
     assert world.people.deactivated == []
+    assert world.people.erased == []
 
 
 def line(

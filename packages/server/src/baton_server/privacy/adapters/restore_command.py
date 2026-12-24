@@ -12,8 +12,8 @@ prints one line per erasure, then a total::
 
 A member the restored database holds active was deactivated after the restored moment too: it is deactivated again
 first, its work handed to the successor the original deactivation named, or, when the restored database does not hold
-that successor as an active person, to nobody, and every admin is told. A ``held`` one waits for its organization's
-legal hold to end. It prints ids only, never a name or an email.
+that successor as an active person, to nobody, and every admin is told. A ``held`` one is deactivated all the same,
+and only its erasure waits for its organization's legal hold to end. It prints ids only, never a name or an email.
 
 Exit codes: 0 every listed erasure is applied, or needed nothing (already erased, or a member the restored database does
 not hold); 1 a member is under a legal hold or failed, or the server's context failed; 2 the list
@@ -49,7 +49,8 @@ EXIT_UNREADABLE = 2
 ATTENTION = frozenset({Reapplied.HELD, Reapplied.FAILED})
 WHAT_TO_DO = {
     Reapplied.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
-    Reapplied.HELD: "the organization is under a legal hold: run this command again once it ends",
+    Reapplied.HELD: "the organization is under a legal hold: the member is deactivated, and the erasure waits; "
+    "run this command again once the hold ends",
     Reapplied.FAILED: "the server's log says why: run this command again once it is fixed",
 }
 
