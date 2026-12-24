@@ -3,6 +3,7 @@ listStepCheckpoints and resumeStep. Every answer, problems included, is checked 
 
 The work is a market study (a question about fees on instant payouts), on the built-in playbook."""
 
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -15,6 +16,7 @@ from baton_protocol.ids import decode, encode
 from baton_server.execution.domain.work import StepState
 from baton_server.identity.application.api import Agent
 from baton_server.ledger.application.api import EvidenceApproval, EvidenceCheck, EvidenceResult, StepEvidence
+from baton_server.shared.kernel.work_units import RunItem
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.execution.slices import EXECUTION_BEANS, HOOK_BEANS, Slice, device_caller, member
 from packages.server.tests.unit.shared.clock import START
@@ -546,3 +548,21 @@ def test_a_new_organization_has_the_built_in_types_and_the_six_playbooks(web: We
         ("baton:playbook/market-research@1", 1, 8),
         ("baton:playbook/single-step@1", 1, 1),
     ]
+
+
+def test_a_taken_step_of_a_run_that_serves_an_item_names_the_item(world: Slice, client: PyFlyTestClient) -> None:
+    """takeStep answers the step as its work unit, with the item the run serves, so the person who took it sees what
+    the work is for (R57.15)."""
+    study = "RS-ihu5cyodam75"
+    item_id = world.items.add(study, PROJECT)
+    world.items.served[item_id] = RunItem(study, "EU pricing study", dt.date(2027, 1, 15), False)
+    run = answer(start(client, session_of(client), item=study), "startPlaybookRun", 201)
+
+    path = f"/v1/runs/{run['id']}/steps/{step(run, 'plan-sources')['id']}:take"
+    taken = answer(client.post(path, headers=bearer("ben")), "takeStep", 200)
+
+    assert taken["outcome"] == "taken"
+    assert (taken["unit"]["item"], taken["unit"]["due_date"]) == (
+        {"id": study, "title": "EU pricing study"},
+        "2027-01-15",
+    )
