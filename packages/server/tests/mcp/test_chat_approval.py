@@ -23,18 +23,24 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import pytest
 from pyfly.core import PyFlyApplication
-from pyfly.cqrs import CommandBus
+from pyfly.cqrs import CommandBus, QueryBus
 
 from baton_protocol.ids import decode, encode
+from baton_server.configuration import BatonProperties
+from baton_server.execution.application.takes import StepTakes
+from baton_server.integration.mcp.catalog import Catalog
+from baton_server.integration.mcp.profiles import CHAT_CORE
 from baton_server.registry.application.api import RegistryApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
-from baton_server.work.application.commands import ChangePlanWork
+from baton_server.work.application.commands import ChangePlanWork, ListPlanRevisions
 from e2e.harness.keycloak import Person, browser, pkce_pair, sign_in
 from packages.server.tests.integration.conftest import BatonDatabase, Organization
-from packages.server.tests.mcp.conftest import Running
+from packages.server.tests.integration.test_assignments import Study, human, step_unit
+from packages.server.tests.mcp.conftest import Member, Running, add_member
 from packages.server.tests.mcp.support import MODERN, connected, problem, text_of
 from packages.server.tests.oauth.conftest import (  # noqa: F401 - the OAuth suite's fixtures, for this module
+    PEOPLE,
     REALM,
     RealmUnderTest,
     ana_account,
@@ -224,15 +230,15 @@ async def test_the_persons_approval_from_their_own_chat_closes_the_step_and_the_
     ]
 
 
-def console_of(org: Organization) -> Principal:
-    """Ana in the console (a console session acts as the person), as the plan page's Add work sends it."""
+def console_of(org: Organization, member_id: uuid.UUID | None = None) -> Principal:
+    """Ana, or ``member_id``, in the console (a console session acts as the person), as the plan page sends it."""
     return Principal(
         org_id=org.id,
         kind=PrincipalKind.MEMBER,
         scopes=frozenset(Scope) - {Scope.ADMIN},
         trust=TrustLevel.CONSOLE,
         surface=Surface.CONSOLE,
-        member_id=org.member_id,
+        member_id=member_id or org.member_id,
         console_session_id=uuid.uuid4(),
         org_role=OrgRole.MEMBER,
     )
@@ -305,3 +311,190 @@ async def test_the_person_saves_a_plan_and_applies_a_distribution_of_its_runs_st
     assert unit["kind"] == "step"
     assert unit["responsible"]["member"]["id"] == encode("mbr", organization.member_id)
     assert unit["run"] == run["id"]
+
+
+async def signing_in(
+    keycloak: RealmUnderTest,  # noqa: F811
+    deployment: BatonDatabase,  # noqa: F811
+    org: Organization,
+    person: Person,
+) -> tuple[Person, Member]:
+    """Another member of ``org`` with an account at the deployment's provider, so their connectors sign in as them."""
+    account = await asyncio.to_thread(keycloak.server.create_person, PEOPLE, person)
+    member = await add_member(deployment, org, person.display_name.split(" ")[0])
+    async with deployment.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "UPDATE members SET oidc_issuer = $3, oidc_subject = $4 WHERE org_id = $1 AND id = $2",
+            org.id,
+            member.member_id,
+            keycloak.people_issuer,
+            account.subject,
+        )
+    return account, member
+
+
+async def test_a_chat_lists_the_core_set_and_saves_a_plan_without_a_reason_in_its_agents_and_surfaces_name(
+    keycloak: RealmUnderTest,  # noqa: F811
+    ana_account: Person,  # noqa: F811
+    application: str,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    deployment: BatonDatabase,  # noqa: F811
+    pyfly_application: PyFlyApplication,  # noqa: F811
+) -> None:
+    """AC-359 (in part: the criterion counts 58 tools, the contract 59): Ana works only in claude.ai, connected through
+    the Claude connector, and Ben's Claude Code is connected to MCP, each with the token its sign-in gave it. Ana's chat
+    lists the 21 tools of the core set, baton_plan_new among them; Ben's Claude Code session and a connector at /mcp/all
+    list every tool of the contract. Ana's chat saves the plan "DE fee sources" with a body and no reason: it is at
+    version 1 with Ana as its owner, and the first line of its changelog names Ana with the chat's agent and surface; a
+    write without a session records none yet."""
+    server = Running(application, pyfly_application)
+    contract = [tool.name for tool in Catalog.load(server.bean(BatonProperties).contracts_dir).tools]
+    ben, _ = await signing_in(keycloak, deployment, organization, Person("ben", "Ben Okafor", "ben@acme.test"))
+    ana_chat = await chat_token(keycloak, ana_account)
+    async with connected(application, ana_chat, MODERN, client_name="claude-ai") as chat:
+        core = [tool.name for tool in (await chat.list_tools()).tools]
+        own_chat = body(await chat.call_tool("baton_session", {}))["session"]
+        plan = body(
+            await chat.call_tool(
+                "baton_plan_new",
+                {
+                    "kind": "plan",
+                    "title": "DE fee sources",
+                    "body": "## Sources to use\n\nThe Bundesbank fee tables and two retailer surveys.",
+                    "project": encode("prj", organization.project_id),
+                },
+            )
+        )
+    async with connected(application, ana_chat, MODERN, client_name="claude-ai", path="/mcp/all") as full:
+        every = [tool.name for tool in (await full.list_tools()).tools]
+    async with connected(application, await coding_token(keycloak, ben), MODERN, client_name="claude-code") as code:
+        bens = [tool.name for tool in (await code.list_tools()).tools]
+    queries = server.bean(QueryBus)
+    changelog = await server.in_unit(
+        organization.id,
+        organization.member_id,
+        lambda: queries.query(ListPlanRevisions(console_of(organization), plan["id"])),
+    )
+
+    assert len(core) == 21
+    assert "baton_plan_new" in core
+    assert core == [name for name in contract if name in CHAT_CORE]
+    assert every == contract
+    assert bens == contract
+    assert own_chat["host_kind"] == "mcp:claude-ai"
+    assert (plan["title"], plan["version"]) == ("DE fee sources", 1)
+    assert plan["owner"]["id"] == encode("mbr", organization.member_id)
+    first = changelog["items"][-1]
+    assert first["version"] == 1
+    assert first["attribution"]["member"]["id"] == encode("mbr", organization.member_id)
+    assert first["attribution"]["agent"]["id"] == own_chat["agent"]["id"]
+    assert first["attribution"]["surface"] == "claude.ai"
+
+
+async def journal_of(deployment: BatonDatabase, org: Organization, session: str) -> list[Any]:  # noqa: F811
+    """What the journal recorded from ``session``: each entry's type, member and agent."""
+    async with deployment.transaction("baton_app", org.id) as connection:
+        rows = await connection.fetch(
+            "SELECT type, member_id, agent_id FROM journal_entries WHERE org_id = $1 AND session_id = $2 "
+            "ORDER BY recorded_at, seq",
+            org.id,
+            decode(session, "ses"),
+        )
+    return [(row["type"], row["member_id"], row["agent_id"]) for row in rows]
+
+
+async def test_the_persons_claude_desktop_chat_answers_a_take_request_and_reassigns_work_her_agent_cannot(
+    keycloak: RealmUnderTest,  # noqa: F811
+    application: str,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    deployment: BatonDatabase,  # noqa: F811
+    pyfly_application: PyFlyApplication,  # noqa: F811
+) -> None:
+    """AC-348 (in part: the chat reads claude.ai, as D791 decides): Ben asks to take the step "draft the DE
+    section", whose accountable is Lea, and Lea has a Claude Code session and a Claude Desktop chat, each signed in
+    through the deployment's provider. Her Claude Code agent's acceptance through baton_take_answer answers 409 session-
+    not-eligible and changes nothing; her chat's acceptance, which Claude Desktop confirms with her, makes Ben
+    responsible for the step; and her chat's baton_assign, confirmed too, gives RS-12 from Ana to Cara with the reason
+    "Cara has the fee tables". Every journal entry of those two changes names Lea with the chat's agent, in the chat's
+    session, whose surface is Claude Desktop."""
+    server = Running(application, pyfly_application)
+    study = Study(server, organization, deployment)
+    lea_account, lea = await signing_in(keycloak, deployment, organization, Person("lea", "Lea Park", "lea@acme.test"))
+    ben = await add_member(deployment, organization, "Ben")
+    cara = await add_member(deployment, organization, "Cara")
+    ana = organization.member_id
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO project_grants (org_id, project_id, member_id, role, granted_by) "
+            "VALUES ($1, $2, $3, 'maintainer', $4) ON CONFLICT DO NOTHING",
+            organization.id,
+            organization.project_id,
+            lea.member_id,
+            ana,
+        )
+    run = await study.run(ana, organization.agent_id, goal_text="EU fee study")
+    draft = await study.step(run, 4, "draft the DE section", member=ana, accountable=lea.member_id)
+    fee_tables = await study.item(human("rs12"), "Collect the DE fee tables", member=ana)
+
+    async def ask() -> Any:
+        return await server.bean(StepTakes).take(
+            console_of(organization, ben.member_id), run, draft, for_person=True, note=None, based_on=None
+        )
+
+    await server.in_unit(organization.id, ben.member_id, ask)
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        found = await connection.fetchval(
+            "SELECT id FROM requests WHERE org_id = $1 AND kind = 'take' AND subject_ref = $2 AND state = 'open'",
+            organization.id,
+            step_unit(draft),
+        )
+    assert found is not None, "Ben's take request, in Lea's Inbox"
+    request = encode("req", found)
+    project = f"{organization.slug}/repo"
+    async with connected(
+        application, await coding_token(keycloak, lea_account), MODERN, client_name="claude-code"
+    ) as code:
+        coding = body(await code.call_tool("baton_session", {"project": project}))["session"]["id"]
+        from_coding = await code.call_tool("baton_take_answer", {"session": coding, "request": request, "accept": True})
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        untouched = await connection.fetchval(
+            "SELECT assignee_member_id FROM run_steps WHERE org_id = $1 AND id = $2", organization.id, draft
+        )
+    async with connected(
+        application, await chat_token(keycloak, lea_account), MODERN, client_name="Claude Desktop"
+    ) as chat:
+        own_chat = body(await chat.call_tool("baton_session", {"project": project}))["session"]
+        accepted = body(
+            await chat.call_tool("baton_take_answer", {"session": own_chat["id"], "request": request, "accept": True})
+        )
+        given = body(
+            await chat.call_tool(
+                "baton_assign",
+                {
+                    "session": own_chat["id"],
+                    "unit": f"item:{human('rs12')}",
+                    "change": {
+                        "responsible": {"member": encode("mbr", cara.member_id)},
+                        "reason": "Cara has the fee tables",
+                    },
+                },
+            )
+        )
+    async with deployment.transaction("baton_app", organization.id) as connection:
+        step_holder = await connection.fetchval(
+            "SELECT assignee_member_id FROM run_steps WHERE org_id = $1 AND id = $2", organization.id, draft
+        )
+        item_holder = await connection.fetchval(
+            "SELECT assignee_member_id FROM work_items WHERE org_id = $1 AND id = $2", organization.id, fee_tables
+        )
+    entries = await journal_of(deployment, organization, own_chat["id"])
+
+    assert problem(from_coding)["slug"] == "session-not-eligible"
+    assert untouched == ana
+    assert (accepted, given) != ({}, {})
+    assert step_holder == ben.member_id
+    assert item_holder == cara.member_id
+    chat_agent = decode(own_chat["agent"]["id"], "agt")
+    assert entries, "the chat's changes are journaled"
+    assert {(member, agent) for _, member, agent in entries} == {(lea.member_id, chat_agent)}, entries
+    assert own_chat["host_kind"] == "mcp:claude-ai"  # Claude Desktop through the Claude connector (D791)
