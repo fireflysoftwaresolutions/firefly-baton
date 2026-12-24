@@ -245,6 +245,24 @@ async def test_when_nobody_else_can_give_the_missing_role_the_owner_hears_which_
     assert {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"} in needs
 
 
+async def test_when_the_owner_is_the_only_lead_her_approval_as_requester_leaves_lead_to_nobody(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """The review needs the requester's and a lead's approval, and Ana, who started the run, is the team's only lead:
+    her approval meets the requester, so her own counts toward lead no more. Her open request is withdrawn and she
+    hears that no member can approve as lead now."""
+    await in_team(baton, organization, organization.member_id, "lead")
+    work = await waiting_review(application, organization, issue, (1, "requester"), (1, "lead"))
+    assert len(await asked(application, work.ana, work.step)) == 1
+
+    await approved(application, organization, organization.member_id, work)
+    assert await asked(application, work.ana, work.step) == []
+    assert await notices(application, work.ana) == ["No member can approve step 1. Review and sign off as lead now."]
+
+
 async def test_a_second_approval_by_the_requester_is_refused_in_the_inbox_as_through_approve_step(
     application: Running,  # noqa: F811
     organization: Organization,  # noqa: F811
