@@ -369,7 +369,11 @@ class Runs:
     async def live_of_sessions(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> dict[uuid.UUID, ProgressRun]:
-        return {r.session_id: r for r in self.state.runs.values() if r.session_id in session_ids and r.live}
+        return {
+            r.session_id: r
+            for r in self.state.runs.values()
+            if r.session_id is not None and r.session_id in session_ids and r.live
+        }
 
     async def step_sites(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
