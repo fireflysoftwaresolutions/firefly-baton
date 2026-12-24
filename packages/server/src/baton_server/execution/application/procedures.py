@@ -24,6 +24,7 @@ from baton_server.execution.application.ports import (
     ProjectResolver,
 )
 from baton_server.execution.domain.procedures import (
+    LEAD,
     NO_OPEN_CLAIMS,
     REQUESTER,
     RESULTS_PRESENT,
@@ -170,11 +171,14 @@ class Procedures:
 
     async def holders(self, run: ProgressRun, role: str, among: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:
         """Who of ``among`` holds ``role`` now, as the inbox asks them (D848): the run's starter holds ``requester``,
-        and the members with at least a project role on the run's project that role."""
+        the leads of the project's owning team ``lead`` (D881), and the members with at least a project role on the
+        run's project that role."""
         if role == REQUESTER:
             return frozenset(among) & {run.owner_member_id}
         if run.project_id is None:
             return frozenset()
+        if role == LEAD:
+            return await self._projects.leads_of(run.org_id, run.project_id, among=among)
         return await self._projects.members_with_role(run.org_id, run.project_id, ProjectRole(role), among=among)
 
     async def require_approver(

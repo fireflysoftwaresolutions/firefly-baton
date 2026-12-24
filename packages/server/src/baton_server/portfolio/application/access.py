@@ -124,6 +124,21 @@ class ProjectAccess:
                 held.add(member_id)
         return frozenset(held)
 
+    async def team_leads(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, among: Collection[uuid.UUID] | None
+    ) -> frozenset[uuid.UUID]:
+        """The active members who lead the project's owning team (R2.11, R2.12), restricted to ``among`` when given:
+        a grant never makes a lead."""
+        project = await self._projects.get(org_id, project_id)
+        if project is None:
+            return frozenset()
+        in_team = (await self._directory.team_roles(org_id, [project.team_id])).get(project.team_id, {})
+        leads = {member_id for member_id, role in in_team.items() if role == TeamRole.LEAD.value}
+        if among is not None:
+            leads &= set(among)
+        people = await self._directory.members(org_id, leads)
+        return frozenset(member_id for member_id in leads if (person := people.get(member_id)) and not person.former)
+
     async def audience(
         self,
         org_id: uuid.UUID,

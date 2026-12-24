@@ -1,7 +1,8 @@
 """What a run step that waits for its approvals does after one is given, on PostgreSQL 17 through the running server:
 each approval meets one role only (D859), so the step withdraws the requests whose members can no longer give one
 that counts, asks who can give a role still missing or tells the run's owner that nobody can, and refuses an answer
-that would count for nothing as approveStep refuses it (D858, D861).
+that would count for nothing as approveStep refuses it (D858, D861). An approval may also name the role lead, which a
+lead of the project's owning team gives (D881).
 
 The work is a study's sign-off: the organization's admin publishes a one-step playbook whose review waits for the
 approvals each test names, and Ana, who leads or works in the project's team, starts and closes it.
@@ -265,3 +266,27 @@ async def test_a_second_approval_by_the_requester_is_refused_in_the_inbox_as_thr
         await approved(application, organization, organization.member_id, work)
     assert from_inbox.value.extensions["missing"] == again.value.extensions["missing"] == ["1 approval by requester"]
 
+
+async def test_an_approval_by_lead_is_given_by_a_lead_of_the_projects_team_never_by_a_granted_maintainer(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """A playbook may ask for a lead's approval: lead is in the role enum of contracts/schemas/meta/common.schema.json.
+    Ana leads the project's team; Ben is a member of it and maintains the project by a grant: only Ana is asked,
+    Ben's approval is refused, naming what is missing, and Ana's closes the review."""
+    await in_team(baton, organization, organization.member_id, "lead")
+    ben = await add_member(baton, organization, "Ben")
+    await in_team(baton, organization, ben.member_id, "member")
+    await granted_maintainer(baton, organization, ben.member_id)
+    bens = await issue(organization, member=ben)
+    work = await waiting_review(application, organization, issue, (1, "lead"))
+    assert (len(await asked(application, work.ana, work.step)), await asked(application, bens, work.step)) == (1, [])
+
+    with pytest.raises(Forbidden) as refused:
+        await approved(application, organization, ben.member_id, work)
+    assert refused.value.extensions["missing"] == ["1 approval by lead"]
+    await approved(application, organization, organization.member_id, work)
+    closed = await step_read(application, work.ana, work)
+    assert (closed["state"], closed["outcome"]) == ("done", "approved")

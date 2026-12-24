@@ -33,6 +33,7 @@ from baton_server.shared.kernel.ids import uuid7
 
 APPROVED_OUTCOME: Final = "approved"
 REQUESTER: Final = "requester"
+LEAD: Final = "lead"
 STEP_CLOSED: Final = "step_closed"
 INPUT_PRESENT: Final = "input_present"
 RESULTS_PRESENT: Final = "results_present"
@@ -513,9 +514,10 @@ def without_approvers(needs: Sequence[Need], roles: Collection[str]) -> list[Nee
     ]
 
 
-MOST_EXCLUSIVE_FIRST: Final = (REQUESTER, "maintainer", "contributor", "viewer")
-"""The roles an approval can meet, the fewest holders first: the run's starter alone holds ``requester``, and a
-project role's holders hold every role after it."""
+MOST_EXCLUSIVE_FIRST: Final = (REQUESTER, LEAD, "maintainer", "contributor", "viewer")
+"""The roles an approval can meet, the fewest holders first: the run's starter alone holds ``requester``, the leads
+of the project's owning team ``lead`` and every role after it (a team lead maintains the team's projects, R2.12),
+and a project role's holders every role after it."""
 
 
 def approvals_counted(

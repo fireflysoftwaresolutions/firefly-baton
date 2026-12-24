@@ -218,6 +218,11 @@ def test_an_approval_meets_one_role_the_most_exclusive_its_member_holds() -> Non
     assert approvals_counted(required, held) == (("contributor", 1), ("maintainer", 1), ("requester", 1))
     two_leads = {lead: held[lead], owner: frozenset({"maintainer", "contributor"})}  # the second one meets the other
     assert approvals_counted(required[:2], two_leads) == (("contributor", 1), ("maintainer", 1))
+    a_lead = {owner: frozenset({"lead", "maintainer"})}  # a team lead maintains its projects, and leads first
+    assert approvals_counted((RequiredApproval(1, "maintainer"), RequiredApproval(1, "lead")), a_lead) == (
+        ("maintainer", 0),
+        ("lead", 1),
+    )
 
 
 def test_a_step_cannot_close_while_its_session_holds_claims_of_the_kinds_it_names() -> None:

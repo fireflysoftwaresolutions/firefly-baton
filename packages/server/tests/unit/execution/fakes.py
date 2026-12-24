@@ -675,6 +675,8 @@ class Projects:
         self.project = project
         self.outsiders: set[uuid.UUID] = set()
         self.maintainers: set[uuid.UUID] = set()
+        self.leads: set[uuid.UUID] = set()
+        """Members who lead the project's owning team (they give an approval by lead)."""
         self.maintainers_in: dict[uuid.UUID, set[uuid.UUID]] = {}
         """Members who maintain one project only, by project."""
         self.viewers: set[uuid.UUID] = set()
@@ -751,6 +753,13 @@ class Projects:
         if role is not ProjectRole.VIEWER:
             allowed -= self.viewers
         return frozenset(allowed & self.maintainers if role is ProjectRole.MAINTAINER else allowed)
+
+    async def leads_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, among: Collection[uuid.UUID] | None = None
+    ) -> frozenset[uuid.UUID]:
+        if self.project is None or project_id != self.project.project_id:
+            return frozenset()
+        return frozenset(self.leads if among is None else self.leads & set(among))
 
 
 class Identity:

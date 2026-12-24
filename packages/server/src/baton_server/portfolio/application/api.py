@@ -288,6 +288,13 @@ class PortfolioApi:
         unless the project's team or a grant names them."""
         return await self._service.access.members_with_role(org_id, project_id, role, among)
 
+    async def leads_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, among: Collection[uuid.UUID] | None = None
+    ) -> frozenset[uuid.UUID]:
+        """The active members who lead the project's owning team, restricted to ``among`` when given: who gives an
+        approval by lead (D881). A grant, even of maintainer, never makes a lead."""
+        return await self._service.access.team_leads(org_id, project_id, among)
+
     async def audience(
         self,
         org_id: uuid.UUID,

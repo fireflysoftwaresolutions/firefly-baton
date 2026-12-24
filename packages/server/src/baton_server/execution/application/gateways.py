@@ -134,6 +134,11 @@ class PortfolioProjects(ProjectResolver):
     ) -> frozenset[uuid.UUID]:
         return await self._portfolio.get().members_with_role(org_id, project_id, role, among=among)
 
+    async def leads_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, among: Collection[uuid.UUID] | None = None
+    ) -> frozenset[uuid.UUID]:
+        return await self._portfolio.get().leads_of(org_id, project_id, among=among)
+
 
 @component
 class IdentityDirectory(IdentityGateway):

@@ -55,6 +55,7 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.text import sanitize_inline
 
 REQUESTER = "requester"
+LEAD = "lead"
 SWEEP_BATCH = 500
 PAGE = 200
 STEP_APPROVED = "step_approved"
@@ -104,9 +105,9 @@ class StepApprovalService:
 
     async def holders(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
         """Who may still give each role whose approvals the step still needs (D848): the run's starter for
-        ``requester`` (an approval step's own assignee included, D127), else the role's holders on the run's project;
-        never a member whose approval counts already, for it meets one role only, even where a role needs two
-        approvals (D859, D861)."""
+        ``requester`` (an approval step's own assignee included, D127), the leads of the project's owning team for
+        ``lead`` (D881), else the role's holders on the run's project; never a member whose approval counts already,
+        for it meets one role only, even where a role needs two approvals (D859, D861)."""
         found: dict[str, frozenset[uuid.UUID]] = {}
         for role in state.missing_roles:
             if role == REQUESTER:
@@ -114,6 +115,8 @@ class StepApprovalService:
                 found[role] = frozenset(held) - state.given_by
             elif state.project_id is None:
                 found[role] = frozenset()
+            elif role == LEAD:
+                found[role] = await self._d.portfolio.leads_of(org_id, state.project_id) - state.given_by
             else:
                 holding = await self._d.portfolio.members_with_role(org_id, state.project_id, ProjectRole(role))
                 found[role] = holding - state.given_by

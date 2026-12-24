@@ -567,6 +567,13 @@ class ProjectResolver(Protocol):
         """The active members, among ``among`` when given, whose role on the project is at least ``role`` (R54.1)."""
         ...
 
+    async def leads_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, among: Collection[uuid.UUID] | None = None
+    ) -> frozenset[uuid.UUID]:
+        """The active members, among ``among`` when given, who lead the project's owning team: who gives an approval
+        by lead (D881)."""
+        ...
+
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         """404 when the caller may not see the project, 403 below contributor, 409 when it is archived."""
         ...
