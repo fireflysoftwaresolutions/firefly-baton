@@ -62,7 +62,7 @@ from baton_server.execution.domain.work import (
 )
 from baton_server.inbox.application.api import StepApprovalFacts, StepApprovalState
 from baton_server.journal.application.api import AsOf, Journal
-from baton_server.shared.kernel.assignment import Actor, HolderKind, may_work_on
+from baton_server.shared.kernel.assignment import Actor, Channel, HolderKind, channel_of, may_work_on
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
@@ -70,6 +70,7 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.versions import require_version
 
 CONTRIBUTOR: Final = "contributor"
@@ -369,13 +370,24 @@ class PlaybookRuns:
         ]
 
     async def _tell_assignees(self, principal: Principal, run: ProgressRun) -> None:
-        """Each person given a step, or whose agent was, hears of it in the inbox; the starter does not (R54.6)."""
+        """Each person given a step, or whose agent was, hears of it in the inbox; the starter does not (R54.6). An
+        agent gives the steps of its own new run to colleagues without its person (R28.12), so their notice then
+        names the run's owner and says it was the owner's agent."""
         people: dict[uuid.UUID, list[Step]] = {}
         for step in run.steps:
             holder = step.responsible
             person = holder.member_id if holder is not None and holder.kind is not HolderKind.TEAM else None
             if person is not None and person != principal.member_id:
                 people.setdefault(person, []).append(step)
+        summary = ASSIGNED_TO_YOU
+        if people and channel_of(principal) is Channel.AGENT:
+            owner = (await self._identity.members(run.org_id, [run.owner_member_id])).get(run.owner_member_id)
+            name = sanitize_inline(owner.display_name) if owner is not None else ""
+            summary = (
+                f"baton: {name}'s agent gave you a step of {name}'s run"
+                if name
+                else "baton: a colleague's agent gave you a step of their run"
+            )
         for member_id, held in sorted(people.items(), key=lambda pair: str(pair[0])):
             for step in held:
                 await self._inbox.notify(
@@ -384,7 +396,7 @@ class PlaybookRuns:
                     kind="assignment",
                     ref_type="step",
                     ref_id=encode("stp", step.id),
-                    summary=ASSIGNED_TO_YOU,
+                    summary=summary,
                     project_id=run.project_id,
                 )
 

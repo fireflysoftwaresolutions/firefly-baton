@@ -139,6 +139,22 @@ async def test_a_step_goes_to_another_contributors_agent_when_the_starter_has_no
     assert "assignment" in {kind for member, kind, _, _ in world.inbox.told if member == BEN}
 
 
+async def test_a_colleague_given_a_step_by_the_starters_agent_hears_whose_agent_it_was() -> None:
+    """An agent may give the steps of its own new run to colleagues without its person (R28.12), so the notice says
+    the run owner's agent made the assignment; a person's own start keeps the plain notice."""
+    world = World()
+    world.projects.members = {ANA, BEN}
+    agent(world, BEN, "writer", "writing")
+    chat = agent(world, ANA, "chat")
+    session = (await world.start("host-1")).session.id
+    caller = dataclasses.replace(device_principal(ANA), agent_id=chat, trust=TrustLevel.MCP_DEVICE)
+    await started(world, principal=caller, session_id=session)
+    own = (await world.start("host-2")).session.id
+    await started(world, principal=device_principal(ANA), session_id=own)
+    told = [summary for member, kind, _, summary in world.inbox.told if member == BEN and kind == "assignment"]
+    assert told == ["baton: Ana's agent gave you a step of Ana's run", "baton: a run step was assigned to you"]
+
+
 async def test_an_agent_named_for_a_step_needs_its_capability() -> None:
     world = World()
     coder = agent(world, ANA, "coder", "code")
