@@ -23,15 +23,17 @@ def made(member: dict[str, Any], agent: dict[str, Any] | None, device: dict[str,
 
 def test_an_integrating_system_a_lane_and_an_erased_member_are_named_as_the_console_names_them() -> None:
     """AC-318 (in part: the CLI's lines; the console's and the server's attribution are proved apart): "forge, for
-    Ana Ruiz", "Ben Okafor · Claude Code on ben-xps (lane review)" and "Former member 7 · Claude Code"."""
+    Ana Ruiz", "Ben Okafor · Claude Code on ben-xps (lane review)" and "Former member 7 · Claude Code on former device
+    1"."""
     forge = {"service_account": {"id": "sva_forge", "name": "forge"}, "member": ANA, "agent": None}
     on_bens_laptop = {"id": "dev_ben", "name": "ben-xps", "kind": "local", "platform": "linux"}
     lane = made(BEN, CLAUDE_CODE, on_bens_laptop, lane={"id": "lan_review", "label": "review"})
-    erased = made(ERASED, {"id": "agt_raj", "host_kind": "claude-code", "label": ""})
+    renamed = {"id": "dev_raj", "name": "former device 1", "kind": "local", "platform": "linux"}  # by the erasure
+    erased = made(ERASED, {"id": "agt_raj", "host_kind": "claude-code", "label": ""}, renamed)
 
     assert render.holder(forge) == "forge, for Ana Ruiz"
     assert render.holder(lane) == "Ben Okafor · Claude Code on ben-xps (lane review)"
-    assert render.holder(erased) == "Former member 7 · Claude Code"
+    assert render.holder(erased) == "Former member 7 · Claude Code on former device 1"
 
 
 def test_an_erased_member_with_no_agent_reads_as_the_pseudonym_alone() -> None:
