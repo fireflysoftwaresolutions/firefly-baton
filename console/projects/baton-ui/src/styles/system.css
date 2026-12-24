@@ -174,7 +174,7 @@ main{grid-column:2;grid-row:3;min-width:0;max-width:calc(var(--layout-content-ma
 .seg button+button,.seg a+a{border-left:1px solid var(--line)}
 .seg [aria-pressed="true"],.seg [aria-current="page"],.seg [aria-current="true"]{background:var(--selected)}
 label.field{display:grid;gap:var(--space-1);font:var(--type-label)}
-.field .hint{font:var(--type-caption);color:var(--muted)}
+.field .hint{display:block;font:var(--type-caption);color:var(--muted)}
 input[type="text"],input[type="search"],input[type="number"],input[type="date"],input[type="time"],input[type="datetime-local"],input[type="email"],input[type="url"],input[type="password"],select,textarea{width:100%;min-height:var(--layout-control);padding:0 var(--space-3);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font:var(--type-body)}
 textarea{min-height:88px;padding:var(--space-2) var(--space-3);resize:vertical}
 input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--danger-ink)}
