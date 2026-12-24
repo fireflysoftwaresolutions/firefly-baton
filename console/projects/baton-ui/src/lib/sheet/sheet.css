@@ -29,6 +29,9 @@ dialog.sheet:modal {
   flex: 1;
   align-content: start;
 }
+.sheet-body.fill {
+  align-content: stretch;
+}
 .sheet-foot:empty {
   display: none;
 }

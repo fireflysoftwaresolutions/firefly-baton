@@ -202,6 +202,21 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Declined.'})).toHaveText('Declined. The claims went back to Ana Ruiz’s session.');
   });
 
+  test('keeps a short item’s action at the sheet’s foot, where a long one has it', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_decision');
+    const sheet = page.locator('dialog.sheet');
+    const row = sheet.locator('.detail .actions').filter({has: page.getByRole('button', {name: 'Decide'})});
+    await expect(row).toBeVisible();
+    // The decision is short: its Decide row still ends where the sheet's content ends, at the sheet's bottom.
+    const gap = await sheet.evaluate((dialog) => {
+      const action = dialog.querySelector('.detail form .actions')!.getBoundingClientRect();
+      const below = [dialog.querySelector('.detail')!, dialog.querySelector('.sheet-body')!].reduce((sum, part) => sum + parseFloat(getComputedStyle(part).paddingBottom), 0);
+      return dialog.getBoundingClientRect().bottom - action.bottom - below;
+    });
+    expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+  });
+
   test('decides with the recommended option preselected', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_decision');

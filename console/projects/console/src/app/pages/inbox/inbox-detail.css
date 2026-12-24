@@ -1,10 +1,22 @@
+/* A column the sheet's height: the action row ends at the sheet's foot even when the item is short. */
 :host {
   display: block;
 }
 .detail {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-4);
+  min-height: 100%;
   padding: var(--space-4);
+}
+.detail > form:has(> .actions) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.detail > .actions,
+.detail > form > .actions {
+  margin-block-start: auto;
 }
 h3 {
   font: var(--type-label);

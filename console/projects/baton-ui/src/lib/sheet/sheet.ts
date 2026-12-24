@@ -1,4 +1,4 @@
-import {Component, DestroyRef, ElementRef, effect, inject, input, output, untracked, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, booleanAttribute, effect, inject, input, output, untracked, viewChild} from '@angular/core';
 import {Icon} from '../icon/icon';
 import {SheetHost} from './sheet-host';
 
@@ -24,7 +24,7 @@ export const SHEET_BESIDE_QUERY = '(min-width: 1100px)';
         <ng-content select="[sheet-chips]" />
         <button type="button" class="btn quiet icon close" aria-label="Close" data-tip="Close" (click)="close()"><bt-icon name="x" /></button>
       </div>
-      <div class="sheet-body"><ng-content /></div>
+      <div class="sheet-body" [class.fill]="fill()"><ng-content /></div>
       @if (actionsOff(); as note) {
         <div class="sheet-foot off">
           <p>{{ note }}</p>
@@ -42,6 +42,8 @@ export class Sheet {
   readonly open = input.required<boolean>();
   /** While the page shows a past moment: the one line that replaces the actions ("No actions while you look at …"). */
   readonly actionsOff = input<string | null>(null);
+  /** The body's one item takes the sheet's whole height, for content that ends in its own action row. */
+  readonly fill = input(false, {transform: booleanAttribute});
   readonly closed = output<void>();
   readonly backToNow = output<void>();
 
