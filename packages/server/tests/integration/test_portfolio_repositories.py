@@ -294,6 +294,42 @@ async def test_a_grant_is_put_replaced_and_removed(portfolio: Any, organization:
     assert removed is True
 
 
+async def test_a_grant_keeps_the_reason_of_its_latest_change_now_and_as_of_a_position(
+    baton: Any, portfolio: Any, organization: Any
+) -> None:
+    """Every read gives the reason the grant was given with: a replacement's own reason from then on, the first one
+    as of a position before it."""
+    grants = SqlGrants()
+    member, project = organization.member_id, organization.project_id
+
+    async def give(role: ProjectRole, reason: str) -> ProjectGrant:
+        why = await stored(organization, "reason", reason)
+        grant = ProjectGrant(organization.id, project, member, role, member, T0, reason=why)
+        await grants.put(grant)
+        return grant
+
+    first = await in_unit(settings(organization), lambda: give(ProjectRole.VIEWER, "Follows the survey for Finance"))
+    async with baton.connect() as connection:
+        then = int(
+            await connection.fetchval(
+                "SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", organization.id
+            )
+        )
+    latest = await in_unit(settings(organization), lambda: give(ProjectRole.CONTRIBUTOR, "Codes the survey answers"))
+    one = await in_unit(settings(organization), lambda: grants.get(organization.id, project, member))
+    listed = await in_unit(settings(organization), lambda: grants.for_project(organization.id, project))
+    mine = await in_unit(settings(organization), lambda: grants.for_member(organization.id, member))
+    past = await as_of(
+        baton,
+        organization,
+        lambda moment: grants.for_project(organization.id, project, moment=moment),
+        position=then,
+    )
+    assert latest.reason is not None
+    assert (one, listed, mine) == (latest, [latest], [latest])
+    assert past == [first]
+
+
 async def test_a_note_section_written_meanwhile_is_a_stale_version(portfolio: Any, organization: Any) -> None:
     notes = SqlNotes()
     writer = Attribution(

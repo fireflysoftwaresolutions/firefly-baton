@@ -794,7 +794,9 @@ class PortfolioService:
                 member_id=member_id,
                 role=role,
                 granted_by=grant.granted_by,
-                reason=TextField("reason", RESTORED_GRANT_REASON, None),
+                reason=await self._d.journal.store_text(
+                    org_id, "reason", RESTORED_GRANT_REASON, author_member_id=None, limit=REASON_LIMIT
+                ),
                 now=await self._d.clock.now(),
                 previous_role=grant.role,
                 handoff=handoff,

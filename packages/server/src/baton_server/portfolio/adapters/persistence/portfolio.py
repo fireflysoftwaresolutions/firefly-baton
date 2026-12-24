@@ -11,7 +11,7 @@ exclusion constraint into ``BindingOverlap``. Texts are referenced by id and rea
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import repository
@@ -698,7 +698,8 @@ class SqlBindings(Repository[SourceBindingModel, tuple[uuid.UUID, uuid.UUID]], B
 
 
 # -- grants and notes ---------------------------------------------------------------------------------------------
-def _grant(row: ProjectGrantModel) -> ProjectGrant:
+def _grant(row: ProjectGrantModel, texts: Mapping[uuid.UUID, TextField]) -> ProjectGrant:
+    """A grant; ``texts`` holds the reason of its latest change (``_grants`` reads them)."""
     return ProjectGrant(
         org_id=row.org_id,
         project_id=row.project_id,
@@ -706,11 +707,18 @@ def _grant(row: ProjectGrantModel) -> ProjectGrant:
         role=ProjectRole(row.role),
         granted_by=row.granted_by,
         granted_at=row.granted_at,
+        reason=texts.get(row.reason_text_id) if row.reason_text_id is not None else None,
     )
 
 
 @repository
 class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], GrantRepository):
+    async def _grants(self, org_id: uuid.UUID, rows: Iterable[ProjectGrantModel]) -> list[ProjectGrant]:
+        """The grants of ``rows`` with the reasons they were given with, read in one query."""
+        found = list(rows)
+        texts = await text_fields(self._require_session(), org_id, [row.reason_text_id for row in found])
+        return [_grant(row, texts) for row in found]
+
     async def for_project(
         self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None
     ) -> Sequence[ProjectGrant]:
@@ -722,13 +730,13 @@ class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.U
                 lambda t: and_(t.c.org_id == org_id, t.c.project_id == project_id),
                 order_by=lambda c: [c.granted_at, c.member_id],
             )
-            return [_grant(row) for row in past]
+            return await self._grants(org_id, past)
         rows = await self._require_session().scalars(
             select(ProjectGrantModel)
             .where(ProjectGrantModel.org_id == org_id, ProjectGrantModel.project_id == project_id)
             .order_by(ProjectGrantModel.granted_at, ProjectGrantModel.member_id)
         )
-        return [_grant(row) for row in rows]
+        return await self._grants(org_id, rows)
 
     async def for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[ProjectGrant]:
         rows = await self._require_session().scalars(
@@ -736,16 +744,16 @@ class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.U
             .where(ProjectGrantModel.org_id == org_id, ProjectGrantModel.member_id == member_id)
             .order_by(ProjectGrantModel.project_id)
         )
-        return [_grant(row) for row in rows]
+        return await self._grants(org_id, rows)
 
     async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> ProjectGrant | None:
         row = await self._require_session().get(
             ProjectGrantModel, (org_id, project_id, member_id), populate_existing=True
         )
-        return _grant(row) if row is not None else None
+        return (await self._grants(org_id, [row]))[0] if row is not None else None
 
     async def put(self, grant: ProjectGrant) -> None:
-        """Insert or replace the grant of ``(project, member)``."""
+        """Insert or replace the grant of ``(project, member)``, with the reason of this change."""
         await upsert(
             self._require_session(),
             _table(ProjectGrantModel),
@@ -756,6 +764,7 @@ class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.U
                 "role": grant.role.value,
                 "granted_by": grant.granted_by,
                 "granted_at": grant.granted_at,
+                "reason_text_id": text_id(grant.reason, "project_grants.reason_text_id"),
             },
             key=("org_id", "project_id", "member_id"),
         )

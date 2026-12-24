@@ -51,12 +51,11 @@ async def test_a_viewer_reads_the_board_and_every_write_of_hers_or_her_agents_is
     start_session: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
-    """AC-357 (in part: the listed grant's reason): `acme/hr-survey` is visible to its team only, and Dana, of
-    Finance, holds a viewer grant with the reason "Follows the survey for Finance". She reads its work board, comments
-    on an item, and her Claude chat agent starts a session and claims `question:attrition`: the board answers; the
-    comment and the claim answer 403 `forbidden` naming the role viewer and nothing changes; the session starts and
-    holds no claim; the Members page shows Dana as Viewer with her grant's reason (not yet: the listed grant's
-    reason is null, as the grant repository stores none)."""
+    """AC-357: `acme/hr-survey` is visible to its team only, and Dana, of Finance, holds a viewer grant with the
+    reason "Follows the survey for Finance". She reads its work board, comments on an item, and her Claude chat agent
+    starts a session and claims `question:attrition`: the board answers; the comment and the claim answer 403
+    `forbidden` naming the role viewer and nothing changes; the session starts and holds no claim; the grants list
+    the Members page reads shows Dana as Viewer with her grant's reason."""
     dana = await outside_the_team(baton, organization, "Dana Kim")
     lead = await issue(organization)
     admin = await issue(organization, kind=TokenKind.ADMIN, scopes=frozenset(Scope))
@@ -120,5 +119,5 @@ async def test_a_viewer_reads_the_board_and_every_write_of_hers_or_her_agents_is
     assert after.json()["version"] == item.json()["version"]  # nothing changed
     assert claims.json()["items"] == []
     [grant] = [g for g in grants.json() if g["member"]["id"] == encode("mbr", dana.member_id)]
-    assert grant["role"] == "viewer"
+    assert (grant["role"], grant["reason"]["text"]) == ("viewer", REASON)
     assert granted.json()["reason"]["text"] == REASON
