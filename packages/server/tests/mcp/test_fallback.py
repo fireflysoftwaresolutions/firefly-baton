@@ -168,9 +168,9 @@ def test_the_eu_fee_launch_board_reads_as_the_design_writes_it() -> None:
         "Who works in EU fee launch (4 people, 5 sessions):",
         "- You: Claude, this chat, active, in EU fee report.docx; hold 2 Market size and 3 Fees by country "
         "(advisory, exclusive)",
-        "- Ben Okafor: Codex on ben-xps, active, recomputing EU volumes on sales.orders v13; holds sales.orders; "
-        "waits for 3 Fees by country (first)",
-        "- Ana Ruiz: Claude, active, fact check of EU fee benchmarks (step 6 of 8); holds question:eu-fees-de",
+        "- Ben Okafor: Codex on ben-xps, active, recomputing EU volumes on sales.orders v13; holds Dataset: "
+        "sales.orders; waits for 3 Fees by country (first)",
+        "- Ana Ruiz: Claude, active, fact check of EU fee benchmarks (step 6 of 8); holds Question: eu-fees-de",
         "- Cara Lind: Claude Code on the web, stale; Cara Lind's claim on src/fees/caps/** lapses at 10:43",
         "1 more session: Ana Ruiz, Claude Code on ana-mbp, idle",
         "Open the board in a host that shows apps, or the console: "

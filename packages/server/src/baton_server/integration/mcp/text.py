@@ -203,8 +203,9 @@ def source_label(claim: object) -> str:
 
 
 def resource_label(claim: object, limit: int = 200) -> str:
-    """What a claim covers, as people name it: a section of a document, a dataset's partition, a named question, an
-    item, or a source's patterns; the claim's ``resource_key`` when its resource is not given."""
+    """What a claim covers, as people name it: a section of a document; a dataset with its kind first, its namespace
+    and name ("Dataset: warehouse.sales.orders") and its partition; a named resource with its kind first ("Question:
+    eu-fees-de"); an item; or a source's patterns; the claim's ``resource_key`` when its resource is not given."""
     if not isinstance(claim, Mapping):
         return "-"
     held = cast("Mapping[str, Any]", claim)
@@ -221,9 +222,15 @@ def resource_label(claim: object, limit: int = 200) -> str:
     if kind == "dataset":
         dataset = cast("Mapping[str, Any]", ref.get("dataset") or {})
         partition = dataset.get("partition")
-        named = name(f"{dataset.get('namespace') or ''}.{dataset.get('name') or ''}".strip("."), limit // 2)
+        whole = f"{dataset.get('namespace') or ''}.{dataset.get('name') or ''}".strip(".")
+        named = f"Dataset: {name(whole, limit // 2)}"
         return f"{named} ({name(partition, limit // 2)})" if partition else named
-    if kind in ("named", "item", "activity"):
+    if kind == "named":
+        # A named resource with only a key reads its kind in words first, as the console shows it: "Question: …".
+        key = str(ref.get("named") or "")
+        named_kind, _, rest = key.partition(":")
+        return f"{name(named_kind.capitalize(), 40)}: {name(rest, limit)}" if rest else name(key, limit)
+    if kind in ("item", "activity"):
         return name(ref.get(kind), limit)
     patterns = cast("list[Any]", ref.get("patterns") or [])
     if patterns:

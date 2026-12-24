@@ -11,11 +11,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from baton_server.integration.mcp.answers import REASON, framed_reason, problem_text
-from baton_server.integration.mcp.text import Lines, baton_line, name, quoted
+from baton_server.integration.mcp.text import Lines, baton_line, name, quoted, resource_label
 from baton_server.integration.mcp.tools.coordination import claim_line
 from baton_server.integration.mcp.tools.handoffs import handoff_text
 from baton_server.integration.mcp.tools.inbox import decision_text, inbox_text, request_text
@@ -848,3 +849,30 @@ def test_a_claim_a_pending_handoff_carries_reads_as_waiting_in_that_handoff_with
         "2026-12-22T14:31:00Z (in 10 min)",
         "Wait for it (baton_claim with wait) or pick other work.",
     ]
+
+
+@pytest.mark.parametrize(
+    ("resource", "label"),
+    [
+        ({"kind": "named", "named": "question:eu-fees-de"}, "Question: eu-fees-de"),
+        ({"kind": "named", "named": "topic:interchange-caps"}, "Topic: interchange-caps"),
+        ({"kind": "named", "named": "deliverable:eu-fee-report"}, "Deliverable: eu-fee-report"),
+        (
+            {"kind": "dataset", "dataset": {"namespace": "sales", "name": "orders"}},
+            "Dataset: sales.orders",
+        ),
+        (
+            {
+                "kind": "dataset",
+                "dataset": {"namespace": "sales", "name": "orders", "partition": "region=eu"},
+            },
+            "Dataset: sales.orders (region=eu)",
+        ),
+    ],
+    ids=["question", "topic", "deliverable", "dataset", "dataset-partition"],
+)
+def test_a_named_resource_or_dataset_reads_with_its_kind_first_as_the_console_shows_it(
+    resource: dict[str, Any], label: str
+) -> None:
+    """docs/design/console.md, "Claims of every kind": a claim with only a key reads its kind in words first."""
+    assert resource_label({"resource": resource}) == label
