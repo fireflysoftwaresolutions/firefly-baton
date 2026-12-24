@@ -25,9 +25,11 @@
 #   homebrew-tap    the formula pushed to the tap by a job that builds nothing             [environment homebrew]
 #
 # Nothing is published until every build job passed, and each publish job waits for a reviewer of its environment.
-# dev release --draft tags main and creates the release as a draft with the CHANGELOG notes (the delivery policy);
-# github-release fills that draft, or creates it, and publishes it last. With immutable releases on, a published
-# release and its tag can never change: a wrong release is followed by a new patch release.
+# dev release --draft tags main and creates the release as a draft with the CHANGELOG notes (the delivery policy).
+# github-release fills only a draft: that one, or a draft it creates for a tag pushed without one. It stops before it
+# uploads a file when the tag's release is already published, refuses a draft holding a file it did not build, and
+# publishes only once the draft holds exactly the files it uploaded (contracts/packaging.md). With immutable releases
+# on, a published release and its tag can never change: a wrong release is followed by a new patch release.
 # The server ships as the image: it depends on pyfly from a git tag (ADR 0002). No caches: a release is built from the
 # lockfiles alone, never from a cache a pull request could write.
 #
