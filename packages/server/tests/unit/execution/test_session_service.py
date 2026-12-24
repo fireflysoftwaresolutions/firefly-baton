@@ -622,6 +622,28 @@ async def test_a_connector_claims_lease_warning_reaches_its_members_inbox_too() 
     ]
 
 
+async def test_the_warning_before_the_maximum_hold_names_when_the_claim_ends() -> None:
+    """AC-18: ten minutes before the 17:00 maximum hold, the session's next hook answer warns "claim ends at 17:00
+    (maximum hold)", naming the claim's resource when it knows it."""
+    world = World()
+    session = (await world.start()).session
+    claim = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000c1a1a")
+    ends = dt.datetime(2026, 12, 21, 17, 0, tzinfo=dt.UTC)
+
+    for resource in (None, "src/api/**"):
+        await world.api.on_holder_notice(
+            HolderNotice(
+                ORG, session.id, ANA, claim, "max_hold_warning", PROJECT.project_id, ends_at=ends, resource=resource
+            )
+        )
+
+    assert [notice.summary for notice in await world.sessions.take_notices(ORG, session.id)] == [
+        "baton: claim ends at 17:00 (maximum hold)",
+        "baton: claim on src/api/** ends at 17:00 (maximum hold)",
+    ]
+    assert world.inbox.told == [], "a session's claim hears it in the session's next answer only"
+
+
 async def test_a_parked_claims_warning_and_its_lapse_reach_its_receivers_inbox() -> None:
     """AC-194, R35.15: a parked claim has no session, so its receiver hears in the inbox that it ends at its maximum
     hold, 10 minutes ahead, and that it lapsed, each naming the claim."""

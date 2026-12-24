@@ -157,6 +157,14 @@ def connector_lease_warning(fact: HolderNotice) -> str:
     )
 
 
+def max_hold_warning(fact: HolderNotice) -> str:
+    """The session's warning 10 minutes before its claim's maximum hold, with the end it warns of as the hook answers
+    write times (R4.6, AC-18); without that end, the warning says only that the hold is near."""
+    if fact.ends_at is None:
+        return _NOTICE_TEXT["max_hold_warning"][1]
+    return f"baton: claim{_on(fact)} ends at {fact.ends_at.astimezone(dt.UTC):%H:%M} (maximum hold)"
+
+
 BROKEN_BY_SOMEONE = "A maintainer"
 """Who broke a claim in its inbox entry when baton cannot name the breaker (claims.md P9)."""
 
@@ -370,7 +378,8 @@ class ExecutionApi:
                     fact.org_id, fact.session_id, QUEUE_GRANT, {"resource": fact.resource}, ref
                 )
             else:
-                await self.sessions.add_notice(fact.org_id, fact.session_id, kind_text[0], kind_text[1], ref)
+                summary = max_hold_warning(fact) if fact.kind == "max_hold_warning" else kind_text[1]
+                await self.sessions.add_notice(fact.org_id, fact.session_id, kind_text[0], summary, ref)
         summary = await self._inbox_summary(fact)
         if summary is not None and fact.member_id is not None and self._inbox is not None:
             await self._inbox.notify(

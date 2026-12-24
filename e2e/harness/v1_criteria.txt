@@ -19,7 +19,7 @@ AC-14	named	A returning session learns it lost its claim
 AC-15	named	Waking from sleep lists what was lost and reclaims what is free
 AC-16	named	[e2e] A directory claim covers its files, new files included
 AC-17	named	A shared file claim makes a directory exclusive claim wait
-AC-18	open	The maximum hold ends a claim even with heartbeats
+AC-18	named	The maximum hold ends a claim even with heartbeats
 AC-19	named	Two sessions of one member conflict and are named as such
 AC-20	named	Two intent claims are both granted
 AC-21	named	The pattern language and the root are guarded

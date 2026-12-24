@@ -92,7 +92,7 @@ async def test_the_sweeper_job_expires_what_is_due_and_grants_the_first_waiter()
 
 
 async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> None:
-    """AC-18 (in part: no hook answer text): The maximum hold ends a claim even with heartbeats."""
+    """AC-18: a claim is warned once, ten minutes before its maximum hold, with the end it warns of."""
     world = World()
     held = await world.claim(BEN, "src/**")
     world.store.lease_ends[BEN.session_id] = START + dt.timedelta(hours=9)  # type: ignore[index]
@@ -106,9 +106,9 @@ async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> N
 
 
 async def test_a_claim_renewed_every_thirty_seconds_ends_at_its_maximum_hold_and_is_granted_again_at_once() -> None:
-    """AC-18 (in part: the hook answer's "claim ends at … (maximum hold)" warning): a claim whose session renews its
-    lease every 30 seconds is still held 10 minutes before its 8-hour maximum hold, expired 5 seconds after it, and a
-    new claim on it with nobody waiting is granted at once with a new token."""
+    """AC-18: a claim whose session renews its lease every 30 seconds is still held 10 minutes before its 8-hour
+    maximum hold, expired 5 seconds after it, and a new claim on it with nobody waiting is granted at once with a new
+    token."""
     world = World()
     held = await world.claim(BEN, "src/**")
     assert BEN.session_id is not None
