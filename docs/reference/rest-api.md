@@ -41,7 +41,7 @@ than its person. Admin operations need a console session signed in within 15 min
 | **Time** | The server's clock only. A claim's end comes with `seconds_remaining`, so clients never compare clocks |
 | **Text** | Text people write comes as `AuthoredText`: the text and its author. Text meant for agents is framed as quoted data |
 | **Ids** | TypeIDs such as `ses_01jf…` for platform records; work items carry their type's prefix (`RS-…`, `DOC-…`); a project key such as `acme/payments` resolves with `GET /v1/projects:resolve` |
-| **Past moments** | Every read of state takes `as_of`, a journal position or an RFC 3339 time, and answers `Baton-Journal-Position`; `Baton-Min-Position` reads at least your own last write. See [Time travel](../concepts/time-travel.md) |
+| **Past moments** | Every read of state takes `as_of`, a journal position or an RFC 3339 time, and answers `Baton-Journal-Position`; `Baton-Min-Position` reads at least your own last write. A read that cannot answer a past moment yet refuses `as_of` with 422 `validation` at `/query/as_of` before it reads anything, never with the present state. See [Time travel](../concepts/time-travel.md) |
 | **Definitions** | A write names the exact version of the type, kind, or playbook it follows, and is validated against it |
 
 ## Example
