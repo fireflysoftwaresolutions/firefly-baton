@@ -328,6 +328,17 @@ def test_details_survive_their_stored_form() -> None:
     assert analysis.to_wire()["decision"] == encode("dec", uuid.UUID(int=41))
 
 
+def test_an_ambiguous_commits_candidates_are_stored_as_ids_and_answered_as_session_ids() -> None:
+    """AC-46 (in part: the details): the candidates of an ambiguous commit keep their order in every form."""
+    first, second = uuid.UUID(int=51), uuid.UUID(int=52)
+    details = ResultDetails(sha="e" * 40, session_resolution="ambiguous", session_candidates=(first, second))
+
+    assert details.to_json()["session_candidates"] == [str(first), str(second)]
+    assert details.to_wire()["session_candidates"] == [encode("ses", first), encode("ses", second)]
+    assert details.to_wire()["session_resolution"] == "ambiguous"
+    assert ResultDetails.from_json(details.to_json()) == details
+
+
 # -- checks ------------------------------------------------------------------------------------------------------
 
 

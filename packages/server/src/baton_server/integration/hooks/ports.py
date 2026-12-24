@@ -31,9 +31,13 @@ class HookLedger(Protocol):
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        session_resolution: str,
+        session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
     ) -> None:
         """``post-commit``: the commit as a result of the session that made it (``result.recorded``).
+        ``session_resolution``: how that session was found (named, only_live, ambiguous, none), and for an
+        ambiguous commit ``session_candidates``, the sessions that could have made it; both go in its details.
         ``committed``: the commit's files, as ``committed`` paths of its ``result.recorded`` entry."""
         ...
 

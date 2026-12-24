@@ -11,6 +11,7 @@ import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from typing import Any, cast
 
 from pyfly.container import component, service
@@ -44,6 +45,7 @@ from baton_server.execution.application.ports import (
     ClientEventLog,
     IdentityGateway,
     KnowledgeGateway,
+    SessionProject,
     SessionRepository,
 )
 from baton_server.integration.hooks.answers import (
@@ -78,8 +80,29 @@ SHORTEST_PATH = 16
 """The shortest a named path is cut to; three of them and the fixed words always fit the limit."""
 _REPLAY_NOTICE = "baton: a session edited {listed} inside your claim while it was offline"
 MAX_REPLAY_EVENTS = 500
+CANDIDATE_LIMIT = 20
+"""The most candidates an ambiguous commit names: the sessions started last (contracts/hooks.md "Git hooks")."""
 CLAIMED = ("granted", "renewed", "covered", "upgraded")
 REFUSED = ("warned", "denied")
+
+
+class SessionResolution(StrEnum):
+    """How a git event's session was found (R13.4, contracts/hooks.md "Git hooks")."""
+
+    NAMED = "named"
+    ONLY_LIVE = "only_live"
+    AMBIGUOUS = "ambiguous"
+    NONE = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class GitSession:
+    """The session a git event acts in, how it was found, and the sessions that could have made it when no one did:
+    the live sessions of the member on this device on the event's source and branch, oldest start first."""
+
+    session: Session | None
+    resolution: SessionResolution
+    candidates: tuple[Session, ...] = ()
 
 
 def held_tokens(tokens: Sequence[Mapping[str, Any]]) -> list[HeldToken]:
@@ -569,21 +592,23 @@ class HookService:
         """``commit.intent`` and ``push.intent``: the paths against others' claims (R13.3), the caller's own claims
         counting only through its own session (C-BE-13); ``commit.done`` records the commit (R13.5)."""
         name = str(event.get("event", ""))
-        repo = event.get("repo") or {}
+        remote = str((event.get("repo") or {}).get("remote", ""))
         branch = branch_of(event)
-        session, candidates = await self._git_session(principal, event)
-        project = await self._sessions_project(principal, session, str(repo.get("remote", "")))
+        resolved = await self._sessions.resolve_project(principal, remote) if remote else None
+        found = await self._git_session(principal, event, resolved.source_id if resolved is not None else None)
+        session = found.session
+        project = self._sessions_project(session, resolved)
         answer = HookAnswer(coordinated=project is not None)
         if project is None:
             answer.lines.append(UNCOORDINATED)
             return answer
         project_id, source_id = project
         if name == "commit.done":
-            await self._commit_done(principal, session, event, project_id, source_id, branch or "")
+            await self._commit_done(principal, found, event, project_id, source_id, branch or "")
             return answer
-        if session is None and candidates > 1:
+        if found.resolution is SessionResolution.AMBIGUOUS:
             answer.lines.append(
-                f"baton: {candidates} live sessions of yours match this repository and branch; "
+                f"baton: {len(found.candidates)} live sessions of yours match this repository and branch; "
                 "set BATON_SESSION to say which one is committing."
             )
         policy = await self._coordination.policy_for(principal.org_id, project_id)
@@ -601,10 +626,13 @@ class HookService:
             answer.session = self.session_answer(session, result.checked_at or await self._clock.now())
         return answer
 
-    async def _git_session(self, principal: Principal, event: Mapping[str, Any]) -> tuple[Session | None, int]:
+    async def _git_session(
+        self, principal: Principal, event: Mapping[str, Any], source_id: uuid.UUID | None
+    ) -> GitSession:
         """R13.4: the hinted session when the caller acts in it (``SessionService.binds``); else the only live
-        session of this member on this device whose branch matches; otherwise none, with the number of candidates. A
-        caller with no device (a delegated token, the console) never takes on a device's session."""
+        session of this member on this device on the event's source (its remote's) and branch; else, with two or more
+        of them, none, and they are the candidates. A caller with no device (a delegated token, the console) never
+        takes on a device's session, and a remote baton does not coordinate has no candidate."""
         hint = (event.get("session_hint") or {}).get("session")
         if isinstance(hint, str):
             try:
@@ -612,24 +640,33 @@ class HookService:
             except (InvalidTypeIdError, NotFound):
                 session = None
             if session is not None and session.live and self._sessions.binds(principal, session):
-                return session, 1
-        if principal.member_id is None:
-            return None, 0
+                return GitSession(session, SessionResolution.NAMED)
+        if principal.member_id is None or source_id is None:
+            return GitSession(None, SessionResolution.NONE)
         branch = branch_of(event)
         live = await self._sessions.presence(principal, project_id=None, member_id=principal.member_id)
-        candidates = [
-            s
-            for s in live
-            if self._sessions.binds(principal, s) and (branch is None or s.branch == branch) and s.source_id is not None
-        ]
-        return (candidates[0], 1) if len(candidates) == 1 else (None, len(candidates))
+        candidates = sorted(
+            (
+                s
+                for s in live
+                if self._sessions.binds(principal, s)
+                and s.source_id == source_id
+                and (branch is None or s.branch == branch)
+            ),
+            key=lambda s: (s.started_at, s.id),
+        )
+        if not candidates:
+            return GitSession(None, SessionResolution.NONE)
+        if len(candidates) == 1:
+            return GitSession(candidates[0], SessionResolution.ONLY_LIVE)
+        return GitSession(None, SessionResolution.AMBIGUOUS, tuple(candidates))
 
-    async def _sessions_project(
-        self, principal: Principal, session: Session | None, remote: str
+    @staticmethod
+    def _sessions_project(
+        session: Session | None, resolved: SessionProject | None
     ) -> tuple[uuid.UUID, uuid.UUID] | None:
         if session is not None and session.project_id is not None and session.source_id is not None:
             return session.project_id, session.source_id
-        resolved = await self._sessions.resolve_project(principal, remote) if remote else None
         if resolved is None or resolved.source_id is None:
             return None
         return resolved.project_id, resolved.source_id
@@ -642,7 +679,7 @@ class HookService:
     async def _commit_done(
         self,
         principal: Principal,
-        session: Session | None,
+        found: GitSession,
         event: Mapping[str, Any],
         project_id: uuid.UUID,
         source_id: uuid.UUID,
@@ -666,7 +703,7 @@ class HookService:
         committed = tuple(PathMention(source_id, path, key, "committed") for key, path in by_key.items())
         await self._ledger.record_commit(
             principal,
-            session=session,
+            session=found.session,
             project_id=project_id,
             source_id=source_id,
             branch=branch,
@@ -674,6 +711,8 @@ class HookService:
             parents=[str(parent) for parent in commit.get("parents") or []],
             paths_changed=len(entries),
             author_member_id=author,
+            session_resolution=found.resolution.value,
+            session_candidates=[candidate.id for candidate in found.candidates[-CANDIDATE_LIMIT:]],
             committed=committed,
         )
 

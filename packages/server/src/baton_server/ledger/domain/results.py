@@ -158,6 +158,10 @@ class ResultDetails(ValueObject):
     parents: tuple[str, ...] = ()
     paths_changed: int | None = None
     author: uuid.UUID | None = None
+    session_resolution: str | None = None
+    """A commit the post-commit hook records: how its session was resolved (named, only_live, ambiguous, none)."""
+    session_candidates: tuple[uuid.UUID, ...] = ()
+    """An ambiguous commit's candidate sessions, oldest start first. Only baton sets these two (R13.4)."""
     url: str | None = None
     number: int | None = None
     pr_state: str | None = None
@@ -269,6 +273,8 @@ class ResultDetails(ValueObject):
                 out[name] = encode(prefix, value)
         if self.inputs:
             out["inputs"] = [encode("res", result_id) for result_id in self.inputs]
+        if self.session_candidates:
+            out["session_candidates"] = [encode("ses", session_id) for session_id in self.session_candidates]
         return out
 
     @classmethod
@@ -278,6 +284,7 @@ class ResultDetails(ValueObject):
             **{name: lambda raw: parse_time(str(raw)) for name in _TIME_FIELDS},
             **{name: lambda raw: tuple(str(part) for part in cast("list[Any]", raw)) for name in _TUPLE_FIELDS},
             "inputs": lambda raw: tuple(uuid.UUID(str(part)) for part in cast("list[Any]", raw)),
+            "session_candidates": lambda raw: tuple(uuid.UUID(str(part)) for part in cast("list[Any]", raw)),
             "dataset": lambda raw: DatasetRef.from_json(cast("Mapping[str, Any]", raw)),
         }
         values: dict[str, Any] = {}

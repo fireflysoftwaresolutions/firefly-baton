@@ -48,6 +48,8 @@ class LedgerRecords(HookLedger):
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        session_resolution: str,
+        session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
     ) -> None:
         details = ResultDetails(
@@ -57,6 +59,8 @@ class LedgerRecords(HookLedger):
             parents=tuple(parents),
             paths_changed=paths_changed,
             author=author_member_id,
+            session_resolution=session_resolution,
+            session_candidates=tuple(session_candidates),
         )
         await self._ledger.get().record_result(
             RecordResult(

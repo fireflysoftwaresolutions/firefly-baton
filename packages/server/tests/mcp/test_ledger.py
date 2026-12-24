@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 from baton_protocol.ids import encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import HOSTILE, VERSIONS, connected, text_of
+from packages.server.tests.mcp.support import HOSTILE, VERSIONS, connected, problem, text_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -174,3 +175,27 @@ async def test_a_citation_check_gets_the_outcome_the_ledger_gives_its_citations(
         "fact_check",
         outcome,
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("session_resolution", "named"),
+        ("session_candidates", [encode("ses", uuid.UUID(int=1)), encode("ses", uuid.UUID(int=2))]),
+    ],
+)
+async def test_a_reported_commit_cannot_say_how_its_session_was_resolved(
+    field: str, value: Any, application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """Only the post-commit hook sets a commit's session resolution and candidates (contracts/hooks.md "Git hooks"):
+    an agent reporting a commit cannot frame other sessions as candidates or call its commit named."""
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28") as client:
+        handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
+        refused = await client.call_tool(
+            "baton_result_record",
+            {"session": handle, "kind": "commit", "details": {**commit(organization), field: value}},
+        )
+    found = problem(refused)
+    assert found["slug"] == "validation"
+    assert [error["pointer"] for error in found["errors"]] == [f"/details/{field}"]
