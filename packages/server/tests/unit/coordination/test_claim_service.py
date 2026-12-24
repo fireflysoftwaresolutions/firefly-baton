@@ -8,6 +8,7 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec, DatasetSpec, HeldToken, PartSpec
+from baton_server.coordination.application.ports import PathProject
 from baton_server.coordination.domain.claims import ClaimState, Holder, Mode, ResourceKind
 from baton_server.coordination.domain.events import (
     CarriedClaimsReleased,
@@ -15,6 +16,7 @@ from baton_server.coordination.domain.events import (
     ItemLockChanged,
     ItemLockExpired,
 )
+from baton_server.coordination.domain.policy import Enforcement
 from baton_server.coordination.domain.scope import Outcome, PathAnswer
 from baton_server.identity.application.authentication import SURFACE_OF_KIND, TRUST_OF_KIND, console_principal
 from baton_server.identity.domain.console import ConsoleSession
@@ -638,6 +640,70 @@ async def test_a_check_of_a_source_bound_to_no_project_answers_not_coordinated_f
     assert [(found.path, found.answer.value, found.claims) for found in result.paths] == [
         ("pricing/eu.xlsx", "not_coordinated", ()),
         ("notes.md", "not_coordinated", ()),
+    ]
+
+
+LEDGER_DOCS = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0c5")
+"""A second project bound to another prefix of the same source."""
+
+
+def bound_by_prefix(world: World, prefixes: dict[str, uuid.UUID], advising: frozenset[uuid.UUID] = frozenset()) -> None:
+    """The source bound by path prefixes (D949): a path takes the project of the longest prefix covering it, and a
+    path no prefix covers belongs to no project."""
+
+    async def by_prefix(org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
+        covering = [prefix for prefix in prefixes if path == prefix or path.startswith(f"{prefix}/")]
+        if not covering:
+            return None
+        project = prefixes[max(covering, key=len)]
+        enforcement = Enforcement.ADVISE if project in advising else Enforcement.ENFORCE
+        return PathProject(project, dataclasses.replace(world.store.policy, enforcement=enforcement))
+
+    world.store.project_of_path = by_prefix
+
+
+async def test_an_uncovered_first_path_leaves_the_next_paths_checked_under_their_own_projects_policy() -> None:
+    """A root README.md that no binding covers answers not_coordinated, and Ana's exclusive claim on the enforcing
+    project's path still conflicts for Ben, so the check denies (D949)."""
+    world = World()
+    bound_by_prefix(world, {"services/payments": PROJECT})
+    held = await world.claim(ANA, "services/payments/**")
+
+    result = await world.service.check(
+        BEN, source_id=SOURCE, branch=None, paths=["README.md", "services/payments/api.py"]
+    )
+
+    assert [(found.answer, [claim.id for claim in found.claims]) for found in result.paths] == [
+        (PathAnswer.NOT_COORDINATED, []),
+        (PathAnswer.CONFLICT, [held.claim.id]),
+    ]
+    assert result.enforcement is Enforcement.ENFORCE
+
+
+async def test_a_conflict_in_an_advising_project_warns_though_another_paths_project_enforces() -> None:
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT}, advising=frozenset({LEDGER_DOCS}))
+    await world.claim(ANA, "ledger/**")
+
+    paths = ["services/payments/api.py", "ledger/q4.md"]
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=paths)
+
+    assert [found.answer for found in result.paths] == [PathAnswer.OK, PathAnswer.CONFLICT]
+    assert result.enforcement is Enforcement.ADVISE
+
+
+async def test_a_first_path_in_a_project_the_caller_cannot_see_answers_not_coordinated_and_fails_nothing() -> None:
+    world = World()
+    bound_by_prefix(world, {"ledger": LEDGER_DOCS, "services/payments": PROJECT})
+    world.store.hidden_projects.add(LEDGER_DOCS)
+
+    result = await world.service.check(
+        BEN, source_id=SOURCE, branch=None, paths=["ledger/q4.md", "services/payments/api.py"]
+    )
+
+    assert [(found.path, found.answer) for found in result.paths] == [
+        ("ledger/q4.md", PathAnswer.NOT_COORDINATED),
+        ("services/payments/api.py", PathAnswer.OK),
     ]
 
 

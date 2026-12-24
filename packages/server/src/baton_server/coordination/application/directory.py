@@ -61,6 +61,25 @@ class PortfolioProjects(Projects):
         policy = await self._policy(org_id, binding.project_id)
         return PathProject(binding.project_id, policy, binding.archived, binding.source_kind, binding.base_uri)
 
+    async def projects_of_paths(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> Mapping[str, PathProject]:
+        bindings = await self._portfolio.projects_of_paths(org_id, source_id, paths)
+        policies = {
+            project_id: await self._policy(org_id, project_id)
+            for project_id in dict.fromkeys(binding.project_id for binding in bindings.values())
+        }
+        return {
+            path: PathProject(
+                binding.project_id,
+                policies[binding.project_id],
+                binding.archived,
+                binding.source_kind,
+                binding.base_uri,
+            )
+            for path, binding in bindings.items()
+        }
+
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
         found = (await self._portfolio.projects(org_id, [project_id])).get(project_id)
         if found is None:

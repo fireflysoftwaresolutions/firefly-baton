@@ -274,6 +274,11 @@ async def test_coordination_finds_the_project_of_a_path_by_the_longest_covering_
     assert found == SourceBinding(web, "git", archived=False)
     assert await api.project_of_path(ORG, source, "services/pay/a.py") == SourceBinding(payments, "git", archived=False)
     assert await api.project_of_path(ORG, source, "docs/readme.md") is None
+    paths = ["docs/readme.md", "web/app/src/main.ts", "services/pay/a.py"]
+    assert await api.projects_of_paths(ORG, source, paths) == {  # one read of the bindings, no entry for docs/
+        "web/app/src/main.ts": SourceBinding(web, "git", archived=False),
+        "services/pay/a.py": SourceBinding(payments, "git", archived=False),
+    }
     await harness.service.archive_project(principal(CARL), web, ARCHIVE_WHY)
     assert await api.project_of_path(ORG, source, "web/app/x") == SourceBinding(web, "git", archived=True)
 

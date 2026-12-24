@@ -1002,6 +1002,10 @@ class Ledger:
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return self.evidence.get(step_id, StepEvidence())
 
+    async def item_evidence(self, org_id: uuid.UUID, item_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """An item's evidence, held as a step's is, by the item's id."""
+        return self.evidence.get(item_id, StepEvidence())
+
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> list[Mapping[str, Any]]:

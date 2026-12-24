@@ -541,6 +541,22 @@ class PortfolioService:
         binding = binding_for_path(await self._d.bindings.live_for_source(org_id, source_id), path or "/")
         return (binding, source) if binding is not None else None
 
+    async def bindings_of_paths(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> dict[str, tuple[Binding, Source]]:
+        """For each of ``paths``, the live binding of the source whose prefix covers it (the longest one), with the
+        source and its bindings read once; a path no binding covers is absent (D949)."""
+        source = await self._d.sources.get(org_id, source_id)
+        if source is None:
+            return {}
+        bindings = await self._d.bindings.live_for_source(org_id, source_id)
+        found: dict[str, tuple[Binding, Source]] = {}
+        for path in dict.fromkeys(paths):
+            binding = binding_for_path(bindings, path or "/")
+            if binding is not None:
+                found[path] = (binding, source)
+        return found
+
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project bound to exactly one, else None."""
         bound = await self._d.bindings.live_for_project(org_id, project_id)

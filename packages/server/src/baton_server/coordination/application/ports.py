@@ -405,6 +405,13 @@ class Projects(Protocol):
     """What coordination needs of the portfolio, adapted from ``portfolio.application.api`` by the composition root."""
 
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None: ...
+    async def projects_of_paths(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> Mapping[str, PathProject]:
+        """Each path's project and policy, in one read of the source's bindings (D949); a path no binding covers is
+        absent."""
+        ...
+
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None: ...
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
     async def project_roles(

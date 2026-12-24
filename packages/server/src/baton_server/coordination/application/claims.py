@@ -1214,39 +1214,86 @@ class ClaimService:
         own_branch: str | None,
         now: dt.datetime,
     ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult], bool]:
-        """The answer per path, the project's enforcement, what ``auto_claim`` claimed, and whether a viewer's
-        auto-claim claimed nothing because a viewer never claims (ADR 0048)."""
-        project = await self._projects.project_of_path(principal.org_id, source_id, paths[0])
-        if project is None:
-            return [PathCheck(path, PathAnswer.NOT_COORDINATED) for path in paths], Enforcement.ADVISE, [], False
-        role = await self._projects.role_of(principal, project.project_id)
-        if not principal.can_see_project(project.project_id) or role is None:
-            raise NotFound("project")
+        """The answer per path, each under the policy of the project whose binding covers it (D949), the check's
+        enforcement, what ``auto_claim`` claimed, and whether a viewer's auto-claim claimed nothing because a viewer
+        never claims (ADR 0048). A path no binding covers, or in a project the caller may not see, answers
+        not_coordinated and changes no other path's answer. Where paths conflict or a claim is refused, the projects
+        of those paths decide the enforcement (enforce when one of them enforces); otherwise the first coordinated
+        path's project does."""
+        found = await self._projects.projects_of_paths(principal.org_id, source_id, paths)
+        roles = await self._projects.project_roles(principal, {project.project_id for project in found.values()})
+        groups: dict[uuid.UUID, tuple[PathProject, list[str]]] = {}
+        for path in dict.fromkeys(paths):
+            project = found.get(path)
+            if project is not None and principal.can_see_project(project.project_id) and project.project_id in roles:
+                groups.setdefault(project.project_id, (project, []))[1].append(path)
+        own = await self._own_branch(principal, source_id, own_branch)
+        answered: dict[str, PathCheck] = {}
+        claimed: list[ClaimResult] = []
+        refused_any = False
+        first: Enforcement | None = None
+        contested: list[Enforcement] = []
+        for project_id, (project, group) in groups.items():
+            answers, taken, refused = await self._check_in_project(
+                principal, source_id, branch, project, roles[project_id], group, mode, auto_claim, reason, own, now
+            )
+            answered.update((answer.path, answer) for answer in answers)
+            claimed += taken
+            refused_any = refused_any or refused
+            first = first or project.policy.enforcement
+            if refused or any(answer.answer is PathAnswer.CONFLICT for answer in answers):
+                contested.append(project.policy.enforcement)
+        checks = [answered.get(path) or PathCheck(path, PathAnswer.NOT_COORDINATED) for path in paths]
+        if contested:
+            final = Enforcement.ENFORCE if Enforcement.ENFORCE in contested else Enforcement.ADVISE
+        else:
+            final = first or Enforcement.ADVISE
+        return checks, final, claimed, refused_any
+
+    async def _own_branch(
+        self, principal: Principal, source_id: uuid.UUID, own_branch: str | None
+    ) -> Callable[[Claim], bool] | None:
+        """Whether a claim is held on the caller's own branch (a check without a session names it)."""
+        if own_branch is None:
+            return None
+        sessions, members = await self._leases.on_branch(principal.org_id, source_id, own_branch)
+
+        def on_own_branch(claim: Claim) -> bool:
+            if claim.lease_class is LeaseClass.MEMBER:
+                return claim.holder.member_id in members
+            return claim.holder.session_id in sessions
+
+        return on_own_branch
+
+    async def _check_in_project(
+        self,
+        principal: Principal,
+        source_id: uuid.UUID,
+        branch: str | None,
+        project: PathProject,
+        role: ProjectRole,
+        paths: Sequence[str],
+        mode: Mode | None,
+        auto_claim: bool,
+        reason: str | None,
+        own: Callable[[Claim], bool] | None,
+        now: dt.datetime,
+    ) -> tuple[list[PathCheck], list[ClaimResult], bool]:
+        """The paths of one project, under its policy: one candidate read, the per-path test, then the automatic
+        claims; and whether a viewer's auto-claim claimed nothing."""
         policy = project.policy
         keys = {path: path_key(path, case_sensitive=policy.case_sensitive) for path in paths}
         prefixes = sorted({ancestor for key in keys.values() for ancestor in ancestor_keys(key)})
         candidates = await self._reader.check_candidates(principal.org_id, source_id, prefixes)
-        own: Callable[[Claim], bool] | None = None
-        if own_branch is not None:
-            sessions, members = await self._leases.on_branch(principal.org_id, source_id, own_branch)
-
-            def on_own_branch(claim: Claim) -> bool:
-                if claim.lease_class is LeaseClass.MEMBER:
-                    return claim.holder.member_id in members
-                return claim.holder.session_id in sessions
-
-            own = on_own_branch
-
         caller = holder_of(principal)
         branch_key = parse_pattern(branch, case_sensitive=policy.case_sensitive, branch=True).key if branch else None
-        exempt = policy.exempt()
         answers = check_paths(
             [(path, keys[path]) for path in paths],
             branch_key,
             candidates,
             caller=caller,
             mode=mode or policy.auto_mode,
-            exempt=exempt,
+            exempt=policy.exempt(),
             shared=policy.shared() if mode is None else (),
             now=now,
             own=own,
@@ -1271,7 +1318,7 @@ class ClaimService:
                         reason=reason,
                     )
                     claimed.append(await self.request(principal, spec))
-        return answers, policy.enforcement, claimed, viewer_refused
+        return list(answers), claimed, viewer_refused
 
     async def _lost(self, principal: Principal, held: Sequence[HeldToken], now: dt.datetime) -> tuple[LostToken, ...]:
         """The caller's claims whose tokens it sent and that ended, with the reason, when, and the new holder of a

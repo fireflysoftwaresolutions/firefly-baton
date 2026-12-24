@@ -350,6 +350,25 @@ class PortfolioApi:
             base_uri=source.base_uri,
         )
 
+    async def projects_of_paths(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> dict[str, SourceBinding]:
+        """``project_of_path`` for many paths of one source in one read of its bindings and one of their projects
+        (D949): each path's covering binding (longest prefix wins); a path no binding covers is absent."""
+        found = await self._service.bindings_of_paths(org_id, source_id, paths)
+        projects = await self._service.projects_by_id(org_id, {binding.project_id for binding, _ in found.values()})
+        answers: dict[str, SourceBinding] = {}
+        for path, (binding, source) in found.items():
+            project = projects.get(binding.project_id)
+            if project is not None:
+                answers[path] = SourceBinding(
+                    binding.project_id,
+                    source.kind.value,
+                    archived=project.status is ProjectStatus.ARCHIVED,
+                    base_uri=source.base_uri,
+                )
+        return answers
+
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project with exactly one binding (a resource named by its project), else None."""
         return await self._service.single_source(org_id, project_id)

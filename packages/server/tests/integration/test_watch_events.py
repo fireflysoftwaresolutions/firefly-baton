@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any, cast
 
 import pytest
@@ -66,6 +66,12 @@ class SharedFolder:
 
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
         return PathProject(self.project_id, POLICY, source_kind="folder")
+
+    async def projects_of_paths(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> Mapping[str, PathProject]:
+        found = {path: await self.project_of_path(org_id, source_id, path) for path in paths}
+        return {path: project for path, project in found.items() if project is not None}
 
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
         return PathProject(project_id, POLICY, source_kind="folder")
