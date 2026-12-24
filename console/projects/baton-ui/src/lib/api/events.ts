@@ -208,6 +208,7 @@ export const EVENT_TYPES = [
   'schema.withdrawn',
   'service_account.created',
   'service_account.disabled',
+  'service_account.enabled',
   'session.branch_changed',
   'session.ended',
   'session.hooks_state_changed',

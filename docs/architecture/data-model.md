@@ -3775,7 +3775,8 @@ ADR 0016.
   `run_steps.part_text_id` (nullable, in history too, so only the catalog changes) with `run_steps_part_text_id_fk`
   validated after the commit, and builds no index (see the 0072 entry of the changelog). Revision 0079 takes no
   table lock: it replaces `baton_partition_bounds`, `baton_journal_ensure_partitions`, and
-  `baton_history_apply_retention` with the same signatures, answers, and owners.
+  `baton_history_apply_retention` with the same signatures, answers, and owners. Revision 0080 takes no table lock
+  either: it replaces `baton_history_apply_retention` again, with the same signature, answers, and owner.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3876,6 +3877,16 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: history retention reads table partitions only
+
+- **Changed:** revision 0080 replaces `baton_history_apply_retention` with the same body and a filter on each
+  child's own kind, `relkind = 'r'`, so it reads the bounds of table partitions only. A fresh database holds index
+  partitions named like months (`activities_history_retention_ix_y2026m12`), on which `baton_partition_bounds`
+  raises, and in 0079 only the parent's name kept them out; SQL fixes no order for a join's filters, so a plan that
+  read a child's bounds before it joined the parent would stop every organization's batch. A filter on the child's
+  own row holds in every plan. A history partition whose bounds do not read still stops the batch before it removes
+  anything. The readiness check expects 0080.
 
 ### 2026-12-24: partition bounds read in one place
 
