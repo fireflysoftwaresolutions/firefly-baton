@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.access import LedgerAccess
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.findings import FindingService
@@ -17,7 +18,9 @@ from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
 from baton_server.work.application.api import ItemDirectory
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.ledger.test_ledger_services import ANA, BEN, CARA, OUTSIDER, SHA, Harness
 from packages.server.tests.unit.work.fakes import MemoryPlans
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
@@ -65,6 +68,7 @@ async def served(imported: ImportedChecks | None) -> AsyncIterator[Web]:
         AccountingService: harness.accounting,
         FindingService: harness.finding_service,
         References: references,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)
