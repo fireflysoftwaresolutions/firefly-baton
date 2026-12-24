@@ -104,6 +104,16 @@ install checks on Windows runners verify the last one before anything is publish
    then installs from the published release on Linux, macOS and Windows runners with the paste command of each system,
    and verifies every file with `gh attestation verify` and `SHA256SUMS`. Before anything is published, the same
    scripts, written for a local copy of the release, install and run on the three systems.
+
+   > **Amended** (2026-12-24, the Security engineer's distribution review, threat model "Changes the contracts must
+   > carry" item 15): releasing only pushes the tag, and `dev release` creates no GitHub release; the release
+   > workflow creates the tag's release as a draft itself and stops before it uploads a file when that release is
+   > already published, or when a draft holds a file the workflow did not build, since with immutable releases a
+   > release published before its files stays locked half filled. The install scripts refuse `BATON_INSTALL_DIR` and
+   > `BATON_BIN_DIR` values a shell would read as code in the profile line they write (exit 2). `baton doctor`'s
+   > install check reads each of the four distributions in the CLI's environment, so a protocol or an SDK installed
+   > by name beside a release CLI is reported ([packaging.md](../../contracts/packaging.md#the-install-scripts)).
+
 8. **Homebrew** takes baton's four wheels from the release's URLs (`packaging/homebrew/formula.py --url-base` of the
    tag) and every other package from `files.pythonhosted.org` as today. The jobs stay off until `HOMEBREW_TAP` names a
    tap, and run after the release is published.

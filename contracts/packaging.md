@@ -231,7 +231,10 @@ on an index. Third-party packages come from PyPI, each pinned by hash from uv.lo
 Every file also has a build provenance attestation in the repository's attestation store
 (`gh attestation verify <file> --repo fireflysoftwaresolutions/firefly-baton`). The release is created as a draft,
 filled, attested and then published; the repository has immutable releases on, so no published file and no release
-tag can change. A wrong release is followed by a new patch release.
+tag can change. Releasing only pushes the tag (`dev release` creates no GitHub release): the release workflow creates
+the tag's release as a draft itself, and stops before it uploads anything when that release is already published, or
+when a draft holds a file the workflow did not build. A release published before its files would stay locked half
+filled. A wrong release is followed by a new patch release.
 
 ### Wheel metadata
 
@@ -346,6 +349,11 @@ Settings, all optional:
 | `BATON_PYPI_MIRROR` | An `https://` index URL for third-party packages, for organizations that mirror PyPI; every file is still checked by hash, and baton's own files still come from the release. Another scheme is refused (exit 2) |
 | `BATON_ACTION=uninstall` | Runs `baton hooks uninstall` with the current CLI (a failure is reported and the uninstall goes on), then removes `<root>/cli`, `<root>/uv`, `<root>/python` and the launcher, if the script wrote it |
 
+Both folders go into the line the script writes to a shell profile or the user's `Path`, so a value a shell would
+read as code there is refused with exit 2 before anything is written: `install.sh` refuses a double quote, a dollar
+sign, a backtick, a backslash or a line break, and `install.ps1` a semicolon, a double quote, a backtick or a line
+break. Each must also be an absolute path.
+
 | Exit | When |
 | --- | --- |
 | 0 | Installed, already installed, or uninstalled |
@@ -360,13 +368,16 @@ The hooks keep a stable launcher (C-DX-01): `baton hooks install` writes the pat
 launcher inside `<root>/cli/<V>/` when `current` leads to that same file, as it writes a Homebrew keg's path through
 its `opt` link. An upgrade therefore never changes a hook.
 
-`baton doctor` reports how the CLI was installed, from the `direct_url.json` of `firefly-baton-cli`'s installed
-metadata and the installation's path: the install script (the release's wheel URL, under `<root>/cli/`), Homebrew (a
-keg), or a development checkout (editable). It prints the upgrade command of that way: the paste command of the
-system, or `brew upgrade firefly-baton-cli`. An installation with no `direct_url.json`, or one that names no file of
-the release, came from an index by name: doctor reports it as a failure (baton was installed from a package index,
-where anyone can publish its name) with the command that removes it (`uv tool uninstall firefly-baton-cli`,
-`pipx uninstall firefly-baton-cli`, or `pip uninstall`) and the paste command. Messages that tell a person to install
+`baton doctor` reports how the CLI was installed, from the installation's path and the `direct_url.json` of the
+installed metadata of each of the four distributions in the CLI's environment (`firefly-baton-cli`,
+`firefly-baton-sdk`, `firefly-baton-protocol`, `firefly-baton-devkit-import`), not only the CLI's: the install script
+(the release's wheel URL, under `<root>/cli/`), Homebrew (a keg), or a development checkout (editable). It prints the
+upgrade command of that way: the paste command of the system, or `brew upgrade firefly-baton-cli`. A distribution with
+no `direct_url.json`, or one that names no file of the release, came from an index by name, even beside a release CLI
+(a protocol or an SDK installed by name next to it): doctor reports it as a failure that names the distribution
+(baton was installed from a package index, where anyone can publish its name), with the command that removes it
+(`uv tool uninstall firefly-baton-cli`, `pipx uninstall firefly-baton-cli`, or `pip uninstall` with the
+distribution's name) and the paste command. Messages that tell a person to install
 part of the CLI, such as the devkit importer's, give the paste command, never an index install.
 
 ### Programs and the SDK
@@ -429,6 +440,16 @@ and checks that `baton` runs at `<V>`; on Linux it also downloads every file and
 verify`, `SHA256SUMS` and the cosign signature.
 
 ## Changelog
+
+### 2026-12-24: folder settings, the draft release and doctor's four distributions
+
+- **Added:** the install scripts refuse `BATON_INSTALL_DIR` and `BATON_BIN_DIR` values a shell would read as code
+  in a profile line (exit 2), as the scripts already do.
+- **Changed:** releasing only pushes the tag; the release workflow creates the draft itself and stops when the tag's
+  release is already published or a draft holds a file it did not build.
+- **Changed:** `baton doctor`'s install check covers each of the four distributions in the CLI's environment, so a
+  protocol or SDK installed by name beside a release CLI is reported
+  ([ADR 0054](../docs/adr/0054-clients-ship-from-the-github-release-never-an-index.md), decision 7 as amended).
 
 ### 2026-12-24: the clients ship from the GitHub release, never from an index
 
