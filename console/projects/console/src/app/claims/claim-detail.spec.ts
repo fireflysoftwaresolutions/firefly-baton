@@ -101,6 +101,14 @@ describe('ClaimDetail', () => {
     expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
   });
 
+  it('lists a repository path’s fencing token among its facts, and joins Until to its hold with no space before the comma', async () => {
+    const {element} = await render(anaApi);
+    const facts = [...element.querySelectorAll('.facts dt')].map((term) => [visibleText(term), (term.nextElementSibling as HTMLElement).textContent!.replace(/\s+/g, ' ').trim()]);
+    expect(facts).toContainEqual(['Fencing token', '70 · renews with heartbeats']);
+    expect(facts.find(([term]) => term === 'Until')![1]).toMatch(/^10:52 \(in 9 min\), held at most until 17:58$/);
+    expect(element.querySelector('details.for-agents')).toBeNull();
+  });
+
   it('names a stale holder working in a terminal herself by her session, never as an agent (host_kind direct, D726)', async () => {
     const mbp = {id: 'dev_1', name: 'ana-mbp', kind: 'local' as const};
     const terminal = session({state: 'stale', agent: {id: 'agt_ana_direct', host_kind: 'direct', label: '', device: mbp}, host_kind: 'direct', device: mbp});

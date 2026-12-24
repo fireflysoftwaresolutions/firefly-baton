@@ -30,12 +30,8 @@
           <dd>{{ carriedText() }}</dd>
         } @else if (loaded.claim.lease_end; as lease) {
           <dt>Until</dt>
-          <dd>
-            <bt-time [at]="lease.at" [relative]="true" />
-            @if (loaded.claim.hold_until; as hold) {
-              , held at most until <bt-time [at]="hold.at" />
-            }
-          </dd>
+          <!-- No whitespace between the time and the comma: "10:43 (in 1 min), held at most until 18:02". -->
+          <dd><bt-time [at]="lease.at" [relative]="true" />@if (loaded.claim.hold_until; as hold) {, held at most until <bt-time [at]="hold.at" />}</dd>
         }
         @if (loaded.claim.fencing_token) {
           <dt>Fencing token</dt>
