@@ -67,7 +67,8 @@ describe('resourceWords', () => {
       phrase: 'in the folder Pricing share',
       icon: 'folder-sync',
     });
-    expect(resourceWords({kind: 'path', patterns: [], source: 'src_share', branches: '**'}, share).label).toBe('the whole folder');
+    // Words, not a pattern: the body font, never code type.
+    expect(resourceWords({kind: 'path', patterns: [], source: 'src_share', branches: '**'}, share)).toMatchObject({label: 'the whole folder', key: false});
   });
 
   it('keeps the repository words for a path in a git source, named by the claim’s source', () => {
@@ -79,7 +80,7 @@ describe('resourceWords', () => {
       phrase: 'in acme/fee-engine',
       icon: 'folder-git-2',
     });
-    expect(resourceWords({kind: 'path', patterns: [], source: 'src_engine', branches: '**'}, engine).label).toBe('the whole repository');
+    expect(resourceWords({kind: 'path', patterns: [], source: 'src_engine', branches: '**'}, engine)).toMatchObject({label: 'the whole repository', key: false});
   });
 });
 

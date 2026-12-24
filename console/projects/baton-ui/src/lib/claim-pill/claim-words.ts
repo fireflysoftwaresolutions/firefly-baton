@@ -132,12 +132,13 @@ export function resourceWords(resource: Claim['resource'], source?: Claim['sourc
     case 'path': {
       const patterns = (resource.patterns ?? []).join(', ');
       if (source?.kind === 'folder') {
-        return {label: patterns || 'the whole folder', key: true, where: `Files in the folder ${source.name}`, phrase: `in the folder ${source.name}`, icon: 'folder-sync'};
+        return {label: patterns || 'the whole folder', key: !!patterns, where: `Files in the folder ${source.name}`, phrase: `in the folder ${source.name}`, icon: 'folder-sync'};
       }
       const repo = repository(source?.name ?? resource.source);
       return {
         label: patterns || 'the whole repository',
-        key: true,
+        // Only a pattern is code type; "the whole repository" is words.
+        key: !!patterns,
         where: repo ? `Path in the repository ${repo}` : 'Path',
         phrase: repo ? `in ${repo}` : 'path',
         icon: 'folder-git-2',
