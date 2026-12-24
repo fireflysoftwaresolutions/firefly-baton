@@ -267,7 +267,7 @@ async def test_a_locks_body_says_when_it_was_last_renewed_and_null_before_the_fi
     assert started.lock is not None
     references = FakeReferences()
     references.person(BEN, "Ben")
-    bodies = WorkBodies(references, harness.clock, harness.items)
+    bodies = WorkBodies(references, harness.items)
 
     taken = await bodies.item(started)
     taken_lock = harness.locks.locks[started.item.id]

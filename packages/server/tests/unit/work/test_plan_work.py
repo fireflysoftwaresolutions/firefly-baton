@@ -337,7 +337,7 @@ async def test_who_does_what_answers_each_steps_number_in_its_run_and_none_for_a
     found = await work.work(principal(ANA), plan, limit=None, cursor=None)
     references = FakeReferences()
     references.person(ANA, "Ana")
-    bodies = WorkBodies(references, plans.harness.clock, plans.harness.items)
+    bodies = WorkBodies(references, plans.harness.items)
     body = await bodies.plan_work(ORG, found)
     validate(body, schema_named("PlanWork"))
     assert [(unit["kind"], unit["title"], unit["number"]) for unit in body["units"]] == [

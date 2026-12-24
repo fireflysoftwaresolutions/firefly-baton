@@ -85,7 +85,7 @@ def dispatcher_of(launch: Launch) -> ToolDispatcher:
     references = FakeReferences()
     references.person(ANA, "Ana")
     references.person(CARL, "Carl")
-    bodies = WorkBodies(references, launch.harness.clock, launch.harness.items)
+    bodies = WorkBodies(references, launch.harness.items)
     handler = ApplyDistributionHandler(launch.services.distribution, bodies)
     return ToolDispatcher(CATALOG, [AssignmentTools(OwnChat(handler))], BatonPermissionEvaluator())  # pyright: ignore[reportArgumentType]
 

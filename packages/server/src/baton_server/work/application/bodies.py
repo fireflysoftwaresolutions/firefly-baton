@@ -19,7 +19,6 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import decode, encode
 from baton_server.shared.kernel.assignment import ChangeWarning, Holder
 from baton_server.shared.kernel.attribution import Attribution
-from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
@@ -179,12 +178,10 @@ class WorkBodies:
     def __init__(
         self,
         references: References,
-        clock: DatabaseClock,
         items: WorkItemRepository,
         progress: ItemProgress | None = None,
     ) -> None:
         self._references = references
-        self._clock = clock
         self._items = items
         self._progress = progress
 
