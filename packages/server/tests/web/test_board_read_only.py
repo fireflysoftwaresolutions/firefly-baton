@@ -17,10 +17,10 @@ def cards_of(board: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def test_a_board_as_of_a_past_moment_and_the_board_of_an_archived_project_offer_no_move(web: Web) -> None:
-    """AC-335 (R57.13, R51.7): Ana's project board holds two cards in Ready; read as of the journal position before
-    the second, it answers the first card read only, with no move, while the board of now offers moves; once the
-    project is archived its board, and a page of its Ready column, show both cards with no move, and a reorder of
-    its cards is refused with 409 archived-project, the order unchanged."""
+    """AC-335 (R57.13, R51.7), and AC-320's read-only board of an archived project: Ana's project board holds two cards
+    in Ready; read as of the journal position before the second, it answers the first card read only, with no move,
+    while the board of now offers moves; once the project is archived its board, and a page of its Ready column, show
+    both cards with no move, and a reorder of its cards is refused with 409 archived-project, the order unchanged."""
     project = encode("prj", web.harness.project)
     first = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
     web.harness.history.take(3)

@@ -50,7 +50,7 @@ from baton_server.inbox.domain.requests import (
 )
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.domain.events import ResultRejected
-from baton_server.portfolio.domain.events import ProjectAccessChanged
+from baton_server.portfolio.domain.events import ProjectAccessChanged, ProjectArchived
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import sanitize_inline
 
@@ -204,6 +204,13 @@ class InboxApi:
         """A team, a role in the owning team, visibility or a grant changed: requests of approvers who no longer may
         approve are withdrawn."""
         await self.steps.approvers_changed(fact.org_id, fact.project_id)
+
+    @app_event_listener
+    async def on_project_archived(self, fact: ProjectArchived) -> None:
+        """An archived project takes no work: its open take requests are withdrawn, and each requester is told why
+        (R58.4, D145)."""
+        if fact.archived:
+            await self.withdraw_takes_in_project(fact.org_id, fact.project_id, reason="project_archived")
 
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:

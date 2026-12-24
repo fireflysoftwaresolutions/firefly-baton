@@ -315,7 +315,7 @@ AC-316	named	An agent reads the board and moves only its person's work
 AC-317	open	Every record names the person first, then the agent, its surface and device
 AC-318	open	Integrating systems, lanes and erased members are named
 AC-319	named	Team leads create projects for their teams
-AC-320	open	A project with work in flight is not archived
+AC-320	named	A project with work in flight is not archived
 AC-321	named	Milestones track their items
 AC-322	named	A due date falls due in the project's time zone
 AC-323	named	Project settings belong to maintainers, and policy needs a fresh sign-in

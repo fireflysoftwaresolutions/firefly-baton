@@ -31,10 +31,10 @@ class InFlight:
 async def test_held_claims_and_a_running_run_refuse_the_archive_and_once_gone_it_archives_read_only(
     harness: Harness,
 ) -> None:
-    """AC-320 (in part: archiving withdraws no open take request, so the criterion's withdrawal is not proved):
-    `acme/payments` has 2 held claims and the running run U-8; Ana's archive with "Study delivered" is refused with
-    409 naming the 2 claims and U-8, and nothing changes; after the claims are released and U-8 ends, the archive
-    runs, and a change to its item is refused as archived."""
+    """AC-320, the refusal and the archive (the take request's withdrawal is the inbox's, read by an integration test):
+    `acme/payments` has 2 held claims and the running run U-8; Ana's archive with "Study delivered" is refused with 409
+    naming the 2 claims and U-8, and nothing changes; after the claims are released and U-8 ends, the archive runs, and
+    a change to its item is refused as archived."""
     doc3 = await harness.new("Draft the pricing section")
     in_flight = InFlight()
     harness.portfolio.deps.in_flight = in_flight
