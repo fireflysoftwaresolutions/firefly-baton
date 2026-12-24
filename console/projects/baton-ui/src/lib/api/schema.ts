@@ -7270,7 +7270,24 @@ export interface components {
             counts: Record<string, never>;
             /** @description The user@machine identities the records name that the identity map does not; each becomes an import placeholder. An audit record's own actor is not one: an audit record is its chain's machine's (D653) */
             unmapped_identities: string[];
+            /** @description Every redaction in the imported text: each [redacted:<rule>] marker the importer sent and each secret the server found and redacted itself (ADR 0015 decision 8). An audit record's text is never stored, so it counts none */
             secrets_redacted: number;
+            /** @description Where the import found secrets (R32.10): one entry per record, rule and side that found it, in source_file, source_id, kind, then found_by order (importer first). Filled at each batch and at the completion, by a dry run as by an import. At most 2000 entries, the first in that order; the counts of the entries add up to secrets_redacted unless entries were left out. An audit record adds no entry. Never the value, and never more of the text than the rule id */
+            secrets: {
+                /** @description The record's source_file, as the importer sent it (the note, plan or item file) */
+                source_file: string;
+                /** @description The record's source_id, such as T-ihu5cyodam75, P-… or a project key for its note */
+                source_id: string;
+                /** @description The id of the rule that matched, never the value: github-pat, github-fine-grained-pat, github-oauth, github-app-token, gitlab-pat, aws-access-token, gcp-api-key, slack-token, stripe-access-token, anthropic-api-key, openai-api-key, jwt, baton-token, private-key, generic-api-key, or another rule id an importer names in its marker */
+                kind: string;
+                /**
+                 * @description importer: the importer redacted it on the member's machine, so the value never left it; server: the server found it in what it received, so the value reached baton (never stored) and the person should replace the secret
+                 * @enum {string}
+                 */
+                found_by: "importer" | "server";
+                /** @description The redactions of this rule in this record found by this side, over the record's payload and changelog */
+                count: number;
+            }[];
             /** @description The chain breaks the importer sent with createImport, in file order; the server keeps them as sent and refuses any record past a break */
             chain_breaks: {
                 file: string;

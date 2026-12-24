@@ -1975,6 +1975,14 @@ class ImportRecord(TypedDict):
     changelog: NotRequired[list[ImportRecordChangelogItem]]
 
 
+class ImportReportSecretsItem(TypedDict):
+    source_file: str
+    source_id: str
+    kind: str
+    found_by: Literal["importer", "server"]
+    count: int
+
+
 class ImportReportChainBreaksItem(TypedDict):
     file: str
     first_bad_line: int
@@ -2010,6 +2018,7 @@ class ImportReport(TypedDict):
     counts: dict[str, object]
     unmapped_identities: list[str]
     secrets_redacted: int
+    secrets: list[ImportReportSecretsItem]
     chain_breaks: list[ImportReportChainBreaksItem]
     older_than_retention: int
     unverified_audit_records: int
