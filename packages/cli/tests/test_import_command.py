@@ -197,6 +197,40 @@ def test_a_plan_imported_as_a_draft_is_reported_as_imported(baton: Baton, api: A
     assert "not imported: T-ihu5cyodam75: the item type spike-x is not registered" in out
 
 
+def _completed_with(api: ApiServer, counts: dict[str, dict[str, int]]) -> None:
+    api.answer("getMe", {"member": {"id": MEMBER, "display_name": "Ana Ruiz"}})
+    api.answer("createImport", {"id": IMPORT})
+    api.answer("getImport", {"id": IMPORT, "state": "open"})
+    api.answer("importBatch", {})
+    api.answer("completeImport", {"id": IMPORT, "state": "completed", "report": {"counts": counts}})
+
+
+def test_a_second_import_of_the_same_repository_reports_0_new_0_changed(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    """AC-116: A second import changes nothing: the report of a run whose every record is unchanged says "0 new,
+    0 changed"."""
+    _completed_with(api, {"item": {"unchanged": 4}, "plan": {"unchanged": 5}, "lesson": {"unchanged": 3}})
+
+    code, out, _ = baton("import", "devkit", str(handoff), "--yes")
+
+    assert code == 0
+    assert "0 new, 0 changed, 12 unchanged\n" in out
+
+
+def test_an_import_after_changes_reports_how_many_records_are_new_and_changed_over_every_kind(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    """R32.5: a run after changes imports only the changes, and its report adds them up over every kind."""
+    _completed_with(
+        api, {"item": {"created": 1, "updated": 2, "unchanged": 6}, "plan": {"updated": 1}, "lesson": {"skipped": 2}}
+    )
+
+    _, out, _ = baton("import", "devkit", str(handoff), "--yes")
+
+    assert "1 new, 3 changed, 6 unchanged\n" in out
+
+
 def test_an_import_off_a_terminal_without_yes_writes_nothing(baton: Baton, api: ApiServer, handoff: Path) -> None:
     code, _, err = baton("import", "devkit", str(handoff))
 

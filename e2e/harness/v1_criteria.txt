@@ -115,7 +115,7 @@ AC-112	open	A lesson is recalled by its anchor, at most once an hour
 AC-113	named	A repeat increments occurrences
 AC-114	open	Report and overview
 AC-115	named	[e2e] Import preserves ids and history
-AC-116	open	A second import changes nothing
+AC-116	named	A second import changes nothing
 AC-117	open	An unknown identity becomes a placeholder
 AC-118	named	The devkit audit chain is checked on import
 AC-119	named	A dry run writes nothing

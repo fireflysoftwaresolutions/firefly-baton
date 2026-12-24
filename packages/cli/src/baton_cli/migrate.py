@@ -83,6 +83,11 @@ def _plan_text(summary: Mapping[str, Any], mapped: Mapping[str, Mapping[str, str
     )
 
 
+_TOTALS = ("created", "updated", "unchanged")
+"""The counts the report adds up over every kind: a second import of the same repository says "0 new, 0 changed"
+(R32.5)."""
+
+
 def _report_text(outcome: Any) -> str:
     report: Mapping[str, Any] = outcome.report
     counts = render.fields(report, "counts")
@@ -96,12 +101,14 @@ def _report_text(outcome: Any) -> str:
         ]
         for kind in sorted(counts)
     ]
+    total = {key: sum(int(render.fields(counts, kind).get(key, 0) or 0) for kind in counts) for key in _TOTALS}
     lessons = render.fields(counts, "lesson")
     breaks = render.items(report, "chain_breaks")
     problems = render.items(report, "problems")
     return render.lines(
         f"{'Dry run of' if outcome.dry_run else 'Imported'} {outcome.import_id} in {outcome.batches} batches"
         + (": nothing was written." if outcome.dry_run else "."),
+        f"{total['created']} new, {total['updated']} changed, {total['unchanged']} unchanged",
         render.table(rows),
         *_lesson_lines(report, lessons),
         "unmapped identities (placeholder members an admin can merge): "
