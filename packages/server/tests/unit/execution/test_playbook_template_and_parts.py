@@ -19,6 +19,7 @@ from baton_server.execution.domain.procedures import (
     TemplateRequirements,
     exit_needs,
     joined_outcome,
+    without_approvers,
 )
 from baton_server.execution.domain.work import PinnedProcedure, ProgressRun, StepState
 from baton_server.shared.kernel.assignment import Holder
@@ -256,6 +257,16 @@ def test_a_built_in_pair_whose_roles_differ_needs_an_approval_by_each_role_and_c
     assert approval_details(run, last, StepFacts()) == [f"1 approval by {first}", f"1 approval by {second}"]
     assert approval_details(run, last, StepFacts(approvals=((first, 1),))) == [f"1 approval by {second}"]
     assert approval_details(run, last, StepFacts(approvals=((first, 1), (second, 1)))) == []
+
+
+def test_only_the_approval_of_a_role_nobody_may_give_says_so_in_the_needs() -> None:
+    found = procedure("data-analysis").joined(template("deliverable"))
+    last = next(step for step in found.steps if step.ends)
+    marked = without_approvers(exit_needs(run_of(found), last, StepFacts(), attested=True), {"maintainer"})
+    assert [need.detail for need in marked if need.type == "approval"] == [
+        "1 approval by requester",
+        "1 approval by maintainer: no member can give it now",
+    ]
 
 
 # -- one instance per part ------------------------------------------------------------------------------------------
