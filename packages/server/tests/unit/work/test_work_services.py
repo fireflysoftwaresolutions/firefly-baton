@@ -533,6 +533,56 @@ async def test_a_team_assignment_reaches_every_team_member_with_one_group(harnes
     assert team_notice["ref"] == human_id
 
 
+NOBODY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f0f0")  # no member, team or agent of the organization
+
+UNKNOWN_ASSIGNEES = pytest.mark.parametrize(
+    ("field", "pointer", "message"),
+    [
+        ("assignee_member_id", "/assignee_member", "unknown member"),
+        ("assignee_team_id", "/assignee_team", "unknown team"),
+        ("assignee_agent_id", "/assignee_agent", "unknown agent"),
+    ],
+)
+
+
+@UNKNOWN_ASSIGNEES
+async def test_an_unknown_assignee_of_a_new_item_is_refused_at_the_field_that_names_it(
+    harness: Harness, field: str, pointer: str, message: str
+) -> None:
+    assignee: dict[str, Any] = {field: NOBODY}
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.new(by=ANA, **assignee)
+    assert refused.value.extensions["errors"] == [{"pointer": pointer, "message": message}]
+
+
+@UNKNOWN_ASSIGNEES
+async def test_an_unknown_assignee_of_an_item_update_is_refused_at_the_field_that_names_it(
+    harness: Harness, field: str, pointer: str, message: str
+) -> None:
+    human_id = await harness.new(by=ANA)
+    assignee: dict[str, Any] = {field: NOBODY}
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.service.update_item(principal(ANA), human_id, ItemUpdate(**assignee), based_on=1, reason=None)
+    assert refused.value.extensions["errors"] == [{"pointer": pointer, "message": message}]
+
+
+@pytest.mark.parametrize(
+    ("holder", "pointer", "message"),
+    [
+        (AssigneeSpec(member_id=NOBODY), "/member", "unknown member"),
+        (AssigneeSpec(team_id=NOBODY), "/team", "unknown team"),
+        (AssigneeSpec(agent_id=NOBODY), "/agent", "unknown agent"),
+    ],
+)
+async def test_an_unknown_responsible_of_an_assignment_change_is_refused_at_the_holders_field(
+    harness: Harness, holder: AssigneeSpec, pointer: str, message: str
+) -> None:
+    human_id = await harness.new(by=ANA)
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.service.assign_item(principal(ANA), human_id, RoleChange(responsible=holder), based_on=None)
+    assert refused.value.extensions["errors"] == [{"pointer": pointer, "message": message}]
+
+
 # Changelog ---------------------------------------------------------------------------------------------------------
 
 

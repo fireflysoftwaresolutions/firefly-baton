@@ -244,7 +244,7 @@ class ItemUpdate:
             return UNCHANGED
         for name, value in given:
             if isinstance(value, uuid.UUID):
-                return AssigneeSpec(**{f"{name}_id": value})
+                return AssigneeSpec(**{f"{name}_id": value}, pointer=f"/assignee_{name}")
         return None
 
 
@@ -2254,11 +2254,11 @@ def _holder_of(payload: Mapping[str, Any], side: str) -> Holder | None:
 def _first_spec(agent: uuid.UUID | None, team: uuid.UUID | None, member: uuid.UUID | None) -> AssigneeSpec | None:
     """The deprecated assignee fields of a new item as one responsible: an agent, else a team, else a member."""
     if agent is not None:
-        return AssigneeSpec(agent_id=agent)
+        return AssigneeSpec(agent_id=agent, pointer="/assignee_agent")
     if team is not None:
-        return AssigneeSpec(team_id=team)
+        return AssigneeSpec(team_id=team, pointer="/assignee_team")
     if member is not None:
-        return AssigneeSpec(member_id=member)
+        return AssigneeSpec(member_id=member, pointer="/assignee_member")
     return None
 
 

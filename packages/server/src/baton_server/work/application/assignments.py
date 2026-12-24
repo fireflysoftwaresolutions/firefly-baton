@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pyfly.container import service
 
@@ -49,11 +49,15 @@ VIEWER_ROLE = "viewer"
 
 @dataclass(frozen=True, slots=True)
 class AssigneeSpec:
-    """Exactly one holder a request names (openapi ``AssigneeWrite``); items take no lane."""
+    """Exactly one holder a request names (openapi ``AssigneeWrite``); items take no lane. ``pointer``: where the
+    request named it, when its contract names the holder in a field of its own (``createWorkItem``'s
+    ``assignee_member``); otherwise an unknown holder is refused at ``/member``, ``/team`` or ``/agent``. It is no part
+    of the holder: two specs of one holder are equal."""
 
     member_id: uuid.UUID | None = None
     team_id: uuid.UUID | None = None
     agent_id: uuid.UUID | None = None
+    pointer: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if sum(value is not None for value in (self.member_id, self.team_id, self.agent_id)) != 1:
@@ -258,7 +262,7 @@ class ItemAssignments:
             elif spec.agent_id is not None:
                 agent = agents.get(spec.agent_id)
                 if agent is None:
-                    raise ValidationFailed("No such agent.", errors=[("/agent", "unknown agent")])
+                    raise ValidationFailed("No such agent.", errors=[(spec.pointer or "/agent", "unknown agent")])
                 holders[spec] = Holder.agent(agent.id, person=agent.member_id)
         return holders
 
@@ -274,9 +278,9 @@ class ItemAssignments:
     ) -> dict[AssigneeSpec, Candidate]:
         holders = await self.holders(org_id, specs)
         teams = await self._directory.team_names(org_id, {h.team_id for h in holders.values() if h.team_id})
-        for holder in holders.values():
+        for spec, holder in holders.items():
             if holder.kind is HolderKind.TEAM and holder.team_id not in teams:
-                raise ValidationFailed("No such team.", errors=[("/team", "unknown team")])
+                raise ValidationFailed("No such team.", errors=[(spec.pointer or "/team", "unknown team")])
         people = {h.member_id for h in holders.values() if h.member_id is not None}
         known = await self._directory.members(org_id, people)
         working = await self._may_work(org_id, project_id, people)
@@ -292,7 +296,7 @@ class ItemAssignments:
             person = holder.member_id
             summary = known.get(person) if person is not None else None
             if holder.kind is HolderKind.PERSON and summary is None:
-                raise ValidationFailed("No such member.", errors=[("/member", "unknown member")])
+                raise ValidationFailed("No such member.", errors=[(spec.pointer or "/member", "unknown member")])
             agent = agents.get(holder.agent_id) if holder.agent_id is not None else None
             open_units, capacity = load if spec == responsible else (None, None)
             candidates[spec] = Candidate(
