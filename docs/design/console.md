@@ -787,9 +787,10 @@ started 09:58. Variants:
 | Connector (R38.6) | Ana Ruiz · Claude in claude.ai |
 | Cloud session | Ben Okafor · Claude Code on the web |
 | A person directly | Lea Park · in the console |
-| Service account on behalf of | forge, for Ana Ruiz |
+| Service account on behalf of | forge, for Ana Ruiz; one that acts for no member: forge |
+| A lane of a session, a sub-agent (D965) | Ben Okafor · Claude Code on ben-xps (lane review): its session's line, then the lane's label |
 | Your other session (R6.4) | Your other session · Codex on ana-mbp, started 10:02 |
-| Erased member (R9.10) | Former member 7 |
+| Erased member (R9.10) | Former member 7; with its agent, Former member 7 · Claude Code; on a device, by the name erasure gave it, Former member 7 · Claude Code on former device 3 |
 | Self-approval in a one-member organization (R33.8) | Ana Ruiz · self-approved (one-member organization) |
 | Chat or Cowork through the connector | Ben Okafor · Claude Cowork |
 | Chat agent labelled only with its product's name (D284) | Ana Ruiz · Claude in claude.ai, never Ana Ruiz · Claude |
@@ -797,6 +798,15 @@ started 09:58. Variants:
 | Watched save that a session reported or holds a claim on | Ben Okafor · Codex on ben-xps, watched folder (it holds a claim on `drafts/**`) |
 | Watched save while an office app had the file open | Ana Ruiz · Word or an agent driving it on ana-mbp, watched folder |
 | Watched change by a sync client | OneDrive on ana-mbp, watched folder: the file's details changed, not its contents |
+
+**On a phone and with long names.** The line wraps and is never cut, except a lane's label. It breaks between the
+person and the agent, never inside a name that fits a row: below 760 px **Ben Okafor ·** ends the first row and the
+device icon with **Claude Code on ben-xps (lane review)** fills the second; a line that fits one row, **Ana Ruiz ·
+Claude Code on ana-mbp**, stays on one. A lane's label longer than 32 characters cuts with an ellipsis, **(lane Review
+the ledger export pagin…)**, and reads whole in its tooltip, the line's accessible name and the session sheet's
+**Sub-agents**; uncut, a 90-character label pushes the agent to a row of its own and the time after the line to a
+third row that starts with its comma (`VC-iiesv1177sq1`). What follows the line, such as a change's time, keeps to its
+last row: no row starts with a comma or a dot.
 
 One agent has one name on every screen: My work, Live, Who does what, People on this plan, the trace, the inbox and
 the live board all name a chat agent the same way, by its own label (**Claude Cowork**) or, when the label is empty
@@ -1688,10 +1698,14 @@ and the console remembers the last view per browser, as Live does. History is wh
 shows only now, Work shows who is responsible, and a standup is a day that has happened, read per person.
 **Reads:** `GET /v1/reports/standup` with `since` (the day's start), `as_of` (the next day's start, for a day that has
 ended; none for today), `project`, `tz` (the project's time zone from Project settings, General; the reader's with
-All projects) and `member` (the Person filter); `format=markdown` for **Copy as Markdown**. The report carries ids
-only, so the console names each one from its record (`GET /v1/items/{id}`, `GET /v1/results/{id}`,
-`GET /v1/handoffs/{id}`), each id once per page, six at a time; a `titles` map on `StandupReport` would save those
-reads (the Software architect's call). **Acts:** none; it changes nothing.
+All projects) and `member` (the Person filter); `format=markdown` for **Copy as Markdown**. One read names the whole
+day (D937, D946): the report's `titles` map gives each item, result and handoff it lists its title and the facts
+Detail shows (an item's type and state, a result's kind, a handoff's state and its two parties), as they stood at the
+report's moment, so the console reads no record one by one. Type names and icons come from the organization's item
+types (`GET /v1/item-types?hidden=true`, read once, as Work reads them), and project names from the projects the
+sidebar lists. A server older than the map sends no `titles`: the console then names each id from its record
+(`GET /v1/items/{id}`, `GET /v1/results/{id}`, `GET /v1/handoffs/{id}`, each with the report's `as_of`), each id once
+per page, six at a time. **Acts:** none; it changes nothing.
 
 ```text
 EU fee launch
@@ -1700,28 +1714,28 @@ History                                         [‹] [Fri, Dec 18 ▾] [›]   
 [ Results | Standup ]
 
 ┌ (AR) Ana Ruiz   Payments team, research ─────────────────────────────────────────────────────────────────────┐
-│ Closed     ▯ Desk research                                               Research · EU fee benchmarks          │
-│ Started    ▯ EU fee benchmarks                                           Research · EU fee benchmarks          │
+│ Closed     ▯ Desk research                                               Research                              │
+│ Started    ▯ EU fee benchmarks                                           Research                              │
 │ Handoffs   ✉ Fact check of DE fees, to Ben Okafor                        (✓ Accepted)                          │
 │ Notes      “Desk research done: 14 entries in EU fee benchmarks,         Claude in claude.ai · 17:05           │
 │            version 3. Next: fact checks for DE and FR.”                                                        │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (BO) Ben Okafor   Payments team, data analysis ──────────────────────────────────────────────────────────────┐
-│ Started    ⛁ EU fee volumes                                              Data analysis · sales.orders          │
-│            ⛁ Volume check for NL                                         Data analysis · sales.orders          │
+│ Started    ⛁ EU fee volumes                                              Data analysis                         │
+│            ⛁ Volume check for NL                                         Data analysis                         │
 │ Results    ⛁ sales.orders, version 11                                    Dataset version                       │
 │ Notes      “Loaded sales.orders v11; the EU volumes run on the new       Codex on ben-xps · 16:40              │
 │            partitions. Next: the NL volume check.”                                                             │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (CL) Cara Lind   Ledger team, software ──────────────────────────────────────────────────────────────────────┐
-│ Started    ⑂ Fee caps API docs                                           Feature · acme/fee-engine             │
+│ Started    ⑂ Fee caps API docs                                           Feature                               │
 │ Blocked    ⑂ Cap EU fees in the fee engine                               (⊘ Blocked)                           │
 │ Notes      “The DE cap rule is written; blocked until the fee caps       Claude Code on the web · 18:10        │
 │            API docs are reviewed.”  4b1c2d9                                                                    │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (LP) Lea Park (you)   Payments lead, writing ────────────────────────────────────────────────────────────────┐
-│ Closed     ▥ 1 Summary                                                   Writing · EU fee report.docx          │
-│ Started    ▥ 3 Fees by country                                           Writing · EU fee report.docx          │
+│ Closed     ▥ 1 Summary                                                   Writing                               │
+│ Started    ▥ 3 Fees by country                                           Writing                               │
 │ Results    ▥ EU fee report.docx, version 3                               Document version                      │
 │ Notes      “Summary approved; drafting 3 Fees by country from the DE     Claude Cowork · 15:20                 │
 │            and FR findings.”                                                                                   │
@@ -1756,13 +1770,17 @@ History                                         [‹] [Fri, Dec 18 ▾] [›]   
   (the Inside Is Smaller Rule). The groups come in the report's order, the order of `baton standup` and of
   the Markdown, so all four forms list the same items in the same order (AC-501); a group with nothing is left out:
   1. **Closed**, **Started**, **Blocked**: each item by its type icon and title, a link to the item, never its id
-     alone; Detail gives the type and where the work lives (**Research · EU fee benchmarks**, **Writing · EU fee
-     report.docx**); a blocked item shows the **Blocked** state chip instead.
+     alone; Detail gives the item's type by its name (**Research**, **Writing**), and with All projects the project
+     after it (**Research · EU fee launch**): no item carries where its work lives, so Detail never guesses a place;
+     a blocked item shows the **Blocked** state chip instead.
   2. **Results**: each by its name as Results lists it (**sales.orders, version 11**, **DE fees, finding**, **Commit
      7e8f9a0, fee caps API docs**), a link to its trace; Detail gives its kind (**Dataset version**).
   3. **Handoffs**: **Fact check of DE fees, to Ben Okafor** (one the person received reads **…, from Ana Ruiz**),
-     a link to the handoff in the Inbox for its two parties, plain text for anyone else; Detail gives its state chip
-     now (**Accepted**, **Pending**, **Declined**, **Expired**).
+     a link to the handoff in the Inbox for its two parties, plain text for anyone else; one that carries no item the
+     reader may read is named by its parties (**Handoff from Ana Ruiz to Ben Okafor**). Detail gives its state chip
+     as it stood at the end of the chosen day, never now (**Proposed**, **Seen**, **Accepted**, **Declined**,
+     **Expired**, **Withdrawn**): Friday's standup shows a handoff Ben accepted on Monday morning as **Proposed**, and
+     today's shows each as it stands.
   4. **Notes**: each session line, the line a session leaves when it ends, as authored text in quotes with its place
      under it in caption type (**Pricing › EU fee report.docx**); its commits after the text, in code type, each a link
      to its trace, three at most and **and 2 more**; Detail gives the agent and the time (**Claude in claude.ai ·
@@ -1794,10 +1812,10 @@ Dec 18; Cap EU fees in the fee engine is blocked
 │ Payments team, research             │
 │ Closed                              │
 │ ▯ Desk research                     │
-│   Research · EU fee benchmarks      │
+│   Research                          │
 │ Started                             │
 │ ▯ EU fee benchmarks                 │
-│   Research · EU fee benchmarks      │
+│   Research                          │
 │ Notes                               │
 │ “Desk research done: 14 entries in  │
 │ EU fee benchmarks, version 3. …”    │
@@ -1810,8 +1828,10 @@ Dec 18; Cap EU fees in the fee engine is blocked
 | Full | As above |
 | Payments, Wed, Dec 23 (AC-501) | The same cards for the software project: Ana's **Notes** line of Claude Code on ana-mbp carries `c3d4e5f` as a link to its trace; **Copy as Markdown** gives the items `baton standup --markdown` writes for Dec 23, in the same order |
 | Loading | Context **Loading the standup for Fri, Dec 18…** (the polite status); two person cards in the skeleton tone at their real size, `aria-busy` and inert |
-| Names still loading | The cards and their groups show; a title not named yet is a skeleton bar of its row's width; nothing moves when it arrives |
-| A name could not load | That row reads **Item DOC-ii8w0bz1ksqe could not load.** with **Retry**; the rest of the card stays |
+| An id the titles map does not name | An item, result or handoff the reader may not open now, or one deleted since: the row shows its id as it is in code type, `DOC-ii8w0bz1ksqe`, not a link, and Detail reads **Not open to you, or removed**; the rest of the card stays |
+| Type names not loaded yet | The rows show with their titles; Detail is a skeleton bar of its width until the item types arrive; nothing moves when they do. If they cannot load, Detail shows the type's key as it is (**research**) |
+| A server without the titles map: names still loading | The cards and their groups show; a title not named yet is a skeleton bar of its row's width; nothing moves when it arrives |
+| A server without the titles map: a name could not load | That row reads **Item DOC-ii8w0bz1ksqe could not load.** with **Retry**; the rest of the card stays |
 | Empty: nothing that day | Context **Nothing was recorded in EU fee launch on Sun, Dec 20**; under it, **What fills the standup**: **A person appears here when they or their agents close, start or block an item, record a result, hand work over, or end a session with a note in EU fee launch.** with **Show Fri, Dec 18** (the previous weekday) |
 | Empty: today, nothing yet | Context **Nothing recorded in EU fee launch today, so far**; the same text, with **Show Fri, Dec 18** |
 | Filters match nothing | Context **Nobody matches these filters on Fri, Dec 18**; **Tom Nguyen recorded nothing in EU fee launch that day.** with **Clear filters** |
@@ -1825,7 +1845,7 @@ Dec 18; Cap EU fees in the fee engine is blocked
 Keyboard and screen reader: the day control is a group named **Day** (Previous day, the day button, Next day); the
 popover's input, quick picks and **Show this day** follow in that order. Each person is a `<section>` named by its
 `h3`; its body is a description list (`dl`), each group word a `dt` and each entry a `dd` holding its link and its
-detail, so a screen reader hears **Closed, Desk research, Research, EU fee benchmarks**. Every link and **Show all**
+detail, so a screen reader hears **Closed, Desk research, Research**. Every link and **Show all**
 is in reading order; there are no row buttons. A new day loads with the context line as its one polite announcement,
 and focus stays on the control that changed it.
 
