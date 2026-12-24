@@ -10,6 +10,7 @@ import {
   Rows,
   Sheet,
   Skeleton,
+  StateChip,
   Time,
   Toasts,
   chipFor,
@@ -54,7 +55,7 @@ interface SentRow {
  */
 @Component({
   selector: 'bt-inbox-page',
-  imports: [Banner, Icon, InboxDetail, InboxItemRow, PageHead, RouterLink, Rows, Sheet, Skeleton, Time],
+  imports: [Banner, Icon, InboxDetail, InboxItemRow, PageHead, RouterLink, Rows, Sheet, Skeleton, StateChip, Time],
   templateUrl: './inbox.html',
   styleUrl: './inbox.css',
   // The rows are plain links (keyboard and middle-click work as links); a plain click opens the item in place.
@@ -78,7 +79,7 @@ export class InboxPage {
   private readonly injector = inject(Injector);
   /** Set when this page opens after the last answer: the list takes focus once it loads. */
   private focusList = this.router.currentNavigation()?.extras.state?.[FOCUS_LIST] === true;
-  private readonly detail = viewChild(InboxDetail);
+  protected readonly detail = viewChild(InboxDetail);
 
   protected readonly items = signal<readonly InboxItem[] | null>(null);
   protected readonly done = signal<readonly InboxItem[] | null>(null);
@@ -128,10 +129,12 @@ export class InboxPage {
     }
   });
   protected readonly chip = (kind: string, state: string) => chipFor(kind, state);
-  /** The sheet's title: the kind of the open item as its row names it. */
+  /** The sheet's title: the open item's one heading once it has loaded, else the kind as its row names it. */
   protected readonly sheetTitle = computed(() => {
     const selection = this.selection();
     if (!selection) return 'Inbox item';
+    const title = this.detail()?.title();
+    if (title) return title;
     if (selection.kind === 'sent-handoff') return 'Handoff you sent';
     if (selection.kind === 'sent-request') return 'Request you sent';
     const facts = this.facts().get(selection.item.id);

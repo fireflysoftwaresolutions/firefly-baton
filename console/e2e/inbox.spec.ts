@@ -7,7 +7,10 @@ test.describe('Inbox', () => {
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
-    await expect(detail.getByRole('heading', {name: 'Handoff from Lea Park'})).toBeVisible();
+    // One heading, the sheet's title, with the Seen chip beside it: never Handoff and Handoff from Lea Park.
+    await expect(detail.getByRole('heading', {level: 2})).toHaveText(['Handoff from Lea Park']);
+    await expect(detail.locator('.sheet-head')).toContainText('Seen');
+    await expect(detail.locator('.sub')).toContainText(/\(in \d+ h\)\. Lea sees that you opened it\./);
     const carries = detail.locator('.carries');
     await expect(carries).toContainText('EU fee study.docx › Market sizing/Europe');
     await expect(carries).toContainText('Question: eu-fees-de');
@@ -70,7 +73,7 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
     // The sheet moves on to the next item that waits (D167), its heading focused so a screen reader names it.
     await expect(page).toHaveURL(/\/inbox\/inb_approval$/);
-    await expect(detail.locator('#detail-title')).toBeFocused();
+    await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 
   test('declines a handoff with a reason and says where the claims go', async ({page, world}) => {
@@ -121,7 +124,7 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Declined.'})).toHaveText('Declined. Ana Ruiz sees your reason in the inbox.');
     // The next item of Waiting for you in the server's order: the lessons request, which waits like any ask.
     await expect(page).toHaveURL(/\/inbox\/inb_lessons$/);
-    await expect(detail.locator('#detail-title')).toBeFocused();
+    await expect(detail.locator('.sheet-head h2')).toBeFocused();
     await expect(page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link[href="/inbox/inb_eu_take"]')).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });

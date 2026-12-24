@@ -11,7 +11,6 @@ import {
   READER_TIME_ZONE,
   ReasonDialog,
   type ReasonDialogResult,
-  StateChip,
   Time,
   Toasts,
   absoluteTime,
@@ -96,7 +95,7 @@ function selectionKey(selection: InboxSelection): string {
 
 @Component({
   selector: 'bt-inbox-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StateChip, StepApproval, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StepApproval, Time],
   templateUrl: './inbox-detail.html',
   styleUrl: './inbox-detail.css',
 })
@@ -113,7 +112,6 @@ export class InboxDetail {
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
-  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly declineDialog = viewChild<ReasonDialog>('declineDialog');
   private readonly withdrawDialog = viewChild<ReasonDialog>('withdrawDialog');
   private readonly rejectDialog = viewChild<ReasonDialog>('rejectDialog');
@@ -249,6 +247,61 @@ export class InboxDetail {
   private shownKey: string | null = null;
 
   private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  /** The one heading of the open item, which the sheet's header shows (console.md, Inbox): never the kind twice. */
+  readonly title = computed((): string | null => {
+    const loaded = this.loaded();
+    if (!loaded) return null;
+    switch (loaded.kind) {
+      case 'handoff':
+        return loaded.mine ? `Handoff from ${this.senderName()}` : `Your handoff to ${this.receiverName()}`;
+      case 'request': {
+        const asker = loaded.request.from.member?.display_name ?? 'Someone';
+        if (loaded.plan) return `Approve ${loaded.plan.version ? `version ${loaded.plan.version} of ` : ''}${loaded.plan.id}?`;
+        if (loaded.claim) return `${loaded.mine ? `${asker} asks for` : 'You asked for'} ${claimPattern(loaded.claim)}`;
+        if (loaded.mine) return loaded.request.kind === 'review' ? 'Review for you' : 'Question for you';
+        return `Your request to ${loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone'}`;
+      }
+      case 'take':
+        return loaded.mine ? `${loaded.request.from.member?.display_name ?? 'Someone'} asks to take ${loaded.work.title}` : `You asked to take ${loaded.work.title}`;
+      case 'decision':
+        return 'Decision for you';
+      case 'approval':
+        return `Approve ${this.resultName(loaded.result)}?`;
+      case 'step-approval':
+        return `Approve ${stepOfRun(loaded.step, loaded.run)}?`;
+      case 'team':
+        return loaded.item.kind === 'team_assignment' ? 'Team assignment' : 'Delegated item';
+      case 'notice':
+        return this.noticeTitle(loaded.item);
+    }
+  });
+  /** The state chips beside the title: the record's state, and a result's source. */
+  readonly titleChips = computed((): readonly {readonly group: string; readonly state: string; readonly label?: string}[] => {
+    const loaded = this.loaded();
+    if (!loaded) return [];
+    const chip = (kind: string, state: string | null | undefined) => {
+      const found = chipFor(kind, state);
+      return found ? [{group: found.group, state: found.state}] : [];
+    };
+    switch (loaded.kind) {
+      case 'handoff':
+        return chip('handoff', loaded.handoff.state);
+      case 'request':
+      case 'take':
+        return chip('request', loaded.request.state);
+      case 'decision':
+        return loaded.decision.state === 'open' ? [{group: 'requests', state: 'open'}] : [{group: 'requests', state: 'answered', label: loaded.decision.state === 'taken' ? 'Decided' : 'Withdrawn'}];
+      case 'approval':
+        return [...chip('result', loaded.result.state), {group: 'sources', state: loaded.result.unattributed ? 'unattributed' : loaded.result.source}];
+      case 'step-approval':
+        return [{group: 'steps', state: loaded.step.state}];
+      default:
+        return [];
+    }
+  });
+
   /** The heading should take focus once the record the detail shows next has loaded. */
   private focusPending = false;
 
@@ -262,10 +315,11 @@ export class InboxDetail {
   }
 
   private flushFocus(): void {
-    const heading = this.heading();
+    // The item's heading is its sheet's title.
+    const heading = this.host.nativeElement.closest('dialog')?.querySelector<HTMLElement>('.sheet-head h2');
     if (!this.focusPending || !heading || !this.loaded()) return;
     this.focusPending = false;
-    heading.nativeElement.focus();
+    heading.focus();
   }
 
   protected async load(selection: InboxSelection, quiet = false): Promise<void> {

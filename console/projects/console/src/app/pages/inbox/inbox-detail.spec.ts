@@ -1,4 +1,4 @@
-import {Component, signal} from '@angular/core';
+import {Component, signal, viewChild} from '@angular/core';
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
@@ -47,6 +47,8 @@ const claudeAi: Session = session({
 @Component({imports: [InboxDetail, ToastOutlet], template: `<bt-inbox-detail [selection]="selection()" (answered)="answered.set($event)" /><bt-toasts />`})
 class Host {
   readonly selection = signal<InboxSelection>({kind: 'sent-handoff', id: 'hof_rollout'});
+  /** The detail, whose one heading the inbox's sheet shows as its title. */
+  readonly detail = viewChild.required(InboxDetail);
   /** The toast of an answer the page moves on from (D167). */
   readonly answered = signal<string | null>(null);
 }
@@ -122,7 +124,7 @@ describe('InboxDetail', () => {
     const posts: {url: string; body: unknown}[] = [];
     await serveTake(fixture, posts);
     const element = fixture.nativeElement as HTMLElement;
-    expect(visibleText(element.querySelector('#detail-title'))).toBe('Ana Ruiz asks to take Source review for FR fees');
+    expect(fixture.componentInstance.detail().title()).toBe('Ana Ruiz asks to take Source review for FR fees');
     const facts = [...element.querySelectorAll('.facts dt, .facts dd')].map((cell) => visibleText(cell));
     expect(facts).toEqual(['The work', 'Source review for FR fees', 'Ana’s load', '4 of 5 open, 5 after this', 'Who decides', 'You own its plan']);
     expect(element.querySelector('.facts a')?.getAttribute('href')).toBe('/items/RS-ii8w0b7qnv5c');
@@ -329,7 +331,7 @@ describe('InboxDetail, a run step’s approval', () => {
     const posts: {url: string; body: unknown}[] = [];
     await serveStep(fixture, posts);
     const element = fixture.nativeElement as HTMLElement;
-    expect(visibleText(element.querySelector('#detail-title'))).toBe('Approve step 8 of EU fee benchmarks?');
+    expect(fixture.componentInstance.detail().title()).toBe('Approve step 8 of EU fee benchmarks?');
     expect(visibleText(element.querySelector('bt-step-approval .sub'))).toBe('Review and approve · Market and desk research, version 1 · Open the run at step 8');
     const lines = ['.marks-banner', 'fieldset.evidence'].map((selector) => visibleText(element.querySelector(selector)));
     expect(lines).toEqual(['Uses 1 finding whose source changed: DE fees.', expect.stringContaining('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed')]);

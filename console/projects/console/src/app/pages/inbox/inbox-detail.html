@@ -5,25 +5,14 @@
 } @else if (loaded(); as loaded) {
   @switch (loaded.kind) {
     @case ('handoff') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">
-            {{ loaded.mine ? 'Handoff from ' + senderName() : 'Your handoff to ' + receiverName() }}
-          </h2>
-          @if (chip('handoff', loaded.handoff.state); as state) {
-            <bt-state-chip [group]="state.group" [state]="state.state" />
-          }
-        </div>
+      <section class="detail">
         <p class="sub">
           @if (loaded.handoff.receiver.team) {
             To the {{ teamName(loaded.handoff.receiver.team.name) }}. The first to accept takes it.
           } @else {
             To {{ receiverName() }}
           }
-          · sent <bt-time [at]="loaded.handoff.created_at" /> · expires <bt-time [at]="loaded.handoff.expires_at.at" [relative]="true" />
-          @if (loaded.mine && loaded.handoff.state === 'acknowledged') {
-            . {{ firstName(senderName()) }} sees that you opened it.
-          }
+          · sent <bt-time [at]="loaded.handoff.created_at" /> · expires <bt-time [at]="loaded.handoff.expires_at.at" [relative]="true" />@if (loaded.mine && loaded.handoff.state === 'acknowledged') {. {{ firstName(senderName()) }} sees that you opened it.}
         </p>
         @if (loaded.handoff.state === 'expired') {
           <bt-banner tone="info">This handoff expired at {{ time(loaded.handoff.expires_at.at) }}. Its claims went back to {{ senderName() }}.</bt-banner>
@@ -120,21 +109,7 @@
       </bt-reason-dialog>
     }
     @case ('request') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">
-            @if (loaded.plan; as plan) {
-              Approve {{ plan.version ? 'version ' + plan.version + ' of ' : '' }}<code>{{ plan.id }}</code>?
-            } @else if (loaded.claim) {
-              {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks for ' : 'You asked for ' }}@if (claimIsKey(loaded.claim)) {<code>{{ claimPattern(loaded.claim) }}</code>} @else {{{ claimPattern(loaded.claim) }}}
-            } @else {
-              {{ loaded.mine ? (loaded.request.kind === 'review' ? 'Review for you' : 'Question for you') : 'Your request to ' + (loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone') }}
-            }
-          </h2>
-          @if (chip('request', loaded.request.state); as state) {
-            <bt-state-chip [group]="state.group" [state]="state.state" />
-          }
-        </div>
+      <section class="detail">
         <p class="sub">
           {{ loaded.request.kind === 'handoff' ? 'Handoff request' : loaded.plan ? 'Approval request' : loaded.request.kind === 'review' ? 'Review request' : 'Question' }} ·
           {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
@@ -252,15 +227,7 @@
       }
     }
     @case ('take') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">
-            {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks to take ' + loaded.work.title : 'You asked to take ' + loaded.work.title }}
-          </h2>
-          @if (chip('request', loaded.request.state); as state) {
-            <bt-state-chip [group]="state.group" [state]="state.state" />
-          }
-        </div>
+      <section class="detail">
         <p class="sub">
           Request to take · {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
           sent <bt-time [at]="loaded.request.created_at" /> · open until <bt-time [at]="loaded.request.due_at" />
@@ -336,15 +303,7 @@
       </bt-reason-dialog>
     }
     @case ('decision') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">Decision for you</h2>
-          @if (loaded.decision.state === 'open') {
-            <bt-state-chip group="requests" state="open" />
-          } @else {
-            <bt-state-chip group="requests" state="answered" [label]="loaded.decision.state === 'taken' ? 'Decided' : 'Withdrawn'" />
-          }
-        </div>
+      <section class="detail">
         <p class="sub">
           Asked by <bdi>{{ loaded.decision.question.author?.display_name ?? 'someone' }}</bdi> · <bt-time [at]="loaded.decision.created_at" />{{ loaded.decision.run ? ' · its run waits on it' : '' }}
         </p>
@@ -381,14 +340,7 @@
       </section>
     }
     @case ('approval') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">Approve {{ resultName(loaded.result) }}?</h2>
-          @if (chip('result', loaded.result.state); as state) {
-            <bt-state-chip [group]="state.group" [state]="state.state" />
-          }
-          <bt-state-chip group="sources" [state]="loaded.result.unattributed ? 'unattributed' : loaded.result.source" />
-        </div>
+      <section class="detail">
         @if (loaded.result.attribution; as attribution) {
           <p class="sub">Produced by <bt-attribution [chain]="attribution" />{{ loaded.result.details.branch ? ' · on ' : '' }}@if (loaded.result.details.branch; as branch) {<code>{{ branch }}</code>}</p>
         }
@@ -433,11 +385,7 @@
       </bt-reason-dialog>
     }
     @case ('step-approval') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head">
-          <h2 #heading id="detail-title" tabindex="-1">Approve {{ stepOfRun(loaded.step, loaded.run) }}?</h2>
-          <bt-state-chip group="steps" [state]="loaded.step.state" />
-        </div>
+      <section class="detail">
         @if (!loaded.request || loaded.request.state !== 'open') {
           <bt-banner tone="info">Step {{ loaded.step.number }} no longer waits for this approval.</bt-banner>
         }
@@ -471,8 +419,7 @@
       </bt-reason-dialog>
     }
     @case ('team') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head"><h2 #heading id="detail-title" tabindex="-1">{{ loaded.item.kind === 'team_assignment' ? 'Team assignment' : 'Delegated item' }}</h2></div>
+      <section class="detail">
         <p dir="auto">{{ loaded.item.summary }}</p>
         <p class="sub"><code>{{ loaded.item.ref }}</code> {{ loaded.title ?? '' }}</p>
         @if (loaded.item.taken_by; as taker) {
@@ -491,8 +438,7 @@
       </section>
     }
     @case ('notice') {
-      <section class="detail" aria-labelledby="detail-title">
-        <div class="head"><h2 #heading id="detail-title" tabindex="-1">{{ noticeTitle(loaded.item) }}</h2></div>
+      <section class="detail">
         <p dir="auto">{{ loaded.item.summary }}</p>
         <p class="sub"><bt-time [at]="loaded.item.created_at" [relative]="true" /></p>
         @if (actionError(); as error) {
