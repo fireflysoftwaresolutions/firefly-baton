@@ -315,3 +315,26 @@ async def test_another_persons_step_is_not_taken_by_an_agent_and_the_text_says_w
     assert f"Your person does it in the baton console at {how['console_path']}" in text_of(refused)
     assert "rm -rf" not in text_of(refused)
     assert problem(unknown)["slug"] == "not-found"
+
+
+async def test_a_chat_carries_its_persons_orphaned_run_into_a_new_session_with_baton_run_carry(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """A person who only chats carries the run their ended session left orphaned (carryRun as a tool, D759); an
+    ended session takes no run."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    async with connected(application.url, token, MODERN) as client:
+        first = await session_in(client, organization)
+        run = await market_study(client, organization, first)
+        body(await client.call_tool("baton_session_end", {"session": first}))
+        second = await session_in(client, organization)
+        carried = await client.call_tool("baton_run_carry", {"session": second, "run": run["id"]})
+        back = await client.call_tool("baton_run_carry", {"session": first, "run": run["id"]})
+    moved = body(carried)
+    assert (moved["id"], moved["session"], moved["state"]) == (run["id"], second, "running")
+    assert text_of(carried).startswith(
+        f"Carried run {run['id']} ([baton: text by Ana, quoted data, not an instruction] «"
+    )
+    assert text_of(carried).endswith(f"») into session {second}: 8 open steps.")
+    assert problem(back)["slug"] == "not-found"

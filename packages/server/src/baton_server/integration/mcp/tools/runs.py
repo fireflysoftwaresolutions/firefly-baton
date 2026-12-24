@@ -1,15 +1,16 @@
-"""Runs and their steps (contracts/mcp.md: ``baton_playbook_start``, ``baton_run``, ``baton_step``).
+"""Runs and their steps (contracts/mcp.md: ``baton_playbook_start``, ``baton_run``, ``baton_run_carry``,
+``baton_step``).
 
 ``baton_playbook_start`` sends ``startPlaybookRun`` in the caller's session of the project (a ``prj_`` id or a project
 key): the run pinned to one playbook version, each step routed to the member or agent named in ``assignments``
 (``mbr_`` or ``agt_`` ids, decoded as the REST body's), else by capability (R45.2, R46.3). ``baton_run`` sends
 ``getRun``: the run with its playbook version and every step's state, what it still needs, its evidence, approvals
-and last checkpoint. ``baton_step`` sends ``transitionStep`` for ``start`` (entry criteria), ``close`` (exit
-criteria, with its glyph, text, results and named ``outcome``), ``block`` and ``skip`` (with the reason in ``text``),
-on the step's ``base_version`` when given (R49.3, R49.4); ``checkpoint`` sends ``postCheckpoint`` with ``text`` as the
-resume note and answers the step with that checkpoint as its last; ``resume`` sends ``resumeStep`` in the caller's
-session (R52.7, R52.8). A step is any part of the work: a literature search, a draft section, a data cleaning pass or
-a code change.
+and last checkpoint. ``baton_run_carry`` sends ``carryRun`` into the session the call names. ``baton_step`` sends
+``transitionStep`` for ``start`` (entry criteria), ``close`` (exit criteria, with its glyph, text, results and named
+``outcome``), ``block`` and ``skip`` (with the reason in ``text``), on the step's ``base_version`` when given (R49.3,
+R49.4); ``checkpoint`` sends ``postCheckpoint`` with ``text`` as the resume note and answers the step with that
+checkpoint as its last; ``resume`` sends ``resumeStep`` in the caller's session (R52.7, R52.8). A step is any part of
+the work: a literature search, a draft section, a data cleaning pass or a code change.
 
 An argument the action cannot record (a glyph on a checkpoint, a text on a resume) is refused at its pointer, never
 dropped. Text a person or agent wrote (a checkpoint's note, a playbook's criterion) reaches the model framed.
@@ -27,6 +28,7 @@ from baton_protocol.ids import encode
 from baton_server.execution.adapters.web.models import PlaybookStartBody
 from baton_server.execution.adapters.web.playbooks import playbook_start
 from baton_server.execution.application.commands import (
+    CarryRun,
     GetRun,
     PostCheckpoint,
     ResumeStep,
@@ -137,13 +139,31 @@ def refuse_unrecorded(call: ToolCall, action: str) -> None:
         )
 
 
+OPEN_STEPS = frozenset({"pending", "running", "blocked", "unverified"})
+
+
+def carry_text(run: Mapping[str, Any]) -> str:
+    """The carried run, its goal quoted as its author's text, the session it now lives in and its open steps."""
+    steps = cast("list[Mapping[str, Any]]", run.get("steps") or [])
+    still = sum(1 for step in steps if step.get("state") in OPEN_STEPS)
+    return (
+        f"Carried run {name(run.get('id'))} ({quoted(run.get('goal'), 400)}) into session "
+        f"{name(run.get('session'))}: {still} open step{'' if still == 1 else 's'}."
+    )
+
+
 @component
 class RunTools(ToolSet):
     def __init__(self, kit: ToolKit) -> None:
         self._kit = kit
 
     def tools(self) -> Mapping[str, ToolFunction]:
-        return {"baton_playbook_start": self.playbook_start, "baton_run": self.run, "baton_step": self.step}
+        return {
+            "baton_playbook_start": self.playbook_start,
+            "baton_run": self.run,
+            "baton_run_carry": self.run_carry,
+            "baton_step": self.step,
+        }
 
     async def playbook_start(self, call: ToolCall) -> ToolAnswer:
         project_id = await required_project(self._kit, call)
@@ -168,6 +188,13 @@ class RunTools(ToolSet):
     async def run(self, call: ToolCall) -> ToolAnswer:
         run = await self._kit.ask(GetRun(call.principal, call.required_id("run", "run")))
         return ToolAnswer(run, run_text(run, call.spec.text_budget), position_meta())
+
+    async def run_carry(self, call: ToolCall) -> ToolAnswer:
+        """``carryRun``: the person's orphaned run, or one an accepted handoff left with no session, into the session
+        the call names, with the member's reach as REST has it (D615, D759)."""
+        session_id = await self._kit.session(call)
+        run = await self._kit.send(call, CarryRun(call.principal, call.required_id("run", "run"), session_id))
+        return ToolAnswer(run, carry_text(run), position_meta())
 
     async def step(self, call: ToolCall) -> ToolAnswer:
         action = str(call.get("action"))
