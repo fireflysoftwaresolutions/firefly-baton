@@ -42,10 +42,12 @@ dev = [
 e2e = [
     "testcontainers>=4.15.0",
 ]
-# Validates the MCP tool schemas of contracts/mcp-tools.json (tools/check_mcp_tools.py); CI's contract job
-# installs only this group.
+# Validates the MCP tool schemas of contracts/mcp-tools.json (tools/check_mcp_tools.py) and reads
+# contracts/openapi.yaml (tools/check_openapi_yaml.py); CI's contract job installs only this group.
 contracts = [
     "jsonschema>=4.26.0",
+    # tools/check_openapi_yaml.py reads contracts/openapi.yaml with a loader that refuses a key given twice.
+    "pyyaml>=6.0.3",
 ]
 
 [tool.uv.sources]

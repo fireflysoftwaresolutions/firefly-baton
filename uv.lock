@@ -18,7 +18,10 @@ members = [
 ]
 
 [manifest.dependency-groups]
-contracts = [{ name = "jsonschema", specifier = ">=4.26.0" }]
+contracts = [
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+]
 dev = [
     { name = "firefly-baton-cli", extras = ["watch"], editable = "packages/cli" },
     { name = "firefly-baton-devkit-import", editable = "packages/devkit-import" },

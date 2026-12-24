@@ -119,6 +119,8 @@ jobs:
         run: uv run --frozen --only-group contracts python tools/check_mcp_tools.py
       - name: Registry documents (meta-schemas, definitions and their references)
         run: uv run --frozen --only-group contracts python tools/check_contract_documents.py
+      - name: OpenAPI as YAML (every mapping key once, no unquoted colon)
+        run: uv run --frozen --only-group contracts python tools/check_openapi_yaml.py
 
   security:
     name: secrets, dependencies, configuration and static analysis
