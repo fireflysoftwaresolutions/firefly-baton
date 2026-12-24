@@ -1,9 +1,9 @@
-"""The unit of work port: one transaction per command, with the organization and caller set for row-level security.
+"""The settings every transaction sets for row-level security: the organization, the caller and the request id.
 
-The persistence layer implements ``UnitOfWork`` (``SET LOCAL``-style ``set_config(..., true)`` of ``baton.org_id``,
-``baton.member_id`` and ``baton.request_id`` at the start of every transaction, the retry policy for serialization
-failures, deadlocks and lock timeouts outside the transaction). Repositories use the ambient transaction of the open
-unit, so ports take no session argument.
+Commands run in pyfly units (``@retry_transient`` over ``@transactional``, or a ``TransactionTemplate`` block), and the
+persistence layer's tenant customizer sets these settings right after ``BEGIN`` of each one (``set_config(..., true)``
+of ``baton.org_id``, ``baton.member_id`` and ``baton.request_id``), taking them from :func:`bind_transaction_settings`
+or from the request. Repositories use the ambient transaction of the open unit, so ports take no session argument.
 """
 
 from __future__ import annotations
@@ -11,10 +11,9 @@ from __future__ import annotations
 import contextlib
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Protocol
 
 from baton_server.shared.kernel.principal import Principal
 
@@ -78,18 +77,3 @@ def bind_transaction_settings(settings: TransactionSettings) -> Iterator[None]:
 def current_transaction_settings() -> TransactionSettings | None:
     """The settings bound to the calling task, or None."""
     return _bound.get()
-
-
-class UnitOfWork(Protocol):
-    async def run[T](
-        self, settings: TransactionSettings, work: Callable[[], Awaitable[T]], *, read_only: bool = False
-    ) -> T:
-        """Run ``work`` in one READ COMMITTED transaction (REPEATABLE READ when ``read_only`` asks for a snapshot)."""
-        ...
-
-    def before_commit(self, key: str, callback: Callable[[], Awaitable[None]]) -> None:
-        """Run ``callback`` once, as the last statements of the open transaction (the live-event lock goes last).
-
-        Registering the same ``key`` twice in one transaction keeps the first callback.
-        """
-        ...
