@@ -14,6 +14,9 @@ export function reset(reader: Person, scenario: Scenario, core: World): void {
   resultRecords = results();
   if (scenario === 'empty' || scenario === 'new-org') return;
   core.inbox.push(...inboxItems(reader));
+  if (scenario === 'handoff-released' && reader === 'lea') {
+    core.inbox.push({id: 'inb_released', kind: 'notice', ref: 'hof_refunds', project: {id: 'prj_payments', key: 'acme/payments'}, summary: "2 claims left Ana Ruiz's handoff because Ana Ruiz's device ana-mbp was reported lost: src/api/**, docs/refunds.md", created_at: '2026-12-21T09:37:05Z', actions: ['open', 'done']});
+  }
   if (reader === 'lea') core.requests.push(planRequest(), ...sentRequests(reader));
   const sent = sentHandoff(core);
   if (sent) {

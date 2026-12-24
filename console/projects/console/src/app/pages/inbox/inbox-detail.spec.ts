@@ -339,6 +339,27 @@ describe('InboxDetail', () => {
 
 
 describe('InboxDetail, an import placeholder to merge', () => {
+  it('offers Open the handoff on the notice that a handoff’s claims were released, linking to that handoff (AC-391, AC-405)', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    const released: InboxItem = {id: 'inb_released', kind: 'notice', ref: 'hof_01jfb0q4z6x8n2m4k6h8g0f2h1', project: {id: 'prj_payments', key: 'acme/payments'}, summary: "7 claims left Ben Okafor's handoff because Ben Okafor's device ben-xps was reported lost: src/api/**, docs/refunds.md, docs/fees.md, src/ledger/**, src/payouts/** and 2 more", created_at: '2026-12-21T09:20:00Z', actions: ['open', 'done']};
+    fixture.componentInstance.selection.set({kind: 'item', item: released});
+    for (let round = 0; round < 4; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) request.flush({items: [], next_cursor: null});
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const element = fixture.nativeElement as HTMLElement;
+    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
+    expect(visibleText(link)).toBe('Open the handoff');
+    expect(link.getAttribute('href')).toBe('/inbox/hof_01jfb0q4z6x8n2m4k6h8g0f2h1');
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+  });
+
   it('opens the placeholder’s row in People, where Merge… is, and offers no Mark done, which baton refuses for it', async () => {
     TestBed.configureTestingModule({providers: consoleProviders()});
     const reader = TestBed.inject(ConsoleSession);

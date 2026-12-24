@@ -237,6 +237,20 @@ test.describe('Inbox', () => {
     expect(Math.abs(close.top - title.top)).toBeLessThanOrEqual(4);
   });
 
+  test('opens the handoff from the notice that its claims were released (AC-391, AC-405)', async ({page, world, consoleErrors}) => {
+    await world('handoff-released', 'lea');
+    await signIn(page, '/inbox/inb_released');
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet).toContainText("2 claims left Ana Ruiz's handoff because Ana Ruiz's device ana-mbp was reported lost: src/api/**, docs/refunds.md");
+    const open = sheet.locator('.detail .actions').getByRole('link', {name: 'Open the handoff'});
+    await expect(open).toHaveAttribute('href', '/inbox/hof_refunds');
+    await expectAccessible(page, 'bt-inbox-detail');
+    await open.click();
+    await expect(page).toHaveURL(/\/inbox\/hof_refunds$/);
+    await expect(sheet.locator('.sheet-head h2')).toContainText('Ana Ruiz');
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('closes an item’s sheet with its chips without an error in the console', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_approval');

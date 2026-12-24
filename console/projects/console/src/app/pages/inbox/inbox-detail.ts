@@ -959,6 +959,8 @@ export class InboxDetail {
       case 'notice':
         // An import placeholder to merge: its row in People, where Merge… is (admins only).
         if (item.ref.startsWith('placeholder:')) return {link: ['/org/people'], query: {placeholder: item.ref.slice('placeholder:'.length)}, label: 'Open it in People'};
+        // Claims a pending handoff carried were released (a device revoked as lost, a token revoked): its sheet, here in the inbox.
+        if (item.ref.startsWith('hof_')) return {link: ['/inbox', item.ref], label: 'Open the handoff'};
         return key && item.ref.startsWith('lessons') ? {link: settingsLink(key, 'lessons'), label: 'Open Agent lessons'} : null;
       default:
         return null;

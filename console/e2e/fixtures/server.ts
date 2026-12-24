@@ -55,7 +55,9 @@ export type Scenario =
   | 'devices-revoked'
   // AC-468 (routes/claims-map.ts): Raj Mehta also holds src/pricing/page.tsx in acme/fee-engine from a live session,
   // and nobody waits for it.
-  | 'needs-attention';
+  | 'needs-attention'
+  // Ana's device was revoked as lost, so a claim her handoff to Lea carried was released: Lea's inbox has the notice.
+  | 'handoff-released';
 
 /** What a route module of routes/ receives: the request, its URL and body, and the helpers to answer. */
 export interface RouteContext {
