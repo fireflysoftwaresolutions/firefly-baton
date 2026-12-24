@@ -51,11 +51,13 @@ class Console:
     person: Person
     client: httpx.Client = field(default_factory=own_browser)
     csrf: str | None = None
-    signed_in_at: float | None = None  # time.monotonic() when the sign-in ended
+    # time.time() when the sign-in ended: the wall clock, as the server times its window, which runs on while a
+    # Mac sleeps (time.monotonic() stops then)
+    signed_in_at: float | None = None
 
     def signed_in_within(self, seconds: float) -> bool:
         """Whether this console signed in less than ``seconds`` ago."""
-        return self.signed_in_at is not None and time.monotonic() - self.signed_in_at < seconds
+        return self.signed_in_at is not None and time.time() - self.signed_in_at < seconds
 
     def sign_in(self) -> Self:
         start = self.client.get(f"{self.server_url}/auth/login")
@@ -75,7 +77,7 @@ class Console:
         self.csrf = next((names[name] for name in CSRF_COOKIES if name in names), None)
         if self.csrf is None:
             raise AssertionError(f"the callback set no CSRF cookie; cookies: {sorted(names)}")
-        self.signed_in_at = time.monotonic()
+        self.signed_in_at = time.time()
         return self
 
     @property
