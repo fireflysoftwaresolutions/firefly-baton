@@ -179,6 +179,12 @@ export function atRisk(board: Pick<Board, 'columns' | 'lanes'>): RiskLine[] {
     lines.push({item: card.title, rest: ` is blocked${by.length ? ` by ${listOf(by)}` : ''}${card.due_date ? `, due ${dateWords(card.due_date)}` : ''}.`});
   }
   for (const card of cards.filter((one) => one.overdue && one.state !== 'blocked')) lines.push({item: card.title, rest: card.due_date ? ` was due ${dateWords(card.due_date)}.` : ' is overdue.'});
+  // Due after its milestone (R58.6): the milestone would close before the work is due.
+  for (const card of cards.filter((one) => one.due_after_milestone && !one.overdue && one.state !== 'blocked' && one.state !== 'done' && one.due_date)) {
+    const milestone = card.milestone;
+    const named = milestone ? ` ${milestone.name}${milestone.due_date ? ` (${dateWords(milestone.due_date)})` : ''}` : '';
+    lines.push({item: card.title, rest: ` is due ${dateWords(card.due_date!)}, after its milestone${named}.`});
+  }
   for (const column of board.columns.filter((one) => one.over_limit && one.limit)) lines.push({item: null, rest: `${column.label} holds ${column.count}, over its limit of ${column.limit}.`});
   return lines;
 }

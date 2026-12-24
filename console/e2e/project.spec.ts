@@ -59,6 +59,16 @@ test.describe('Project pages', () => {
     await expect(rows.filter({hasText: 'Ida Novak'})).toContainText('Grant by Lea Park');
   });
 
+  test('says on the card and in In the way that an item is due after its milestone (R58.6, AC-513)', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, BASE);
+    await expect(page.getByRole('region', {name: 'In the way'})).toContainText('Volume check for NL is due Jan 19, after its milestone Pricing proposal (Jan 15).');
+    await signIn(page, `${BASE}/work`);
+    const card = page.locator('article.wcard').filter({hasText: 'Volume check for NL'});
+    await expect(card.locator('.due')).toHaveText('Due Jan 19, after its milestone');
+    await expect(card.locator('.due')).toHaveClass(/warn-text/);
+  });
+
   test('sources say what each is and what in it is claimed now, and how to add one', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, `${BASE}/settings/sources`);

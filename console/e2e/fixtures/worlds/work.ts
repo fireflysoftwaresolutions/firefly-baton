@@ -83,7 +83,8 @@ const SEEDS: Seed[] = [
   {id: 'DOC-ii8w0cbx4twn', title: '4 Recommendation', type: 'writing', state: 'ready', who: {team: 'payments'}, due: '2027-01-14', milestone: 'Pricing proposal', labels: ['report']},
   {id: 'DOC-ii8w0bz1ksqe', title: '1 Summary', type: 'writing', state: 'done', who: {person: 'lea'}, milestone: 'Pricing proposal'},
   {id: 'DAT-ii8w0d9kq2re', title: 'EU fee volumes', type: 'analysis', state: 'in_progress', who: {person: 'ben', agent: 'ben-codex'}, due: '2027-01-08', marks: [{mark: 'input_changed', because: 'sales.orders v13', since: '2026-12-21T09:40:00Z'}], lock: 'ben', milestone: 'Pricing proposal', priority: 'high', labels: ['volumes']},
-  {id: 'DAT-ii8w0dq7yb4e', title: 'Volume check for NL', type: 'analysis', state: 'in_progress', who: {person: 'ben'}, due: '2027-01-10', milestone: 'Pricing proposal', labels: ['nl']},
+  // Due after its milestone of Jan 15 (R58.6): the board and the overview say so.
+  {id: 'DAT-ii8w0dq7yb4e', title: 'Volume check for NL', type: 'analysis', state: 'in_progress', who: {person: 'ben'}, due: '2027-01-19', milestone: 'Pricing proposal', labels: ['nl']},
   {id: 'DAT-ii8w0dmw3vxa', title: 'Fee elasticity by segment', type: 'analysis', state: 'backlog', who: {person: 'ben'}, milestone: 'Public launch'},
   {id: 'F-ii8w0f5tz7mo', title: 'Cap EU fees in the fee engine', type: 'software', state: 'blocked', who: {person: 'cara', agent: 'cara-code'}, blockedBy: ['DAT-ii8w0d9kq2re'], due: '2027-01-15', milestone: 'Public launch', labels: ['caps']},
   {id: 'F-ii8w0g2pk8rt', title: 'Fee caps API docs', type: 'writing', state: 'in_review', who: {person: 'cara'}, due: '2027-01-16', milestone: 'Public launch'},
@@ -103,6 +104,8 @@ export function buildWorkCards(): BoardCard[] {
     priority: seed.priority ?? 'normal',
     due_date: seed.due ?? null,
     overdue: !!seed.overdue,
+    // As the server computes it (work/application/bodies.py): due later than its milestone's own due date.
+    due_after_milestone: !!seed.due && seed.due > MILESTONES[seed.milestone].due_date,
     blocked_by: seed.blockedBy ?? [],
     milestone: MILESTONES[seed.milestone],
     plan: seed.milestone === 'Pricing proposal' ? {id: 'P-ii8w0plan01', title: 'EU fee launch plan'} : null,

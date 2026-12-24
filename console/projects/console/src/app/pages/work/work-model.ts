@@ -110,7 +110,8 @@ export function cardOf(card: BoardCard, lane: string, titles: ReadonlyMap<string
   const asker = card.take_requested_by;
   if (asker || card.take_requested) chips.push({kind: 'state', group: 'requests', state: 'open', label: `${asker ? firstName(asker.display_name) : 'Someone'} asks to take`});
   for (const mark of card.marks) if (MARKS[mark.mark]) chips.push(MARKS[mark.mark]);
-  const due = card.due_date ? {text: card.overdue ? `Overdue, due ${shortDate(card.due_date)}` : `Due ${shortDate(card.due_date)}`, overdue: card.overdue} : null;
+  const after = card.due_after_milestone && !card.overdue ? ', after its milestone' : '';
+  const due = card.due_date ? {text: card.overdue ? `Overdue, due ${shortDate(card.due_date)}` : `Due ${shortDate(card.due_date)}${after}`, overdue: card.overdue || !!after} : null;
   const source = card.source;
   const description = [
     card.id,
