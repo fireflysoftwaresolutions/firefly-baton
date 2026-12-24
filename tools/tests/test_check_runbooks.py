@@ -6,6 +6,8 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tools.check_runbooks import CATALOG, RUNBOOKS, catalog_entries, check, main
 
 OVERVIEW = """# Overview
@@ -216,6 +218,16 @@ def test_a_umask_holds_only_inside_its_group() -> None:
 
     assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
         f"replica.md: the command block at line {fence_line(pages, 1)} writes erasures.jsonl outside umask 077: "
+        "write it in (umask 077; …), so only you can read it"
+    ]
+
+
+@pytest.mark.parametrize("mask", ["022", "0770"], ids=["the usual default", "one that keeps other users' access"])
+def test_a_group_whose_umask_lets_others_read_what_it_writes_fails(mask: str) -> None:
+    pages = with_steps(f"(umask {mask}; psql -f revocations.sql > revocations.jsonl)")
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 1)} writes revocations.jsonl outside umask 077: "
         "write it in (umask 077; …), so only you can read it"
     ]
 
