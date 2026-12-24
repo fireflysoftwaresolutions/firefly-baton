@@ -249,6 +249,15 @@ describe('run view model', () => {
     expect(resultTitle(bare)).toBe(bare.natural_key);
   });
 
+  it('names a result by its file name without a link’s query or fragment, so a signed link never shows its signature', () => {
+    const of = (kind: string, uri: string) => ({...finding('res_01jfb0q4z6x8n2m4k6h8g0f2r7', 'x'), kind, details: {uri, statement: 'Never shown'}}) as unknown as Parameters<typeof resultTitle>[0];
+    expect(resultTitle(of('report', 'https://bucket.example.com/q3/report.pdf?X-Amz-Signature=abc123#page=2'))).toBe('report.pdf');
+    // An encoded ? in the path is part of the name, not a query.
+    expect(resultTitle(of('report', 'https://h.example.com/a/what%3Fnot.pdf?sig=s#f'))).toBe('what?not.pdf');
+    // A local file name keeps a # that is part of it.
+    expect(resultTitle(of('document_version', 'C:\\notes\\plan#2.docx'))).toBe('plan#2.docx');
+  });
+
   it('names a result by its raw file name when a bare percent sign makes it no encoded name', () => {
     // A local path is a plain string in the contract: "100%" is no escape, so the name stays as the agent wrote it.
     const report = {...finding('res_01jfb0q4z6x8n2m4k6h8g0f2g1', 'x'), kind: 'report' as const, details: {uri: '/Users/lea/reports/growth 100%.docx'}} as unknown as Parameters<typeof resultTitle>[0];

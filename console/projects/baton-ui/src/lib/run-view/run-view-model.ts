@@ -406,7 +406,10 @@ export function producedHeading(results: readonly Result[], run: Run): string {
 /** The last segment of a URL or a local path, decoded; raw when it holds no valid escape ("growth 100%.docx"). */
 function fileName(uri: unknown): string | null {
   if (typeof uri !== 'string' || !uri) return null;
-  const last = uri.split(/[/\\]/).filter(Boolean).pop() ?? uri;
+  // A URL's query and fragment are not its file name: a signed link would show its signature. A local file name
+  // keeps a # that is part of it, and an encoded ? (%3F) stays in the name.
+  const path = /^[a-z][a-z0-9+.-]*:\/\//i.test(uri) ? uri.replace(/[?#][\s\S]*$/, '') : uri;
+  const last = path.split(/[/\\]/).filter(Boolean).pop() ?? path;
   try {
     return decodeURIComponent(last);
   } catch {
