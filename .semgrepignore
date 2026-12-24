@@ -1,6 +1,19 @@
 # Files semgrep does not scan: CI's security job (.github/workflows/ci.yml) and `dev sec scan` both read this file.
 # Each entry says why. A finding is accepted here only after the Security engineer reviewed it; prefer an inline
-# `# nosemgrep: <rule id>` comment with the reason on the flagged line, which keeps every other rule on the file.
+# `# nosemgrep: <rule id>` comment (`// nosemgrep: <rule id>` in TypeScript and JavaScript), which keeps every other
+# rule on the file. The decisions are in docs/security/threat-model.md, "Semgrep findings and their dispositions".
+#
+# How semgrep 1.183.0 reads an inline comment:
+# - It counts only on the line where the finding starts (`start.line` in `semgrep --json`) or on the line directly
+#   above it. A comment above a multi-line call whose finding starts on an inner line, or with a line in between,
+#   does nothing.
+# - The rule id is the full `check_id`, which repeats its last segment: for example
+#   `python.lang.security.audit.formatted-sql-query.formatted-sql-query`.
+# - Only one comment line above counts. Two full ids do not fit in ruff's 120 columns, so when two rules flag the
+#   same line, put one id on the line above and the other at the end of the finding's line, splitting the call after
+#   its opening parenthesis. Put the reason on its own comment line above those.
+# - Check it: `uvx --from semgrep==1.183.0 semgrep scan --config p/default --metrics off --error <file>` exits 0, and
+#   the same command with `--disable-nosem` still lists the finding on the line you meant.
 
 # Semgrep's own defaults. This file replaces them, so they are restated as semgrep 1.183.0 applies them.
 node_modules/
@@ -32,3 +45,47 @@ console/projects/*/src/lib/**/*.html
 # (bindparam), never request input. The entry drops every rule for this one file: replace it with an inline
 # `# nosemgrep` comment on that line once the file's owner can edit it, then remove it.
 packages/server/src/baton_server/coordination/adapters/persistence/claims_map.py
+
+# Reviewed findings, accepted by the Security engineer on 2026-12-23: sqlalchemy-execute-raw-query and
+# formatted-sql-query in the revisions below, and no other rule. Each one runs the DDL constants written in its own
+# file through baton_ddl.execute, as baton_owner at deployment, never request input; 0015 joins table names from
+# pyfly's own metadata. These revisions are committed, and a committed revision is never edited (forward-only), so
+# each reviewed file is listed here instead of an inline comment in it. A revision not yet committed takes an inline
+# `# nosemgrep: <full rule id>` comment on its reviewed `execute(` call instead (0045 to 0056 do), which keeps both
+# SQL rules on the rest of the file.
+# Only these files: every other revision, and each new one, is scanned with every rule, so a new revision's finding
+# fails `dev sec scan` and CI until the Security engineer reviews it. CI's "Semgrep of the reviewed revisions" step
+# scans the files listed here too, with every rule except the two reviewed ones; `dev sec scan` skips them entirely.
+packages/server/migrations/versions/0002_identity.py
+packages/server/migrations/versions/0003_portfolio.py
+packages/server/migrations/versions/0004_journal.py
+packages/server/migrations/versions/0005_work.py
+packages/server/migrations/versions/0006_execution.py
+packages/server/migrations/versions/0007_coordination.py
+packages/server/migrations/versions/0008_ledger.py
+packages/server/migrations/versions/0009_handoffs_inbox.py
+packages/server/migrations/versions/0010_knowledge.py
+packages/server/migrations/versions/0011_live_notices_idempotency.py
+packages/server/migrations/versions/0012_search.py
+packages/server/migrations/versions/0013_imports_data_requests.py
+packages/server/migrations/versions/0015_pyfly_outbox.py
+packages/server/migrations/versions/0021_handoff_sender_and_lists.py
+packages/server/migrations/versions/0023_journal_positions.py
+packages/server/migrations/versions/0024_schema_registry.py
+packages/server/migrations/versions/0025_multipurpose_work.py
+packages/server/migrations/versions/0026_note_and_initiative_sections.py
+packages/server/migrations/versions/0027_history_tables.py
+packages/server/migrations/versions/0028_capacity_capabilities_and_away_periods.py
+packages/server/migrations/versions/0029_project_settings_milestones_and_plan_settings.py
+packages/server/migrations/versions/0030_work_item_roles_and_the_board.py
+packages/server/migrations/versions/0031_step_roles_and_session_places.py
+packages/server/migrations/versions/0032_take_requests_and_inbox_kinds.py
+packages/server/migrations/versions/0033_console_reads_and_organization_choice.py
+packages/server/migrations/versions/0034_history_retention_and_backfills.py
+packages/server/migrations/versions/0036_person_confirmations.py
+packages/server/migrations/versions/0042_viewers_and_grant_reasons.py
+packages/server/migrations/versions/0044_first_plan_revision_reason.py
+
+# Reviewed finding, accepted by the Security engineer on 2026-12-23: raw-html-concat in proto.js. A design prototype
+# built from literals in the file, never shipped in the image or a package.
+docs/design/prototypes/

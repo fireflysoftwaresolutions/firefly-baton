@@ -285,8 +285,9 @@ Board                                                       [⟲ Now ▾] [Filte
 4 people and 5 agent sessions in EU fee launch
 ```
 
-The context line names counts with what they count, never a total without its subject. It truncates rather than
-wraps.
+The context line names counts with what they count, never a total without its subject, in about 90 characters at
+most. At 760 px and up it stays on one line, cut with an ellipsis when it is longer; below 760 px, where touch has no
+hover to show the rest, it takes two balanced lines, and only a line longer than two is cut at the end of the second.
 
 ### Navigation
 

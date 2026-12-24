@@ -11,6 +11,8 @@ __pycache__/
 .venv/
 .venv-*/
 build/
+# The live board's build script is source, not output.
+!console/projects/live-board/build/
 dist/
 *.egg-info/
 .pytest_cache/
@@ -32,6 +34,9 @@ console/dist/
 
 # Documentation site build
 site/
+
+# Browser automation output: unredacted page snapshots and logs, never committed.
+.playwright-cli/
 
 # Editors and operating systems
 .idea/

@@ -118,7 +118,10 @@ uv run pytest e2e
 (cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
 uv run python tools/check_mcp_tools.py
 uv run python tools/check_contract_documents.py
+uv run python tools/check_runbooks.py
+uv run python tools/check_integrations.py
 cd console && npm ci && npx ng test && npx ng build
+uv run python tools/restore_drill.py   # a release check (restore-drill.yml on main): Docker, about 3 GB at scale 0.1
 ```
 
 Run the narrowest tests for what you changed first; the full suite once before a push.
@@ -132,6 +135,8 @@ Run the narrowest tests for what you changed first; the full suite once before a
   answer; hook parsers match the recorded fixtures in `packages/cli/tests/fixtures/hosts/`.
 - Deterministic: fixed clocks in unit tests (the database clock port), no sleeps, no order dependence.
 - Every test must be able to fail for a real bug.
+- Prove it without git: `uv run python tools/prove_in_copy.py --test <test> --mutant|--without|--baseline …` runs
+  the tests in a copy, unchanged and once per change ([how](docs/development.md#prove-that-a-test-can-fail)).
 
 ## Conventions
 
