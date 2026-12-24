@@ -448,13 +448,13 @@ like other volatile columns. Listed here so nobody adds an entry type for them.
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str]}`, `shared?: bool` (true when recorded with trust `console` or `device_cli`, D47) | `createLesson` |
+| `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str], resources?: [str]}` (`resources`: resource keys of the claim grammar, D535), `shared?: bool` (true when recorded with trust `console` or `device_cli`, D47) | `createLesson` |
 | `lesson.confirmed` | lesson | `via?: console\|import` (`null` reads as console; the confirming person is the attribution: trust `console`, or trust `imported` for the importing member's own lessons, D67) | `confirmLesson`, `confirmLessons` (D47), the devkit importer |
 | `lesson.changed` | lesson | `version: int`, `changed: [str]` | `updateLesson` |
 | `lesson.recurred` | lesson | `occurrences: int`, `session?: uuid` | `recurLesson` |
 | `lesson.status_changed` | lesson | `from: str`, `to: open\|dormant\|prevented\|retired` | `updateLesson`, `retireLesson` |
 | `lesson.superseded`, `lesson.merged` | lesson | `by: uuid` | `supersedeLesson`, `mergeLessons` |
-| `lesson.recalled` | lesson | `session: uuid`, `anchor_kind: file\|command\|error\|activity\|stack`, `anchor: str` (the matched file pattern, command word or the index of the error anchor), `surface: briefing\|hook\|mcp` (OQ-25 answer); only for a lesson the text shows, so a lesson the session-start text collapsed is not recalled ([hooks.md](hooks.md#answers)) | briefing, hook answers, `recallLessons` |
+| `lesson.recalled` | lesson | `session: uuid`, `anchor_kind: file\|command\|error\|activity\|stack\|resource`, `anchor: str` (the matched file pattern, command word, resource key or the index of the error anchor), `surface: briefing\|hook\|mcp` (OQ-25 answer); only for a lesson the text shows, so a lesson the session-start text collapsed is not recalled ([hooks.md](hooks.md#answers)) | briefing, hook answers, `recallLessons` |
 
 ### Personal data in these entries
 
@@ -531,6 +531,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: lesson anchors on resources
+
+- **Added:** `lesson.recorded.anchors.resources` and `lesson.recalled.anchor_kind` `resource` with the matched resource
+  key as `anchor`: a lesson anchored on a dataset, a question or a document (D535, R29.1) returns to v1 (D748 reverses
+  D631). Resource keys are names of the work, like paths, never contents. No release has written either entry, so
+  `type_version` stays 1.
 
 ### 2026-12-24: the inputs an approver wrote
 

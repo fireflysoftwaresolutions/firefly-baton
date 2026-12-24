@@ -274,6 +274,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: lesson anchors on resources return
+
+- **Added:** `$defs` `LessonAnchors.resources`, as openapi.yaml: a lesson anchored on a document, a dataset or a named
+  resource is recalled when a claim or a check names an overlapping one (D535). D748 reverses D631.
+
 ### 2026-12-24: the approver's inputs and a run's withdrawn version return
 
 - **Added:** `$defs` `Request.approver_inputs`, `ApproverInputs`, `Approval.approver_wrote`, `ApproverWrote` and
