@@ -484,7 +484,7 @@ AC-486	named	The SDK is typed and covers the contract
 AC-487	named	The served routes are the contract's operations
 AC-488	named	Each token kind has its lifetime
 AC-489	open	A note's generated part comes from the records
-AC-490	open	A linked item counts toward its initiative
+AC-490	named	A linked item counts toward its initiative
 AC-491	named	A title has 1 to 200 characters, and an id is never reused
 AC-492	named	A locked item refuses changes but takes comments, links and watchers
 AC-493	named	An item shows its estimate and the time spent
