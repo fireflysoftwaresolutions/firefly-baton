@@ -71,7 +71,8 @@ describe('InboxPage', () => {
     const {element} = await render(items);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 things wait for you; Cara Lind’s request ends first, at 12:00');
     expect([...element.querySelectorAll('.card.list h2')].map((heading) => visibleText(heading))).toEqual(['Waiting for you', 'For your information']);
-    expect(visibleText(element.querySelector('.card.list .meta'))).toBe('From every project, the newest on top');
+    // What each card asks of the reader: For your information leaves only through Mark done, never by being read.
+    expect([...element.querySelectorAll('.card.list .meta')].map((meta) => visibleText(meta))).toEqual(['From every project, the newest on top', 'Nothing to answer; each stays until you mark it done']);
     const lists = [...element.querySelectorAll('.card.list .row-list')];
     expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_handoff', '/inbox/inb_request']);
     // Each title comes from its record, as Needs you words it, never the server's long summary.

@@ -44,7 +44,7 @@
           }
           @if (sorted().information.length) {
             <section class="card list inbox-list region" aria-labelledby="info-t">
-              <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to do; they leave once read</p></div></header>
+              <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to answer; each stays until you mark it done</p></div></header>
               <div class="row-list lined">
                 @for (row of sorted().information; track row.item.id) {
                   <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [label]="row.facts.label" [line]="row.facts.line" [project]="projectName(row.item)" />
