@@ -278,6 +278,27 @@ describe('Types and playbooks', () => {
       expect(visibleText(element.querySelector('.reg-failed .heading'))).toBe('baton could not load the latest versions');
     });
 
+    it('sets the box back to every version when the list shows every version and the read of the latest fails', async () => {
+      const {fixture, element, rows} = await openRegistry();
+      const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
+      // Every version arrives and shows; the choice the list answers is now every version.
+      only().click();
+      await fixture.whenStable();
+      const [every] = schemaReads();
+      every.flush({items: [...latest, withdrawn], next_cursor: null});
+      await settleAll(fixture);
+      expect(rows().length).toBe(6);
+      // Latest only again, and that read fails: the list of every version stays, and so does its choice.
+      only().click();
+      await fixture.whenStable();
+      const [newest] = schemaReads();
+      unavailable(newest);
+      await settleAll(fixture);
+      expect(rows().map((row) => row[0])).toContain('org:item-type/market-brief@2');
+      expect(only().checked).toBe(false);
+      expect(visibleText(element.querySelector('.reg-failed .heading'))).toBe('baton could not load the latest versions');
+    });
+
     it('shows the list of the last choice when two answers arrive out of order', async () => {
       const {fixture, element, rows} = await openRegistry();
       const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
