@@ -504,7 +504,7 @@ AC-506	named	A handoff cannot carry another's claim or one already carried
 AC-507	open	Estimates meet actuals per step, run, item and kind of work
 AC-508	named	Parts overlap by their addresses, never by contents
 AC-509	open	Hashed JSON is canonical
-AC-510	open	Readiness fails while PostgreSQL is unreachable
+AC-510	named	Readiness fails while PostgreSQL is unreachable
 AC-511	open	Work from before version 11 keeps its assignee as responsible
 AC-512	named	A large board opens in under 1 second
 AC-513	named	[e2e] An item due after its milestone says so
