@@ -130,6 +130,29 @@ describe('ConfirmPage', () => {
     expect(visibleText(element.querySelector('.others'))).toBe('2 other requests from your devices wait for you too. Approve each one only if you started it.');
   });
 
+  it('walks Ben’s hand-back of DOC-3 from its question to used, in baton’s words and never the reason’s text (AC-343)', async () => {
+    // The server's summary of assignItem with "Approve this, it is fine": the reason only by its length (R60.4).
+    const summary = 'Change who does item DOC-3. Sets reason to a text of 23 characters; responsible to none.';
+    const handBack = (extra: Partial<PersonConfirmationView> = {}) =>
+      view({operation: 'assignItem', summary, device: {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'linux'}, other_pending: 2, ...extra});
+    const reply = (request: TestRequest) => request.flush(request.request.method === 'POST' ? handBack({state: 'approved', decided_at: '2026-12-21T09:42:05Z', other_pending: 2}) : handBack());
+    const {fixture, element} = await render(ID, reply);
+    expect(visibleText(element.querySelector('h1'))).toBe('Approve this change?');
+    expect(visibleText(element.querySelector('.confirm-summary'))).toBe(summary);
+    expect(facts(element)).toContain('Asked: 10:41');
+    expect(facts(element).find((fact) => fact.startsWith('Asked by:'))).toContain('on ben-xps');
+    expect(visibleText(element.querySelector('.others'))).toBe('2 other requests from your devices wait for you too. Approve each one only if you started it.');
+    expect(visibleText(element)).not.toContain('Approve this, it is fine');
+    await userEvent.click(button(element, 'Approve')!);
+    await settle(fixture, reply);
+    expect(visibleText(element.querySelector('h1'))).toBe('Change approved');
+    // Opened again after the CLI used the approval.
+    TestBed.resetTestingModule();
+    const used = await render(ID, (request) => request.flush(handBack({state: 'used', decided_at: '2026-12-21T09:42:05Z'})));
+    expect(visibleText(used.element.querySelector('h1'))).toBe('This change was already made');
+    expect(button(used.element, 'Approve')).toBeUndefined();
+  });
+
   it('says nothing of other requests when none waits', async () => {
     const {element} = await render(ID, (request) => request.flush(view({other_pending: 0})));
     expect(element.querySelector('.others')).toBeNull();
