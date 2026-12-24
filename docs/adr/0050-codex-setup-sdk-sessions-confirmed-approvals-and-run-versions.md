@@ -148,6 +148,17 @@ Could not verify:
   and steps as separate subjects.
 - To revisit: plugin hooks once Codex keeps a plugin hook's trust across versions, and an SDK buffer if operators ask.
 
+> **Amended by [ADR 0017](0017-sessions-lanes-and-host-sessions.md)** (2026-12-24, D728, D741, D745): the header
+> helper no longer serves the login origin only and no longer reads only its own state, so the Context's list of
+> what must not change, the Decision's `baton mcp-headers` line and the Threats row of the Codex header helper hold as
+> that record's amendments say. `baton hooks install --codex` writes `mcp-headers --host codex --url <origin>/mcp`, and the helper
+> serves the origin of `--url`, any server this device is signed in to (D741); it reads `CLAUDE_CODE_MCP_SERVER_URL`,
+> `BATON_MCP_URL`, `BATON_URL`, `BATON_SESSION` and `BATON_TOKEN` where the host passes them, prints `{}` while
+> `BATON_TOKEN` is set (D745), and starts the host's own session instead of handing out the direct session (D728).
+> The threat stays the same and its mitigation is stronger: a session token goes only to the `/mcp` of the server it
+> belongs to, every refusal prints `{}`, and the device token is never printed (C-DX-03, C-DX-04,
+> [packaging.md](../../contracts/packaging.md)).
+
 ## Plan of work
 
 | Owner | Work | Contract |
