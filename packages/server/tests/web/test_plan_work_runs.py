@@ -264,6 +264,7 @@ def runs(*found: ProgressRun) -> list[str]:
     return [encode("run", run.id) for run in found]
 
 
+# AC-289: a run joins a plan's work as its items do; the items are in tests/unit/work/test_plan_criteria.py.
 def test_a_plans_manager_moves_no_run_of_a_member_project_they_only_view_in_or_out(
     client: PyFlyTestClient, launch: Launch
 ) -> None:

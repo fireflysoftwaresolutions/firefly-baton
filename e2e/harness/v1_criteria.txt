@@ -285,14 +285,14 @@ AC-285	named	One approval withdraws the step's other requests
 AC-286	named	An overdue step approval request stays answerable
 AC-287	open	The work item and the board lead the approver to the request
 AC-288	named	A step nobody may approve says so
-AC-289	open	A plan holds its work, and only its owner or a maintainer changes it
-AC-290	open	An agent creates a plan that its person owns
+AC-289	named	A plan holds its work, and only its owner or a maintainer changes it
+AC-290	named	An agent creates a plan that its person owns
 AC-291	open	Who does what lists every unit with its roles and the totals
 AC-292	open	The accountable is one person
 AC-293	open	The consulted and the informed are told, and nothing waits for them
 AC-294	named	[e2e] Replacing a responsible needs a reason, is journaled and tells everyone involved
 AC-296	open	Work in progress changes hands only by handing it over
-AC-297	open	An agent assigns the steps of its own run, and no one else's
+AC-297	named	An agent assigns the steps of its own run, and no one else's
 AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
 AC-299	open	A stale preview is refused and nothing applies
 AC-300	open	A distribution never touches work in progress
