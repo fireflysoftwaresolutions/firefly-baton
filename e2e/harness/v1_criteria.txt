@@ -162,7 +162,7 @@ AC-161	named	[e2e] A chat agent's claim is attributed to its connector
 AC-162	named	A connector session survives a quiet chat
 AC-163	open	A cloud session without a runner token warns but never denies
 AC-165	named	[e2e] The board is served as an MCP App
-AC-166	open	The board stays fresh while visible and rests while hidden
+AC-166	named	The board stays fresh while visible and rests while hidden
 AC-167	named	[e2e] A handoff is accepted on the board
 AC-168	named	A host without MCP Apps gets text
 AC-169	named	A surface that is off is refused

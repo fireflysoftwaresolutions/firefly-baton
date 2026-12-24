@@ -442,7 +442,8 @@ export function leaseWarning(claim: Claim, reader: Reader, now: Date): string | 
 }
 
 export interface Freshness {
-  readonly phase: 'loading' | 'live' | 'updating' | 'resuming' | 'stale';
+  /** paused: the host hides the frame, so the board calls nothing until it is shown again (D29). */
+  readonly phase: 'loading' | 'live' | 'updating' | 'paused' | 'resuming' | 'stale';
   /** generated_at of baton's last answer: baton's time, never the reader's clock (D29). */
   readonly at: string | null;
   readonly pausedAt: string | null;
@@ -455,6 +456,10 @@ export function freshness(state: Freshness, zone: string): {text: string; tone: 
       return {text: 'Loading…', tone: 'quiet'};
     case 'updating':
       return {text: 'Updating…', tone: 'quiet'};
+    case 'paused': {
+      const paused = state.pausedAt ? clockWithSeconds(new Date(state.pausedAt), zone).slice(0, 5) : null;
+      return {text: paused ? `Paused at ${paused}` : 'Paused', tone: 'paused'};
+    }
     case 'resuming': {
       const paused = state.pausedAt ? clockWithSeconds(new Date(state.pausedAt), zone).slice(0, 5) : null;
       return {text: paused ? `Paused at ${paused}, updating…` : 'Updating…', tone: 'paused'};

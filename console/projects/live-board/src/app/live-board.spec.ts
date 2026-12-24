@@ -360,6 +360,31 @@ describe('the live board in a chat', () => {
     expect(root.querySelectorAll('.people > .row').length).toBe(6);
   }, 20_000);
 
+  // AC-166: the board stays fresh while visible and rests while hidden
+  it('shows a change at its next read with baton’s time while visible, and says paused and calls no app tool while hidden', async () => {
+    const {host, root} = await open({...euQuiet, board: {...euQuiet.board, refresh_seconds: 0.05}});
+    const fresh = () => visibleText(root.querySelector('.fresh'));
+    expect(root.querySelectorAll('[data-card]')).toHaveLength(0);
+    // Ben waits for Lea's section: the next read shows his wait, with the time baton answered.
+    host.world = {...euLive, board: {...euLive.board, generated_at: '2026-12-21T09:42:10Z', cursor: '4212', refresh_seconds: 0.05}};
+    await until(() => expect(fresh()).toBe('Updated 10:42:10'));
+    expect(root.querySelectorAll('[data-card]').length).toBeGreaterThan(0);
+    // Lea switches to another chat: the board says it is paused at once, and no tool call leaves it.
+    host.notify('ui/notifications/host-context-changed', {displayMode: 'hidden'});
+    await until(() => expect(fresh()).toBe('Paused at 10:42'));
+    let last = -1;
+    await vi.waitFor(
+      () => {
+        const calls = host.calls.length;
+        const still = calls === last;
+        last = calls;
+        expect(still).toBe(true);
+      },
+      {timeout: 4000, interval: 120},
+    );
+    expect(fresh()).toBe('Paused at 10:42');
+  }, 20_000);
+
   it('stops reading while the host hides the frame, and says it was paused when shown again', async () => {
     const {host, text} = await open({...euQuiet, board: {...euQuiet.board, refresh_seconds: 0.05}});
     host.notify('ui/notifications/host-context-changed', {displayMode: 'hidden'});

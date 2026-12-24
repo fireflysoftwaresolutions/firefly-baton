@@ -62,6 +62,8 @@ export class BoardStore {
   readonly approvals = signal<readonly InboxItem[]>([]);
   readonly refusal = signal<BoardRefusal | null>(null);
   readonly pausedAt = signal<string | null>(null);
+  /** The host hides the frame (visibilitychange, display mode hidden): the board says paused and calls nothing. */
+  private readonly hidden = signal(false);
   /** The conflict cards the reader chose Wait on: one line each while it is the same conflict. */
   readonly folded = signal<ReadonlySet<string>>(new Set());
   /** The result of the reader's last action, said in place (`role="status"`). */
@@ -108,6 +110,8 @@ export class BoardStore {
     const phase = this.phase();
     const at = this.snapshot()?.generated_at ?? null;
     const shown = phase === 'updating' || phase === 'resuming' || phase === 'stale' || phase === 'loading' ? phase : 'live';
+    // While hidden the board says paused from the moment the host hides it, not only once it is shown again (AC-166).
+    if (this.hidden() && at) return {phase: 'paused', at, pausedAt: this.pausedAt()};
     return {phase: !at && shown !== 'stale' ? 'loading' : shown, at, pausedAt: this.pausedAt()};
   });
 
@@ -290,6 +294,7 @@ export class BoardStore {
   private setVisible(visible: boolean): void {
     if (visible === this.visible) return;
     this.visible = visible;
+    this.hidden.set(!visible);
     if (!visible) {
       this.clearTimers();
       this.pausedAt.set(this.clock.now().toISOString());
