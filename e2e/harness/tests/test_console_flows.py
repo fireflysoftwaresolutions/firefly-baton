@@ -58,3 +58,20 @@ def test_without_a_built_console_the_runner_starts_nothing_and_says_to_build_it(
 
     assert console_flows.main(["inbox.spec.ts"]) == 2
     assert "npm run build" in capsys.readouterr().err
+
+
+def test_the_tokens_file_holds_the_session_tokens_the_flows_act_with_and_only_the_user_reads_it(
+    tmp_path: Path,
+) -> None:
+    world = DemoWorld(
+        "http://127.0.0.1:1",
+        SeedReport(),
+        sessions={"ses-ana-refunds": "ses_1", "ses-ana-drafts": "ses_2"},
+        session_tokens={"ses-ana-refunds": "btn_ses_refunds", "ses-ana-drafts": "btn_ses_drafts"},
+    )
+
+    path = console_flows.write_tokens(world, tmp_path)
+
+    assert path == tmp_path / "tokens.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == {"ana-refunds": "btn_ses_refunds"}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

@@ -199,6 +199,8 @@ PROJECTS: tuple[ProjectSeed, ...] = (
         (SourceSeed("payments", "git", "https://github.com/acme/payments.git", "github.com/acme/payments"),),
         (("Relay", "2027-01-30"),),
         priority="high",
+        # Cara of Ledger works in Payments too (world.ts ``ses_cara``): she asks Lea for the ledger export there.
+        grants=(("cara", "contributor"),),
     ),
 )
 
@@ -392,6 +394,11 @@ SESSIONS: tuple[SessionSeed, ...] = (
     SessionSeed("ses-ben-volumes", "ben-codex", "acme/eu-fee-launch", "orders", ("dataset", "sales.orders")),
     SessionSeed("ses-ben-sheet", "ben-chatgpt", "acme/fee-pricing", "sheet", ("document", "Fee model.xlsx")),
     SessionSeed("ses-lea-cc", "lea-code", "acme/payments", "payments", ("branch", "feat/export-paging")),
+    # Payments: Ana's Claude Code splits the refund handler, and Ben's Codex waits for a file under her claim.
+    SessionSeed("ses-ana-refunds", "ana-code", "acme/payments", "payments", ("branch", "feat/refunds")),
+    SessionSeed("ses-ben-fees", "ben-codex", "acme/payments", "payments", ("branch", "feat/fees")),
+    # Lea's chat in claude.ai reviews the refunds plan: a handoff to her may give its claims to it instead.
+    SessionSeed("ses-lea-payments", "lea-cowork", "acme/payments", "payments", None),
 )
 
 
@@ -401,7 +408,9 @@ class ClaimSeed:
     session: str
     resource: dict[str, Any]
     mode: Literal["exclusive", "shared", "intent"]
-    reason: str
+    reason: str | None
+    # A claim that queues behind the one that holds its resource, for as long as the server lets it wait.
+    wait: bool = False
 
 
 def _section(heading: str) -> dict[str, Any]:
@@ -434,6 +443,21 @@ CLAIMS: tuple[ClaimSeed, ...] = (
         {"kind": "path", "patterns": ["drafts/**"]},
         "exclusive",
         "Write the interview notes.",
+    ),
+    # world.ts Payments claims: Ana's refund refactor, which her handoff carries, Ben waiting behind it, and the
+    # ledger export Lea's Claude Code holds and Cara asks for.
+    ClaimSeed("api", "ses-ana-refunds", {"kind": "path", "patterns": ["src/api/**"]}, "exclusive", "refund refactor"),
+    ClaimSeed("refunds-doc", "ses-ana-refunds", {"kind": "path", "patterns": ["docs/refunds.md"]}, "intent", None),
+    ClaimSeed(
+        "users-wait",
+        "ses-ben-fees",
+        {"kind": "path", "patterns": ["src/api/users.py"]},
+        "exclusive",
+        "fee rounding needs the user lookup",
+        wait=True,
+    ),
+    ClaimSeed(
+        "export", "ses-lea-cc", {"kind": "path", "patterns": ["src/ledger/export.py"]}, "exclusive", "export paging"
     ),
 )
 
@@ -514,19 +538,65 @@ DONE_EVIDENCE: dict[str, DoneEvidence] = {
     ),
 }
 
-HANDOFF: dict[str, Any] = {
-    "session": "ses-ana-drafts",
-    "claim": "drafts",
-    "items": ("Interview two DE acquirers",),
-    "current_state": "The interview notes for the two DE acquirers are drafted in drafts/; the second one waits for "
-    "their answers.",
-    "next_steps": "Send the questions to the second acquirer, then fold both interviews into 3 Fees by country.",
-}
 
-# world.ts ``requests``: what Lea finds in her inbox besides the take request and the handoff.
-REQUESTS: tuple[tuple[str, Literal["question", "review", "approval", "handoff"], str], ...] = (
-    ("ben", "handoff", "Paste the EU volumes table into the fees section."),
-    ("cara", "review", "Could you review the fee caps API docs before Raj's tests start?"),
+@dataclass(frozen=True)
+class HandoffSeed:
+    """A handoff a session proposes to Lea: the claims it carries, with the session's items and runs."""
+
+    session: str
+    claims: tuple[str, ...]
+    current_state: str
+    next_steps: str
+    items: tuple[str, ...] = ()
+    runs: tuple[str, ...] = ()
+
+
+# world.ts ``handoffs`` that Lea receives: Ana's drafts of the launch, and Refunds API in Payments.
+HANDOFFS: tuple[HandoffSeed, ...] = (
+    HandoffSeed(
+        "ses-ana-drafts",
+        ("drafts",),
+        "The interview notes for the two DE acquirers are drafted in drafts/; the second one waits for their answers.",
+        "Send the questions to the second acquirer, then fold both interviews into 3 Fees by country.",
+        items=("Interview two DE acquirers",),
+    ),
+    HandoffSeed(
+        "ses-ana-refunds",
+        ("api", "refunds-doc"),
+        "The handler is split into three services; tests for partial refunds are half written.",
+        "Finish the partial refund tests, then ask Ben about JPY rounding.",
+        items=("Refunds API",),
+        runs=("Refunds split",),
+    ),
+)
+
+# world.ts Payments work: Refunds API, which Ana's Claude Code works on in its run Refunds split.
+REFUNDS_ITEM = "Refunds API"
+REFUNDS_RUN = "Refunds split"
+REFUNDS_SESSION = "ses-ana-refunds"
+
+
+@dataclass(frozen=True)
+class RequestSeed:
+    sender: str
+    kind: Literal["question", "review", "approval", "handoff"]
+    text: str
+    project: str = LAUNCH
+    # The claim a handoff request asks for, by its seed key.
+    claim: str | None = None
+
+
+# world.ts ``requests``: what Lea finds in her inbox besides the take request and the handoffs.
+REQUESTS: tuple[RequestSeed, ...] = (
+    RequestSeed("ben", "handoff", "Paste the EU volumes table into the fees section."),
+    RequestSeed("cara", "review", "Could you review the fee caps API docs before Raj's tests start?"),
+    RequestSeed(
+        "cara",
+        "handoff",
+        "Could you hand src/ledger/export.py to me when you reach a stopping point?",
+        PAYMENTS,
+        claim="export",
+    ),
 )
 
 RETRIEVED_AT = "2026-12-21T09:20:00Z"
@@ -688,6 +758,7 @@ class DemoWorld:
     devices: dict[str, str] = field(default_factory=dict[str, str])
     device_tokens: dict[str, str] = field(default_factory=dict[str, str])
     items: dict[str, str] = field(default_factory=dict[str, str])
+    runs: dict[str, str] = field(default_factory=dict[str, str])
     plan: str | None = None
     item_types: dict[str, str] = field(default_factory=dict[str, str])
     sessions: dict[str, str] = field(default_factory=dict[str, str])
@@ -734,6 +805,7 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
     _plan(world, step)
     _board(world, step)
     _take_request(world, step)
+    _refunds_work(world, step)
     _claims(world, step)
     _handoff(world, step)
     _requests(world, step)
@@ -1069,6 +1141,24 @@ def _same(current: Any, wanted: Any) -> bool:
     if isinstance(wanted, list):
         return sorted(current or []) == sorted(wanted)
     return current == wanted
+
+
+def heartbeat(world: DemoWorld) -> dict[str, int]:
+    """Renew the lease of each agent session of the demo world with its own token, as its agent does every 30 s
+    (heartbeatSession): without it a device session turns stale minutes after the seed, while the fixture world's
+    agents are active. Answers each session's status, by its seed key."""
+    answered: dict[str, int] = {}
+    for seed in SESSIONS:
+        if seed.key not in world.sessions:
+            continue
+        if seed.key not in world.session_tokens:
+            _start_session(world, seed)
+        answered[seed.key] = (
+            Api(world.server_url, token=world.session_tokens[seed.key])
+            .call("heartbeatSession", path={"sessionId": world.sessions[seed.key]}, body={})
+            .status
+        )
+    return answered
 
 
 def _start_session(world: DemoWorld, seed: SessionSeed) -> Answer:
@@ -1606,12 +1696,15 @@ def _claims(world: DemoWorld, step: Step) -> None:
             _start_session(world, session_seed)
             token = world.session_tokens.get(session_key)
             session = world.sessions[session_key]
+        body: dict[str, Any] = {"resource": resource, "mode": seed.mode, "session": session}
+        if seed.reason is not None:
+            body["reason"] = seed.reason
+        if seed.wait:
+            body.update({"wait": True, "wait_minutes": CLAIM_WAIT_MINUTES})
         answer = Api(world.server_url, token=token).call(
-            "createClaim",
-            body={"resource": resource, "mode": seed.mode, "reason": seed.reason, "session": session},
-            idempotency_key=idempotency("claim", seed.key, session),
+            "createClaim", body=body, idempotency_key=idempotency("claim", seed.key, session)
         )
-        if answer.status != 200 or answer.json().get("outcome") != "granted":
+        if answer.status != 200 or answer.json().get("outcome") != ("waiting" if seed.wait else "granted"):
             outcome = answer.json().get("outcome") if answer.status == 200 else None
             step("refused", f"createClaim {seed.key}", f"outcome {outcome}" if outcome else refusal(answer))
             continue
@@ -1619,6 +1712,10 @@ def _claims(world: DemoWorld, step: Step) -> None:
         world.claims[seed.key] = str(claim["id"])
         world.claim_tokens[seed.key] = int(claim.get("fencing_token") or 0)
         step("created", f"claim {seed.key}")
+
+
+# The longest a claim may wait (createClaim's wait_minutes): Ben still waits when the console's flows run.
+CLAIM_WAIT_MINUTES = 480
 
 
 def _resource(world: DemoWorld, seed: ClaimSeed) -> dict[str, Any]:
@@ -1654,61 +1751,129 @@ def _same_resource(claim: Mapping[str, Any], resource: Mapping[str, Any]) -> boo
 
 
 def _handoff(world: DemoWorld, step: Step) -> None:
-    """Ana's Claude Code hands the drafts folder to Lea: the claim travels with the handoff."""
-    seed = HANDOFF
-    session = world.sessions.get(seed["session"])
-    if session is None or seed["claim"] not in world.claims:
-        step("refused", "handoff of the drafts", "its session or claim is missing")
-        return
-    project = world.projects[LAUNCH]
-    pending = every(world.api("ana"), "listHandoffs", project=project, direction="sent")
-    if any((one.get("context") or {}).get("current_state", {}).get("text") == seed["current_state"] for one in pending):
-        step("exists", "handoff of the drafts to Lea Park")
-        return
-    token = world.session_tokens.get(seed["session"])
-    if token is None:
-        _start_session(world, SESSION_BY_KEY[seed["session"]])
-        token = world.session_tokens[seed["session"]]
-    body = {
-        "receiver": {"kind": "member", "member": world.members["lea"]},
-        "project": project,
-        "claims": [{"claim": world.claims[seed["claim"]], "fencing_token": world.claim_tokens[seed["claim"]]}],
-        "items": [world.items[title] for title in seed["items"] if title in world.items],
-        "context": {"current_state": seed["current_state"], "next_steps": seed["next_steps"]},
-        "session": session,
-    }
-    answer = Api(world.server_url, token=token).call(
-        "createHandoff", body=body, idempotency_key=idempotency("handoff", "drafts")
+    """Ana's sessions hand their work to Lea: each handoff carries its claims, items and runs."""
+    for seed in HANDOFFS:
+        what = f"handoff of {', '.join(seed.claims)} to Lea Park"
+        session = world.sessions.get(seed.session)
+        if session is None or any(claim not in world.claims for claim in seed.claims):
+            step("refused", what, "its session or claims are missing")
+            continue
+        session_seed = SESSION_BY_KEY[seed.session]
+        project = world.projects[session_seed.project]
+        sender = AGENT_BY_KEY[session_seed.agent].person
+        pending = every(world.api(sender), "listHandoffs", project=project, direction="sent")
+        if any(
+            (one.get("context") or {}).get("current_state", {}).get("text") == seed.current_state for one in pending
+        ):
+            step("exists", what)
+            continue
+        token = world.session_tokens.get(seed.session)
+        if token is None:
+            _start_session(world, session_seed)
+            token = world.session_tokens[seed.session]
+        body = {
+            "receiver": {"kind": "member", "member": world.members["lea"]},
+            "project": project,
+            "claims": [
+                {"claim": world.claims[claim], "fencing_token": world.claim_tokens[claim]} for claim in seed.claims
+            ],
+            "items": [world.items[title] for title in seed.items if title in world.items],
+            "runs": [world.runs[goal] for goal in seed.runs if goal in world.runs],
+            "context": {"current_state": seed.current_state, "next_steps": seed.next_steps},
+            "session": session,
+        }
+        answer = Api(world.server_url, token=token).call(
+            "createHandoff", body=body, idempotency_key=idempotency("handoff", *seed.claims)
+        )
+        if answer.status != 201:
+            step("refused", f"createHandoff of {', '.join(seed.claims)}", refusal(answer))
+            continue
+        step("created", what)
+
+
+def _refunds_work(world: DemoWorld, step: Step) -> None:
+    """Refunds API in Payments, with Ana's Claude Code on it, and the run that session works in."""
+    project = world.projects[PAYMENTS]
+    session_seed = SESSION_BY_KEY[REFUNDS_SESSION]
+    found = next(
+        (one for one in every(world.api("ana"), "listItems", project=project) if one.get("title") == REFUNDS_ITEM), None
     )
-    if answer.status != 201:
-        step("refused", "createHandoff of the drafts", refusal(answer))
+    if found is None:
+        body: dict[str, Any] = {
+            "type": world.item_types.get("software", "software"),
+            "title": REFUNDS_ITEM,
+            "project": project,
+            "state": "ready",
+            "milestone": world.milestones["Relay"],
+            "capability": CAPABILITY["software"],
+            "accountable": world.members["lea"],
+            "reason": "Refunds split their handler before partial refunds ship.",
+            **_assignee(world, ("ana", session_seed.agent)),
+            **ITEM_DETAILS["software"],
+        }
+        answer = world.api("ana").call("createItem", body=body, idempotency_key=idempotency("item", REFUNDS_ITEM))
+        if answer.status != 201:
+            step("refused", f"createItem {REFUNDS_ITEM}", refusal(answer))
+            return
+        found = answer.json()
+        step("created", f"item {REFUNDS_ITEM}")
+    else:
+        step("exists", f"item {REFUNDS_ITEM}")
+    world.items[REFUNDS_ITEM] = str(found["id"])
+
+    session = world.sessions.get(REFUNDS_SESSION)
+    if session is None:
+        step("refused", f"run {REFUNDS_RUN}", f"its session {REFUNDS_SESSION} is missing")
         return
-    step("created", "handoff of the drafts to Lea Park")
+    runs = every(world.api("ana"), "listRuns", project=project, session=session)
+    run = next(
+        (one for one in runs if (one.get("goal") or {}).get("text") == REFUNDS_RUN and one.get("ended_at") is None),
+        None,
+    )
+    if run is None:
+        if REFUNDS_SESSION not in world.session_tokens:
+            _start_session(world, session_seed)
+        answer = Api(world.server_url, token=world.session_tokens[REFUNDS_SESSION]).call(
+            "startRun",
+            body={"goal": REFUNDS_RUN, "project": project, "session": session},
+            idempotency_key=idempotency("run", REFUNDS_RUN),
+        )
+        if answer.status not in {200, 201}:
+            step("refused", f"startRun {REFUNDS_RUN}", refusal(answer))
+            return
+        run = answer.json()
+        step("created", f"run {REFUNDS_RUN}")
+    else:
+        step("exists", f"run {REFUNDS_RUN}")
+    world.runs[REFUNDS_RUN] = str(run["id"])
 
 
 def _requests(world: DemoWorld, step: Step) -> None:
-    """Inbox requests for Lea: Ben asks for the fees section, Cara asks for a review."""
-    for sender, kind, text in REQUESTS:
-        api = world.api(sender)
+    """Inbox requests for Lea: Ben asks for the fees section, Cara for a review and for Lea's ledger export claim."""
+    for seed in REQUESTS:
+        what = f"{seed.kind} request from {PEOPLE[seed.sender].name}"
+        api = world.api(seed.sender)
         sent = every(api, "listRequests", direction="sent")
-        if any((one.get("text") or {}).get("text") == text for one in sent):
-            step("exists", f"request from {PEOPLE[sender].name}")
+        if any((one.get("text") or {}).get("text") == seed.text for one in sent):
+            step("exists", what)
             continue
-        answer = api.call(
-            "createRequest",
-            body={
-                "kind": kind,
-                "to_member": world.members["lea"],
-                "project": world.projects[LAUNCH],
-                "text": text,
-                "due_hours": 24,
-            },
-            idempotency_key=idempotency("request", sender, text),
-        )
+        body: dict[str, Any] = {
+            "kind": seed.kind,
+            "to_member": world.members["lea"],
+            "project": world.projects[seed.project],
+            "text": seed.text,
+            "due_hours": 24,
+        }
+        if seed.claim is not None:
+            if seed.claim not in world.claims:
+                step("refused", what, f"its claim {seed.claim} is missing")
+                continue
+            body["subject"] = f"claim:{world.claims[seed.claim]}"
+        answer = api.call("createRequest", body=body, idempotency_key=idempotency("request", seed.sender, seed.text))
         if answer.status != 201:
-            step("refused", f"createRequest from {sender}", refusal(answer))
+            step("refused", f"createRequest from {seed.sender}", refusal(answer))
             continue
-        step("created", f"request from {PEOPLE[sender].name}")
+        step("created", what)
 
 
 def _study(world: DemoWorld, step: Step) -> None:

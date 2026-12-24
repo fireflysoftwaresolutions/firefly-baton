@@ -24,13 +24,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from e2e.harness.keycloak import Person, keycloak
 from e2e.harness.paths import REPO_ROOT
 from e2e.harness.postgres import postgres_17
-from e2e.harness.seed import DemoWorld, demo_server, seed_demo_world
+from e2e.harness.seed import REFUNDS_SESSION, DemoWorld, demo_server, heartbeat, seed_demo_world
 
 CONSOLE = REPO_ROOT / "console"
 BUILT_CONSOLE = CONSOLE / "dist" / "console" / "browser"
@@ -53,6 +55,41 @@ def write_people(world: DemoWorld, folder: Path) -> Path:
     return path
 
 
+def write_tokens(world: DemoWorld, folder: Path) -> Path:
+    """The tokens the flows act with as an agent, not a person, readable and writable by the user only, beside the
+    people file: Ana's refunds session proposes her Refunds API handoff to Lea again after a flow answers it, as that
+    session first did, so the next flow finds it as seeded."""
+    path = folder / "tokens.json"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        json.dump({"ana-refunds": world.session_tokens[REFUNDS_SESSION]}, file)
+    return path
+
+
+# How often the agents of the demo world renew their sessions' leases while the flows run (heartbeatSession asks for
+# every 30 s).
+HEARTBEAT_SECONDS = 20.0
+
+
+@contextmanager
+def agents_at_work(world: DemoWorld, every: float = HEARTBEAT_SECONDS) -> Iterator[None]:
+    """The demo world's agents heartbeat their sessions while the flows run, so the flows read them active, as the
+    fixture world's are, however long the run takes."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(every):
+            heartbeat(world)
+
+    worker = threading.Thread(target=beat, name="demo-world-heartbeats", daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join()
+
+
 def playwright_environment(base: Mapping[str, str], server_url: str, people: Path) -> dict[str, str]:
     """The environment of the Playwright run: the real server instead of the fixture server, and the people file."""
     return {**base, BASE_URL_VARIABLE: server_url, PEOPLE_VARIABLE: str(people)}
@@ -70,10 +107,12 @@ def run_flows(arguments: Sequence[str], *, log_dir: Path, console: Path = CONSOL
             sys.stderr.write("the server refused part of the demo world, so the flows would not see the fixture's\n")
             return 1
         people = write_people(world, log_dir)
+        write_tokens(world, log_dir)
         npx = shutil.which("npx") or "npx"
         command = [npx, "--no", "playwright", "test", *arguments]
         environment = playwright_environment(os.environ, target.settings.public_url, people)
-        return subprocess.run(command, cwd=console, env=environment, check=False).returncode
+        with agents_at_work(world):
+            return subprocess.run(command, cwd=console, env=environment, check=False).returncode
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -88,7 +127,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         kept = os.environ.get("BATON_E2E_KEEP_LOGS")
         if kept:
             shutil.copytree(
-                log_dir, kept, dirs_exist_ok=True, ignore=shutil.ignore_patterns("people.json", "*passwords*")
+                log_dir,
+                kept,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("people.json", "tokens.json", "*passwords*"),
             )
         shutil.rmtree(log_dir, ignore_errors=True)
 

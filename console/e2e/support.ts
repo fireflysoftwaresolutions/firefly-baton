@@ -1,6 +1,7 @@
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {expect, test as base, type APIResponse, type Browser, type BrowserContext, type Cookie, type Page} from '@playwright/test';
+import {dirname, join} from 'node:path';
+import {expect, request as apiRequest, test as base, type APIResponse, type Browser, type BrowserContext, type Cookie, type Page} from '@playwright/test';
 import type {Person} from './fixtures/world.ts';
 import type {Scenario} from './fixtures/server.ts';
 
@@ -60,6 +61,7 @@ export const test = base.extend<ConsoleFixtures>({
     } finally {
       owned.clear();
       for (const context of opened.splice(0)) await context.close();
+      for (const context of disposed.splice(0)) await context.dispose();
     }
   },
 });
@@ -249,8 +251,85 @@ function tomorrowAt(hourUtc: number): string {
   return day.toISOString();
 }
 
+/**
+ * The REST API as an agent's session of the demo world, by the session's token: the run's tokens file, beside the
+ * people file, holds the tokens the flows act with (``ana-refunds``, Ana's Claude Code session on Refunds API).
+ */
+async function apiAsSession(session: string): Promise<PersonApi> {
+  const tokens = JSON.parse(readFileSync(join(dirname(process.env['BATON_E2E_PEOPLE'] ?? ''), 'tokens.json'), 'utf8')) as Record<string, string>;
+  if (!tokens[session]) throw new Error(`the run's tokens file holds no token for ${session}`);
+  const context = await apiRequest.newContext({baseURL: process.env['BATON_E2E_BASE_URL'], extraHTTPHeaders: {Authorization: `Bearer ${tokens[session]}`}});
+  disposed.push(context);
+  return {get: (path) => context.get(path), post: (path, data) => context.post(path, {data: data ?? {}})};
+}
+/** The API contexts apiAsSession opened in the running test, disposed when it ends. */
+const disposed: {dispose: () => Promise<void>}[] = [];
+
+/** The rows of a list answer, whatever the list's field is named. */
+async function rowsOf(answer: APIResponse, what: string): Promise<Row[]> {
+  expect(answer.ok(), `${what}: ${await answer.text()}`).toBe(true);
+  return Object.values((await answer.json()) as Row).find(Array.isArray) as Row[];
+}
+
+/**
+ * Ana Ruiz's handoff of Refunds API to Lea, which the demo world seeds once: a flow answers that one, and its undo
+ * proposes it again as Ana's session did, so the next flow finds it as seeded. An accepted handoff first goes back:
+ * Lea hands the claims, the item and the run to Ana, who accepts them into her Claude Code session.
+ */
+async function refundsHandoff(browser: Browser): Promise<Lookup> {
+  const [lea, ana] = [await apiAs(browser, 'lea'), await apiAs(browser, 'ana')];
+  const payments = await idAs(lea, 'prj_payments');
+  const pending = async (api: PersonApi, direction: string) =>
+    rowsOf(await api.get(`/v1/handoffs?project=${payments}&direction=${direction}&pending=true&limit=200`), 'GET /v1/handoffs');
+  const [seeded] = await pending(lea, 'received');
+  if (!seeded) throw new Error('the real server holds no handoff of Refunds API waiting for Lea');
+  const id = String(seeded['id']);
+  const context = seeded['context'] as Row;
+  const body = {
+    project: payments,
+    items: seeded['items'],
+    runs: seeded['runs'],
+    context: {current_state: text(context['current_state']), next_steps: text(context['next_steps'])},
+  };
+  // An answered handoff's claims live on under new ids (declined: back to Ana's session; accepted: Lea's), so each
+  // is found again by what it holds: the live, granted claim on the same paths.
+  const paths = ((seeded['claims'] as Row[]) ?? []).map((claim) => JSON.stringify((claim['resource'] as Row)['patterns']));
+  const live = async (api: PersonApi) => {
+    const held = (await rowsOf(await api.get(`/v1/claims?project=${payments}&live=true&limit=200`), 'GET /v1/claims')).filter((claim) => claim['state'] === 'granted');
+    return paths.map((path) => {
+      const claim = held.find((one) => JSON.stringify((one['resource'] as Row)['patterns']) === path);
+      if (!claim) throw new Error(`no live claim on ${path} to hand Refunds API on`);
+      return {claim: claim['id'], fencing_token: claim['fencing_token']};
+    });
+  };
+  return {
+    list: '/v1/inbox',
+    name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox',
+    match: (item) => item['kind'] === 'handoff' && String(item['ref']).endsWith(id),
+    undo: async () => {
+      const after = (await (await lea.get(`/v1/handoffs/${id}`)).json()) as Row;
+      // Not answered (the flow failed before it acted): it still waits for Lea as seeded.
+      if (after['state'] === 'proposed' || after['state'] === 'acknowledged') return;
+      const anaSession = ((seeded['sender'] as Row)['session'] as Row)['id'];
+      if (after['state'] === 'accepted') {
+        const back = await lea.post('/v1/handoffs', {...body, claims: await live(lea), receiver: {kind: 'member', member: await memberId(lea, 'Ana Ruiz')}});
+        expect(back.status(), `Lea hands Refunds API back: ${await back.text()}`).toBe(201);
+        const returned = String(((await back.json()) as Row)['id']);
+        const accepted = await ana.post(`/v1/handoffs/${returned}:accept`, {session: anaSession});
+        expect(accepted.ok(), `Ana takes Refunds API back: ${await accepted.text()}`).toBe(true);
+      }
+      // Proposed by Ana's Claude Code session, as the seed did: a handoff from her console would name another sender.
+      const session = await apiAsSession('ana-refunds');
+      const proposed = await session.post('/v1/handoffs', {...body, claims: await live(session), session: anaSession, receiver: {kind: 'member', member: await memberId(ana, 'Lea Park')}});
+      expect(proposed.status(), `Ana hands Refunds API to Lea again: ${await proposed.text()}`).toBe(201);
+      expect(await pending(lea, 'received'), 'the handoff of Refunds API waits for Lea again').toHaveLength(1);
+    },
+  };
+}
+
 /** The records a test that changes them creates for itself on the real server, by the fixture world's id. */
 const OWN: Record<string, (browser: Browser) => Promise<Lookup>> = {
+  inb_handoff: refundsHandoff,
   inb_decision: decision('ben', 'prj_payments', 'Round JPY refunds up or down?', ['Round half up', 'Round half to even'], 'B', tomorrowAt(16), 'Ben Okafor’s decision on JPY refunds'),
   inb_eu_decision: decision('ana', 'prj_eu_fee_launch', 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', ['Include NL with a note on the source', 'Leave NL out until the 2026 source is in'], 'A', null, 'Ana Ruiz’s decision on NL'),
 };

@@ -21,6 +21,7 @@ from e2e.harness.errors import FeatureMissingError
 from e2e.harness.keycloak import Keycloak, Person
 from e2e.harness.postgres import NATIVE_URL_VARIABLE, postgres_17
 from e2e.harness.seed import (
+    AGENT_BY_KEY,
     AGENTS,
     CLAIMS,
     CORPUS,
@@ -41,6 +42,7 @@ from e2e.harness.seed import (
     demo_accounts,
     demo_server,
     every,
+    heartbeat,
     main,
     seed_demo_world,
 )
@@ -176,6 +178,18 @@ def test_every_session_works_at_a_source_and_a_part_of_it(seeded: Seeded) -> Non
             assert (part["kind"], part["label"]) == seed.part, seed.key
 
 
+def test_a_heartbeat_keeps_every_agent_session_active_as_its_agent_would(seeded: Seeded) -> None:
+    world = seeded.world
+    answered = heartbeat(world)
+    assert answered == dict.fromkeys(sorted(seed.key for seed in SESSIONS), 200)
+    states = {}
+    for seed in SESSIONS:
+        person = AGENT_BY_KEY[seed.agent].person
+        session = world.api(person).call("getSession", path={"sessionId": world.sessions[seed.key]}).expect(200).json()
+        states[seed.key] = session["state"]
+    assert states == dict.fromkeys(sorted(states), "active")
+
+
 def test_claims_hold_two_sections_of_the_report_a_sheet_and_a_folder(seeded: Seeded) -> None:
     world = seeded.world
     held = {}
@@ -187,14 +201,58 @@ def test_claims_hold_two_sections_of_the_report_a_sheet_and_a_folder(seeded: See
         "fees": ("granted", "doc_part", "3 Fees by country"),
         "sheet": ("granted", "doc", None),
         "drafts": ("granted", "path", None),
+        "api": ("granted", "path", None),
+        "refunds-doc": ("granted", "path", None),
+        "users-wait": ("waiting", "path", None),
+        "export": ("granted", "path", None),
     }
 
 
 def test_lea_finds_the_handoff_and_the_requests_in_her_inbox(seeded: Seeded) -> None:
     inbox = list(every(seeded.world.api("lea"), "listInbox"))
     kinds = sorted(str(entry["kind"]) for entry in inbox)
-    assert kinds.count("handoff") == 1
-    assert kinds.count("request") >= 2
+    assert kinds.count("handoff") == 2
+    assert kinds.count("request") >= 3
+
+
+def test_ana_hands_refunds_api_to_lea_with_its_run_and_the_claims_ben_waits_behind(seeded: Seeded) -> None:
+    world = seeded.world
+    lea = world.api("lea")
+    payments = world.projects["acme/payments"]
+    pending = [
+        one for one in every(lea, "listHandoffs", project=payments, direction="received") if one["state"] == "proposed"
+    ]
+    assert len(pending) == 1, world.report.refused
+    handoff = pending[0]
+    assert handoff["sender"]["member"]["id"] == world.members["ana"]
+    assert sorted(tuple(claim["resource"]["patterns"]) for claim in handoff["claims"]) == [
+        ("docs/refunds.md",),
+        ("src/api/**",),
+    ]
+    run = lea.call("getRun", path={"runId": handoff["runs"][0]}).expect(200).json()
+    assert (run["goal"]["text"], run["state"]) == ("Refunds split", "running")
+    item = lea.call("getItem", path={"itemId": handoff["items"][0]}).expect(200).json()
+    assert (item["title"], item["project"]["id"]) == ("Refunds API", payments)
+    waiting = lea.call("getClaim", path={"claimId": world.claims["users-wait"]}).expect(200).json()
+    assert (waiting["state"], waiting["queue_position"], waiting["resource"]["patterns"]) == (
+        "waiting",
+        1,
+        ["src/api/users.py"],
+    )
+
+
+def test_cara_asks_lea_to_hand_over_her_claim_on_the_ledger_export(seeded: Seeded) -> None:
+    world = seeded.world
+    lea = world.api("lea")
+    assert "export" in world.claims, world.report.refused
+    export = lea.call("getClaim", path={"claimId": world.claims["export"]}).expect(200).json()
+    assert (export["state"], export["resource"]["patterns"]) == ("granted", ["src/ledger/export.py"])
+    asks = [
+        one for one in every(lea, "listRequests", direction="received") if one["subject"] == f"claim:{export['id']}"
+    ]
+    assert [(one["kind"], one["from"]["member"]["id"], one["state"]) for one in asks] == [
+        ("handoff", world.members["cara"], "open")
+    ]
 
 
 def test_the_board_holds_the_launch_items_in_every_state_with_limits(seeded: Seeded) -> None:

@@ -32,9 +32,8 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('keeps the side column and an open sheet whole while a long inbox scrolls to its end', async ({page, world, isMobile}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    await signInTo(page, '/inbox/inb_handoff');
     const sheet = page.locator('dialog.sheet');
     await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeVisible();
     const viewport = page.viewportSize()!;
@@ -56,9 +55,11 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('quotes the run a handoff carries as one phrase, with no space inside the quotes', async ({page, world}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
+    // A console bug the real server shows: a session's run headline there is its progress (0 of 0 steps), which the
+    // sheet quotes instead of the run's name; the fixture's headline is the name. Remove this skip with its fix.
+    test.skip(realServer, 'The real server names the carried run by its progress, not Refunds split: a known console bug.');
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    await signInTo(page, '/inbox/inb_handoff');
     const run = page.locator('dialog.sheet .carries li').filter({hasText: 'Refunds split'});
     await expect(run).toHaveText('Run “Refunds split”');
     // The quotes sit against the name: the gap between each quote and the name is the font's, under 2 px.
@@ -162,10 +163,12 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('keeps the last claim choice clear of the handoff’s action bar when the arrow keys reach it on a phone (WCAG 2.4.11)', async ({page, world}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
+    // A console bug the real server shows: its handoff sheet is taller than the fixture's, so the arrow key scrolls the
+    // last choice under the action bar; the fixture's sheet never scrolls. Remove this skip with its fix.
+    test.skip(realServer, 'The real server’s longer handoff sheet scrolls the last choice under the action bar: a known console bug.');
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    await signInTo(page, '/inbox/inb_handoff');
     const sheet = page.locator('dialog.sheet');
     await expect(sheet.getByRole('button', {name: 'Accept handoff'})).toBeVisible();
     await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
@@ -179,10 +182,9 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('casts the side sheet’s shadow to its left only, so a full-page capture shows one clean sheet column', async ({page, world, isMobile}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
     test.skip(isMobile, 'A phone’s sheet covers the screen; it sits beside nothing.');
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    await signInTo(page, '/inbox/inb_handoff');
     await expect(page.locator('dialog.sheet').getByRole('button', {name: 'Accept handoff'})).toBeVisible();
     // The sheet has slid in: its shadow is where it stays.
     await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
@@ -190,7 +192,9 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
     const shot = await page.screenshot({fullPage: true});
     // The sheet's column for 48 px below the screen's height, where a full-page capture ends the fixed sheet,
     // against its ground at the page's end: how far the darkest of those pixels is from the ground, per channel.
-    const darkest = await page.evaluate(
+    // Read in a blank page: the real server's Content Security Policy refuses a data: image in the console's own page.
+    const blank = await page.context().newPage();
+    const darkest = await blank.evaluate(
       async ({data, x, y}) => {
         const image = new Image();
         image.src = `data:image/png;base64,${data}`;
@@ -208,6 +212,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
       },
       {data: shot.toString('base64'), x: viewport.width - 200, y: viewport.height},
     );
+    await blank.close();
     // No shadow band: the same ground as at the page's end.
     expect(darkest).toBe(0);
   });
@@ -242,9 +247,11 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
-    await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    // The sheet names the carried run, which the real server titles by its progress (a known console bug), and after
+    // the answer it opens the next item that waits, Ben's commit to approve.
+    test.skip(realServer, `The real server names the carried run by its progress, not Refunds split: a known console bug. ${COMMIT_APPROVAL}`);
+    await world('full', 'lea', ['inb_handoff']);
+    await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Ana Ruiz'})).toBeVisible();
     await expect(detail.getByText('Seen', {exact: true})).toBeVisible();
@@ -328,9 +335,8 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('declines a handoff with a reason and says where the claims go', async ({page, world}) => {
-    test.skip(realServer, REFUNDS_HANDOFF);
-    await world('full', 'lea');
-    await signIn(page, '/inbox/inb_handoff');
+    await world('full', 'lea', ['inb_handoff']);
+    await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
     await detail.getByRole('button', {name: 'Decline…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Decline Ana Ruiz’s handoff?'});
