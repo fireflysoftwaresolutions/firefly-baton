@@ -165,7 +165,8 @@ def _sorted(ids: Collection[uuid.UUID]) -> list[uuid.UUID]:
 @dataclass(slots=True, eq=False)
 class Handoff(AggregateRoot[uuid.UUID]):
     """``context`` maps each section written to its ``texts`` id; ``claim_ids``, ``item_ids`` and ``run_ids`` are
-    what it carries (``handoff_items``), sorted."""
+    what it carries (``handoff_items``), sorted; ``released_claim_ids`` the claims a revocation released while it was
+    pending, which it no longer carries but still names (ADR 0052, D356), sorted."""
 
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
@@ -182,6 +183,7 @@ class Handoff(AggregateRoot[uuid.UUID]):
     claim_ids: tuple[uuid.UUID, ...] = ()
     item_ids: tuple[uuid.UUID, ...] = ()
     run_ids: tuple[uuid.UUID, ...] = ()
+    released_claim_ids: tuple[uuid.UUID, ...] = ()
     next_reminder_at: dt.datetime | None = None
     acknowledged_at: dt.datetime | None = None
     decided_at: dt.datetime | None = None
@@ -367,14 +369,17 @@ class Handoff(AggregateRoot[uuid.UUID]):
         device_id: uuid.UUID | None = None,
         token_id: uuid.UUID | None = None,
     ) -> EntryDraft | None:
-        """A revocation released claims this pending handoff carried (D323, ADR 0052 decision 1): they leave it and
-        its version moves, while its state, items, runs and context stay. ``reason`` is the claims' ``device_lost``
-        with ``device_id`` or ``token_revoked`` with ``token_id``. None when it is no longer pending or carries none of
-        them: an accept, a decline, a withdrawal or an expiry that committed first moved them (claims.md P13)."""
+        """A revocation released claims this pending handoff carried (D323, ADR 0052 decision 1): they leave what it
+        carries, so an accept moves only the rest, and join the claims it released, which it still names for its
+        receiver's count (D356); its version moves, while its state, items, runs and context stay. ``reason`` is the
+        claims' ``device_lost`` with ``device_id`` or ``token_revoked`` with ``token_id``. None when it is no longer
+        pending or carries none of them: an accept, a decline, a withdrawal or an expiry that committed first moved them
+        (claims.md P13)."""
         gone = set(claim_ids) & set(self.claim_ids)
         if not self.state.pending or not gone:
             return None
         self.claim_ids = tuple(claim for claim in self.claim_ids if claim not in gone)
+        self.released_claim_ids = tuple(_sorted({*self.released_claim_ids, *gone}))
         self.version += 1
         payload: dict[str, Any] = {"claims": _sorted(gone), "reason": reason}
         if device_id is not None:

@@ -2,7 +2,8 @@
 the one writer of ``handoffs`` and ``handoff_items``.
 
 A handoff keeps its sender whole (``sender_*``, through ``shared.persistence.attribution``), its context as the ids
-of its stored texts and its carried claims, items and runs as ``handoff_items`` rows. ``lock`` reads the row
+of its stored texts and its carried claims, items and runs as ``handoff_items`` rows, with the claims a revocation
+released from it as rows of kind ``released_claim`` (revision 0082). ``lock`` reads the row
 ``FOR UPDATE`` and is called only after the carried claims' scope locks (claims.md P10 step 2). Lists are newest
 first, ``(created_at, id)``; pending, expiring and reminding handoffs are read with the partial indexes' state
 predicate as literals.
@@ -34,7 +35,7 @@ from baton_server.shared.persistence.records import write_versioned
 
 SENDER = "sender_"
 PENDING = tuple(state.value for state in HandoffState if state.pending)
-CARRIED = {"claim": "claim_ids", "item": "item_ids", "run": "run_ids"}
+CARRIED = {"claim": "claim_ids", "item": "item_ids", "run": "run_ids", "released_claim": "released_claim_ids"}
 
 
 def _words(*values: str) -> list[Any]:
@@ -76,6 +77,7 @@ def _handoff(row: HandoffModel, carried: dict[str, list[uuid.UUID]]) -> Handoff:
         claim_ids=tuple(sorted(carried.get("claim", []))),
         item_ids=tuple(sorted(carried.get("item", []))),
         run_ids=tuple(sorted(carried.get("run", []))),
+        released_claim_ids=tuple(sorted(carried.get("released_claim", []))),
         next_reminder_at=row.next_reminder_at,
         acknowledged_at=row.acknowledged_at,
         decided_at=row.decided_at,
@@ -237,8 +239,9 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
 
     async def save(self, handoff: Handoff, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
         """The mutable columns, ``WHERE version = based_on``; ``StaleVersion`` with the stored version otherwise. The
-        claims it carries are replaced by their difference when they changed (a member's removal records the claims
-        its handover carried under the scope locks): the missing ``claim`` items deleted, the new ones inserted, the
+        claims it carries, and those a revocation released from it, are replaced by their difference when they
+        changed (a member's removal records the claims its handover carried under the scope locks; a revocation moves
+        claims from ``claim`` to ``released_claim``): the missing rows of each kind deleted, the new ones inserted, the
         others kept with their versions; the items and runs it carries never change."""
         session = self._require_session()
         await write_versioned(
@@ -248,22 +251,26 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
             {**_mutable(handoff), "version": handoff.version},
             based_on=based_on,
         )
+        for kind, wanted in (("claim", set(handoff.claim_ids)), ("released_claim", set(handoff.released_claim_ids))):
+            await self._replace_items(session, handoff, kind, wanted)
+
+    @staticmethod
+    async def _replace_items(session: Any, handoff: Handoff, kind: str, wanted: set[uuid.UUID]) -> None:
         stored = set(
             await session.scalars(
                 select(HandoffItemModel.ref_id).where(
                     HandoffItemModel.org_id == handoff.org_id,
                     HandoffItemModel.handoff_id == handoff.id,
-                    HandoffItemModel.kind == "claim",
+                    HandoffItemModel.kind == kind,
                 )
             )
         )
-        wanted = set(handoff.claim_ids)
         if gone := sorted(stored - wanted):
             await session.execute(
                 delete(HandoffItemModel).where(
                     HandoffItemModel.org_id == handoff.org_id,
                     HandoffItemModel.handoff_id == handoff.id,
-                    HandoffItemModel.kind == "claim",
+                    HandoffItemModel.kind == kind,
                     HandoffItemModel.ref_id.in_(gone),
                 )
             )
@@ -271,7 +278,7 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
             await session.execute(
                 insert(HandoffItemModel),
                 [
-                    {"org_id": handoff.org_id, "handoff_id": handoff.id, "kind": "claim", "ref_id": ref_id}
+                    {"org_id": handoff.org_id, "handoff_id": handoff.id, "kind": kind, "ref_id": ref_id}
                     for ref_id in added
                 ],
             )

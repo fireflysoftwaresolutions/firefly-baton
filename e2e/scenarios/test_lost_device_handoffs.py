@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from e2e.harness.api import Api
-from e2e.harness.errors import FeatureMissingError
 from e2e.harness.waiting import eventually
 from e2e.harness.world import REVOCATION_SECONDS, Acme, Member, Project, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, kept_alive, only, release, start_session
@@ -74,7 +73,6 @@ def released_with(admin: Api, project: Project, claims: list[str]) -> dict[str, 
 
 
 @pytest.mark.criteria("AC-391")
-@pytest.mark.waits_for("B-iiehwktjpbl8")
 def test_a_lost_device_tells_the_receiver_of_its_pending_handoff_once_and_not_the_receiver_of_another(
     acme: Acme, ben: Seat, cara: Seat, lea: Seat
 ) -> None:
@@ -116,9 +114,7 @@ def test_a_lost_device_tells_the_receiver_of_its_pending_handoff_once_and_not_th
     assert released_with(admin, project, [one["id"] for one in held]) == {one["id"]: "device_lost" for one in held}
     assert notices_of(acme.members["lea"].api, to_lea["id"]) == [], "Lea's handoff lost no claim"
     # The handoff's row in Cara's Inbox reads "All 7 claims released; the work and the context stay" from the claims
-    # the handoff names, in their states (D356): a handoff that names none of them leaves the row nothing to count.
-    if not after["claims"]:
-        raise FeatureMissingError("a handoff no longer names the claims a revocation released, so its row cannot count")
+    # the handoff names, in their states (D356).
     assert [one["state"] for one in after["claims"]] == ["released"] * 7, after["claims"]
 
 

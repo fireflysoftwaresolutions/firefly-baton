@@ -38,6 +38,12 @@ def _id(prefix: str, value: uuid.UUID | None) -> str | None:
     return encode(prefix, value) if value is not None else None
 
 
+def named_claims(handoff: Handoff) -> tuple[uuid.UUID, ...]:
+    """The claims a handoff's body names: those it carries, then those a revocation released while it was pending,
+    in their states, so its receiver's Inbox row counts the released among all it carried (ADR 0052, D356)."""
+    return (*handoff.claim_ids, *handoff.released_claim_ids)
+
+
 def _authored(text: TextView | None, book: ReferenceBook, limit: int) -> Body | None:
     """``AuthoredText`` of a stored text; an erased one keeps its author and reads as empty (ADR 0016)."""
     if text is None:
@@ -98,7 +104,7 @@ class HandoffBodies:
         teams = await self._people.team_names(
             org_id, {h.receiver.team_id for h in handoffs if h.receiver.team_id is not None}
         )
-        claim_ids = [c for h in handoffs for c in h.claim_ids]
+        claim_ids = [c for h in handoffs for c in named_claims(h)]
         claims = await self._coordination.claim_bodies(principal, claim_ids, moment=moment)
         found = await self._items.by_id(org_id, {i for h in handoffs for i in h.item_ids})
         visible = await self._projects.visible_projects(principal)
@@ -135,7 +141,7 @@ class HandoffBodies:
                 "team": {"id": encode("team", team), "name": teams.get(team, "")} if team is not None else None,
             },
             "state": handoff.state.value,
-            "claims": [claims[claim_id] for claim_id in handoff.claim_ids if claim_id in claims],
+            "claims": [claims[claim_id] for claim_id in named_claims(handoff) if claim_id in claims],
             "items": [items[item_id].human_id for item_id in handoff.item_ids if item_id in items],
             "runs": [encode("run", run_id) for run_id in handoff.run_ids],
             "context": {

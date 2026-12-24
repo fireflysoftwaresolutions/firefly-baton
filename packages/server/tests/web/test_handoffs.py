@@ -11,7 +11,9 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import encode
+from baton_server.coordination.domain.events import CarriedClaimsReleased
 from baton_server.handoffs.adapters.web.controller import HandoffController
+from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.handoffs.application.bodies import HandoffBodies
 from baton_server.handoffs.application.handlers import (
     AcceptHandoffHandler,
@@ -27,7 +29,7 @@ from baton_server.handoffs.application.services import HandoffService
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.web.as_of import StateReads
-from packages.server.tests.unit.coordination.builders import PROJECT
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.handoffs.world import (
     ADMIN,
@@ -65,10 +67,8 @@ class Web:
     world: World
 
 
-@pytest.fixture
-async def web() -> AsyncIterator[Web]:
-    world = World()
-    bodies = HandoffBodies(
+def handoff_bodies(world: World) -> HandoffBodies:
+    return HandoffBodies(
         world.references,
         world.people,
         world.items,
@@ -77,6 +77,12 @@ async def web() -> AsyncIterator[Web]:
         world.clock,
         world.projects,
     )
+
+
+@pytest.fixture
+async def web() -> AsyncIterator[Web]:
+    world = World()
+    bodies = handoff_bodies(world)
     reads = StateReads(Journal(world.claims.journal_store, world.clock, positions=MemoryPositions()))
     overrides = {HandoffService: world.service, HandoffBodies: bodies, StateReads: reads}
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
@@ -353,3 +359,30 @@ async def test_a_past_read_shows_the_handoffs_claims_as_they_stood_then(web: Web
     moment = dt.datetime.fromisoformat(past.headers["baton-as-of"])
     expires = dt.datetime.fromisoformat(created["expires_at"]["at"])
     assert then["expires_at"]["seconds_remaining"] == int((expires - moment).total_seconds())
+
+
+ANA_MBP = uuid.uuid5(uuid.NAMESPACE_URL, "device:ana-mbp")
+
+
+async def test_a_handoff_keeps_naming_the_claims_a_revoked_device_released_in_state_released(web: Web) -> None:
+    """ADR 0052 (D323, D356; AC-391): Ana hands Ben the two claims of her laptop's session, and her laptop is reported
+    lost. The revocation releases them and they leave what the handoff carries, so an accept moves none, but getHandoff
+    still names both, in state released with the revocation's reason: the receiver's Inbox row counts them among all
+    the handoff carried ("All 2 claims released")."""
+    web.world.claims.facts.subscribe(
+        CarriedClaimsReleased, HandoffsApi(web.world.service, handoff_bodies(web.world)).on_carried_claims_released
+    )
+    held = [await web.world.claim(ANA, pattern) for pattern in ("report.md", "sales/2026-q4/**")]
+    claims = [{"claim": encode("clm", one.claim.id), "fencing_token": one.claim.fencing_token} for one in held]
+    body = to_ben(claims=claims, project=encode("prj", PROJECT))
+    created = answer(web.client.post("/v1/handoffs", json=body, headers=bearer("ana")), "createHandoff", 201)
+
+    await web.world.claims.service.end_session(
+        ORG, session(ANA), reason="device_lost", attribution=ADMIN.attribution(), device_id=ANA_MBP
+    )
+    read = answer(web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("ben")), "getHandoff", 200)
+
+    assert sorted((claim["id"], claim["state"], claim["ended_reason"]) for claim in read["claims"]) == sorted(
+        (encode("clm", one.claim.id), "released", "device_lost") for one in held
+    )
+    assert (read["state"], read["version"]) == ("proposed", created["version"] + 1)

@@ -213,6 +213,7 @@ def test_an_accepted_handoff_can_only_be_dismissed_and_a_terminal_one_lists_what
 
 
 def test_dismissing_takes_it_out_of_the_briefing_which_otherwise_shows_it_for_seven_days() -> None:
+    """AC-505: An accepted handoff's context shows for 7 days or until dismissed."""
     handoff, _ = proposed()
     with pytest.raises(TransitionNotAllowed):
         handoff.dismiss(now=START)
@@ -271,3 +272,17 @@ def test_the_window_is_one_hour_to_seven_days_and_sixteen_hours_by_default() -> 
     for hours in (0, 169):
         with pytest.raises(ValidationFailed):
             window_of(hours)
+
+
+def test_claims_a_revocation_released_leave_what_it_carries_and_stay_named_as_released() -> None:
+    """ADR 0052 (D323, D356): each revocation takes its claims out of what the pending handoff carries, so an accept
+    moves only the rest, and adds them to the claims it released, which its receiver's Inbox row counts; an accept
+    that committed first leaves nothing to release."""
+    handoff, _ = proposed()
+
+    handoff.release_claims([CLAIM_B], reason="device_lost", device_id=ANA_SESSION)
+    handoff.release_claims([CLAIM_A, uuid.UUID(int=3)], reason="token_revoked", token_id=BEN_SESSION)
+
+    assert (handoff.claim_ids, handoff.released_claim_ids) == ((), (CLAIM_A, CLAIM_B))
+    assert handoff.release_claims([CLAIM_A], reason="device_lost") is None
+    assert handoff.released_claim_ids == (CLAIM_A, CLAIM_B)

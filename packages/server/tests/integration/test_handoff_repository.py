@@ -342,6 +342,39 @@ async def test_a_save_replaces_the_carried_claims_by_their_difference_and_keeps_
     assert after == before  # the claim it still carries kept its version
 
 
+async def test_a_release_moves_a_carried_claim_to_a_released_claim_row_named_now_and_absent_before_it(
+    baton: Any, handoff_context: Any, organization: Any
+) -> None:
+    """ADR 0052 (D323, D356): a revocation that releases one of the two claims a pending handoff carries leaves the
+    other carried and stores the released one as a ``released_claim`` row, so the handoff still names it; read as of
+    before the release, the handoff carried both and had released none."""
+    bea = await second_member(baton, organization)
+    kept, lost = sorted((uuid.uuid4(), uuid.uuid4()))
+    made = handoff_of(organization, 31, Receiver(ReceiverKind.MEMBER, member_id=bea), claim_ids=(kept, lost))
+    await add_all(organization, made)
+    proposed = await position_now(baton, organization)
+
+    async def release() -> None:
+        locked = await handoffs.lock(organization.id, made.id)
+        assert locked is not None
+        assert locked.release_claims([lost], reason="device_lost") is not None
+        await handoffs.save(locked, based_on=1)
+
+    await run(organization, release)
+    found = await run(organization, lambda: handoffs.get(organization.id, made.id))
+    then = await as_of(organization, proposed, lambda moment: handoffs.get(organization.id, made.id, moment=moment))
+    async with baton.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT kind, ref_id FROM baton.handoff_items WHERE org_id = $1 AND handoff_id = $2 ORDER BY kind, ref_id",
+            organization.id,
+            made.id,
+        )
+
+    assert [(row["kind"], row["ref_id"]) for row in rows] == [("claim", kept), ("released_claim", lost)]
+    assert (found.claim_ids, found.released_claim_ids, found.version) == ((kept,), (lost,), 2)
+    assert (then.claim_ids, then.released_claim_ids) == ((kept, lost), ())
+
+
 @contextlib.contextmanager
 def statements() -> Iterator[list[str]]:
     """The statements sent while the block runs."""
