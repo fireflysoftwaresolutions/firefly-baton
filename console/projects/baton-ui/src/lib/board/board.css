@@ -51,6 +51,10 @@
 .wcard > footer .due{font:var(--type-caption);color:var(--muted);white-space:nowrap}
 .wcard > footer .due.warn-text{color:var(--warning-ink)}
 .wb-lane-head .lane-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption)}
+/* Where every column fits, the board does not scroll sideways (clip makes no scroll container), so its heads stay
+   under the page header while the lanes scroll beneath them. */
+.wb[data-fits]{overflow-x:clip}
+.wb[data-fits] > .wb-heads{position:sticky;top:calc(var(--layout-header) + var(--layout-as-of,0px));z-index:2;background:var(--canvas)}
 @media (max-width:759px){
   .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),calc(100vw - 2 * var(--margin) - var(--space-8)));scroll-snap-type:x mandatory;scroll-padding-inline:0}
   .wb-head,.wb-col{scroll-snap-align:start}

@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, output, signal} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, output, signal} from '@angular/core';
 import {Icon} from '../icon/icon';
 import {AgentMark, Avatar, TeamMark} from '../identity/identity';
 import {StateChip} from '../state-chip/state-chip';
@@ -200,6 +200,7 @@ interface Held {
     class: 'wb',
     'data-workboard': '',
     '[style.--wb-count]': 'columns().length',
+    '[attr.data-fits]': "fits() ? '' : null",
   },
 })
 export class WorkBoard {
@@ -232,6 +233,21 @@ export class WorkBoard {
   private readonly refused = signal<ReadonlyMap<string, string>>(new Map());
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
+  /** Every column fits the board's width: it need not scroll sideways, so its heads can stay in view (board.css). */
+  protected readonly fits = signal(false);
+
+  constructor() {
+    const sizes = new ResizeObserver(() => {
+      const heads = this.host.querySelector<HTMLElement>(':scope > .wb-heads');
+      this.fits.set(!!heads && heads.offsetWidth <= this.host.clientWidth);
+    });
+    afterNextRender(() => {
+      sizes.observe(this.host);
+      const heads = this.host.querySelector<HTMLElement>(':scope > .wb-heads');
+      if (heads) sizes.observe(heads);
+    });
+    inject(DestroyRef).onDestroy(() => sizes.disconnect());
+  }
 
   private readonly refusal = computed<MoveRule>(() => {
     const own = this.rule();

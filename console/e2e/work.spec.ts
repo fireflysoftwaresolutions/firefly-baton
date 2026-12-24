@@ -20,6 +20,27 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('keeps the column heads in view while the board scrolls, where every column fits', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A phone shows one column at a time, each cell naming its column.');
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    const heads = page.locator('.wb-heads');
+    await expect(heads.locator('h3')).toHaveText(['Ready', 'In progress', 'Blocked', 'In review', 'Done']);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(page.viewportSize()!.height + 200);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    // The heads sit right under the page header, over the lanes scrolling beneath them.
+    const header = (await page.locator('header.top').boundingBox())!;
+    const box = (await heads.boundingBox())!;
+    expect(Math.abs(box.y - (header.y + header.height))).toBeLessThanOrEqual(1);
+    // With a card's sheet beside it the columns no longer fit: the board scrolls sideways again, nothing cut off.
+    await page.locator('.wcard .wlink').first().click();
+    await expect(page.locator('dialog.sheet')).toBeVisible();
+    const board = page.locator('.wb');
+    await expect.poll(() => board.evaluate((element) => getComputedStyle(element).overflowX)).toBe('auto');
+    expect(await board.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  });
+
   test('moves a card with the keyboard and confirms it with Undo', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/work');
