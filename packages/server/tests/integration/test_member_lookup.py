@@ -49,6 +49,8 @@ async def test_a_member_finds_another_by_the_whole_address_and_never_sees_it(
     organization: Organization,  # noqa: F811 - the running server's fixture
     issue: Callable[..., Any],  # noqa: F811 - the running server's fixture
 ) -> None:
+    """AC-360: the whole address as a person types it, with spaces around it and in capitals, finds the member;
+    a shorter one finds nobody."""
     ben = await add_member(baton, organization, "Ben")
     carl = await add_member(baton, organization, "Carl")
     carls = await issue(organization, kind=TokenKind.DEVICE, scopes=AGENT_SCOPES, member=carl)

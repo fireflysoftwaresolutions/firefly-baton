@@ -804,6 +804,7 @@ async def test_a_starter_who_is_no_longer_an_admin_cannot_import_a_chain_mapped_
 async def test_an_admins_import_for_the_member_its_map_names_is_verified_and_journals_the_admin(
     world: World, tmp_path: Any
 ) -> None:
+    """AC-360: an admin's import whose map names another member attributes that member's records to them."""
     admin = principal(admin=True, stepped_up=True)
     row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=TEAM)
     report = await world.service.batch(admin, row.id, bens_month(tmp_path, 2))

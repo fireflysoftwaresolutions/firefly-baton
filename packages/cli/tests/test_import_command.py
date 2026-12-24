@@ -257,6 +257,7 @@ def test_a_map_for_an_identity_the_repository_does_not_hold_names_the_ones_it_do
 def test_without_the_importer_installed_the_command_says_how_to_install_it(
     baton: Baton, handoff: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """AC-370 (in part: the install script, not the extra): without the importer the command says how to install it."""
     monkeypatch.setitem(sys.modules, "baton_import", None)
 
     code, _, err = baton("import", "devkit", str(handoff), "--dry-run")

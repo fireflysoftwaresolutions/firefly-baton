@@ -44,6 +44,7 @@ def market_study_plan(org: Organization, **more: Any) -> dict[str, Any]:
 async def test_a_person_in_chat_saves_the_market_study_plan_and_a_replay_answers_the_same_plan(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
+    """AC-359 (in part: a device token, a reason, no changelog line): a chat saves a new plan."""
     token = await issue(organization)
     arguments = market_study_plan(organization, idempotency_key="plan-eu-phones-1")
     async with connected(application.url, token, MODERN, client_name="claude-ai") as chat:

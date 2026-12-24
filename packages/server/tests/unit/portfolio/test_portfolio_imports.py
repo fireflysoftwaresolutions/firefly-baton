@@ -84,6 +84,7 @@ async def test_an_imported_project_is_created_in_the_default_team_with_its_prove
 async def test_the_member_who_imports_a_project_maintains_it_and_an_import_again_grants_nothing_more(
     harness: Harness, api: PortfolioApi
 ) -> None:
+    """AC-360: the member who runs the import maintains each project it imports."""
     project_id = await project(api, by=CARL)  # Carl leads another team, so the default team gives him nothing
     await project(api, by=CARL)
     own = await project(api, by=ANA, key="acme/ledger", name="Ledger")  # Ana leads the default team already

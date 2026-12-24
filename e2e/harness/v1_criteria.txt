@@ -355,7 +355,7 @@ AC-356	named	A teammate's reason reaches the agent as their own text
 AC-357	named	A viewer reads and never writes
 AC-358	named	Revoking a grant hands the work over
 AC-359	open	A chat saves a new plan, and chat hosts list the core set
-AC-360	open	A member is found by email, and an import that maps others needs the admin token
+AC-360	named	A member is found by email, and an import that maps others needs the admin token
 AC-361	named	An import with a broken audit chain says so and exits 3
 AC-362	named	A server failure says whether to run the command again
 AC-363	named	A team move names every handoff it creates
@@ -363,7 +363,7 @@ AC-364	named	A person in several organizations chooses one
 AC-365	named	Waits of a project you may not see stay hidden
 AC-366	named	A run ends when nothing waits, and only a passing close opens the next step
 AC-368	open	The module journeys hold on the prototype before the build
-AC-369	open	The CLI finds the source of a claim
+AC-369	named	The CLI finds the source of a claim
 AC-370	open	The import keeps devkit's lesson prevention and says what it does not keep
 AC-371	open	Give to… lists people first, then teams, and says what changes before it changes
 AC-372	open	In use counts each part held once, and never a wait

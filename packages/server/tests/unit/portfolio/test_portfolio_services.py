@@ -209,6 +209,29 @@ async def test_a_bound_remote_resolves_to_its_project(harness: Harness) -> None:
     assert resolution.project.project.id == project_id
 
 
+async def test_a_remote_resolves_to_its_git_source_beside_the_folder_source_named_pricing(harness: Harness) -> None:
+    """AC-369: acme/market-study-eu binds the git source github.com/acme/web and the folder source "Pricing": Raj's
+    remote resolves to the project and its git source, and the folder source is listed under the name that
+    `--source Pricing` finds (packages/cli/tests/test_claim_sources.py)."""
+    project_id = await harness.register("acme/market-study-eu")
+    web = await harness.service.bind_source(principal(ANA), project_id, url="https://github.com/acme/web", kind="git")
+    pricing = await harness.service.bind_source(
+        principal(ANA), project_id, url="urn:baton:folder:pricing", kind="folder", name="Pricing"
+    )
+    resolution = await harness.service.resolve(
+        principal(BEN), remote="git@github.com:acme/web.git", path="src/pricing/page.tsx"
+    )
+    assert resolution.project is not None
+    assert resolution.project.project.id == project_id
+    assert resolution.source is not None
+    assert resolution.source.id == web.source.id
+    listed = {
+        bound.source.display_url: bound.source.id
+        for bound in await harness.service.bindings(principal(BEN), project_id)
+    }
+    assert listed == {"https://github.com/acme/web": web.source.id, "Pricing": pricing.source.id}
+
+
 async def test_a_monorepo_resolves_by_the_prefix_that_covers_the_path(harness: Harness) -> None:
     payments = await harness.register("acme/payments")
     web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)

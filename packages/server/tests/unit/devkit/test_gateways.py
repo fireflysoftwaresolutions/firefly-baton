@@ -265,6 +265,7 @@ async def test_a_policy_keeps_devkit_s_version_number() -> None:
 
 
 async def test_a_session_line_of_an_initiative_is_refused() -> None:
+    """AC-370 (in part: the session lines only): an initiative's session line is refused."""
     with pytest.raises(RefusedError):
         await targets().session_line(target(), Scope(initiative_id=PROJECT), {"text": "kickoff"})
 
