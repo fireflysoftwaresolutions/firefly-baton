@@ -18,6 +18,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.execution.application.assignments import AssigneeSpec, RoleChange, StepAssignments
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    ActivityWork,
     DecisionRepository,
     InboxGateway,
     ItemDirectory,
@@ -144,8 +145,10 @@ class RunService:
         assignments: StepAssignments,
         projects: ProjectResolver,
         procedures: Procedures | None = None,
+        activity_work: ActivityWork | None = None,
     ) -> None:
         self._procedures = procedures
+        self._activity_work = activity_work
         self._projects = projects
         self._assignments = assignments
         self._sessions = sessions
@@ -226,6 +229,8 @@ class RunService:
         )
         await self._activities.add(activity)
         await self._record(principal, owner.project_id, [event])
+        if self._activity_work is not None:
+            await self._activity_work.start_for_activity(principal, item_id, owner.id)
         return activity
 
     async def refuse_viewer_of_activity(

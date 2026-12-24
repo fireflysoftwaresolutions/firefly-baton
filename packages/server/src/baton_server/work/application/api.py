@@ -21,6 +21,7 @@ from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.errors import Conflict, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.work_units import RunItem
@@ -41,7 +42,7 @@ from baton_server.work.application.ports import (
     WorkItemRepository,
     WorkLoad,
 )
-from baton_server.work.application.services import NewItem, WorkService
+from baton_server.work.application.services import NewItem, TransitionInput, WorkService
 from baton_server.work.application.views import ItemView
 from baton_server.work.domain.ids import new_human_id
 from baton_server.work.domain.imports import ImportedChange
@@ -308,6 +309,27 @@ class WorkApi:
         if self._plan_work is None:
             raise RuntimeError("work was built without its plans' work")
         return await self._plan_work.admit_run(principal, plan, project_id)
+
+    async def start_for_activity(self, principal: Principal, item_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        """An activity's start starts its item (R2.7, the Activity state machine's Start): an item that is ready or in
+        the backlog moves to in progress under the starter's lock, linked to the session's branch, as ``start`` does,
+        when the starter can take the lock; an item in any other state, whose lock another member holds, or that the
+        starter may not take (a person who may not work in the project, an agent on someone else's work) is left as
+        it is, and the activity starts all the same."""
+        found = (await self._items.many(principal.org_id, [item_id])).get(item_id)
+        if found is None or found.state not in (ItemState.READY, ItemState.BACKLOG) or found.project_id is None:
+            return
+        view = await self.service.item(principal, found.human_id)
+        if view.lock is not None and view.lock.holder_member_id != principal.member_id:
+            return
+        try:
+            await self.service.transition_item(
+                principal, found.human_id, TransitionInput("start", session_id=session_id)
+            )
+        except (ValidationFailed, PersonRequired, Conflict):
+            # The start's refusals of the starter come before it writes anything: who takes the item is decided, and
+            # the lock taken, ahead of the item's save.
+            return
 
     # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
 

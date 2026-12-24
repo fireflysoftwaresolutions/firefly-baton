@@ -334,6 +334,7 @@ process step, named in the gap, not by a test.
 | --- | --- | --- | --- | --- | --- |
 | AC-2 | R1.2 | `packages/server/tests/integration/test_console_claim_release.py::test_a_release_from_the_console_is_attributed_to_the_member_directly_from_the_web_console` | integration | proved | |
 | AC-5 | R2.4 | `packages/server/tests/web/test_unbound_repository_start.py::test_an_unbound_repository_gets_one_line_and_its_edit_proceeds_with_nothing_written` (the start text, the edit, nothing written), `packages/server/tests/unit/knowledge/test_knowledge_services.py::test_an_unbound_repository_gets_a_one_line_briefing` (the briefing's own text) | web, unit | proved | |
+| AC-6 | R2.7 | `packages/server/tests/integration/test_activity_starts_item.py::test_starting_an_activity_in_a_ready_item_starts_the_item_under_the_starters_lock` | integration | proved | |
 | AC-7 | R2.6 | `packages/server/tests/web/test_work.py::test_a_backlog_item_moved_to_done_is_refused_with_its_allowed_moves_and_stays_in_backlog` | web | proved | |
 | AC-9 | R3.2, R3.3 | `packages/protocol/tests/paths/test_overlap.py::test_a_check_of_another_spelling_meets_the_claim_on_the_same_file` | unit | proved | |
 | AC-10 | R3.6 | `packages/server/tests/web/test_coordination_claims.py::test_a_claim_made_without_a_branch_scope_covers_every_branch_for_others_and_for_its_own_session` | web | proved | |

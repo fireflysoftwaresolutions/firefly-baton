@@ -7,7 +7,7 @@ AC-2	named	A console action is attributed as direct
 AC-3	named	Another organization's data is invisible
 AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	named	An unbound repository is not coordinated
-AC-6	open	Starting an activity starts its work item
+AC-6	named	Starting an activity starts its work item
 AC-7	named	A transition the state machine forbids is refused
 AC-8	open	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison

@@ -18,6 +18,7 @@ from pyfly.container import Provider, component
 from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.api import ClaimFilter, ClaimState, CoordinationApi, LockCause
 from baton_server.execution.application.ports import (
+    ActivityWork,
     CoordinationGateway,
     IdentityGateway,
     InboxGateway,
@@ -355,6 +356,9 @@ class LedgerApprovals(LedgerGateway):
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return await self._ledger.get().step_evidence(org_id, step_id, project_id)
 
+    async def item_evidence(self, org_id: uuid.UUID, item_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        return await self._ledger.get().item_evidence(org_id, item_id, project_id)
+
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> list[Mapping[str, Any]]:
@@ -481,6 +485,17 @@ class WorkRunItems(RunItems):
 
     async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
         return await self._work.get().run_items(principal, item_ids) if item_ids else {}
+
+
+@component
+class WorkActivityWork(ActivityWork):
+    """An activity's start starts its item through work (``WorkApi``). Lazy: work reads execution."""
+
+    def __init__(self, work: Provider[WorkApi]) -> None:
+        self._work = work
+
+    async def start_for_activity(self, principal: Principal, item_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        await self._work.get().start_for_activity(principal, item_id, session_id)
 
 
 @component

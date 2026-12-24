@@ -745,6 +745,10 @@ class LedgerGateway(Protocol):
         """The step's live results, the checks on them, its approvals and uncited findings (ADR 0034 decision 4)."""
         ...
 
+    async def item_evidence(self, org_id: uuid.UUID, item_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """The item's live results, the checks on them and each one's approvals, newest first (R41.4)."""
+        ...
+
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> list[Mapping[str, Any]]:
@@ -800,6 +804,15 @@ class ItemDirectory(Protocol):
 
     async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         """The template version each item follows, for the known items that follow one."""
+        ...
+
+
+class ActivityWork(Protocol):
+    """What an activity's start does to its work item, in the start's unit (``WorkApi``)."""
+
+    async def start_for_activity(self, principal: Principal, item_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        """Start the item the activity works in when it is ready or in the backlog and the starter can take its lock
+        (R2.7); leave it as it is otherwise."""
         ...
 
 
