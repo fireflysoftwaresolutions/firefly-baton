@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from baton_server.handoffs.application.services import released_notice
 from baton_server.privacy.application.work import DataRequestWork, Outcome
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_erasure_inbox_summaries import notice, summaries
@@ -22,6 +23,8 @@ from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running ser
 )
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+MARIA = "Maria Fernanda Gonzalez de la Vega Rodriguez y Alvarez-Montenegro"
 
 
 async def rename(baton: Any, org: Organization, member_id: uuid.UUID, display_name: str) -> None:
@@ -80,3 +83,25 @@ async def test_an_erasure_rewrites_the_names_she_had_before_in_other_members_inb
         f"{gone} broke your claim on report/market-sizing/germany.md",
         f"DOC-3 is no longer yours, changed by {gone}",
     ]
+
+
+async def test_an_erasure_rewrites_her_name_where_a_notice_cut_it_to_fit(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """The token of Maria's session on her work laptop is revoked while her handoff of five study folders waits for
+    Ben. His notice names the five claims it lost, so it cuts her 65-character name to 40 to fit ("Maria Fernanda
+    Gonzalez de la Vega Rodr…"). Her erasure leaves no part of her name in his inbox: the cut name reads her
+    pseudonym."""
+    maria = await add_member(baton, organization, MARIA)
+    ben = await add_member(baton, organization, "Ben Okafor")
+    lost = released_notice([f"docs/area-{n}/study/**" for n in range(5)], MARIA, "work laptop", token=True, lost=False)
+    cut = "Maria Fernanda Gonzalez de la Vega Rodr\u2026"
+    assert f"{cut}'s handoff" in lost
+    await notice(baton, organization, ben.member_id, lost)
+
+    gone = await erase(application, baton, organization, maria.member_id)
+
+    after = [summary for member, summary in await summaries(baton, organization) if member == ben.member_id]
+    assert after == [lost.replace(cut, gone)]

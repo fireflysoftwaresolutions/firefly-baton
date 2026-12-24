@@ -43,7 +43,7 @@ from baton_protocol.ids import encode
 from baton_server.privacy.adapters.persistence.models import DataRequestModel
 from baton_server.privacy.application.bindings import REF_TYPE
 from baton_server.privacy.application.ports import ErasureSweep, Swept
-from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.text import NAME_LIMIT, sanitize_inline
 
 SEARCH: Final = "DELETE FROM baton.search_documents WHERE org_id = :org_id AND author_member_id = :member_id"
 IDEMPOTENCY: Final = (
@@ -130,6 +130,10 @@ WORDED: Final = text(
 REWORD: Final = "UPDATE baton.inbox_items SET summary = :summary WHERE org_id = :org_id AND id = :id"
 SUMMARY_LIMIT: Final = 300
 """``inbox_items.summary``'s length check: a pseudonym longer than the name it replaces cuts the end."""
+CUTS: Final = (NAME_LIMIT, 60, NAME_LIMIT // 2, NAME_LIMIT // 4)
+"""The lengths a template's slot cuts a name to in a stored summary: a slot's 80 characters, the 60 of a watched
+save's holder line, and the half and the quarter a handoff's released notice cuts the owner's name to when the claims
+it names need the room."""
 REWRITE: Final = text(
     "UPDATE baton.imports SET identity_map = :identity_map, report = :report, version = version + 1 "
     "WHERE org_id = :org_id AND id = :id"
@@ -159,6 +163,19 @@ def _rewritten(value: Any, whole: re.Pattern[str], pseudonym: str) -> Any:
     if isinstance(value, list):
         return [_rewritten(item, whole, pseudonym) for item in value]
     return value
+
+
+def spellings(names: Collection[str]) -> list[str]:
+    """Each way baton may have written one of ``names`` into a summary, a longer spelling before one it starts with:
+    as written, and as a template's slot cleaned it and cut it to each of ``CUTS``."""
+    forms = {
+        form
+        for name in names
+        if name.strip()
+        for form in (name, *(sanitize_inline(name, limit) for limit in CUTS))
+        if form.strip()
+    }
+    return sorted(forms, key=lambda form: (-len(form), form))
 
 
 def mapped_to(identity_map: Mapping[str, Any], member: str) -> set[str]:
@@ -206,8 +223,7 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
     async def _reworded(self, org_id: uuid.UUID, names: Collection[str], pseudonym: str) -> int:
         """The inbox summaries that word one of ``names``, as written or as a template's slot cleaned it, with the
         pseudonym in its place; answers how many changed."""
-        forms = {form for name in names if name.strip() for form in (name, sanitize_inline(name)) if form}
-        spelled = sorted(forms, key=lambda form: (-len(form), form))  # a longer spelling before one it starts with
+        spelled = spellings(names)
         if not spelled:
             return 0
         session = self._require_session()
