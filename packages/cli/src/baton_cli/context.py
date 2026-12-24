@@ -1,8 +1,8 @@
 """What every ``baton`` command shares: the server origin, its token, the SDK client, output and exit codes.
 
 Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its
-side (fail open), 6 denied because baton is unreachable or failed (fail closed). ``--json`` prints the API's fields
-(R14.2); text is for people.
+side (fail open), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C.
+``--json`` prints the API's fields (R14.2); text is for people.
 
 Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
 agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,9 +29,13 @@ from baton_cli.hook.secrets import admin_item, device_item, read_secret, session
 from baton_sdk import BatonClient, BatonProblemError
 
 DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
+INTERRUPTED = 130  # 128 + SIGINT, as shells report a command stopped with Ctrl-C
 NOT_SIGNED_IN = "not signed in: run baton login --url https://<your baton server>"
 ADMIN_NEEDED = "this needs an admin token, which lasts one hour: run baton login --admin, then run the command again"
 AGENT_MARKERS = ("BATON_SESSION", "CLAUDECODE", "CODEX_THREAD_ID")
+# The detail of the server's 404 for a path no controller serves (baton_server.app._unmatched): its not-found type
+# is the one a missing record has too, whose detail is "No such <record>." instead.
+UNSERVED_PATH = "No such operation."
 READS = frozenset({"GET", "HEAD"})
 
 
@@ -52,6 +57,12 @@ class Context:
     sleep: Callable[[float], None] | None = None
     opener: Callable[[str], object] | None = None
     no_browser: bool = False
+    direct_session: str | None = None
+    """The device's direct session this command used, once :meth:`session` gave it one."""
+    rotation_budget: float | None = None
+    """Seconds the device token's rotation may take, its wait for another process's rotation included, for a command
+    the host runs within its own timeout as it runs a hook (``mcp-headers``); None gives a command's 5 s call and
+    the lock's whole wait."""
 
     @property
     def data(self) -> Path:
@@ -67,10 +78,24 @@ class Context:
         selection = select_origin(self.data, self.environment)
         if selection.environment_token:
             return selection.environment_token
-        token = read_secret(device_item(self.origin()), self.environment)
+        origin = self.origin()
+        token = read_secret(device_item(origin), self.environment)
         if not token:
             raise CommandError(NOT_SIGNED_IN)
-        return token
+        from baton_cli.hook.rotation import rotate_if_due
+
+        budget = self.rotation_budget
+        if budget is None:
+            return rotate_if_due(self.data, origin, token, self.environment, now=time.time(), budget=5.0)
+        return rotate_if_due(
+            self.data,
+            origin,
+            token,
+            self.environment,
+            now=time.time(),
+            budget=budget,
+            deadline=time.monotonic() + budget,
+        )
 
     def client(self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False) -> BatonClient:
         target = origin or self.origin()
@@ -135,9 +160,8 @@ class Context:
         origin = client.origin
         stored = read_json(self.data / "direct-session.json") or {}
         session = stored.get(origin)
-        if isinstance(session, str):
-            return session
-        return self.start_direct_session(client)
+        self.direct_session = session if isinstance(session, str) else self.start_direct_session(client)
+        return self.direct_session
 
     def start_direct_session(self, client: BatonClient) -> str:
         from baton_cli.credentials import CredentialStore, CredentialStoreError
@@ -162,8 +186,26 @@ class Context:
         write_json(self.data / "direct-session.json", {**stored, client.origin: session})
         return session
 
-    def forget_direct_session(self, origin: str) -> None:
+    def drop_direct_session(self) -> bool:
+        """Forget the direct session this command used after the server said a session ended; False when the command
+        used none (it named a session, or runs in an agent's session, ``BATON_SESSION``, whose next hook call starts
+        the new one), so the ended session was another one and nothing runs again."""
+        used, self.direct_session = self.direct_session, None
+        if used is None or self.environment.get("BATON_SESSION"):
+            return False
+        try:
+            origin = self.origin()
+        except CommandError:
+            return False
+        self.forget_direct_session(origin, used)
+        return True
+
+    def forget_direct_session(self, origin: str, session: str | None = None) -> None:
+        """Forget the device's direct session for ``origin``; with ``session``, only while it is still that one, so a
+        session another command started in the meantime stays."""
         stored = read_json(self.data / "direct-session.json") or {}
+        if session is not None and stored.get(origin) != session:
+            return
         stored.pop(origin, None)
         write_json(self.data / "direct-session.json", stored)
 
@@ -173,11 +215,18 @@ class Context:
         stored = read_json(self.data / "claims.json") or {}
         return {key: cast(Mapping[str, object], value) for key, value in stored.items() if isinstance(value, dict)}
 
-    def remember_claim(self, claim: Mapping[str, object]) -> None:
+    def remember_claim(self, claim: Mapping[str, object], *, session: str | None = None) -> None:
+        """Keep a claim's fencing token and resource, and the session that holds it: ``baton watch`` names that
+        session for a save the claim covers (D76). A renew keeps what was known of the claim before."""
         stored = read_json(self.data / "claims.json") or {}
         claim_id = claim.get("id")
         if isinstance(claim_id, str):
-            stored[claim_id] = {"fencing_token": claim.get("fencing_token"), "resource_key": claim.get("resource_key")}
+            known = stored.get(claim_id)
+            entry: dict[str, object] = dict(cast(dict[str, object], known)) if isinstance(known, dict) else {}
+            entry.update(fencing_token=claim.get("fencing_token"), resource_key=claim.get("resource_key"))
+            if session is not None:
+                entry["session"] = session
+            stored[claim_id] = entry
             write_json(self.data / "claims.json", stored)
 
     def forget_claim(self, claim_id: str) -> None:

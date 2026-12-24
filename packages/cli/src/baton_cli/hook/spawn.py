@@ -9,7 +9,6 @@ call-based liveness, which ``baton doctor`` reports.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 
 _DETACHED_PROCESS = 0x00000008
@@ -25,6 +24,8 @@ def baton_command(*arguments: str) -> list[str]:
 
 def spawn_detached(command: list[str], *, environment: dict[str, str] | None = None) -> tuple[int, bool] | None:
     """Start ``command`` detached; return ``(pid, broke_away)``, or None when it could not start."""
+    import subprocess  # only when a hook starts the heartbeat or a replay
+
     common: dict[str, object] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,

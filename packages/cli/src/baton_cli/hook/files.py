@@ -12,8 +12,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Mapping
@@ -62,13 +62,42 @@ def read_json(path: Path) -> dict[str, object] | None:
 def write_json(path: Path, data: Mapping[str, object]) -> None:
     """Replace ``path`` atomically with ``data``, user-only, so that a crash never leaves half a file."""
     ensure_private_dir(path.parent)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    # A name of this process and thread alone, created exclusively and user-only (what tempfile.mkstemp does, without
+    # the import a hook pays for on every start).
+    temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False, separators=(",", ":"))
-        if os.name == "posix":
-            os.chmod(temporary, 0o600)
         os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def replace_member_file(path: Path, text: str) -> None:
+    """Replace a file the member owns (a host's settings, Codex's ``config.toml``) atomically with ``text``.
+
+    A link stays a link: the file it names is the one replaced, as a dotfiles folder expects. The new content is
+    written under a name of this process alone, created exclusively, never through a link planted there, and with
+    the file's own mode from the start (user-only for a new file, as these files can hold the member's secrets).
+    """
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = 0o600
+    temporary = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(temporary, flags, mode & 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            if os.name == "posix":
+                os.fchmod(handle.fileno(), mode)  # the member's own mode, whatever the umask
+            handle.write(text.encode("utf-8"))
+        os.replace(temporary, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
@@ -96,7 +125,8 @@ class FileLock:
             raise TimeoutError(f"{self._path} stayed locked")
         try:
             ensure_private_dir(self._path.parent)
-            self._handle = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+            # Never through a link: a link planted in the data directory cannot redirect the lock elsewhere.
+            self._handle = os.open(self._path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             _lock(self._handle, self._timeout)
         except BaseException:
             self._release()

@@ -10,6 +10,12 @@ from __future__ import annotations
 from typing import Literal, NotRequired, TypedDict
 
 
+IdentityProviderKind = Literal["entra_id", "google_workspace", "oidc"]
+
+
+MemberExportRecords = list[dict[str, object]]
+
+
 ProblemType = Literal[
     "bad-request",
     "unauthorized",
@@ -78,6 +84,15 @@ ProblemType = Literal[
     "work-in-flight",
     "last-lead",
     "person-confirmation-required",
+    "provider-required",
+    "second-factor-required",
+    "domain-taken",
+    "domain-unverified",
+    "import-open",
+    "link-required",
+    "already-member",
+    "invitation-open",
+    "run-in-another-project",
 ]
 
 
@@ -102,6 +117,9 @@ SchemaKind = Literal[
 SchemaRef = str
 
 
+SignInReasonText = str
+
+
 Trust = Literal[
     "system",
     "device_hook",
@@ -115,6 +133,7 @@ Trust = Literal[
     "service",
     "replayed",
     "imported",
+    "device_watch",
 ]
 
 
@@ -178,6 +197,8 @@ class ActivityTransition(TypedDict):
 
 
 class Agent(TypedDict):
+    """One host acting for one person, or for an integrating system, on one device or connector (R46.9, D528). It is..."""
+
     capacity: NotRequired[int]
     id: str
     member: NotRequired[MemberRef | None]
@@ -188,6 +209,7 @@ class Agent(TypedDict):
     version: int
     capabilities: NotRequired[list[str]]
     surfaces: NotRequired[list[str]]
+    device: NotRequired[DeviceRef | None]
 
 
 class AgentPage(TypedDict):
@@ -208,6 +230,7 @@ class AgentRef(TypedDict):
     id: str
     host_kind: str
     label: NotRequired[str]
+    device: NotRequired[DeviceRef | None]
 
 
 class AgentUpdate(TypedDict):
@@ -322,6 +345,12 @@ class AuthoredText(TypedDict):
     framed: NotRequired[str]
 
 
+class AuthorizationStart(TypedDict):
+    """The answer of startMyIdentityLink: the URL a first call issues, or {} for a replay"""
+
+    authorization_url: NotRequired[str]
+
+
 class AvailabilityNext(TypedDict):
     starts_on: str
     ends_on: str
@@ -386,6 +415,8 @@ class BoardCardSource(TypedDict):
 
 
 class BoardCardPlan(TypedDict):
+    """As WorkItem.plan: the plan that holds the item, null when none does and when the reader may not see it (R1.5,..."""
+
     id: str
     title: str
 
@@ -435,6 +466,7 @@ class BoardCard(TypedDict):
     steps: NotRequired[BoardCardSteps | None]
     marks: list[ResultMark]
     take_requested: bool
+    take_requested_by: NotRequired[MemberRef | None]
     rank: str
     version: int
     moves: list[BoardCardMovesItem]
@@ -552,6 +584,40 @@ class Briefing(TypedDict):
     adopted_claims: NotRequired[list[Claim]]
     counts: dict[str, object]
     ttl_ms: NotRequired[Literal[30000]]
+
+
+class BrokerConfiguration(TypedDict):
+    """OpenID Provider metadata of the broker (OpenID Connect Discovery 1.0), for one client (ADR 0049)"""
+
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    jwks_uri: str
+    response_types_supported: list[Literal["code"]]
+    subject_types_supported: list[Literal["public"]]
+    id_token_signing_alg_values_supported: list[Literal["ES256"]]
+    code_challenge_methods_supported: list[Literal["S256"]]
+    token_endpoint_auth_methods_supported: NotRequired[list[Literal["client_secret_basic"]]]
+    grant_types_supported: NotRequired[list[Literal["authorization_code"]]]
+    scopes_supported: NotRequired[list[Literal["openid"]]]
+    claims_supported: NotRequired[list[Literal["iss", "sub", "aud", "exp", "iat", "nonce", "auth_time", "org"]]]
+    authorization_response_iss_parameter_supported: NotRequired[Literal[True]]
+
+
+class BrokerTokenRequest(TypedDict):
+    grant_type: Literal["authorization_code"]
+    code: str
+    redirect_uri: str
+    code_verifier: str
+    client_id: NotRequired[Literal["baton-broker"]]
+
+
+class BrokerTokenResponse(TypedDict):
+    access_token: str
+    token_type: Literal["Bearer"]
+    expires_in: Literal[60]
+    id_token: str
+    scope: NotRequired[Literal["openid"]]
 
 
 class Calibration(TypedDict):
@@ -857,6 +923,7 @@ class CloudEvent(TypedDict):
     batonchain: NotRequired[str | None]
     batonseq: NotRequired[int | None]
     batontrust: NotRequired[str | None]
+    batonposition: NotRequired[int | None]
     data: dict[str, object]
 
 
@@ -889,6 +956,13 @@ class CommentWrite(TypedDict):
     base_version: NotRequired[int]
 
 
+class ConflictParkedProject(TypedDict):
+    """For a parked claim, the project whose next session of the holder member takes it, so the text reads "parked f..."""
+
+    id: str
+    name: str
+
+
 class Conflict(TypedDict):
     """One conflicting or listed claim (R6.1)"""
 
@@ -899,7 +973,9 @@ class Conflict(TypedDict):
     reason: NotRequired[AuthoredText | None]
     granted_at: str
     lease_end: Seconds
+    lease_class: NotRequired[Literal["session", "member", "parked", "connector"]]
     queue_length: int
+    parked_project: NotRequired[ConflictParkedProject | None]
     overlap: NotRequired[Literal["certain", "possible"]]
 
 
@@ -952,7 +1028,7 @@ class DataRequest(TypedDict):
     id: str
     kind: Literal["export", "erasure"]
     member: MemberRef
-    state: Literal["requested", "approved", "running", "completed", "refused"]
+    state: Literal["requested", "approved", "running", "completed", "refused", "failed"]
     due_at: str
     completed_at: NotRequired[str | None]
     download_until: NotRequired[str | None]
@@ -1000,6 +1076,8 @@ class Decide(TypedDict):
 class DecisionOptionsItem(TypedDict):
     letter: Literal["A", "B", "C", "D"]
     text: str
+    author: NotRequired[MemberRef | None]
+    framed: NotRequired[str]
 
 
 class Decision(TypedDict):
@@ -1364,6 +1442,33 @@ class GitEvent(TypedDict):
     client: GitEventClient
 
 
+class GroupMapping(TypedDict):
+    id: str
+    group: str
+    group_name: NotRequired[str | None]
+    team: TeamRef
+    role: Literal["member", "lead"]
+
+
+class GroupMappingPut(TypedDict):
+    group: str
+    group_name: NotRequired[str | None]
+    team: str
+    role: Literal["member", "lead"]
+
+
+class GroupMappings(TypedDict):
+    items: list[GroupMapping]
+    groups_supported: bool
+    note: NotRequired[str | None]
+    version: int
+
+
+class GroupMappingsPut(TypedDict):
+    items: list[GroupMappingPut]
+    reason: SignInReasonText
+
+
 class HandoffReceiverTeam(TypedDict):
     id: str
     name: str
@@ -1409,7 +1514,7 @@ class Handoff(TypedDict):
 
 
 class HandoffAccept(TypedDict):
-    """Where the claims go (each claim its own default, D96). Without session, a git path claim goes to the calling..."""
+    """Where the claims go (each claim its own default, D96). The sessions that may receive them are the accepting m..."""
 
     park: NotRequired[bool]
     session: NotRequired[str]
@@ -1591,6 +1696,160 @@ class HookEvent(TypedDict):
     client: HookEventClient
 
 
+class IdentityLink(TypedDict):
+    id: str
+    member: MemberRef
+    provider: str
+    state: Literal["open", "used", "revoked", "expired"]
+    url: str
+    created_by: MemberRef
+    created_at: str
+    expires_at: str
+    used_at: NotRequired[str | None]
+
+
+class IdentityLinkPage(TypedDict):
+    items: list[IdentityLink]
+    next_cursor: str | None
+
+
+class IdentityLinksCreate(TypedDict):
+    """Exactly one of members and all_unlinked (true), else 422"""
+
+    members: NotRequired[list[str]]
+    all_unlinked: NotRequired[bool]
+    reason: SignInReasonText
+
+
+class IdentityLinksCreatedSkippedItem(TypedDict):
+    member: MemberRef
+    reason: Literal["has_open_link", "not_active"]
+
+
+class IdentityLinksCreated(TypedDict):
+    items: list[IdentityLink]
+    skipped: list[IdentityLinksCreatedSkippedItem]
+
+
+class IdentityProvider(TypedDict):
+    id: str
+    kind: IdentityProviderKind
+    name: str
+    status: Literal["off", "on", "removed"]
+    settings: IdentityProviderSettings
+    staged: IdentityProviderSettings | None
+    staged_at: NotRequired[str | None]
+    last_test: IdentityProviderTestSummary | None
+    turn_on_until: NotRequired[str | None]
+    callback_uri: str
+    turned_on_at: NotRequired[str | None]
+    created_at: str
+    version: int
+
+
+class IdentityProviderCreate(TypedDict):
+    """Each kind needs its own field (entra_id tenant_id, google_workspace workspace_domain, oidc issuer) and refuse..."""
+
+    kind: IdentityProviderKind
+    name: str
+    tenant_id: NotRequired[str]
+    workspace_domain: NotRequired[str]
+    issuer: NotRequired[str]
+    client_id: str
+    client_secret: str
+    client_secret_ends_on: NotRequired[str | None]
+    groups_from: NotRequired[Literal["groups", "roles", "claim", "none"]]
+    groups_claim: NotRequired[str | None]
+    reason: SignInReasonText
+
+
+class IdentityProviderPage(TypedDict):
+    items: list[IdentityProvider]
+    next_cursor: str | None
+
+
+class IdentityProviderSettings(TypedDict):
+    issuer: str
+    tenant_id: NotRequired[str | None]
+    workspace_domain: NotRequired[str | None]
+    client_id: str
+    client_secret: SecretSummary
+    groups_from: Literal["groups", "roles", "claim", "none"]
+    groups_claim: NotRequired[str | None]
+
+
+class IdentityProviderTestStepsItem(TypedDict):
+    step: Literal["discovery", "keys", "sign_in", "token", "id_token", "claims"]
+    outcome: Literal["passed", "failed", "skipped"]
+    message: NotRequired[str | None]
+    provider_code: NotRequired[str | None]
+
+
+class IdentityProviderTestArrived(TypedDict):
+    """What the provider sent; deleted 24 hours after the test (personal data of the admin)"""
+
+    issuer: str
+    subject: str
+    email: NotRequired[str | None]
+    email_verified: bool
+    name: NotRequired[str | None]
+    groups: NotRequired[list[str] | None]
+    groups_overage: NotRequired[bool]
+    hosted_domain: NotRequired[str | None]
+    second_factor: NotRequired[bool | None]
+
+
+class IdentityProviderTestWouldTeamsItem(TypedDict):
+    team: TeamRef
+    role: Literal["member", "lead"]
+
+
+class IdentityProviderTestWould(TypedDict):
+    """What baton would do with this sign-in; the test itself signs in and links nobody"""
+
+    link_to: MemberRef | None
+    join: NotRequired[Literal["invitation", "domain", "group", "nobody", "link_required"] | None]
+    teams: list[IdentityProviderTestWouldTeamsItem]
+
+
+class IdentityProviderTest(TypedDict):
+    id: str
+    provider: str
+    of: Literal["live", "staged"]
+    state: Literal["waiting_for_sign_in", "passed", "failed", "expired"]
+    authorization_url: NotRequired[str | None]
+    steps: list[IdentityProviderTestStepsItem]
+    arrived: NotRequired[IdentityProviderTestArrived | None]
+    would: NotRequired[IdentityProviderTestWould | None]
+    applied: NotRequired[bool]
+    started_by: MemberRef
+    started_at: str
+    ended_at: NotRequired[str | None]
+
+
+class IdentityProviderTestSummary(TypedDict):
+    id: str
+    of: Literal["live", "staged"]
+    state: Literal["waiting_for_sign_in", "passed", "failed", "expired"]
+    failed_step: NotRequired[Literal["discovery", "keys", "sign_in", "token", "id_token", "claims"] | None]
+    ended_at: NotRequired[str | None]
+
+
+class IdentityProviderUpdate(TypedDict):
+    """A field of another kind answers 422; while the provider is on, connection fields are staged (updateIdentityPr..."""
+
+    name: NotRequired[str]
+    tenant_id: NotRequired[str]
+    workspace_domain: NotRequired[str]
+    issuer: NotRequired[str]
+    client_id: NotRequired[str]
+    client_secret: NotRequired[str]
+    client_secret_ends_on: NotRequired[str | None]
+    groups_from: NotRequired[Literal["groups", "roles", "claim", "none"]]
+    groups_claim: NotRequired[str | None]
+    reason: SignInReasonText
+
+
 class Import(TypedDict):
     id: str
     source_system: Literal["devkit"]
@@ -1619,6 +1878,7 @@ class ImportCreate(TypedDict):
     dry_run: bool
     identity_map: NotRequired[dict[str, object]]
     chain_breaks: NotRequired[list[ImportCreateChainBreaksItem]]
+    refuse_unverified: NotRequired[bool]
 
 
 class ImportPage(TypedDict):
@@ -1666,13 +1926,35 @@ class ImportReportProblemsItem(TypedDict):
     message: str
 
 
+class ImportReportLessonsReach(TypedDict):
+    people: int
+    projects: list[str]
+    organization: bool
+
+
+class ImportReportLessonsWaiting(TypedDict):
+    author_only: int
+    placeholder: int
+
+
+class ImportReportLessons(TypedDict):
+    """Whom the imported lessons reach (R32.13, D98), counted when the report runs: by a dry run in its batches, by..."""
+
+    confirmed: int
+    archived: int
+    reach: ImportReportLessonsReach
+    waiting: ImportReportLessonsWaiting
+
+
 class ImportReport(TypedDict):
     counts: dict[str, object]
     unmapped_identities: list[str]
     secrets_redacted: int
     chain_breaks: list[ImportReportChainBreaksItem]
     older_than_retention: int
+    unverified_audit_records: int
     problems: list[ImportReportProblemsItem]
+    lessons: NotRequired[ImportReportLessons]
 
 
 class InboxItemProject(TypedDict):
@@ -1712,6 +1994,7 @@ class InboxItem(TypedDict):
     actions: list[
         Literal["open", "accept", "decline", "answer", "decide", "approve", "reject", "take", "done", "renew"]
     ]
+    marks: NotRequired[list[ResultMark]]
 
 
 class InboxItemPage(TypedDict):
@@ -1800,6 +2083,7 @@ class Invitation(TypedDict):
     team_role: NotRequired[Literal["lead", "member", "viewer"] | None]
     expires_at: str
     accepted_at: NotRequired[str | None]
+    invited_by: MemberRef | None
 
 
 class InvitationCreate(TypedDict):
@@ -1971,6 +2255,20 @@ class JournalEntryPage(TypedDict):
     next_cursor: str | None
 
 
+class JsonWebKeySetKeysItem(TypedDict):
+    kty: Literal["EC"]
+    crv: Literal["P-256"]
+    x: str
+    y: str
+    kid: str
+    use: Literal["sig"]
+    alg: Literal["ES256"]
+
+
+class JsonWebKeySet(TypedDict):
+    keys: list[JsonWebKeySetKeysItem]
+
+
 class Label(TypedDict):
     id: str
     name: str
@@ -2057,6 +2355,7 @@ class Lesson(TypedDict):
             "service",
             "replayed",
             "imported",
+            "device_watch",
         ]
     ]
     confirmed_by: NotRequired[str | None]
@@ -2110,7 +2409,7 @@ class LessonRecall(TypedDict):
     lesson: str
     title: str
     prevention: AuthoredText
-    anchor_kind: Literal["file", "command", "error", "activity", "stack"]
+    anchor_kind: Literal["file", "command", "error", "activity", "stack", "resource"]
     anchor: str
     recorded_trust: NotRequired[
         Literal[
@@ -2126,6 +2425,7 @@ class LessonRecall(TypedDict):
             "service",
             "replayed",
             "imported",
+            "device_watch",
         ]
     ]
     confirmed_by: NotRequired[str | None]
@@ -2178,6 +2478,7 @@ class LessonsConfirm(TypedDict):
             "service",
             "replayed",
             "imported",
+            "device_watch",
         ]
     ]
     lessons: NotRequired[list[str]]
@@ -2231,6 +2532,9 @@ class MePrincipal(TypedDict):
     session_idle_expires_at: NotRequired[str | None]
     admin_until: NotRequired[str | None]
     recent_sign_in_until: NotRequired[str | None]
+    signed_in_through: NotRequired[SignInProviderRef | None]
+    break_glass: NotRequired[bool]
+    link_only: NotRequired[bool]
 
 
 class Me(TypedDict):
@@ -2271,6 +2575,7 @@ class MemberDataExportProcessingPurposesItem(TypedDict):
 
 class MemberDataExportProcessingCategoriesItem(TypedDict):
     category: str
+    name: str
     source: str
     retention: str
 
@@ -2292,6 +2597,26 @@ class MemberDataExportProcessing(TypedDict):
     automated_decisions: str
 
 
+class MemberDataExportData(TypedDict):
+    """One key per category of the processing notice's inventory that the copy holds, in this order, each a list of..."""
+
+    identity: MemberExportRecords
+    devices: MemberExportRecords
+    device_requests: MemberExportRecords
+    person_confirmations: MemberExportRecords
+    agents: MemberExportRecords
+    tokens: MemberExportRecords
+    sessions: MemberExportRecords
+    coordination: MemberExportRecords
+    accounting: MemberExportRecords
+    texts: MemberExportRecords
+    inbox: MemberExportRecords
+    imported: MemberExportRecords
+    sign_in_records: MemberExportRecords
+    data_requests: list[MemberExportDataRequest]
+    named_in_work: list[MemberExportNamedRecord]
+
+
 class MemberDataExport(TypedDict):
     """The member's export artifact (article 15 and 20), downloaded once (downloadDataRequestArtifact)"""
 
@@ -2300,7 +2625,7 @@ class MemberDataExport(TypedDict):
     generated_at: str
     member: Member
     processing: MemberDataExportProcessing
-    data: dict[str, object]
+    data: MemberDataExportData
 
 
 class MemberDeactivate(TypedDict):
@@ -2312,6 +2637,62 @@ class MemberDeactivate(TypedDict):
 
 class MemberEmailQuery(TypedDict):
     email: str
+
+
+class MemberExportDataRequest(TypedDict):
+    """One of the member's data protection requests (data_requests of MemberDataExport): the requests about her, by..."""
+
+    id: str
+    kind: Literal["export", "erasure"]
+    state: Literal["requested", "approved", "running", "completed", "refused", "failed"]
+    requested_by: str
+    approved_by: str | None
+    due_at: str
+    completed_at: str | None
+    download_until: str | None
+    downloaded_at: str | None
+    attempts: int
+    created_at: str
+    refusal_reason: str | None
+
+
+class MemberExportNamedRecord(TypedDict):
+    """One record of the work that names the member as its object when the copy is generated (D708): a reference onl..."""
+
+    record: Literal[
+        "item", "run_step", "handoff", "request", "decision", "plan", "project", "progress_run", "workstream", "lesson"
+    ]
+    id: str
+    project_id: str | None
+    role: Literal[
+        "responsible",
+        "accountable",
+        "consulted",
+        "informed",
+        "assignee",
+        "watcher",
+        "receiver",
+        "addressee",
+        "owner",
+        "default_accountable",
+        "ended_by",
+        "confirmed_by",
+    ]
+    named_at: str | None
+
+
+class MemberIdentities(TypedDict):
+    items: list[MemberIdentity]
+
+
+class MemberIdentity(TypedDict):
+    id: str
+    provider: SignInProviderRef
+    issuer: str
+    subject: str
+    linked_via: Literal["sign_in", "invitation", "domain", "group", "link", "bootstrap", "backfill"]
+    linked_at: str
+    last_sign_in_at: NotRequired[str | None]
 
 
 class MemberMerge(TypedDict):
@@ -2397,6 +2778,8 @@ class MetaAuth(TypedDict):
     identity_provider_name: NotRequired[str | None]
     mcp_resource: NotRequired[str]
     protected_resource_metadata: NotRequired[str]
+    organization_providers: NotRequired[bool]
+    organization_provider: NotRequired[SignInProviderRef | None]
 
 
 class MetaLimits(TypedDict):
@@ -2494,6 +2877,20 @@ class MoveResult(TypedDict):
     warnings: list[ChangeWarning]
 
 
+class MyIdentityLinkOrganization(TypedDict):
+    slug: str
+    name: str
+
+
+class MyIdentityLink(TypedDict):
+    id: str
+    organization: MyIdentityLinkOrganization
+    provider: SignInProviderRef
+    member: MemberRef
+    state: Literal["open", "used", "revoked", "expired"]
+    expires_at: str
+
+
 class Note(TypedDict):
     project: str
     sections: list[NoteSection]
@@ -2551,6 +2948,7 @@ class Notice(TypedDict):
         "consulted",
         "informed",
         "lock_expiring",
+        "conflict_observed",
     ]
     summary: str
     ref: NotRequired[str | None]
@@ -2590,6 +2988,7 @@ class Organization(TypedDict):
     stale_end_minutes: int
     idle_after_minutes: NotRequired[int]
     surfaces: SurfaceSwitches
+    surface_contact: NotRequired[SurfaceContact]
     member_auto_join_group: NotRequired[str | None]
     privacy_notice: NotRequired[PrivacyNotice | None]
     version: int
@@ -2606,6 +3005,7 @@ class OrganizationUpdate(TypedDict):
     stale_end_minutes: NotRequired[int]
     idle_after_minutes: NotRequired[int]
     surfaces: NotRequired[SurfaceSwitches]
+    surface_contact: NotRequired[SurfaceContactWrite]
     member_auto_join_group: NotRequired[str | None]
     privacy_notice: NotRequired[PrivacyNotice]
     reason: str
@@ -3010,9 +3410,45 @@ class ProblemBlocking(TypedDict):
     steps: NotRequired[list[str]]
 
 
+class ProblemOpenImport(TypedDict):
+    """import-open: the import already open in the organization (D337)"""
+
+    id: str | None
+    source_ref: str | None
+    dry_run: bool
+    started_by: MemberRef
+
+
 class ProblemErrorsItem(TypedDict):
     pointer: str
     message: str
+
+
+class ProblemOrganization(TypedDict):
+    """surface-disabled, with contact: the organization whose surface is off (D31)"""
+
+    id: str
+    name: str
+
+
+class ProblemContactAdminsItem(TypedDict):
+    display_name: str
+
+
+class ProblemContact(TypedDict):
+    """surface-disabled, only to a credential that resolved to an active member of the organization whom the sign-in..."""
+
+    setting: Literal["nobody", "admins", "text"]
+    admins: list[ProblemContactAdminsItem]
+    text: str | None
+
+
+class ProblemRunProject(TypedDict):
+    """run-in-another-project: the run's own project, where a session may start, close, resume or carry its steps an..."""
+
+    id: str
+    key: str
+    name: str
 
 
 class Problem(TypedDict):
@@ -3026,6 +3462,13 @@ class Problem(TypedDict):
     differences: NotRequired[list[str]]
     open_requests: NotRequired[list[str]]
     person: NotRequired[MemberRef]
+    open_import: NotRequired[ProblemOpenImport]
+    source_id: NotRequired[str]
+    chain: NotRequired[str]
+    position: NotRequired[int]
+    file: NotRequired[str]
+    first_bad_line: NotRequired[int]
+    invitation: NotRequired[str]
     type: str
     title: str
     status: int
@@ -3040,6 +3483,8 @@ class Problem(TypedDict):
     errors: NotRequired[list[ProblemErrorsItem]]
     retry_after: NotRequired[int]
     surface: NotRequired[str]
+    organization: NotRequired[ProblemOrganization]
+    contact: NotRequired[ProblemContact]
     children: NotRequired[list[str]]
     current_count: NotRequired[int]
     did_not_exist_as_of: NotRequired[str]
@@ -3050,6 +3495,7 @@ class Problem(TypedDict):
     criterion: NotRequired[dict[str, object]]
     missing: NotRequired[list[str]]
     capability: NotRequired[str]
+    run_project: NotRequired[ProblemRunProject]
     slug: NotRequired[ProblemType]
 
 
@@ -3377,6 +3823,7 @@ Request = TypedDict(
         "kind": "Literal['question', 'review', 'approval', 'handoff', 'take']",
         "project": NotRequired["str | None"],
         "subject": NotRequired["str | None"],
+        "run": NotRequired["str | None"],
         "from": "Attribution",
         "to": "RequestTo",
         "text": "AuthoredText",
@@ -3463,6 +3910,7 @@ class Result(TypedDict):
     project: NotRequired[str | None]
     activity: NotRequired[str | None]
     step: NotRequired[str | None]
+    run: NotRequired[str | None]
     item: NotRequired[str | None]
     attribution: NotRequired[Attribution | None]
     unattributed: bool
@@ -3586,16 +4034,40 @@ class ResultDetails(TypedDict):
 
 
 class ResultMark(TypedDict):
-    """Computed at read time from the trace and the latest versions and checks (R44.4, R44.5)"""
+    """Computed at read time from the trace and the latest versions and checks (R44.4, R44.5); each mark once per ma..."""
 
     mark: Literal["input_changed", "source_changed", "source_missing"]
     because: str
     since: str
+    result: NotRequired[ResultRef]
 
 
 class ResultPage(TypedDict):
     items: list[Result]
     next_cursor: str | None
+
+
+class ResultRef(TypedDict):
+    """A result as people name it, beside its id"""
+
+    id: str
+    kind: Literal[
+        "commit",
+        "pull_request",
+        "ci_run",
+        "release_tag",
+        "deployment",
+        "document_version",
+        "file",
+        "test_report",
+        "dataset_version",
+        "analysis",
+        "finding",
+        "decision",
+        "report",
+        "deck",
+    ]
+    title: str | None
 
 
 class Risk(TypedDict):
@@ -3631,14 +4103,15 @@ class RunProgress(TypedDict):
 class Run(TypedDict):
     plan: NotRequired[str | None]
     id: str
-    session: str
+    session: str | None
     owner: MemberRef
+    started_by: NotRequired[Attribution | None]
     project: NotRequired[str | None]
     goal: AuthoredText
     mode: Literal["auto", "guided"]
     kind_of_work: NotRequired[str | None]
     estimate_minutes: NotRequired[int | None]
-    state: Literal["running", "blocked", "done", "orphaned"]
+    state: Literal["running", "blocked", "done", "ended", "orphaned"]
     steps: list[Step]
     decisions_waiting: NotRequired[int]
     approvals_missing: NotRequired[list[str]]
@@ -3646,6 +4119,8 @@ class Run(TypedDict):
     progress: RunProgress
     started_at: str
     ended_at: NotRequired[str | None]
+    ended_by: MemberRef | None
+    end_reason: AuthoredText | None
     version: int
     playbook: NotRequired[SchemaRef | None]
     playbook_digest: NotRequired[str | None]
@@ -3713,6 +4188,22 @@ class RunStart(TypedDict):
     project: NotRequired[str]
     session: NotRequired[str]
     steps: NotRequired[list[StepCreate]]
+
+
+class RunStepRefRun(TypedDict):
+    id: str
+    goal: AuthoredText
+
+
+class RunStepRef(TypedDict):
+    """The running step a session row names (R16.24, D547): WhoReport.sessions[].run_step and the MCP live board's B..."""
+
+    run: RunStepRefRun
+    id: str
+    number: int
+    name: str
+    of: int
+    more: int
 
 
 class RunnerEnvironment(TypedDict):
@@ -3822,6 +4313,15 @@ class Seconds(TypedDict):
 
     at: str
     seconds_remaining: int
+
+
+class SecretSummary(TypedDict):
+    """What baton shows of a client secret; the secret itself is never answered (D292)"""
+
+    last4: str
+    ends_on: NotRequired[str | None]
+    set_at: str
+    ending: bool
 
 
 class ServiceAccount(TypedDict):
@@ -3983,6 +4483,10 @@ class SessionStarted(TypedDict):
     lost_claims: list[LostClaim]
 
 
+class SignInChangeReason(TypedDict):
+    reason: SignInReasonText
+
+
 class SignInChosenOrganization(TypedDict):
     slug: str
     name: str
@@ -3993,6 +4497,14 @@ class SignInChosen(TypedDict):
     return_to: str
 
 
+class SignInNotice(TypedDict):
+    kind: Literal[
+        "secret_ending", "secret_ended", "domain_failing", "domain_lapsed", "groups_overage", "break_glass_used"
+    ]
+    text: str
+    at: str
+
+
 class SignInOrganizationsItemsItem(TypedDict):
     slug: str
     name: str
@@ -4001,6 +4513,45 @@ class SignInOrganizationsItemsItem(TypedDict):
 class SignInOrganizations(TypedDict):
     items: list[SignInOrganizationsItemsItem]
     email: NotRequired[str]
+
+
+class SignInPolicy(TypedDict):
+    required: bool
+    break_glass_admins: list[MemberRef]
+    suspend_after_days: int
+    version: int
+    changed_at: NotRequired[str | None]
+    required_since: str | None
+
+
+class SignInPolicyPreview(TypedDict):
+    suspend_after_days: int
+    stopped_at_once: int
+    warned_at_once: int
+    members: list[MemberRef]
+
+
+class SignInPolicyPut(TypedDict):
+    required: bool
+    break_glass_admins: list[str]
+    suspend_after_days: int
+    reason: SignInReasonText
+
+
+class SignInProviderRef(TypedDict):
+    id: str | None
+    kind: Literal["deployment", "entra_id", "google_workspace", "oidc"]
+    name: str
+
+
+class SignInSettings(TypedDict):
+    policy: SignInPolicy
+    provider: IdentityProvider | None
+    deployment_provider: SignInProviderRef
+    domains: list[VerifiedDomain]
+    callback_uri: str
+    notices: list[SignInNotice]
+    version: int
 
 
 class Source(TypedDict):
@@ -4150,6 +4701,18 @@ class StepPerformer(TypedDict):
     capability: NotRequired[str]
 
 
+class StepTransitionsItemTo(TypedDict):
+    """The run's step the outcome lands on, as the run follows it: the step that holds the target key, or, when the..."""
+
+    number: int
+    name: str
+
+
+class StepTransitionsItem(TypedDict):
+    outcome: str
+    to: StepTransitionsItemTo | None
+
+
 class StepNeedsItem(TypedDict):
     type: str
     detail: str
@@ -4178,12 +4741,16 @@ class Step(TypedDict):
     performer: NotRequired[StepPerformer | None]
     outcomes: NotRequired[list[str]]
     outcome: NotRequired[str | None]
+    transitions: NotRequired[list[StepTransitionsItem]]
+    started_at: NotRequired[str | None]
+    ended_at: NotRequired[str | None]
     optional: NotRequired[bool]
     needs: NotRequired[list[StepNeedsItem]]
     marks: NotRequired[list[ResultMark]]
     last_checkpoint: NotRequired[StepCheckpoint | None]
     approvals: NotRequired[list[Approval]]
     results: NotRequired[list[str]]
+    skip_reason: AuthoredText | None
 
 
 class StepCheckpoint(TypedDict):
@@ -4257,6 +4824,20 @@ class StepUpdate(TypedDict):
 
 class StepsAdd(TypedDict):
     steps: list[StepCreate]
+
+
+class SurfaceContact(TypedDict):
+    """An organization's whom-to-ask setting for surface-disabled (D521); read by every member with the organization..."""
+
+    setting: Literal["nobody", "admins", "text"]
+    text: str | None
+
+
+class SurfaceContactWrite(TypedDict):
+    """The whom-to-ask setting as updateOrganization takes it; read back as SurfaceContact"""
+
+    setting: Literal["nobody", "admins", "text"]
+    text: str | None
 
 
 class SurfaceSwitches(TypedDict):
@@ -4460,6 +5041,13 @@ TraceLinkCreate = TypedDict(
 )
 
 
+class TraceNodeImportedChecks(TypedDict):
+    """For an item or plan node that imported devkit audit records name (imported.audit_record.target): whether bato..."""
+
+    hash_checked: bool
+    link_checked: bool
+
+
 class TraceNode(TypedDict):
     entry: NotRequired[str | None]
     ref: str
@@ -4500,6 +5088,7 @@ class TraceNode(TypedDict):
     attribution: NotRequired[Attribution | None]
     unattributed: bool
     restricted: NotRequired[bool]
+    imported_checks: NotRequired[TraceNodeImportedChecks | None]
 
 
 class TracePage(TypedDict):
@@ -4542,6 +5131,41 @@ class VerificationResult(TypedDict):
     verified_at: str
 
 
+class VerifiedDomainRecord(TypedDict):
+    type: Literal["TXT"]
+    name: str
+    value: str
+
+
+class VerifiedDomain(TypedDict):
+    id: str
+    domain: str
+    status: Literal["pending", "verified", "failing", "lapsed"]
+    join: bool
+    record: VerifiedDomainRecord
+    verified_at: NotRequired[str | None]
+    last_checked_at: NotRequired[str | None]
+    failing_since: NotRequired[str | None]
+    created_at: str
+    version: int
+
+
+class VerifiedDomainCreate(TypedDict):
+    domain: str
+    join: NotRequired[bool]
+    reason: SignInReasonText
+
+
+class VerifiedDomainPage(TypedDict):
+    items: list[VerifiedDomain]
+    next_cursor: str | None
+
+
+class VerifiedDomainUpdate(TypedDict):
+    join: bool
+    reason: SignInReasonText
+
+
 class WatchEventBatch(TypedDict):
     observations: list[WatchObservation]
 
@@ -4578,6 +5202,7 @@ class WatchResult(TypedDict):
 class WhoReportSessionsItem(TypedDict):
     session: Session
     step: NotRequired[str | None]
+    run_step: NotRequired[RunStepRef | None]
     claims: list[Claim]
 
 
@@ -4595,7 +5220,7 @@ class WithdrawNote(TypedDict):
 
 
 class WorkItemPlan(TypedDict):
-    """The one plan that holds it (R26.9, ADR 0044)"""
+    """The one plan that holds it (R26.9, ADR 0044); null when no plan holds it, and null as well when the reader ma..."""
 
     id: str
     title: str
@@ -4816,8 +5441,29 @@ class WorkToHandOver(TypedDict):
     people: list[WorkToHandOverPeopleItem]
 
 
+class WorkUnitItemType(TypedDict):
+    """An item's type: its key and the display name the organization gives it (ItemType.key and ItemType.name, R41.1..."""
+
+    key: str
+    name: str
+
+
+class WorkUnitItem(TypedDict):
+    """A step's run's item, whose title the step's row shows (R57.15); null for an item, for a step of a run with no..."""
+
+    id: str
+    title: str
+
+
+class WorkUnitWaitsFor(TypedDict):
+    """The first step not yet closed that a pending step waits for, read from its run's own steps in number order ("..."""
+
+    number: int
+    name: str
+
+
 class WorkUnit(TypedDict):
-    """One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5)"""
+    """One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5). Every answer that l..."""
 
     unit: str
     kind: Literal["item", "step"]
@@ -4825,6 +5471,10 @@ class WorkUnit(TypedDict):
     number: NotRequired[int | None]
     title: str
     run: NotRequired[str | None]
+    item_type: NotRequired[WorkUnitItemType | None]
+    item: WorkUnitItem | None
+    run_goal: AuthoredText | None
+    waits_for: WorkUnitWaitsFor | None
     project: NotRequired[str | None]
     plan: NotRequired[str | None]
     state: str
@@ -4841,9 +5491,19 @@ class WorkUnit(TypedDict):
     version: int
 
 
+class WorkUnitCounts(TypedDict):
+    """My work's context line (R57.16): items and steps count the units the list shows, with the same filters, and e..."""
+
+    items: int
+    steps: int
+    team_items: int
+    team_steps: int
+
+
 class WorkUnitPage(TypedDict):
     items: list[WorkUnit]
     next_cursor: str | None
+    counts: NotRequired[WorkUnitCounts | None]
 
 
 class WorkstreamProject(TypedDict):

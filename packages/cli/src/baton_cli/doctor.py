@@ -2,8 +2,17 @@
 
 Each check says ``ok``, ``warn`` or ``fail`` and what to do. It reports what weakens coordination silently: hooks that
 are missing, disabled (``disableAllHooks``), or left to managed settings; a hook entry whose launcher moved; git
-hook commands overridden in a repository (AB-34); a kernel keyring that a reboot clears; a data directory other
-users can read; a heartbeat that died; an outage with buffered events. Exit 0 without failures, 2 otherwise.
+hook commands overridden in a repository (AB-34); Codex's ``[mcp_servers.baton]`` table and the trust Codex gives
+baton's hooks (D312); a kernel keyring that a reboot clears; a data directory other users can read; a heartbeat
+that died; an outage with buffered events. Exit 0 without failures, 2 otherwise.
+
+``baton doctor --repair`` fixes what the CLI can fix on its own, says what it changed, and checks again: hook entries
+whose launcher moved in the member's own settings (the user scope, and ``.claude/settings.local.json`` when git does
+not track it; a repository's own hook files are the team's, so it names ``baton hooks install --scope project``
+for them), git config hooks whose launcher moved, Codex's table (missing, at another server, or its helper moved), a
+data directory others can read, session files of sessions that ended more than a day ago, and a direct session the
+server ended. It never changes what a person decides: ``disableAllHooks``, a git hook command a repository sets, hooks
+never installed, the trust of a Codex hook (``/hooks``), signing in, or where tokens are stored.
 """
 
 from __future__ import annotations
@@ -14,150 +23,336 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from baton_cli.context import Context
+from baton_cli import codex
+from baton_cli.context import CommandError, Context
 from baton_cli.credentials import CredentialStore
 from baton_cli.hook.buffer import OutageBuffer
-from baton_cli.hook.entry import process_alive
-from baton_cli.hook.files import read_json
+from baton_cli.hook.cache import KEEP_AFTER_END_SECONDS
+from baton_cli.hook.entry import problem_slug, process_alive
+from baton_cli.hook.files import ensure_private_dir, read_json, write_json
 from baton_cli.hook.origin import load_logins, select_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.secrets import device_item, read_secret
 from baton_cli.hook.transport import Unreachable, call
-from baton_cli.install import GIT_EVENTS, claude_home, codex_home, git_command, git_version
+from baton_cli.install import (
+    CLAUDE_EVENTS,
+    CODEX_EVENTS,
+    GIT_EVENTS,
+    claude_home,
+    codex_home,
+    git_command,
+    git_version,
+    host_file,
+    install_config_hooks,
+    mcp_helper,
+)
 
 Check = tuple[str, str, str]  # (state, name, detail)
+NO_SUCH_SESSION = "No such session."
+"""The detail of baton's 404 ``not-found`` for a session that does not exist, or no longer does for this token."""
 
 
-def doctor(context: Context) -> int:
-    checks = [*_login(context), *_storage(context), *_hosts(context), *_git(context), *_sessions(context)]
+@dataclass
+class Findings:
+    checks: list[Check] = field(default_factory=list[Check])
+    repairs: list[tuple[str, Callable[[], str]]] = field(default_factory=list[tuple[str, Callable[[], str]]])
+    origin: str | None = None
+    token: str | None = None
+    reachable: bool = False
+
+    def add(self, state: str, name: str, detail: str, repair: Callable[[], str] | None = None) -> None:
+        self.checks.append((state, name, detail))
+        if repair is not None:
+            self.repairs.append((name, repair))
+
+
+def doctor(context: Context, *, repair: bool = False) -> int:
+    found = examine(context)
+    repaired: list[str] = []
+    unrepaired: list[str] = []
+    if repair:
+        for name, action in found.repairs:
+            try:
+                repaired.append(f"{name}: {action()}")
+            except (CommandError, OSError) as error:
+                unrepaired.append(f"{name}: {error}")
+        found = examine(context)
     marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
-    context.emit(
-        {"checks": [{"state": state, "name": name, "detail": detail} for state, name, detail in checks]},
-        "\n".join(f"{marks[state]}  {name}: {detail}" for state, name, detail in checks),
-    )
-    return 2 if any(state == "fail" for state, _, _ in checks) else 0
+    lines = [f"fixed {line}" for line in repaired] + [f"could not fix {line}" for line in unrepaired]
+    lines += [f"{marks[state]}  {name}: {detail}" for state, name, detail in found.checks]
+    data: dict[str, Any] = {"checks": [{"state": s, "name": n, "detail": d} for s, n, d in found.checks]}
+    if repair:
+        data.update(repaired=repaired, not_repaired=unrepaired)
+    context.emit(data, "\n".join(lines))
+    return 2 if any(state == "fail" for state, _, _ in found.checks) else 0
 
 
-def _login(context: Context) -> list[Check]:
+def examine(context: Context) -> Findings:
+    found = Findings()
+    for check in (_login, _storage, _hosts, _codex, _git, _sessions, _watch):
+        check(context, found)
+    return found
+
+
+def _watch(context: Context, found: Findings) -> None:
+    """The folder watcher's lines, only when a folder is mapped on this device (ADR 0039)."""
+    from baton_cli.watch.health import checks
+
+    for state, name, detail in checks(context.data, context.environment):
+        found.add(state, name, detail)
+
+
+def _login(context: Context, found: Findings) -> None:
     selection = select_origin(context.data, context.environment)
     if selection.origin is None:
-        return [("fail", "login", selection.warning or "not signed in: run baton login --url https://<server>")]
-    checks: list[Check] = [
-        ("ok", "login", selection.origin + (" (BATON_TOKEN)" if selection.environment_token else ""))
-    ]
+        found.add("fail", "login", selection.warning or "not signed in: run baton login --url https://<server>")
+        return
+    found.origin = selection.origin
+    found.add("ok", "login", selection.origin + (" (BATON_TOKEN)" if selection.environment_token else ""))
     token = selection.environment_token or read_secret(device_item(selection.origin), context.environment)
     if not token:
-        checks.append(("fail", "device token", "missing from the credential store: run baton login again"))
-        return checks
+        found.add("fail", "device token", "missing from the credential store: run baton login again")
+        return
+    found.token = token
     try:
         call("GET", selection.origin, "/v1/meta", token=None, environment=context.environment, budget=3.0)
         me = call("GET", selection.origin, "/v1/me", token=token, environment=context.environment, budget=3.0)
     except Unreachable as error:
-        checks.append(("warn", "server", f"unreachable ({error.reason}): hooks fail open and buffer"))
-        return checks
+        found.add("warn", "server", f"unreachable ({error.reason}): hooks fail open and buffer")
+        return
     if me.status == 200:
-        checks.append(("ok", "server", "reachable; the token is accepted"))
+        found.reachable = True
+        found.add("ok", "server", "reachable; the token is accepted")
     else:
-        checks.append(("fail", "server", f"the token is refused ({me.status}): run baton login again"))
-    return checks
+        found.add("fail", "server", f"the token is refused ({me.status}): run baton login again")
 
 
-def _storage(context: Context) -> list[Check]:
+def _storage(context: Context, found: Findings) -> None:
     description = CredentialStore(context.environment).description()
-    checks: list[Check] = [("warn" if "reboot" in description else "ok", "credential store", description)]
+    found.add("warn" if "reboot" in description else "ok", "credential store", description)
     folder = context.data
-    if folder.exists() and os.name == "posix":
-        mode = stat.S_IMODE(folder.stat().st_mode)
-        state = "ok" if mode & 0o077 == 0 else "fail"
-        checks.append(
-            (state, "data directory", f"{folder} ({oct(mode)})" + ("" if state == "ok" else ": run chmod 700"))
-        )
-    else:
-        checks.append(("ok", "data directory", str(folder)))
-    return checks
+    if not (folder.exists() and os.name == "posix"):
+        found.add("ok", "data directory", str(folder))
+        return
+    mode = stat.S_IMODE(folder.stat().st_mode)
+    if mode & 0o077 == 0:
+        found.add("ok", "data directory", f"{folder} ({oct(mode)})")
+        return
+
+    def close() -> str:
+        ensure_private_dir(folder)  # owner-only, the mode the CLI creates it with
+        return f"chmod 700 {folder}"
+
+    found.add("fail", "data directory", f"{folder} ({oct(mode)}): run chmod 700", close)
 
 
-def _hosts(context: Context) -> list[Check]:
-    checks: list[Check] = []
+def _hosts(context: Context, found: Findings) -> None:
     repository = context.repository()
+    root = Path(repository.root) if repository is not None else None
     claude_files = [claude_home(context) / "settings.json"]
     codex_files = [codex_home(context) / "hooks.json"]
-    if repository is not None:
-        root = Path(repository.root)
+    own = set(claude_files + codex_files)
+    if root is not None:
         claude_files += [root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
         codex_files.append(root / ".codex" / "hooks.json")
+        local = root / ".claude" / "settings.local.json"
+        if not _tracked(context, root, local):
+            own.add(local)
     for host, files in (("claude-code", claude_files), ("codex", codex_files)):
-        entries, disabled = _entries(files, host)
-        if disabled:
-            checks.append(("fail", f"{host} hooks", f"disableAllHooks is set in {disabled}: baton's hooks never run"))
-        elif not entries:
-            checks.append(
-                ("warn", f"{host} hooks", "none from baton hooks install (fine if the baton plugin is installed)")
+        disabled: Path | None = None
+        total = 0
+        moved: list[tuple[Path, str]] = []
+        shared: list[tuple[Path, str]] = []
+        for path in files:
+            data = _json(path)
+            if data is None:
+                continue
+            if data.get("disableAllHooks") is True:
+                disabled = path
+                break
+            programs = baton_programs(data, host)
+            total += len(programs)
+            gone = [program for program in programs if Path(program).is_absolute() and not Path(program).exists()]
+            if gone:
+                (moved if path in own else shared).append((path, gone[0]))
+        name = f"{host} hooks"
+        if disabled is not None:
+            found.add("fail", name, f"disableAllHooks is set in {disabled}: baton's hooks never run")
+        elif total == 0:
+            found.add("warn", name, "none from baton hooks install (fine if the baton plugin is installed)")
+        elif moved:
+            found.add("fail", name, _own_file_moved(root, *moved[0]), _rewrite(moved, host))
+        elif shared:
+            found.add("fail", name, _shared_file_moved(context, root, host, *shared[0]))
+        else:
+            found.add("ok", name, f"{total} entries")
+    if sys.platform == "win32":
+        found.add(
+            "warn",
+            "windows",
+            "prefer baton hooks install to the plugins' bare baton until the Windows "
+            "spike shows a repository cannot shadow it (TM-10)",
+        )
+
+
+def _local_settings(root: Path | None, path: Path) -> bool:
+    """Whether ``path`` is the repository's ``.claude/settings.local.json``, which no ``hooks install`` scope writes."""
+    return root is not None and path == root / ".claude" / "settings.local.json"
+
+
+def _own_file_moved(root: Path | None, path: Path, program: str) -> str:
+    """A hook file of the member's own: ``hooks install`` rewrites the settings of its scope, and ``--repair`` the
+    rest, the repository's untracked ``settings.local.json`` among them."""
+    if _local_settings(root, path):
+        return f"the launcher moved ({program}) in {path}: run baton doctor --repair"
+    return f"the launcher moved ({program}): run baton hooks install"
+
+
+def _shared_file_moved(context: Context, root: Path | None, host: str, path: Path, program: str) -> str:
+    """A repository's hook file is the team's, so doctor never rewrites it: it names the command that does.
+
+    A tracked ``settings.local.json`` is no file ``hooks install --scope project`` writes (that is ``settings.json``),
+    so for it doctor says to remove baton's entries, or to stop tracking it, which makes it the member's own again."""
+    tracked = root is not None and _tracked(context, root, path)
+    if tracked and _local_settings(root, path):
+        return (
+            f"the launcher moved ({program}) in {path}, a file of the repository that git tracks: baton doctor "
+            "--repair changes only your own settings; remove baton's entries from it, or stop tracking it with "
+            "git rm --cached .claude/settings.local.json and run baton doctor --repair"
+        )
+    return (
+        f"the launcher moved ({program}) in {path}, a file of the repository"
+        + (" that git tracks" if tracked else "")
+        + f": baton doctor --repair changes only your own settings; run baton hooks install --{host} --scope project"
+        + (" in the repository, then commit the change" if tracked else " in the repository")
+    )
+
+
+def _tracked(context: Context, root: Path, path: Path) -> bool:
+    """Whether git tracks ``path`` in the repository at ``root``."""
+    try:
+        relative = path.relative_to(root).as_posix()
+    except ValueError:
+        return False
+    listed = subprocess.run(  # noqa: S603 (git from PATH with fixed arguments, no shell)
+        ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", relative],  # noqa: S607
+        capture_output=True,
+        env=context.environment,
+        check=False,
+    )
+    return listed.returncode == 0
+
+
+def _rewrite(moved: list[tuple[Path, str]], host: str) -> Callable[[], str]:
+    events = CLAUDE_EVENTS if host == "claude-code" else CODEX_EVENTS
+
+    def rewrite() -> str:
+        for path, _ in moved:
+            host_file(path, events, host, True, codex_shape=host == "codex")
+        return "rewrote baton's entries with this launcher in " + ", ".join(str(path) for path, _ in moved)
+
+    return rewrite
+
+
+def _codex(context: Context, found: Findings) -> None:
+    """D312: the ``[mcp_servers.baton]`` table at the login origin, and the trust Codex gives baton's hooks."""
+    home = codex_home(context)
+    config = codex.config_path(home)
+    hooks = home / "hooks.json"
+    installed = bool(baton_programs(_json(hooks) or {}, "codex"))
+    try:
+        table = codex.read_table(config)
+    except CommandError as error:
+        found.add("fail", "codex mcp", str(error))
+        return
+    if table is None and not installed:
+        return  # Codex is not set up through the CLI on this device
+    origin, _ = load_logins(context.data)
+    if origin is None:
+        found.add("warn", "codex mcp", f"no login, so no address for Codex's baton MCP server. {codex.NO_LOGIN}")
+    else:
+        wanted = codex.wanted_table(origin, mcp_helper())
+
+        def point() -> str:
+            return codex.write_table(config, wanted).line()
+
+        url = table.get("url") if table else None
+        helper = str(table.get("http_headers_helper") or "") if table else ""
+        program = _first_word(helper)
+        if table is None:
+            found.add(
+                "warn", "codex mcp", f"no [mcp_servers.baton] in {config}: run baton hooks install --codex", point
+            )
+        elif url != wanted["url"]:
+            found.add(
+                "fail", "codex mcp", f"points to {url}, not {wanted['url']}: run baton hooks install --codex", point
+            )
+        elif not helper or (Path(program).is_absolute() and not Path(program).exists()):
+            found.add(
+                "fail", "codex mcp", f"its header helper is gone ({helper!r}): run baton hooks install --codex", point
             )
         else:
-            missing = [program for program in entries if not Path(program).is_absolute() or not Path(program).exists()]
-            if missing and any(Path(program).is_absolute() for program in missing):
-                checks.append(("fail", f"{host} hooks", f"the launcher moved ({missing[0]}): run baton hooks install"))
-            else:
-                checks.append(("ok", f"{host} hooks", f"{len(entries)} entries"))
-    if sys.platform == "win32":
-        checks.append(
-            (
-                "warn",
-                "windows",
-                "prefer baton hooks install to the plugins' bare baton until the Windows "
-                "spike shows a repository cannot shadow it (TM-10)",
-            )
-        )
-    checks.append(("ok", "codex trust", "Codex skips a new or changed hook until you trust it with /hooks"))
-    return checks
+            found.add("ok", "codex mcp", wanted["url"])
+    if installed:
+        _codex_trust(context, found, home)
 
 
-def _entries(files: list[Path], host: str) -> tuple[list[str], str | None]:
-    programs: list[str] = []
-    for path in files:
-        try:
-            data = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
-        if data.get("disableAllHooks") is True:
-            return [], str(path)
-        for groups in cast(dict[str, Any], data.get("hooks") or {}).values():
-            for group in cast(list[Any], groups):
-                for entry in cast(list[Any], cast(dict[str, Any], group).get("hooks") or []):
-                    fields = cast(dict[str, Any], entry)
-                    text = " ".join([str(fields.get("command", "")), *map(str, fields.get("args") or [])])
-                    if f"hook {host}" in text and "baton" in text:
-                        programs.append(str(fields.get("command", "")).split(" ")[0])
-    return programs, None
+def _codex_trust(context: Context, found: Findings, home: Path) -> None:
+    trust = codex.hook_trust(context.environment, context.cwd, home)
+    if trust is None:
+        found.add("warn", "codex trust", "not checked: codex is not on the PATH or did not answer")
+        return
+    ours = [status for command, status in trust.items() if "hook codex" in command and "baton" in command]
+    if not ours:
+        found.add("warn", "codex trust", "Codex loads none of baton's hooks here: run baton hooks install --codex")
+        return
+    counts = {status: ours.count(status) for status in sorted(set(ours))}
+    if set(counts) == {"trusted"}:
+        found.add("ok", "codex trust", f"{counts['trusted']} hooks trusted")
+        return
+    summary = ", ".join(f"{count} hooks {status}" for status, count in counts.items() if status != "trusted")
+    found.add("warn", "codex trust", f"{summary}: Codex skips them until you trust them: open Codex and run /hooks")
 
 
-def _git(context: Context) -> list[Check]:
+def _git(context: Context, found: Findings) -> None:
     environment = context.environment
     version = git_version(environment)
     if version == (0, 0):
-        return [("fail", "git", "git is not on the PATH")]
-    checks: list[Check] = []
+        found.add("fail", "git", "git is not on the PATH")
+        return
     repository = context.repository()
     for event in GIT_EVENTS:
-        found = subprocess.run(  # noqa: S603 (git from PATH with fixed arguments, no shell)
-            ["git", "config", "--get", f"hook.baton-{event}.command"],  # noqa: S607
+        located = subprocess.run(  # noqa: S603 (git from PATH with fixed arguments, no shell)
+            ["git", "config", "--show-scope", "--get", f"hook.baton-{event}.command"],  # noqa: S607
             capture_output=True,
             text=True,
             env=environment,
             cwd=repository.root if repository else None,
             check=False,
         )
-        command = found.stdout.strip()
+        scope, _, command = located.stdout.strip().partition("\t")
+        program = _first_word(command)
         if not command:
-            checks.append(("warn", f"git {event}", "not installed: run baton hooks install --git"))
-        elif command != git_command(event):
-            checks.append(("fail", f"git {event}", f"overridden ({command!r}): commits are not checked here"))
+            found.add("warn", f"git {event}", "not installed: run baton hooks install --git")
+        elif command == git_command(event):
+            found.add("ok", f"git {event}", "installed")
+        elif " git-hook " in f" {command} " and Path(program).is_absolute() and not Path(program).exists():
+            where = Path(repository.root) if scope == "local" and repository is not None else None
+
+            def reinstall(where: Path | None = where) -> str:
+                install_config_hooks(environment, install=True, repository=where)
+                return "git hooks " + ("in this repository" if where else "in the global git configuration")
+
+            found.add(
+                "fail", f"git {event}", f"the launcher moved ({program}): run baton hooks install --git", reinstall
+            )
         else:
-            checks.append(("ok", f"git {event}", "installed"))
+            found.add("fail", f"git {event}", f"overridden ({command!r}): commits are not checked here")
     if repository is not None:
         hooks_path = subprocess.run(
             ["git", "config", "--get", "core.hooksPath"],  # noqa: S607
@@ -168,27 +363,109 @@ def _git(context: Context) -> list[Check]:
             check=False,
         ).stdout.strip()
         if hooks_path:
-            checks.append(("ok", "core.hooksPath", f"{hooks_path}: config hooks run next to it"))
-    return checks
+            found.add("ok", "core.hooksPath", f"{hooks_path}: config hooks run next to it")
 
 
-def _sessions(context: Context) -> list[Check]:
-    checks: list[Check] = []
+def _sessions(context: Context, found: Findings) -> None:
     now = time.time()
+    _, logins = load_logins(context.data)
+    waiting: set[str] = set()
+    for origin, login in logins.items():
+        if OutageWindow(context.data, origin).state(now=now) != "online":
+            found.add("warn", "outage", f"{origin} unreachable since the last try")
+        pending = OutageBuffer(context.data, login.organization_id).pending(now=now)
+        waiting |= {record.local_key for record in pending}
+        if pending:
+            found.add("warn", "outage buffer", f"{len(pending)} events wait: run baton replay")
+    stale: list[Path] = []
     for path in sorted((context.data / "sessions").glob("*.json")):
         cached = read_json(path) or {}
-        if cached.get("ended") or not isinstance(cached.get("session"), str):
+        ended = cached.get("ended") is True or bool(cached.get("server_ended"))
+        if ended:
+            at = cached.get("ended_at")
+            since = float(at) if isinstance(at, int | float) else path.stat().st_mtime
+            keys = {cached.get("local_key"), cached.get("session")}
+            if now - since > KEEP_AFTER_END_SECONDS and not keys & waiting:
+                stale.append(path)
+            continue
+        if not isinstance(cached.get("session"), str):
             continue
         pid = cached.get("heartbeat_pid")
         if cached.get("liveness") == "calls":
-            checks.append(("warn", "heartbeat", f"{cached['session']}: kept alive by hook calls only"))
+            found.add("warn", "heartbeat", f"{cached['session']}: kept alive by hook calls only")
         elif isinstance(pid, int) and not process_alive(pid):
-            checks.append(("warn", "heartbeat", f"{cached['session']}: its heartbeat stopped; leases expire when idle"))
-    _, logins = load_logins(context.data)
-    for origin, login in logins.items():
-        if OutageWindow(context.data, origin).state(now=now) != "online":
-            checks.append(("warn", "outage", f"{origin} unreachable since the last try"))
-        pending = OutageBuffer(context.data, login.organization_id).pending(now=now)
-        if pending:
-            checks.append(("warn", "outage buffer", f"{len(pending)} events wait: run baton replay"))
-    return checks
+            found.add("warn", "heartbeat", f"{cached['session']}: its heartbeat stopped; leases expire when idle")
+    if stale:
+
+        def remove() -> str:
+            for path in stale:
+                for leftover in (path, path.with_suffix(".lock"), path.with_suffix(".pid")):
+                    leftover.unlink(missing_ok=True)
+            return f"removed {len(stale)} session file{'s' if len(stale) != 1 else ''} of sessions that ended"
+
+        found.add("warn", "session files", f"{len(stale)} of sessions that ended over a day ago", remove)
+    _direct_session(context, found)
+
+
+def _direct_session(context: Context, found: Findings) -> None:
+    """The device's direct session, when the server says it ended: the next command starts a new one."""
+    if not (found.reachable and found.origin and found.token):
+        return
+    origin = found.origin
+    stored = read_json(context.data / "direct-session.json") or {}
+    session = stored.get(origin)
+    if not isinstance(session, str):
+        return
+    try:
+        answer = call("GET", origin, f"/v1/sessions/{session}", token=found.token, environment=context.environment)
+    except Unreachable:
+        return
+    body = answer.json()
+    fields = cast(dict[str, Any], body) if isinstance(body, dict) else {}
+    # Only baton's own answer counts: a 404 from a proxy, or for an operation the server lacks, says nothing.
+    gone = answer.status == 404 and problem_slug(answer) == "not-found" and fields.get("detail") == NO_SUCH_SESSION
+    ended = gone or (answer.status == 409 and problem_slug(answer) == "session-ended")
+    if not (ended or fields.get("state") == "ended"):
+        return
+
+    def forget() -> str:
+        current = read_json(context.data / "direct-session.json") or {}
+        if current.get(origin) == session:
+            current.pop(origin)
+            write_json(context.data / "direct-session.json", current)
+        return f"forgot {session}; the next command starts a new session"
+
+    found.add("warn", "direct session", f"{session} ended on the server", forget)
+
+
+# Helpers ----------------------------------------------------------------------------------------------------
+
+
+def _json(path: Path) -> dict[str, Any] | None:
+    try:
+        data: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return cast(dict[str, Any], data) if isinstance(data, dict) else None
+
+
+def baton_programs(data: dict[str, Any], host: str) -> list[str]:
+    """The program of each entry baton wrote for ``host`` in a hooks file (``… hook <host> <event>``)."""
+    programs: list[str] = []
+    for groups in cast(dict[str, Any], data.get("hooks") or {}).values():
+        for group in cast(list[Any], groups):
+            for entry in cast(list[Any], cast(dict[str, Any], group).get("hooks") or []):
+                fields = cast(dict[str, Any], entry)
+                text = " ".join([str(fields.get("command", "")), *map(str, fields.get("args") or [])])
+                if f"hook {host}" in text and "baton" in text:
+                    programs.append(_first_word(str(fields.get("command", ""))))
+    return programs
+
+
+def _first_word(command: str) -> str:
+    """The program of a command line: the quoted path git hooks use, or the first word."""
+    text = command.strip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:end] if end > 0 else text[1:]
+    return text.split(" ", 1)[0] if text else ""

@@ -18,6 +18,7 @@ from dataclasses import replace
 from typing import cast
 
 from baton_cli.hook import cache as session_cache
+from baton_cli.hook import watched
 from baton_cli.hook.buffer import BufferedEvent, OutageBuffer
 from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.debug import debug
@@ -49,6 +50,11 @@ EVENT_ARGUMENTS: Mapping[str, str] = {
 START_BUDGET = 3.0
 EVENT_BUDGET = 1.5
 END_BUDGET: Mapping[str, float] = {"claude-code": 0.9, "codex": 0.7}
+AFTER_NETWORK = 0.1
+"""Kept out of each budget: the interpreter's own start before ``main`` runs, and the buffering and answer after the
+network gives up, so that the hook call as the host times it ends within its budget (NFR-4)."""
+CONNECT_BUDGET = 0.5
+"""The least a network call gets however slow the start was: a slow start never becomes a false outage."""
 UNKNOWN_HOST_TEXT = "baton: unknown host shape; working uncoordinated for this session"
 UNPARSABLE_TEXT = "baton: this hook payload could not be read; working uncoordinated for it"
 SIGNED_OUT_TEXT = "baton: this device is not signed in; run baton login"
@@ -56,17 +62,22 @@ REFUSED_TEXT = "baton: the server refused this device ({slug}); run baton doctor
 _TEXT_EVENTS = frozenset({"session.start", "turn.start", "edit.intent", "edit.done"})
 
 
-def main(arguments: list[str]) -> int:
-    """Entry of ``baton hook <host> <event>``; prints one JSON object and returns 0 whatever happens."""
+def main(arguments: list[str], *, started: float | None = None) -> int:
+    """Entry of ``baton hook <host> <event>``; prints one JSON object and returns 0 whatever happens.
+
+    ``started`` is the ``time.monotonic()`` of the process's start, from which every network budget counts.
+    """
     output = "{}"
     try:
         raw = sys.stdin.buffer.read(MAX_STDIN + 1)
-        output = run(arguments, raw, os.environ)
+        output = run(arguments, raw, os.environ, started=started)
     except Exception as error:  # the host must never see a crash: allow and stay quiet
         debug(os.environ, f"hook failed: {type(error).__name__}: {error}")
         output = "{}"
     sys.stdout.write(output + "\n")
     sys.stdout.flush()
+    if started is not None:  # what an end-to-end check reads to time the decision (AC-40, OQ-133)
+        debug(os.environ, f"answered in {(time.monotonic() - started) * 1000:.1f} ms from the hook's start")
     return 0
 
 
@@ -77,11 +88,15 @@ def run(
     *,
     now: Callable[[], float] = time.time,
     spawn: Callable[[list[str]], tuple[int, bool] | None] = spawn_detached,
+    started: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> str:
     if len(arguments) < 1 or arguments[0] not in HOST_ARGUMENTS:
         return "{}"
     declared: DeclaredHost = "claude-code" if arguments[0] == "claude-code" else "codex"
-    return HookRun(declared, environment, now, spawn).handle(raw)
+    return HookRun(
+        declared, environment, now, spawn, started=clock() if started is None else started, clock=clock
+    ).handle(raw)
 
 
 class HookRun:
@@ -91,12 +106,23 @@ class HookRun:
         environment: Mapping[str, str],
         now: Callable[[], float],
         spawn: Callable[[list[str]], tuple[int, bool] | None],
+        *,
+        started: float,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.declared: DeclaredHost = declared
         self.environment = environment
         self.now = now
         self.spawn = spawn
         self.data = data_dir(environment)
+        self.started = started
+        self.clock = clock
+
+    def left(self, budget: float) -> float:
+        """What remains of ``budget`` for the next network call, counted from the process's start (NFR-4): the
+        start-up, the repository facts and any earlier call of this hook come out of it, never on top of it."""
+        remaining = budget - (self.clock() - self.started) - AFTER_NETWORK
+        return max(remaining, min(budget, CONNECT_BUDGET))
 
     # The flow ---------------------------------------------------------------------------------------------
 
@@ -111,6 +137,8 @@ class HookRun:
             result = parse_payload(payload, self.environment, self._context(None), declared=self.declared)
             return "{}" if isinstance(result, Ignored) else self._unparsable_without_session("edit.intent")
         cache = SessionCache.open(self.data, host, host_session)
+        if payload.get("hook_event_name") in watched.EDIT_EVENTS:
+            self._report_watched(cache, payload)
         starting = payload.get("hook_event_name") == "SessionStart"
         if not starting and cache.data.get("coordinated") is False:
             return "{}"
@@ -133,7 +161,7 @@ class HookRun:
         selection = select_origin(self.data, self.environment)
         if event.host.kind == "unknown":
             return self._unknown(cache, self._numbered(cache, event, repository), selection)
-        event = self._with_repository_facts(event, repository)
+        event = self._with_repository_facts(cache, event, repository)
         if event.event == "edit.intent" and not event.paths:
             return "{}"
         event = self._numbered(cache, event, repository)
@@ -150,6 +178,15 @@ class HookRun:
         return output
 
     # Steps ------------------------------------------------------------------------------------------------
+
+    def _report_watched(self, cache: SessionCache, payload: Mapping[str, object]) -> None:
+        """Keep the files of watched folders this tool call names, as evidence for ``baton watch`` (agent_report)."""
+        roots = watched.watched_roots(self.data)
+        if not roots:
+            return
+        files = watched.in_watched_folders(watched.edited_files(payload), roots)
+        if files:
+            cache.update(lambda data: watched.remember_reported(data, files, self.now()))
 
     def _context(self, repository: Repository | None) -> ParseContext:
         return ParseContext(
@@ -170,11 +207,17 @@ class HookRun:
         cache.update(lambda data: session_cache.remember_repository(data, found, self.now()))
         return found
 
-    def _with_repository_facts(self, event: HookEvent, repository: Repository | None) -> HookEvent:
-        """Drop git-ignored paths (R8.8); add git blob hashes to an ``edit.done`` (R39.4)."""
+    def _with_repository_facts(self, cache: SessionCache, event: HookEvent, repository: Repository | None) -> HookEvent:
+        """Drop git-ignored paths (R8.8), asking git only about paths it has not answered for in 10 seconds; add git
+        blob hashes to an ``edit.done`` (R39.4)."""
         if repository is None or event.event not in ("edit.intent", "edit.done") or not event.paths:
             return event
-        ignored = ignored_paths(repository.root, [entry.path for entry in event.paths])
+        ignored, unknown = cache.ignore_answers([entry.path for entry in event.paths], self.now())
+        if unknown:
+            found = ignored_paths(repository.root, unknown)
+            ignored |= found
+            answers = {key: key in found for key in unknown}
+            cache.update(lambda data: session_cache.remember_ignored(data, answers, self.now()))
         paths = tuple(entry for entry in event.paths if entry.path not in ignored)
         event = replace(event, paths=paths)
         if event.done is not None:
@@ -194,6 +237,22 @@ class HookRun:
         token = selection.environment_token or read_secret(device_item(origin), self.environment)
         if not token:
             return self._render(event, "allow", SIGNED_OUT_TEXT)
+        if not selection.environment_token:
+            from baton_cli.hook.rotation import rotate_if_due
+
+            # The rotation, its wait for another process's rotation included, leaves the session's start the rest of
+            # the start budget.
+            budget = min(self.left(START_BUDGET), EVENT_BUDGET)
+            token = rotate_if_due(
+                self.data,
+                origin,
+                token,
+                self.environment,
+                now=self.now(),
+                budget=budget,
+                deadline=self.clock() + budget,
+                clock=self.clock,
+            )
         response = self._deliver(cache, origin, "POST", "/v1/sessions", token, event, START_BUDGET)
         if response is None:
             return self._offline(cache, event, origin)
@@ -229,7 +288,7 @@ class HookRun:
             return self._render(event, "allow", "")
         path = f"/v1/sessions/{session}/events"
         response = self._deliver(cache, origin, "POST", path, token, event, EVENT_BUDGET)
-        if response is not None and response.status == 404:
+        if response is not None and _session_over(cache, session, response):
             response = self._restart_and_resend(cache, event, selection)
         if response is None:
             return self._offline(cache, event, origin)
@@ -250,7 +309,8 @@ class HookRun:
         return self._render(event, decision, text)
 
     def _restart_and_resend(self, cache: SessionCache, event: HookEvent, selection: Selection) -> Response | None:
-        """The server ended the session (stale for 60 minutes): start a new one, then send the event again."""
+        """The session ended (stale for 60 minutes, or ended elsewhere): start a new one with its own heartbeat, then
+        send the event again (ADR 0037 decision 3)."""
         origin = cast(str, selection.origin)
         token = selection.environment_token or read_secret(device_item(origin), self.environment)
         if not token:
@@ -276,10 +336,14 @@ class HookRun:
         session_id = _field(fields, "session").get("id")
         if not isinstance(session_id, str):
             return None
-        cache.update(lambda data: self._remember_start(data, session_id, None, _field(fields, "answer")))
+        answer = _field(fields, "answer")
+        cache.update(lambda data: self._remember_start(data, session_id, None, answer))
+        cache.update(lambda data: (data.update(ended=False), data.pop("server_ended", None)))
         secret = _field(fields, "session_token").get("token")
         if isinstance(secret, str) and not selection.environment_token:
             self._store_session_token(origin, session_id, secret)
+        if answer.get("coordinated") is not False:
+            self._start_heartbeat(cache)
         event = replace(event, client=replace(event.client, idempotency_key=f"{session_id}:{event.client.seq}"))
         token = self._session_token(selection, origin, session_id) or token
         return self._deliver(cache, origin, "POST", f"/v1/sessions/{session_id}/events", token, event, EVENT_BUDGET)
@@ -296,7 +360,7 @@ class HookRun:
             return "{}"
         token = self._session_token(selection, origin, session)
         if token:
-            budget = END_BUDGET[self.declared]
+            budget = self.left(END_BUDGET[self.declared])
             with contextlib.suppress(Unreachable):  # fire and forget: the lease expires if it never arrives (R12.10)
                 call(
                     "POST",
@@ -416,7 +480,7 @@ class HookRun:
     def _deliver(
         self, cache: SessionCache, origin: str, method: str, path: str, token: str, event: HookEvent, budget: float
     ) -> Response | None:
-        """Send one event, honoring the outage window; None when baton is unreachable."""
+        """Send one event within what remains of ``budget``, honoring the outage window; None when unreachable."""
         del cache
         window = OutageWindow(self.data, origin)
         state = window.state(now=self.now())
@@ -424,7 +488,8 @@ class HookRun:
             return None
         if state == "probe":
             try:
-                call("GET", origin, "/v1/meta", token=None, environment=self.environment, budget=min(budget, 1.0))
+                probe = min(self.left(budget), 1.0)
+                call("GET", origin, "/v1/meta", token=None, environment=self.environment, budget=probe)
             except Unreachable:
                 window.failed(now=self.now())
                 return None
@@ -439,7 +504,7 @@ class HookRun:
                 environment=self.environment,
                 body=event.to_json(),
                 idempotency_key=event.client.idempotency_key,
-                budget=budget,
+                budget=self.left(budget),
             )
         except Unreachable as error:
             debug(self.environment, f"{method} {path}: {error.reason}")
@@ -501,11 +566,7 @@ class HookRun:
 
     def _refused(self, event: HookEvent, response: Response) -> str:
         """A 4xx answer: allow (the server decides when it can, and this was not a decision); say why once."""
-        problem = response.json()
-        slug = ""
-        if isinstance(problem, dict):
-            kind = cast(dict[str, object], problem).get("type")
-            slug = kind.rsplit("/", 1)[-1] if isinstance(kind, str) else ""
+        slug = problem_slug(response)
         debug(self.environment, f"the server answered {response.status} {slug}")
         if response.status in (401, 403) and event.event == "session.start":
             text = SIGNED_OUT_TEXT if response.status == 401 else REFUSED_TEXT.format(slug=slug or response.status)
@@ -531,6 +592,27 @@ def _field(fields: Mapping[str, object], key: str) -> dict[str, object]:
 def _text(answer: Mapping[str, object]) -> str:
     value = answer.get("text")
     return value if isinstance(value, str) else ""
+
+
+def problem_slug(response: Response) -> str:
+    """The problem type's slug of an answer (``…/problems/session-ended`` → ``session-ended``), or ``""``."""
+    problem = response.json()
+    kind = cast(dict[str, object], problem).get("type") if isinstance(problem, dict) else None
+    return kind.rsplit("/", 1)[-1] if isinstance(kind, str) else ""
+
+
+def _session_over(cache: SessionCache, session: str, response: Response) -> bool:
+    """Whether an answer means the session is over and a new one starts (ADR 0037 decision 3): 409 ``session-ended``
+    (the ended session's own token), 404 (the device token standing in names a session no longer live), or 401
+    ``token-revoked`` for a session this device already saw end. Any other 401 is a revoked or lost credential."""
+    if response.status == 404:
+        return True
+    slug = problem_slug(response)
+    if response.status == 409:
+        return slug == "session-ended"
+    if response.status == 401 and slug == "token-revoked":
+        return cache.data.get("ended") is True or cache.data.get("server_ended") == session
+    return False
 
 
 def _decision(answer: Mapping[str, object]) -> Decision:

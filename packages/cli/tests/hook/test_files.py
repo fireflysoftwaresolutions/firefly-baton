@@ -81,3 +81,19 @@ def test_the_lock_serializes_read_modify_write(tmp_path: Path) -> None:
         thread.join()
 
     assert read_json(path) == {"n": 100}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symbolic links")
+def test_a_lock_file_planted_as_a_symlink_is_never_followed(tmp_path: Path) -> None:
+    """A lock is never opened through a link: a link in the data directory cannot make baton create or open a file
+    elsewhere (the rotation lock among them)."""
+    target = tmp_path / "elsewhere" / "victim"
+    target.parent.mkdir()
+    lock = tmp_path / "data" / "rotation" / ".origin.lock"
+    lock.parent.mkdir(parents=True)
+    lock.symlink_to(target)
+
+    with pytest.raises(OSError, match="symbolic link"), FileLock(lock, timeout=0.1):
+        pass
+
+    assert not target.exists()

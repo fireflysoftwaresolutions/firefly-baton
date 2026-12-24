@@ -139,7 +139,9 @@ def installation_id(environment: Mapping[str, str] | None = None) -> str:
 
     Kept in the state folder (user-only) and the credential store: it is an identifier, not a secret, so a reboot
     that clears the kernel keyring keeps it. Machine ids (``MachineGuid``, ``IOPlatformUUID``,
-    ``/etc/machine-id``) are never read; the server stores only the id's SHA-256.
+    ``/etc/machine-id``) are never read; the server stores only the id's SHA-256. With ``BATON_TOKEN`` (CI, containers,
+    harnesses) the credential store is neither read nor written: the id is the state folder's alone, so a runner on a
+    member's machine never takes that machine's own installation id.
     """
     variables = dict(os.environ if environment is None else environment)
     folder = ensure_private_dir(data_dir(variables))
@@ -148,14 +150,14 @@ def installation_id(environment: Mapping[str, str] | None = None) -> str:
         value = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         value = ""
-    store = CredentialStore(variables)
+    store = None if variables.get("BATON_TOKEN") else CredentialStore(variables)
     if not _valid(value):
-        stored = store.get(INSTALLATION)
+        stored = store.get(INSTALLATION) if store is not None else None
         value = stored if stored and _valid(stored) else random.token_hex(16)
         path.write_text(value + "\n", encoding="utf-8")
         if os.name == "posix":
             os.chmod(path, 0o600)
-    if store.get(INSTALLATION) != value and not variables.get("BATON_TOKEN"):
+    if store is not None and store.get(INSTALLATION) != value:
         with contextlib.suppress(CredentialStoreError):  # the state folder copy keeps the device record
             store.set(INSTALLATION, value, expires_in=None)
     return value

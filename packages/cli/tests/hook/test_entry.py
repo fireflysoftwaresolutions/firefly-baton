@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
+from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
 from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.cache import SessionCache
@@ -19,6 +21,7 @@ from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.policy import FAIL_OPEN_TEXT
 from baton_cli.hook.secrets import device_item, read_secret, session_item
+from baton_cli.replay import main as replay_main
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "hosts"
 SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
@@ -270,6 +273,31 @@ def test_the_post_tool_record_carries_the_git_blob_hash_and_never_ignored_paths(
     assert len(sent) == 1
 
 
+def test_whether_git_ignores_a_path_is_asked_again_only_after_ten_seconds(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """Like the repository facts, git's answer for a path is kept 10 seconds, so the calls of an outage skip git too."""
+    _start(server, repository, signed_in)
+    sent = _route_event(server, _answer())
+    clock = Clock()
+
+    (repository / "draft.md").write_text("an untracked draft\n", encoding="utf-8")  # git ignores untracked files only
+
+    def edit(number: int) -> None:
+        payload = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository, tool_use_id=f"toolu_ignore{number}")
+        payload["tool_input"]["file_path"] = str(repository / "draft.md")
+        _hook("claude-code", payload, signed_in, clock=clock)
+
+    edit(1)
+    (repository / ".gitignore").write_text("dist/\ndraft.md\n", encoding="utf-8")
+    clock.value += 5
+    edit(2)
+    clock.value += 6
+    edit(3)
+
+    assert [request.body["paths"][0]["path"] for request in sent] == ["draft.md", "draft.md"]
+
+
 def test_baton_unreachable_fails_open_warns_once_and_buffers(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
@@ -333,6 +361,54 @@ def test_after_thirty_seconds_a_probe_ends_the_outage_and_starts_the_replay(
     assert spawns.commands[0][-3:] == ["replay", "--origin", server.origin]
     assert len(sent) == 1
     assert OutageWindow(data, server.origin).state(now=NOW) == "online"
+
+
+def test_a_host_killed_and_restarted_resumes_its_session_with_the_claim_and_token_and_replays_in_order(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """AC-253: the host dies with no end hook while 3 events wait in the buffer; 40 seconds later its resumed start
+    gets the same session back, the next edit presents the held claim's fencing token with the session's own token,
+    and the replay sends the 3 events in their order."""
+    _start(server, repository, signed_in)
+    granted = [{"path": "notes.txt", "claim": CLAIM, "fencing_token": 30, "mode": "exclusive"}]
+    sent = _route_event(server, _answer(granted=granted))
+    edit = _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository)
+    _hook("claude-code", edit, signed_in)  # src/a.py's claim, granted with fencing token 30
+    data = Path(signed_in["BATON_DATA_DIR"])
+    clock = Clock()
+    OutageWindow(data, server.origin).failed(now=clock.value)
+    for n in range(3):
+        clock.value += 1
+        _hook("claude-code", {**edit, "tool_use_id": f"toolu_01Buffered000000000000{n:02d}"}, signed_in, clock=clock)
+    clock.value += 40  # the host is killed and restarted: no SessionEnd, no stop
+    server.routes[("GET", "/v1/meta")] = Reply(200, {"service": "firefly-baton"})
+    resumed = {**_started(_answer()), "session_token": None, "resumed": True}
+    server.routes[("POST", "/v1/sessions")] = Reply(200, resumed)
+    spawns = Spawns()
+    restart = _payload("claude-code-2.1.353/SessionStart.json", repository, source="resume")
+
+    _hook("claude-code", restart, signed_in, clock=clock, spawns=spawns)
+    sent.clear()
+    _route_event(server, _answer())
+    after = _route_event(server, _answer())
+    _hook("claude-code", {**edit, "tool_use_id": "toolu_01AfterTheRestart00000000"}, signed_in, clock=clock)
+    replayed: list[Recorded] = []
+    server.routes[("POST", "/v1/replay")] = lambda request: (
+        replayed.append(request),
+        Reply(200, {"accepted": 3, "duplicates": 0, "sessions": [], "conflicts_after_outage": [], "not_applied": []}),
+    )[1]
+    code = replay_main(Context(dict(signed_in), out=io.StringIO(), err=io.StringIO()), origin=server.origin)
+
+    assert SessionCache.open(data, "claude-code", edit["session_id"]).session == SESSION
+    assert after[0].path == f"/v1/sessions/{SESSION}/events"
+    assert after[0].headers["authorization"] == "Bearer btn_ses_secret"
+    assert after[0].body["held_tokens"] == [{"claim": CLAIM, "fencing_token": 30}]
+    assert spawns.commands[0][-3:] == ["replay", "--origin", server.origin]
+    assert code == 0
+    batch = replayed[0].body["sessions"]
+    assert [entry["server_session"] for entry in batch] == [SESSION]  # one session, the resumed one
+    assert [event["client"]["seq"] for event in batch[0]["events"]] == [3, 4, 5]
+    assert all(event["client"]["outage"] for event in batch[0]["events"])
 
 
 def test_a_repository_cannot_send_the_token_to_another_server(
@@ -426,6 +502,73 @@ def test_a_session_the_server_ended_is_started_again_and_the_event_resent(
         f"POST /v1/sessions/{new_session}/events",
     ]
     assert server.requests[-2].body["host"]["source"] == "resume"
+
+
+PROBLEMS = "https://baton.firefly.dev/problems/"
+NEW_SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d5"
+
+
+def _restart_routes(server: FakeServer, refusal: Reply) -> None:
+    server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = refusal
+    restarted = _started()
+    restarted["session"]["id"] = NEW_SESSION
+    server.routes[("POST", "/v1/sessions")] = Reply(201, restarted)
+    server.routes[("POST", f"/v1/sessions/{NEW_SESSION}/events")] = Reply(200, _answer("deny", "baton: held"))
+
+
+def test_a_session_that_ended_answers_409_and_the_hook_starts_a_new_one_with_its_heartbeat(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """ADR 0037 decision 3: the ended session's token answers 409 session-ended; the client starts a new session."""
+    _start(server, repository, signed_in)
+    cache = SessionCache.open(Path(signed_in["BATON_DATA_DIR"]), "claude-code", "00000000-0000-4000-8000-000000000001")
+    gone = subprocess.Popen(["git", "--version"], stdout=subprocess.DEVNULL)
+    gone.wait()
+    cache.update(lambda data: data.update(heartbeat_pid=gone.pid))  # its heartbeat stopped at the 409
+    _restart_routes(server, Reply(409, {"type": PROBLEMS + "session-ended", "status": 409}))
+    spawns = Spawns()
+
+    out = _hook(
+        "claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in, spawns=spawns
+    )
+
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert server.paths()[-3:] == [
+        f"POST /v1/sessions/{SESSION}/events",
+        "POST /v1/sessions",
+        f"POST /v1/sessions/{NEW_SESSION}/events",
+    ]
+    assert server.requests[-1].headers["authorization"] == "Bearer btn_ses_secret"  # the new session's own token
+    assert [command[-5] for command in spawns.commands] == ["heartbeat"]  # the new session is kept alive too
+
+
+def test_a_revoked_token_of_a_session_the_cli_saw_end_starts_a_new_session(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    _start(server, repository, signed_in)
+    cache = SessionCache.open(Path(signed_in["BATON_DATA_DIR"]), "claude-code", "00000000-0000-4000-8000-000000000001")
+    cache.update(lambda data: data.update(ended=True))  # the host ended it; the host still sends one more event
+    _restart_routes(server, Reply(401, {"type": PROBLEMS + "token-revoked", "status": 401}))
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in)
+
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert server.paths()[-2:] == ["POST /v1/sessions", f"POST /v1/sessions/{NEW_SESSION}/events"]
+
+
+@pytest.mark.parametrize("slug", ["token-revoked", "unauthorized", "token-expired"])
+def test_no_other_401_ever_starts_a_new_session(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], slug: str
+) -> None:
+    """A revoked token of a session nobody saw end is a stolen or lost credential, not an ended session."""
+    _start(server, repository, signed_in)
+    _restart_routes(server, Reply(401, {"type": PROBLEMS + slug, "status": 401}))
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in)
+
+    assert out == {}  # allowed: a refusal is not a decision
+    assert server.paths()[-1] == f"POST /v1/sessions/{SESSION}/events"
+    assert "POST /v1/sessions" not in server.paths()[1:]
 
 
 def test_without_a_login_session_start_says_how_to_sign_in(repository: Path, sandbox: dict[str, str]) -> None:

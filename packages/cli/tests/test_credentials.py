@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from baton_cli.credentials import MAX_SECRET_LENGTH, CredentialStore, CredentialStoreError, installation_id
-from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
+from baton_cli.hook.secrets import INSTALLATION, admin_item, device_item, read_secret, session_item
 
 TEST_BACKEND = "baton_cli_testing.directory_keyring.DirectoryKeyring"
 ORIGIN = "https://baton.acme.dev"
@@ -99,6 +99,20 @@ def test_the_installation_id_survives_a_cleared_credential_store(environment: di
     Path(environment["BATON_TEST_KEYRING_DIR"], "keyring.json").unlink()
 
     assert installation_id(environment) == first
+
+
+def test_with_baton_token_the_installation_id_comes_from_the_state_folder_only(environment: dict[str, str]) -> None:
+    """A CI runner or a harness machine with BATON_TOKEN never adopts the id in the OS store: on a developer's Mac that
+    is the real installation's, and a replay carrying its hash would pass as that installation."""
+    CredentialStore(environment).set(INSTALLATION, "a" * 32, expires_in=None)  # this machine's real installation
+    with_token = {**environment, "BATON_TOKEN": "btn_svc_ci"}
+
+    made = installation_id(with_token)
+
+    assert made != "a" * 32
+    assert (Path(environment["BATON_DATA_DIR"]) / "installation-id").read_text(encoding="utf-8").strip() == made
+    assert CredentialStore(environment).get(INSTALLATION) == "a" * 32  # left as it was
+    assert installation_id(with_token) == made
 
 
 def test_no_machine_id_is_ever_read(environment: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:

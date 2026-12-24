@@ -1,5 +1,5 @@
 P-ii8hy6i0cnzb  EU heat pump market brief  owner Ana Ruiz
 UNIT              STATE        RESPONSIBLE  ACCOUNTABLE  DUE         TITLE
 DOC-4d2kq8m1x0a1  in_progress  Ben Ortiz    Ana Ruiz     2027-01-08  Collect 2026 subsidy tables
-DOC-4d2kq8m1x0a2  ready        -            Ana Ruiz     -           Survey installers
+DOC-4d2kq8m1x0a2  ready        Nobody yet   Ana Ruiz     -           Survey installers
 ready 1 · in progress 1 · unassigned 1 · overdue 0 · blocked 0 · take requests waiting 1

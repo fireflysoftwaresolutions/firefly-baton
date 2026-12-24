@@ -85,6 +85,10 @@ def login(context: Context, *, url: str | None, name: str | None, organization: 
                 device_name=str(device.get("name", "")),
             ),
         )
+        from baton_cli.hook import rotation
+
+        rotation.record(context.data, origin, now=time.time())  # a new token: its first rotation is a day away
+        _codex_elsewhere(context, origin)
     kind = "admin token for one hour" if admin else f"device {device.get('name', '')}"
     context.emit(
         {
@@ -97,6 +101,20 @@ def login(context: Context, *, url: str | None, name: str | None, organization: 
         f"Signed in to {org.get('name') or org.get('slug') or origin} at {origin} ({kind}).",
     )
     return 0
+
+
+def _codex_elsewhere(context: Context, origin: str) -> None:
+    """Say so when Codex's ``[mcp_servers.baton]`` table points to another server than this login (D312)."""
+    from baton_cli import codex
+    from baton_cli.install import codex_home
+
+    try:
+        table = codex.read_table(codex.config_path(codex_home(context)))
+    except CommandError:
+        return  # an unreadable config.toml: baton doctor reports it
+    url = table.get("url") if table else None
+    if isinstance(url, str) and url != f"{origin}/mcp":
+        context.warn(f"Codex's baton MCP server still points to {url}: run baton hooks install --codex again.")
 
 
 def logout(context: Context, *, url: str | None) -> int:

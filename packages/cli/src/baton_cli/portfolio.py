@@ -21,7 +21,7 @@ _SURFACES = {"claude-connectors": "claude_connectors", "chatgpt-app": "chatgpt_a
 
 
 def _project_row(project: Any) -> list[object]:
-    return [project["key"], project["status"], project["priority"], render.name(project.get("team")), project["name"]]
+    return [project["key"], project["status"], project["priority"], render.team(project.get("team")), project["name"]]
 
 
 def _handover(preview: Any) -> str:
@@ -57,7 +57,7 @@ def project_show(context: Context, options: argparse.Namespace) -> int:
         project = client.get_project(resolve.project_id(client, context, options.project), as_of=options.as_of)
     text = render.lines(
         f"{project['key']}  {project['name']}",
-        f"status {project['status']} · priority {project['priority']} · team {render.name(project.get('team'))}"
+        f"status {project['status']} · priority {project['priority']} · {render.team(project.get('team'))}"
         f" · your role {project.get('your_role') or 'none'}",
     )
     context.emit(project, text)
@@ -74,7 +74,7 @@ def project_create(context: Context, options: argparse.Namespace) -> int:
         if options.visibility:
             body["visibility"] = options.visibility
         project = client.create_project(cast(Any, body))
-    context.emit(project, f"Created project {project['key']} for team {render.name(project.get('team'))}.")
+    context.emit(project, f"Created project {project['key']} for {render.team(project.get('team'), in_text=True)}.")
     return DONE
 
 
@@ -541,7 +541,7 @@ def team_show(context: Context, options: argparse.Namespace) -> int:
                 ", ".join(row["capabilities"]) or None,
             ]
         )
-    context.emit(view, render.lines(f"Team {render.name(view['team'])}", render.table(rows)))
+    context.emit(view, render.lines(render.team(view["team"]), render.table(rows)))
     return DONE
 
 

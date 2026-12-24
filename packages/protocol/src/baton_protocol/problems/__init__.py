@@ -74,6 +74,16 @@ class ProblemType(StrEnum):
     WORK_IN_PROGRESS = "work-in-progress"
     WORK_IN_FLIGHT = "work-in-flight"
     LAST_LEAD = "last-lead"
+    PERSON_CONFIRMATION_REQUIRED = "person-confirmation-required"
+    PROVIDER_REQUIRED = "provider-required"
+    SECOND_FACTOR_REQUIRED = "second-factor-required"
+    DOMAIN_TAKEN = "domain-taken"
+    DOMAIN_UNVERIFIED = "domain-unverified"
+    IMPORT_OPEN = "import-open"
+    LINK_REQUIRED = "link-required"
+    ALREADY_MEMBER = "already-member"
+    INVITATION_OPEN = "invitation-open"
+    RUN_IN_ANOTHER_PROJECT = "run-in-another-project"
 
 
 def problem_type_uri(slug: str) -> str:

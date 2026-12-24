@@ -19,6 +19,8 @@ from baton_cli.context import Context
 HOOKS = Path(__file__).resolve().parents[3] / "contracts" / "hooks.md"
 # baton watch ships as the extra firefly-baton-cli[watch] (ADR 0039), built after these commands.
 SEPARATE_EXTRA = ("watch",)
+# AGENTS.md: git, branches and commits appear only where the work really is code. The pull request check is.
+ONLY_ABOUT_CODE = frozenset({"baton ci", "baton ci check-pr"})
 CODE_WORDS = re.compile(r"\b(git|branch|commit|pull request|repository|src/|\.py)\b", re.IGNORECASE)
 
 
@@ -71,7 +73,11 @@ def test_the_first_example_of_every_command_is_work_of_any_kind_not_code_only() 
         if child.epilog
     }
 
-    leading_with_code = {name: lines[0] for name, lines in examples.items() if CODE_WORDS.search(lines[0])}
+    leading_with_code = {
+        name: lines[0]
+        for name, lines in examples.items()
+        if CODE_WORDS.search(lines[0]) and name not in ONLY_ABOUT_CODE
+    }
 
     assert len(examples) >= 20
     assert leading_with_code == {}
@@ -82,6 +88,80 @@ def test_the_top_level_help_names_research_documents_and_data_before_code() -> N
 
     assert text.index("research") < text.index("code")
     assert "baton plan work" in text.split("examples:")[1].splitlines()[1]
+
+
+def _help(command: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """``baton <command> --help`` on one line per entry: wide enough that argparse breaks no word, then unwrapped."""
+    monkeypatch.setenv("COLUMNS", "1000")
+    parser = dict(_parsers(_parser()))[f"baton {command}"]
+    return " ".join(parser.format_help().split())
+
+
+@pytest.mark.parametrize(
+    ("command", "first", "then"),
+    [
+        ("claim", "watched folder", "git repository"),
+        ("who", "watched folder", "git repository"),
+        ("check", "watched folder", "git repository"),
+        ("task add", "research", "feature"),
+        ("lesson add", "research", "bug"),
+        ("trace", "document", "commit"),
+    ],
+)
+def test_help_names_work_of_any_kind_before_code(
+    command: str, first: str, then: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = _help(command, monkeypatch)
+    # Whole words: "bug" must not match the --debug option every command has.
+    first_at, then_at = (re.search(rf"\b{re.escape(words)}\b", text) for words in (first, then))
+
+    assert first_at, f"baton {command} --help never names {first!r}"
+    assert then_at, f"baton {command} --help never names {then!r}"
+    assert first_at.start() < then_at.start()
+
+
+@pytest.mark.parametrize(
+    ("command", "says"),
+    [
+        ("claim", "such as drafts/**"),
+        ("tasks", "such as acme/eu-fee-launch"),
+        ("task ls", "such as acme/eu-fee-launch"),
+        ("trace", "item:RS-ihu5cyodam75"),
+        ("task", "linked to the branch when you work in a git repository"),
+    ],
+)
+def test_help_examples_are_a_piece_of_work_and_a_branch_only_where_the_work_is_code(
+    command: str, says: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = _help(command, monkeypatch)
+
+    assert says in text
+    assert "src/" not in text
+
+
+def test_who_help_says_exit_3_also_means_another_session_of_yours_holds_the_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check answers a conflict, and baton who exits 3, for a claim you hold in another of your sessions too."""
+    text = _help("who", monkeypatch)
+
+    assert "exit 3 when it is held by another session, yours or someone else's" in text
+
+
+def test_handoff_accept_help_says_documents_go_to_the_chat_working_in_their_source_and_git_files_to_coding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without --session, baton matches the claims to a session, as docs/concepts/handoffs.md describes."""
+    text = _help("handoff accept", monkeypatch)
+    documents = (
+        "documents, datasets and questions go first to your latest chat or Cowork session working in their source"
+    )
+    files = "files of a git repository to the coding session you run this in, else your latest coding session"
+
+    assert documents in text
+    assert files in text
+    assert text.index(documents) < text.index(files)
+    assert "with no fitting session the claims park" in text
 
 
 def test_help_written_to_a_code_page_without_a_character_replaces_it_instead_of_failing(

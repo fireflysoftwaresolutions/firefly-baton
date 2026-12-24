@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ from baton_cli_testing.fake_server import FakeServer, Reply
 from baton_cli.cli import run
 from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
+from baton_cli.hook.files import replace_member_file
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import device_item
 from baton_cli.install import SHIM_MARKER, _shim_hooks, git_command, launcher
@@ -113,6 +116,134 @@ def test_codex_hooks_use_one_shell_neutral_command_and_the_patch_matcher(
     assert not any(character in command for character in "\"'$%")
     assert settings["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 1
     assert "/hooks" in report
+
+
+# Codex's MCP server: the [mcp_servers.baton] table of config.toml (D312, hooks.md) ---------------------------------
+
+LOGIN = "https://baton.acme.dev"
+MEMBERS_CONFIG = """\
+# my Codex settings
+model = "gpt-5"  # keep this comment
+
+[mcp_servers.notes]
+command = "notes-mcp"
+args = ["--quiet"]
+
+[profiles.deep]
+model_reasoning_effort = "high"
+"""
+
+
+def _logged_in(sandbox: dict[str, str]) -> None:
+    remember_login(
+        Path(sandbox["BATON_DATA_DIR"]),
+        Login(origin=LOGIN, organization_id="org_1", organization_slug="acme", device_id="dev_1"),
+    )
+
+
+def _config(sandbox: dict[str, str]) -> Path:
+    return Path(sandbox["CODEX_HOME"]) / "config.toml"
+
+
+def _toml(path: Path) -> dict[str, Any]:
+    import tomllib
+
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _ours() -> dict[str, str]:
+    return {"url": f"{LOGIN}/mcp", "http_headers_helper": " ".join([*launcher(), "mcp-headers"])}
+
+
+def test_codex_install_writes_the_mcp_table_at_the_login_origin_and_keeps_the_rest_of_config_toml(
+    sandbox: dict[str, str], repository: Path
+) -> None:
+    _logged_in(sandbox)
+    _config(sandbox).parent.mkdir(parents=True, exist_ok=True)
+    _config(sandbox).write_text(MEMBERS_CONFIG, encoding="utf-8")
+    sandbox["BATON_URL"] = "https://elsewhere.example"  # never the table's address: the login origin is
+
+    code, report = _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    text = _config(sandbox).read_text(encoding="utf-8")
+    assert code == 0
+    assert _toml(_config(sandbox))["mcp_servers"] == {
+        "notes": {"command": "notes-mcp", "args": ["--quiet"]},
+        "baton": _ours(),
+    }
+    assert text.startswith(MEMBERS_CONFIG)  # the member's own lines, comments included, byte for byte
+    assert f"installed in {_config(sandbox)}" in report
+
+
+def test_codex_install_says_which_values_of_an_old_table_it_replaced(sandbox: dict[str, str], repository: Path) -> None:
+    _logged_in(sandbox)
+    _config(sandbox).parent.mkdir(parents=True, exist_ok=True)
+    _config(sandbox).write_text(
+        'model = "gpt-5"\n\n[mcp_servers.baton]\nurl = "https://old.example/mcp"\nbearer_token_env_var = "BATON_X"\n\n'
+        '[mcp_servers.baton.http_headers]\nX-Old = "1"\n\n[mcp_servers.notes]\ncommand = "notes-mcp"\n',
+        encoding="utf-8",
+    )
+
+    _, report = _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    config = _toml(_config(sandbox))
+    assert config["mcp_servers"] == {"baton": _ours(), "notes": {"command": "notes-mcp"}}
+    assert config["model"] == "gpt-5"
+    assert "replaced bearer_token_env_var, http_headers, url" in report
+
+
+def test_codex_install_twice_changes_nothing(sandbox: dict[str, str], repository: Path) -> None:
+    _logged_in(sandbox)
+    _baton(sandbox, repository, "hooks", "install", "--codex")
+    first = _config(sandbox).read_bytes()
+
+    _, report = _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    assert _config(sandbox).read_bytes() == first
+    assert f"already installed in {_config(sandbox)}" in report
+
+
+def test_without_a_login_codex_install_writes_the_hooks_and_skips_the_table(
+    sandbox: dict[str, str], repository: Path
+) -> None:
+    code, report = _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    assert code == 0
+    assert (Path(sandbox["CODEX_HOME"]) / "hooks.json").is_file()
+    assert not _config(sandbox).exists()
+    assert "Run baton login, then baton hooks install --codex again." in report
+
+
+def test_codex_uninstall_removes_the_table_and_nothing_else(sandbox: dict[str, str], repository: Path) -> None:
+    _logged_in(sandbox)
+    _config(sandbox).parent.mkdir(parents=True, exist_ok=True)
+    _config(sandbox).write_text(MEMBERS_CONFIG, encoding="utf-8")
+    _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    _, report = _baton(sandbox, repository, "hooks", "uninstall", "--codex")
+
+    assert _config(sandbox).read_text(encoding="utf-8") == MEMBERS_CONFIG
+    assert f"removed from {_config(sandbox)}" in report
+    assert not (Path(sandbox["CODEX_HOME"]) / "hooks.json").exists() or "hook codex" not in (
+        Path(sandbox["CODEX_HOME"]) / "hooks.json"
+    ).read_text(encoding="utf-8")
+
+
+def test_a_baton_server_defined_outside_its_own_table_is_never_rewritten(
+    sandbox: dict[str, str], repository: Path
+) -> None:
+    """An inline table or dotted keys cannot be changed line by line; baton says what to do and changes nothing."""
+    _logged_in(sandbox)
+    _config(sandbox).parent.mkdir(parents=True, exist_ok=True)
+    inline = '[mcp_servers]\nbaton = { url = "https://old.example/mcp" }\n'
+    _config(sandbox).write_text(inline, encoding="utf-8")
+    err = io.StringIO()
+
+    code = run(["hooks", "install", "--codex"], Context(dict(sandbox), out=io.StringIO(), err=err, cwd=str(repository)))
+
+    assert code == 2
+    assert _config(sandbox).read_text(encoding="utf-8") == inline
+    assert "[mcp_servers.baton]" in err.getvalue()
 
 
 def test_project_scope_writes_into_the_repository(sandbox: dict[str, str], repository: Path) -> None:
@@ -261,3 +392,134 @@ def test_a_baton_file_in_a_repository_never_runs_instead_of_the_installed_baton(
     assert through_cmd.stdout.strip() == b"{}"
     assert through_powershell.stdout.strip() == b"{}"
     assert commit.returncode == 0
+
+
+def _keg(prefix: Path, version: str) -> Path:
+    """A Homebrew keg of the CLI: ``<prefix>/Cellar/firefly-baton-cli/<version>/libexec/bin/{python,baton}``."""
+    bin_folder = prefix / "Cellar" / "firefly-baton-cli" / version / "libexec" / "bin"
+    bin_folder.mkdir(parents=True)
+    for name in ("python", "baton"):
+        (bin_folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+    return bin_folder
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Homebrew kegs and their opt links exist on macOS and Linux")
+def test_from_a_homebrew_keg_the_hooks_run_the_opt_link_that_brew_upgrade_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``brew upgrade`` removes the old keg: a hook that names it would stop running at the next release."""
+    keg = _keg(tmp_path, "26.12.0")
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / "firefly-baton-cli").symlink_to(Path("..") / "Cellar" / "firefly-baton-cli" / "26.12.0")
+    monkeypatch.setattr(sys, "executable", str(keg / "python"))
+
+    assert launcher() == [str(tmp_path.resolve() / "opt" / "firefly-baton-cli" / "libexec" / "bin" / "baton")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Homebrew kegs and their opt links exist on macOS and Linux")
+def test_a_keg_whose_opt_link_names_another_version_keeps_its_own_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The opt link names the newest keg: an older one still running must not point the hooks at another install."""
+    old = _keg(tmp_path, "26.12.0")
+    _keg(tmp_path, "26.12.1")
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / "firefly-baton-cli").symlink_to(Path("..") / "Cellar" / "firefly-baton-cli" / "26.12.1")
+    monkeypatch.setattr(sys, "executable", str(old / "python"))
+
+    assert launcher() == [str((old / "baton").resolve())]
+
+
+def test_the_codex_table_reads_back_any_launcher_path_exactly(tmp_path: Path) -> None:
+    """TOML takes no raw DEL and no surrogate escapes, which a JSON encoder would write."""
+    from baton_cli import codex
+
+    config = tmp_path / "config.toml"
+    table = {"url": f"{LOGIN}/mcp", "http_headers_helper": "/Users/ana\x7f/\U0001f600 baton/bin/baton mcp-headers"}
+
+    codex.write_table(config, table)
+
+    assert _toml(config)["mcp_servers"]["baton"] == table
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_a_codex_config_the_cli_creates_is_readable_by_its_owner_only(
+    sandbox: dict[str, str], repository: Path
+) -> None:
+    """A member's Codex config can hold their own secrets later; an existing file keeps the mode it has."""
+    _logged_in(sandbox)
+
+    _baton(sandbox, repository, "hooks", "install", "--codex")
+
+    assert oct(_config(sandbox).stat().st_mode & 0o777) == "0o600"
+
+
+# The member's own files: a link stays a link, and no temporary name can be planted --------------------------------
+
+
+def _host_file(sandbox: dict[str, str], host: str) -> Path:
+    return _config(sandbox) if host == "codex" else Path(sandbox["CLAUDE_CONFIG_DIR"]) / "settings.json"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+@pytest.mark.parametrize("host", ["codex", "claude-code"])
+def test_a_host_file_linked_from_a_dotfiles_folder_stays_a_link_and_its_target_gets_the_change(
+    sandbox: dict[str, str], repository: Path, tmp_path: Path, host: str
+) -> None:
+    _logged_in(sandbox)
+    real = tmp_path / "dotfiles" / f"{host}-settings"
+    real.parent.mkdir()
+    real.write_text(MEMBERS_CONFIG if host == "codex" else '{"model": "opus"}\n', encoding="utf-8")
+    os.chmod(real, 0o640)
+    link = _host_file(sandbox, host)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(real)
+
+    code, _ = _baton(sandbox, repository, "hooks", "install", f"--{host}")
+
+    assert (code, link.is_symlink()) == (0, True)
+    assert os.readlink(link) == str(real)
+    if host == "codex":
+        assert _toml(real)["mcp_servers"]["baton"] == _ours()
+        assert real.read_text(encoding="utf-8").startswith(MEMBERS_CONFIG)
+    else:
+        assert (_settings(real)["model"], "SessionStart" in _settings(real)["hooks"]) == ("opus", True)
+    assert oct(real.stat().st_mode & 0o777) == "0o640"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+@pytest.mark.parametrize("host", ["codex", "claude-code"])
+def test_a_link_planted_at_the_temporary_name_beside_the_host_file_is_never_written_through(
+    sandbox: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    """The temporary name is known here (process, thread and clock fixed), so the link sits exactly where the new
+    content would be written: the exclusive, no-follow create refuses it and nothing reaches the link's target."""
+    target = _host_file(sandbox, host)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}\n", encoding="utf-8")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("the victim's own content\n", encoding="utf-8")
+    monkeypatch.setattr(os, "getpid", lambda: 4242)
+    monkeypatch.setattr(time, "monotonic_ns", lambda: 1_000_000_000)
+    temporary = target.parent / f".{target.name}.4242.{threading.get_ident()}.1000000000"
+    temporary.symlink_to(victim)
+
+    with pytest.raises(FileExistsError):
+        replace_member_file(target, '{"hooks": {}}\n')
+
+    assert victim.read_text(encoding="utf-8") == "the victim's own content\n"
+    assert target.read_text(encoding="utf-8") == "{}\n"
+    assert temporary.is_symlink()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_rewriting_the_claude_settings_keeps_the_files_mode(sandbox: dict[str, str], repository: Path) -> None:
+    """A member who keeps their settings owner-only, as they can hold an API key, keeps them so."""
+    target = _host_file(sandbox, "claude-code")
+    target.parent.mkdir(parents=True)
+    target.write_text('{"env": {"ANTHROPIC_API_KEY": "placeholder"}}\n', encoding="utf-8")
+    os.chmod(target, 0o600)
+
+    _baton(sandbox, repository, "hooks", "install", "--claude-code")
+
+    assert (oct(target.stat().st_mode & 0o777), "hooks" in _settings(target)) == ("0o600", True)

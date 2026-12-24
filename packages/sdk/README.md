@@ -15,6 +15,19 @@ contract, and the client handles idempotency keys, retries, timeouts, and error 
 | `claude-agent-sdk` | `claude-agent-sdk` | Hook callbacks for agents built on the Claude Agent SDK |
 | `openai-agents` | `openai-agents` | A tool guardrail for agents built on the OpenAI Agents SDK |
 
+## Install
+
+Add it to your project with uv, or with pip in a virtual environment; name an extra for a host SDK helper:
+
+```bash
+uv add firefly-baton-sdk
+uv add "firefly-baton-sdk[claude-agent-sdk]"
+pip install "firefly-baton-sdk[openai-agents]"
+```
+
+The SDK and the `baton` command come from the same release; the command's own install is in
+[its README](https://github.com/fireflysoftwaresolutions/firefly-baton/blob/main/packages/cli/README.md#install).
+
 ## Use the client
 
 ```python

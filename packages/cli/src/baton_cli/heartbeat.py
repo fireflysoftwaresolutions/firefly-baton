@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from baton_cli.context import Context
+from baton_cli.hook.entry import problem_slug
 from baton_cli.hook.files import read_json
 from baton_cli.hook.secrets import device_item, read_secret, session_item
 from baton_cli.hook.transport import Unreachable, call
@@ -101,12 +102,23 @@ def run(
             )
         except Unreachable:
             answer = None
+        if answer is not None and answer.status == 409 and problem_slug(answer) == "session-ended":
+            _record_server_end(cache_file, session)  # the next hook starts a new session (ADR 0037 decision 3)
+            return 0
         if answer is not None and answer.status in (401, 403, 404):
             return 0  # the session ended on the server, or the token was revoked
         if answer is not None and answer.status in (200, 204) and replay is not None:
             replay(origin)
         sleep(INTERVAL)
     return 0
+
+
+def _record_server_end(cache_file: Path, session: str) -> None:
+    """Keep in the session cache that the server ended ``session``, under the cache's lock."""
+    from baton_cli.hook.cache import SessionCache
+
+    cache = SessionCache(cache_file, read_json(cache_file) or {})
+    cache.update(lambda data: data.update(server_ended=session) if data.get("session") == session else None)
 
 
 def find_host(parent: int, info: Callable[[int], tuple[int, str] | None]) -> int:

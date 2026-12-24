@@ -50,7 +50,7 @@ def test_a_project_is_created_for_the_team_named(baton: Baton, api: ApiServer) -
         "name": "EU market study",
         "team": TEAM["id"],
     }
-    assert out == "Created project acme/market-study for team Research.\n"
+    assert out == "Created project acme/market-study for the Research team.\n"
 
 
 def test_the_project_overview_prints_what_a_lead_reads(baton: Baton, api: ApiServer) -> None:

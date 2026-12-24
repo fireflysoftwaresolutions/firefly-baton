@@ -11,9 +11,11 @@ from baton_cli import commands, login
 from baton_cli.context import (
     CONFLICT,
     DONE,
+    INTERRUPTED,
     INVALID,
     NOT_FOUND,
     UNREACHABLE,
+    UNSERVED_PATH,
     CommandError,
     Context,
     server_failure,
@@ -28,7 +30,7 @@ Hooks for Claude Code, Codex and git call it for you; these commands are for you
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
-(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed)
+(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C
 """
 EXAMPLES = """\
 examples:
@@ -40,9 +42,23 @@ examples:
   baton import devkit ~/Development/.handoff --dry-run
 """
 UNREACHABLE_TEXT = "baton is unreachable; nothing changed."
-# The detail of the server's 404 for a path no controller serves (baton_server.app._unmatched): its not-found type
-# is the one a missing record has too, whose detail is "No such <record>." instead.
-UNSERVED_PATH = "No such operation."
+
+
+DOCTOR_EPILOG = """\
+examples:
+  baton doctor
+  baton doctor --repair
+
+--repair fixes, then checks again:
+  hook entries and git hooks whose baton launcher moved, Codex's [mcp_servers.baton] table (missing, at another
+  server, or its helper gone), a data directory other users can read, session files of sessions that ended over a
+  day ago, and a direct session the server ended.
+--repair never changes what is yours to decide:
+  disableAllHooks, a git hook command a repository sets, hooks you never installed, signing in, and the trust of
+  Codex's hooks: open Codex and run /hooks to trust them.
+
+exit codes: 0 no check fails, 2 a check fails (after --repair: a choice that is yours, or what it could not fix)
+"""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -81,17 +97,23 @@ def _parser() -> argparse.ArgumentParser:
 
     source_help = (
         "the source the paths belong to, as a src_ id or its address as baton source ls prints it (default: the "
-        "source of this repository's remote; name it when baton cannot tell)"
+        "watched folder's source, or the source of the git repository's remote; name it when baton cannot tell)"
     )
-    who = command("who", "who holds a path (exit 3 when someone else does)")
-    who.add_argument("path", help="a path in this repository, relative to the current directory")
+    who = command("who", "who holds a path (exit 3 when it is held by another session, yours or someone else's)")
+    who.add_argument(
+        "path", help="a path in the watched folder or the git repository you are in, relative to the current folder"
+    )
     who.add_argument("--source", metavar="<source>", help=source_help)
     check = command("check", "check paths against live claims without claiming (exit 3 on a conflict)")
-    check.add_argument("paths", nargs="+", help="paths in this repository")
+    check.add_argument("paths", nargs="+", help="paths in the watched folder or the git repository you are in")
     check.add_argument("--source", metavar="<source>", help=source_help)
 
-    claim = command("claim", "claim paths or patterns of this repository")
-    claim.add_argument("patterns", nargs="+", help="repository-relative paths or patterns such as src/api/**")
+    claim = command("claim", "claim paths or patterns of the watched folder or the git repository you are in")
+    claim.add_argument(
+        "patterns",
+        nargs="+",
+        help="paths or patterns relative to the root of the watched folder or the git repository, such as drafts/**",
+    )
     claim.add_argument("--source", metavar="<source>", help=source_help)
     claim.add_argument("--mode", choices=["exclusive", "shared", "intent"], default="exclusive")
     claim.add_argument("--reason", help="why, shown to whoever meets the claim")
@@ -109,12 +131,12 @@ def _parser() -> argparse.ArgumentParser:
     hand.add_argument("--next", dest="next_steps", help="the next steps, for the receiver")
 
     tasks = command("tasks", "your open work items (the same as task ls --mine)")
-    tasks.add_argument("--project", help="a project key such as acme/payments")
+    tasks.add_argument("--project", help="a project key such as acme/eu-fee-launch")
     items = command("task", "work items of any type: list, show, add, start, change, hand on and finish them")
     items_sub = items.add_subparsers(dest="action", required=True, metavar="<action>")
     listing = items_sub.add_parser("ls", help="list items", parents=[common])
     listing.add_argument("--mine", action="store_true", help="only items assigned to you")
-    listing.add_argument("--project", help="a project key such as acme/payments")
+    listing.add_argument("--project", help="a project key such as acme/eu-fee-launch")
     listing.add_argument(
         "--state", choices=["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
     )
@@ -125,10 +147,19 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("--as-of", dest="as_of", metavar="<position or time>", help=AS_OF_HELP)
     add = items_sub.add_parser("add", help="add an item", parents=[common])
     add.add_argument("title")
-    add.add_argument("--type", default="task", help="the item type key: task, feature, bug, spike or your own")
+    add.add_argument(
+        "--type",
+        default="task",
+        help="the item type key: research, document, analysis, data, review, decision, deliverable or task; feature, "
+        "bug or spike for code; or your own",
+    )
     add.add_argument("--project", help="a project key (default: this repository's project)")
     add.add_argument("--bucket", choices=["now", "next", "later"])
-    start = items_sub.add_parser("start", help="start an item: take its lock, linked to this branch", parents=[common])
+    start = items_sub.add_parser(
+        "start",
+        help="start an item: take its lock, linked to the branch when you work in a git repository",
+        parents=[common],
+    )
     start.add_argument("item")
     done = items_sub.add_parser("done", help="finish an item", parents=[common])
     done.add_argument("item")
@@ -140,13 +171,24 @@ def _parser() -> argparse.ArgumentParser:
     change.add_argument("--priority", choices=["high", "normal", "low"])
     change.add_argument("--reason", help="why, required for a change of scope (title, bucket)")
 
-    walk = command("trace", "walk the trace graph from a file, commit, item or plan")
-    walk.add_argument("node", help="a path, or a node such as commit:3cff637466e3 or item:T-ihu5cyodam75")
+    walk = command("trace", "walk the trace graph from a document, a result, an item, a plan, a file or a commit")
+    walk.add_argument(
+        "node",
+        help="a node such as item:RS-ihu5cyodam75, plan:P-ii8hy6i0cnzb or commit:3cff637466e3, or a path in the git "
+        "repository you are in",
+    )
     walk.add_argument("--direction", choices=["up", "down", "both"])
     walk.add_argument("--hops", type=int, choices=range(1, 6), metavar="1-5")
 
     doctor = command("doctor", "check the login, credential store, hooks, git hooks, heartbeat and server")
-    del doctor
+    doctor.formatter_class = argparse.RawDescriptionHelpFormatter
+    doctor.epilog = DOCTOR_EPILOG
+    doctor.add_argument(
+        "--repair",
+        action="store_true",
+        help="fix what baton can fix on its own (moved hooks, Codex's MCP table, file modes, stale session files), "
+        "say what changed, and leave every choice that is yours as it is",
+    )
     hooks = command("hooks", "install or remove the Claude Code, Codex and git hooks")
     hooks_sub = hooks.add_subparsers(dest="action", required=True, metavar="<action>")
     for name in ("install", "uninstall"):
@@ -169,13 +211,16 @@ def _parser() -> argparse.ArgumentParser:
     replay = command("replay", "send events buffered during an outage, in order")
     replay.add_argument("--origin", help=argparse.SUPPRESS)
 
-    from baton_cli import knowledge, ledger, migrate, portfolio, runs, work
+    from baton_cli import ci, invitations, knowledge, ledger, migrate, portfolio, runs, work
 
     top = Commands(sub, common)
     work.register_task(Commands(items_sub, common))
     knowledge.register_handoff(Commands(hand.add_subparsers(dest="handoff_action", metavar="<action>"), common))
-    for module in (work, runs, portfolio, knowledge, ledger, migrate):
+    for module in (work, runs, portfolio, invitations, knowledge, ledger, migrate, ci):
         module.register(top)
+    from baton_cli.watch import commands as watch
+
+    watch.register(top)
     return parser
 
 
@@ -193,7 +238,7 @@ def run(arguments: list[str], context: Context | None = None) -> int:
     chosen = getattr(options, "handler", None)
     handler: Callable[[Context], int] = (lambda c: chosen(c, options)) if chosen else _handler(options)
     try:
-        return handler(ctx)
+        return _in_a_live_direct_session(ctx, handler)
     except CommandError as error:
         ctx.warn(f"baton: {error}")
         return error.code
@@ -205,6 +250,20 @@ def run(arguments: list[str], context: Context | None = None) -> int:
     except BatonError as error:
         ctx.warn(f"baton: {error}")
         return INVALID
+    except KeyboardInterrupt:
+        ctx.warn("baton: stopped.")
+        return INTERRUPTED
+
+
+def _in_a_live_direct_session(ctx: Context, handler: Callable[[Context], int]) -> int:
+    """Run ``handler``; when the device's direct session has ended (409 ``session-ended``), run it once more, which
+    starts a new one (ADR 0037 decision 3). The server refused before changing anything, so nothing runs twice."""
+    try:
+        return handler(ctx)
+    except BatonProblemError as problem:
+        if problem.slug != "session-ended" or not ctx.drop_direct_session():
+            raise
+    return handler(ctx)
 
 
 def _unserved(problem: BatonProblemError) -> bool:
@@ -291,7 +350,7 @@ def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
         ),
         "tasks": lambda c: commands.items_list(c, mine=True, project_key=options.project, state=None, bucket=None),
         "trace": lambda c: commands.trace(c, options.node, direction=options.direction, hops=options.hops),
-        "doctor": doctor.doctor,
+        "doctor": lambda c: doctor.doctor(c, repair=options.repair),
         "mcp-headers": commands.mcp_headers,
         "heartbeat": lambda c: heartbeat.main(c, cache=options.cache, parent=options.parent),
         "replay": lambda c: replay.main(c, origin=options.origin),

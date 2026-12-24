@@ -2,16 +2,15 @@
 
 ``sessions/<host>-<host session id>.json`` in the data directory, user-only, no tokens: the baton session id or the
 local key used while baton was unreachable, the last client sequence number, the cached policy, the claims and
-fencing tokens held, the ``tool_use_id`` dedupe set, the repository facts (10 seconds), the queued warn text and the
-heartbeat's process id. Changes go through :meth:`SessionCache.update` under a lock, so that concurrent hooks of one
-session (parallel tool calls) never reuse a sequence number.
+fencing tokens held, the ``tool_use_id`` dedupe set, the repository facts and git's answer of whether it ignores each
+edited path (10 seconds each), the queued warn text and the heartbeat's process id. Changes go through
+:meth:`SessionCache.update` under a lock, so that concurrent hooks of one session (parallel tool calls) never reuse a
+sequence number.
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
-import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar, cast
@@ -31,7 +30,11 @@ Data = dict[str, object]
 
 
 def cache_path(data_dir: Path, host: str, host_session_id: str) -> Path:
-    name = host_session_id if _SAFE.match(host_session_id) else hashlib.sha256(host_session_id.encode()).hexdigest()
+    if _SAFE.match(host_session_id):
+        return data_dir / "sessions" / f"{host}-{host_session_id}.json"
+    import hashlib  # only for a host session id that is not a safe file name
+
+    name = hashlib.sha256(host_session_id.encode()).hexdigest()
     return data_dir / "sessions" / f"{host}-{name}.json"
 
 
@@ -93,6 +96,25 @@ class SessionCache:
             head=optional("head"),
             case_insensitive=fields.get("case_insensitive") is True,
         )
+
+    def ignore_answers(self, keys: list[str], now: float) -> tuple[set[str], list[str]]:
+        """Of ``keys``, those git ignores by its answers of the last 10 seconds, and those to ask git about."""
+        table = self.data.get("ignore")
+        answers = cast(dict[str, object], table) if isinstance(table, dict) else {}
+        ignored: set[str] = set()
+        unknown: list[str] = []
+        for key in keys:
+            answer = answers.get(key)
+            pair = (
+                cast(list[object], answer) if isinstance(answer, list) and len(cast(list[object], answer)) == 2 else []
+            )
+            at, value = (pair[0], pair[1]) if pair else (None, None)
+            if isinstance(at, int | float) and now - float(at) <= REPOSITORY_SECONDS and isinstance(value, bool):
+                if value:
+                    ignored.add(key)
+            else:
+                unknown.append(key)
+        return ignored, unknown
 
     def seen(self, tool_use_id: str, now: float) -> str | None:
         """The stdout already printed for this ``tool_use_id`` in the last 60 seconds (Windows fires twice)."""
@@ -159,6 +181,8 @@ def next_sequence(data: Data) -> tuple[int, str]:
         return number, session
     local = data.get("local_key")
     if not isinstance(local, str) or not local:
+        import secrets  # once per session that starts while baton is unreachable
+
         local = f"local-{secrets.token_hex(8)}"
         data["local_key"] = local
     return number, local
@@ -176,6 +200,18 @@ def remember_repository(data: Data, repository: Repository | None, now: float) -
         "head": repository.head,
         "case_insensitive": repository.case_insensitive,
     }
+
+
+def remember_ignored(data: Data, answers: dict[str, bool], now: float) -> None:
+    """Keep git's answer for each path for 10 seconds; older answers go."""
+    table = data.get("ignore")
+    kept: dict[str, object] = {}
+    for key, answer in (cast(dict[str, object], table) if isinstance(table, dict) else {}).items():
+        at = cast(list[object], answer)[0] if isinstance(answer, list) and answer else None
+        if isinstance(at, int | float) and now - float(at) <= REPOSITORY_SECONDS:
+            kept[key] = answer
+    kept.update({key: [now, value] for key, value in answers.items()})
+    data["ignore"] = kept
 
 
 def remember_output(data: Data, tool_use_id: str, stdout: str, now: float) -> None:

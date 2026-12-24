@@ -8,14 +8,16 @@ the network (lint-imports rule 6). Every other command loads the full CLI.
 from __future__ import annotations
 
 import sys
+import time
 
 
 def main(argv: list[str] | None = None) -> int:
+    started = time.monotonic()  # a hook's budget counts from here, before its own imports (NFR-4)
     arguments = sys.argv[1:] if argv is None else argv
     if arguments[:1] == ["hook"]:
         from baton_cli.hook.entry import main as hook
 
-        return hook(arguments[1:])
+        return hook(arguments[1:], started=started)
     if arguments[:1] == ["git-hook"]:
         from baton_cli.hook.git_hook import main as git_hook
 

@@ -137,6 +137,79 @@ def test_the_run_shows_progress_and_every_step(baton: Baton, api: ApiServer) -> 
     golden.check("run-show", out)
 
 
+def test_a_run_ended_with_a_reason_before_its_steps_closed_is_listed_by_state_ended_and_reads_ended(
+    baton: Baton, api: ApiServer
+) -> None:
+    api.answer(
+        "listRuns",
+        {
+            "items": [
+                {
+                    "id": RUN,
+                    "state": "ended",
+                    "goal": {"text": "EU heat pump brief"},
+                    "progress": {"done": 1, "counted": 3, "skipped": 0, "running": [], "active_minutes": 40},
+                    "end_reason": {"text": "The client moved the brief to the second quarter."},
+                }
+            ],
+            "next_cursor": None,
+        },
+    )
+
+    code, out, _ = baton("run", "ls", "--state", "ended")
+
+    assert code == 0
+    assert api.calls("listRuns")[0].path == "/v1/runs?state=ended"
+    assert out == f"{RUN}  ended  1 of 3 steps · now none · 40m active  EU heat pump brief\n"
+
+
+def test_a_run_ended_with_a_reason_shows_who_ended_it_and_why(baton: Baton, api: ApiServer) -> None:
+    ana = {"id": MEMBER, "display_name": "Ana Ruiz"}
+    api.answer(
+        "getRun",
+        {
+            "id": RUN,
+            "state": "ended",
+            "mode": "auto",
+            "goal": {"text": "EU heat pump brief"},
+            "progress": {"done": 1, "counted": 3, "skipped": 0, "running": [], "active_minutes": 40},
+            "steps": [],
+            "ended_by": ana,
+            "end_reason": {"text": "The client moved the brief to the second quarter.", "author": ana},
+        },
+    )
+
+    code, out, _ = baton("run", "show", RUN)
+
+    assert code == 0
+    assert out == (
+        f"{RUN}  ended  auto  EU heat pump brief\n"
+        "1 of 3 steps · now none · 40m active\n"
+        "Ended by Ana Ruiz: The client moved the brief to the second quarter.\n"
+    )
+
+
+def test_a_run_a_close_took_to_done_shows_who_ended_it_without_a_reason(baton: Baton, api: ApiServer) -> None:
+    api.answer(
+        "getRun",
+        {
+            "id": RUN,
+            "state": "done",
+            "mode": "auto",
+            "goal": {"text": "EU heat pump brief"},
+            "progress": {"done": 3, "counted": 3, "skipped": 0, "running": [], "active_minutes": 95},
+            "steps": [],
+            "ended_by": {"id": MEMBER, "display_name": "Ana Ruiz"},
+            "end_reason": None,
+        },
+    )
+
+    code, out, _ = baton("run", "show", RUN)
+
+    assert code == 0
+    assert out.splitlines()[-1] == "Ended by Ana Ruiz"
+
+
 def test_a_step_closes_only_with_evidence_and_nothing_is_sent_without_it(baton: Baton, api: ApiServer) -> None:
     code, _, err = baton("step", "close", STEP)
 
@@ -189,7 +262,7 @@ def test_a_step_is_reassigned_to_a_person_named_by_id_with_the_reason(baton: Bat
         "reason": "Ana wrote chapter 1",
         "base_version": 3,
     }
-    assert out == "Step 2 (draft) is now Ana Ruiz's.\n"
+    assert out == "Step 2 (draft) is now held by Ana Ruiz.\n"
 
 
 def test_a_playbook_named_without_its_namespace_starts_from_the_organizations_version(

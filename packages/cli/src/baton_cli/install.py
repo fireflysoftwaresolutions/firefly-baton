@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from baton_cli.context import INVALID, CommandError, Context
+from baton_cli.hook.files import replace_member_file
 
 CLAUDE_EVENTS: list[tuple[str, str, str | None, int]] = [
     ("SessionStart", "session-start", None, 10),
@@ -55,8 +56,22 @@ def launcher() -> list[str]:
     """The absolute command that runs this installation's ``baton``: its launcher, or its Python with ``-m``."""
     script = Path(sys.executable).parent / ("baton.exe" if os.name == "nt" else "baton")
     if script.is_file():
-        return [str(script.resolve())]
-    return [str(Path(sys.executable).resolve()), "-m", "baton_cli"]
+        return [str(_stable(script.resolve()))]
+    return [str(_stable(Path(sys.executable).resolve())), "-m", "baton_cli"]
+
+
+def _stable(path: Path) -> Path:
+    """A file of a Homebrew keg, ``<prefix>/Cellar/<formula>/<version>/…``, through the keg's ``<prefix>/opt/<formula>``
+    link, which ``brew upgrade`` moves to the new version while it removes the old keg; any other path as it is. The
+    link is used only while it leads to this very file, so a hook never names another installation."""
+    parts = path.parts
+    if "Cellar" not in parts:
+        return path
+    cellar = len(parts) - 1 - parts[::-1].index("Cellar")
+    if len(parts) <= cellar + 3:
+        return path
+    linked = Path(*parts[:cellar], "opt", parts[cellar + 1], *parts[cellar + 3 :])
+    return linked if linked.is_file() and linked.resolve() == path else path
 
 
 def hooks(context: Context, *, install: bool, claude_code: bool, codex: bool, git: bool, scope: str, repo: bool) -> int:
@@ -66,10 +81,12 @@ def hooks(context: Context, *, install: bool, claude_code: bool, codex: bool, gi
     root = _root(context) if scope == "project" or repo else None
     if claude_code:
         target = (root / ".claude" / "settings.json") if root else claude_home(context) / "settings.json"
-        results["claude-code"] = _host_file(target, CLAUDE_EVENTS, "claude-code", install, codex_shape=False)
+        results["claude-code"] = host_file(target, CLAUDE_EVENTS, "claude-code", install, codex_shape=False)
     if codex:
         target = (root / ".codex" / "hooks.json") if root else codex_home(context) / "hooks.json"
-        results["codex"] = _host_file(target, CODEX_EVENTS, "codex", install, codex_shape=True)
+        results["codex"] = host_file(target, CODEX_EVENTS, "codex", install, codex_shape=True)
+        if root is None:  # the MCP table is user scope only (D312)
+            results["codex-mcp"] = _codex_mcp(context, install=install)
     if git:
         results["git"] = _git_hooks(context, install=install, repository=root if repo else None)
     lines = [f"{name:<12} {state}" for name, state in results.items()]
@@ -79,10 +96,29 @@ def hooks(context: Context, *, install: bool, claude_code: bool, codex: bool, gi
     return 0
 
 
+def mcp_helper() -> str:
+    """The header helper Codex runs as shell text (``sh -c``, ``cmd /C``): the absolute launcher and ``mcp-headers``."""
+    return _shell_command(launcher(), ["mcp-headers"])
+
+
+def _codex_mcp(context: Context, *, install: bool) -> str:
+    """The ``[mcp_servers.baton]`` table at the login origin, never ``BATON_URL`` (D312)."""
+    from baton_cli import codex
+    from baton_cli.hook.origin import load_logins
+
+    path = codex.config_path(codex_home(context))
+    if not install:
+        return codex.remove_table(path).line()
+    origin, _ = load_logins(context.data)
+    if origin is None:
+        return f"skipped: no login. {codex.NO_LOGIN}"
+    return codex.write_table(path, codex.wanted_table(origin, mcp_helper())).line()
+
+
 # Host hook files ---------------------------------------------------------------------------------------------
 
 
-def _host_file(
+def host_file(
     target: Path, events: list[tuple[str, str, str | None, int]], host: str, install: bool, *, codex_shape: bool
 ) -> str:
     settings = _read(target)
@@ -169,10 +205,7 @@ def _read(target: Path) -> dict[str, Any]:
 
 
 def _write(target: Path, settings: dict[str, Any]) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.name + ".baton-new")
-    temporary.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(temporary, target)
+    replace_member_file(target, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 
 
 def claude_home(context: Context) -> Path:
@@ -216,7 +249,7 @@ def git_command(event: str) -> str:
 def _git_hooks(context: Context, *, install: bool, repository: Path | None) -> str:
     environment = context.environment
     if git_version(environment) >= CONFIG_HOOKS_GIT:
-        return _config_hooks(environment, install=install, repository=repository)
+        return install_config_hooks(environment, install=install, repository=repository)
     if repository is None:
         raise CommandError("git older than 2.54 has no config hooks: install per repository with --repo", INVALID)
     return _shim_hooks(repository, install=install)
@@ -228,7 +261,7 @@ def _git(environment: dict[str, str], repository: Path | None, *arguments: str) 
     return subprocess.run(command, capture_output=True, text=True, env=environment, check=False)  # noqa: S603
 
 
-def _config_hooks(environment: dict[str, str], *, install: bool, repository: Path | None) -> str:
+def install_config_hooks(environment: dict[str, str], *, install: bool, repository: Path | None) -> str:
     scope = "--local" if repository else "--global"
     changed = False
     for event in GIT_EVENTS:

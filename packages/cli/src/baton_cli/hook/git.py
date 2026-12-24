@@ -10,11 +10,14 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from baton_protocol.paths import InvalidResourceError, normalize_remote
+
+if TYPE_CHECKING:
+    import subprocess
 
 _TIMEOUT = 2.0
 
@@ -29,6 +32,8 @@ class Repository:
 
 
 def _git(cwd: str, *arguments: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
+    import subprocess  # here: a hook whose repository facts are cached runs no git and never loads it
+
     try:
         return subprocess.run(  # noqa: S603 (git from PATH with fixed arguments, no shell)
             ["git", "-C", cwd, *arguments],  # noqa: S607

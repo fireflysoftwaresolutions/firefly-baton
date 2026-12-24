@@ -7,6 +7,7 @@ from that run, so a change to the canonical form or to the seal fails here.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -102,3 +103,16 @@ def test_a_record_split_across_two_day_files_is_read_whole(handoff: Path) -> Non
 def test_canonical_form_keeps_text_as_utf8_and_sorts_keys() -> None:
     record = {"v": 2, "b": "café ✓", "a": 1, "hash": "ignored"}
     assert audit.canonical(record) == '{"a":1,"b":"café ✓","v":2}'.encode()
+
+
+def test_an_unchecked_link_carries_the_lines_that_show_why(handoff: Path) -> None:
+    path = handoff / "audit/ana@m-a1b2c3d4/2026-11.jsonl"
+    first, _v1_line, second = path.read_bytes().splitlines(keepends=True)
+    stand_in = b'{"v":1,"id":"V1' + b"C" * 24 + b'","cleaned":true}\n'
+    path.write_bytes(first + stand_in + second)
+    link = units(handoff)[ANA_CHAIN].records[1].link
+    assert link.wire() == {
+        "kind": "unchecked",
+        "note": "a line sealed before it was cleaned before it was published",
+        "tail_b64": base64.b64encode(stand_in).decode(),
+    }

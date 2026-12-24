@@ -24,6 +24,7 @@ from baton_sdk.models import (
     ArchiveReason,
     AssignmentChange,
     AssignmentResult,
+    AuthorizationStart,
     AwayPeriod,
     AwayPeriodCreate,
     AwayPeriodPage,
@@ -33,6 +34,9 @@ from baton_sdk.models import (
     BoardLimitsPut,
     BoardMove,
     Briefing,
+    BrokerConfiguration,
+    BrokerTokenRequest,
+    BrokerTokenResponse,
     Calibration,
     ChainPage,
     ChangelogEntryPage,
@@ -89,6 +93,8 @@ from baton_sdk.models import (
     FindingCreate,
     FindingPage,
     GitEvent,
+    GroupMappings,
+    GroupMappingsPut,
     Handoff,
     HandoffAccept,
     HandoffCreate,
@@ -98,6 +104,15 @@ from baton_sdk.models import (
     HeartbeatResult,
     HookAnswer,
     HookEvent,
+    IdentityLink,
+    IdentityLinkPage,
+    IdentityLinksCreate,
+    IdentityLinksCreated,
+    IdentityProvider,
+    IdentityProviderCreate,
+    IdentityProviderPage,
+    IdentityProviderTest,
+    IdentityProviderUpdate,
     Import,
     ImportBatch,
     ImportCreate,
@@ -123,6 +138,7 @@ from baton_sdk.models import (
     ItemTypeUpdate,
     JournalEntry,
     JournalEntryPage,
+    JsonWebKeySet,
     Label,
     LabelCreate,
     LabelPage,
@@ -145,6 +161,7 @@ from baton_sdk.models import (
     MemberDataExport,
     MemberDeactivate,
     MemberEmailQuery,
+    MemberIdentities,
     MemberMerge,
     MemberMergePreview,
     MemberPage,
@@ -159,6 +176,7 @@ from baton_sdk.models import (
     MilestoneTransition,
     MilestoneUpdate,
     MoveResult,
+    MyIdentityLink,
     Note,
     NoteSection,
     NoteSectionUpdate,
@@ -248,8 +266,13 @@ from baton_sdk.models import (
     SessionPage,
     SessionStartRequest,
     SessionStarted,
+    SignInChangeReason,
     SignInChosen,
     SignInOrganizations,
+    SignInPolicy,
+    SignInPolicyPreview,
+    SignInPolicyPut,
+    SignInSettings,
     SourceBind,
     SourceBinding,
     StandupReport,
@@ -287,6 +310,10 @@ from baton_sdk.models import (
     TracePage,
     VerificationRequest,
     VerificationResult,
+    VerifiedDomain,
+    VerifiedDomainCreate,
+    VerifiedDomainPage,
+    VerifiedDomainUpdate,
     WatchEventBatch,
     WatchResult,
     WhoReport,
@@ -306,9 +333,9 @@ from baton_sdk.models import (
 class Operations(Transport):
     """Every operation of contracts/openapi.yaml, one method each, in the contract's order."""
 
-    def get_meta(self) -> Meta:
+    def get_meta(self, *, organization: str | None = None) -> Meta:
         """Service information, limits and authentication endpoints (``GET /v1/meta``)."""
-        return self.request("GET", "/v1/meta", authenticated=False).json()
+        return self.request("GET", "/v1/meta", authenticated=False, params={"organization": organization}).json()
 
     def get_protected_resource_metadata(self) -> ProtectedResourceMetadata:
         """OAuth protected resource metadata of the MCP server (RFC 9728), at the root well-known path (``GET /.well-known/oauth-protected-resource``)."""
@@ -333,6 +360,56 @@ class Operations(Transport):
             f"/auth/organizations/{segment(slug)}:choose",
             idempotency_key=idempotency_key,
         ).json()
+
+    def get_broker_configuration(self) -> BrokerConfiguration:
+        """OpenID Provider metadata of baton's broker, for the MCP authorization server (ADR 0049) (``GET /auth/broker/.well-known/openid-configuration``)."""
+        return self.request("GET", "/auth/broker/.well-known/openid-configuration", authenticated=False).json()
+
+    def authorize_broker(
+        self,
+        *,
+        response_type: str | None = None,
+        client_id: str | None = None,
+        redirect_uri: str | None = None,
+        scope: str | None = None,
+        state: str | None = None,
+        nonce: str | None = None,
+        code_challenge: str | None = None,
+        code_challenge_method: str | None = None,
+        login_hint: str | None = None,
+    ) -> None:
+        """Sign a person in for the MCP authorization server (OIDC authorization endpoint of the broker) (``GET /auth/broker/authorize``)."""
+        self.request(
+            "GET",
+            "/auth/broker/authorize",
+            authenticated=False,
+            params={
+                "response_type": response_type,
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "scope": scope,
+                "state": state,
+                "nonce": nonce,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
+                "login_hint": login_hint,
+            },
+        )
+        return None
+
+    def broker_token(self, body: BrokerTokenRequest, *, idempotency_key: str | None = None) -> BrokerTokenResponse:
+        """Exchange a broker code for an ID token (OIDC token endpoint of the broker) (``POST /auth/broker/token``)."""
+        return self.request(
+            "POST",
+            "/auth/broker/token",
+            form={key: str(value) for key, value in body.items()},
+            idempotency_key=idempotency_key,
+            authenticated=False,
+        ).json()
+
+    def get_broker_jwks(self) -> JsonWebKeySet:
+        """The broker's signing keys (JWK Set) (``GET /auth/broker/jwks``)."""
+        return self.request("GET", "/auth/broker/jwks", authenticated=False).json()
 
     def console_logout(self, *, idempotency_key: str | None = None) -> None:
         """End the console session (``POST /auth/logout``)."""
@@ -417,6 +494,18 @@ class Operations(Transport):
             headers={"If-Match": etag(version)},
         ).json()
 
+    def get_my_identity_link(self, link_id: str) -> MyIdentityLink:
+        """A link an admin sent me, to move my sign-in to the organization's provider (R61.9) (``GET /v1/me/identity-links/{linkId}``)."""
+        return self.request("GET", f"/v1/me/identity-links/{segment(link_id)}").json()
+
+    def start_my_identity_link(self, link_id: str, *, idempotency_key: str | None = None) -> AuthorizationStart:
+        """Sign in through the provider to link that identity to me (R61.9) (``POST /v1/me/identity-links/{linkId}:start``)."""
+        return self.request(
+            "POST",
+            f"/v1/me/identity-links/{segment(link_id)}:start",
+            idempotency_key=idempotency_key,
+        ).json()
+
     def get_organization(self, *, as_of: str | None = None, min_position: int | str | None = None) -> Organization:
         """Read the organization (``GET /v1/organization``)."""
         return self.request(
@@ -435,6 +524,282 @@ class Operations(Transport):
             headers={"If-Match": etag(version)},
         ).json()
 
+    def get_sign_in_settings(
+        self, *, as_of: str | None = None, min_position: int | str | None = None
+    ) -> SignInSettings:
+        """The organization's sign-in: its provider, verified domains, policy and notices (R61) (``GET /v1/organization/sign-in``)."""
+        return self.request(
+            "GET",
+            "/v1/organization/sign-in",
+            params={"as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def put_sign_in_policy(
+        self, body: SignInPolicyPut, *, version: int | None = None, idempotency_key: str | None = None
+    ) -> SignInPolicy:
+        """Require the provider or not, name break-glass admins, set the suspension window (R61.8, R61.10) (``PUT /v1/organization/sign-in/policy``)."""
+        return self.request(
+            "PUT",
+            "/v1/organization/sign-in/policy",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def preview_sign_in_policy(self, *, suspend_after_days: int) -> SignInPolicyPreview:
+        """Count the members a suspension window would stop at once, before putSignInPolicy saves it (R61.10, D347) (``GET /v1/organization/sign-in/policy:preview``)."""
+        return self.request(
+            "GET", "/v1/organization/sign-in/policy:preview", params={"suspend_after_days": suspend_after_days}
+        ).json()
+
+    def list_identity_providers(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        as_of: str | None = None,
+        include_removed: bool | None = None,
+        min_position: int | str | None = None,
+    ) -> IdentityProviderPage:
+        """List the organization's providers (R61.1) (``GET /v1/organization/identity-providers``)."""
+        return self.request(
+            "GET",
+            "/v1/organization/identity-providers",
+            params={"cursor": cursor, "limit": limit, "as_of": as_of, "include_removed": include_removed},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def create_identity_provider(
+        self, body: IdentityProviderCreate, *, idempotency_key: str | None = None
+    ) -> IdentityProvider:
+        """Add the organization's provider: Entra ID, Google Workspace or another OIDC provider (R61.2) (``POST /v1/organization/identity-providers``)."""
+        return self.request(
+            "POST",
+            "/v1/organization/identity-providers",
+            json=body,
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def get_identity_provider(
+        self, provider_id: str, *, as_of: str | None = None, min_position: int | str | None = None
+    ) -> IdentityProvider:
+        """Read the provider: live settings, staged settings, the secret's last 4 characters and end date, the last test (``GET /v1/organization/identity-providers/{providerId}``)."""
+        return self.request(
+            "GET",
+            f"/v1/organization/identity-providers/{segment(provider_id)}",
+            params={"as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def update_identity_provider(
+        self,
+        provider_id: str,
+        body: IdentityProviderUpdate,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> IdentityProvider:
+        """Change the provider's settings or secret (R61.2, R61.4) (``PATCH /v1/organization/identity-providers/{providerId}``)."""
+        return self.request(
+            "PATCH",
+            f"/v1/organization/identity-providers/{segment(provider_id)}",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def test_identity_provider(self, provider_id: str, *, idempotency_key: str | None = None) -> IdentityProviderTest:
+        """Test sign-in: check discovery and keys, then sign in once through the provider (R61.3) (``POST /v1/organization/identity-providers/{providerId}:test``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/identity-providers/{segment(provider_id)}:test",
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def get_identity_provider_test(self, provider_id: str, test_id: str) -> IdentityProviderTest:
+        """Read a test sign-in's result (R61.3) (``GET /v1/organization/identity-providers/{providerId}/tests/{testId}``)."""
+        return self.request(
+            "GET", f"/v1/organization/identity-providers/{segment(provider_id)}/tests/{segment(test_id)}"
+        ).json()
+
+    def enable_identity_provider(
+        self,
+        provider_id: str,
+        body: SignInChangeReason,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> IdentityProvider:
+        """Turn the provider on (R61.4) (``POST /v1/organization/identity-providers/{providerId}:enable``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/identity-providers/{segment(provider_id)}:enable",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def disable_identity_provider(
+        self,
+        provider_id: str,
+        body: SignInChangeReason,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> IdentityProvider:
+        """Turn the provider off (R61.4) (``POST /v1/organization/identity-providers/{providerId}:disable``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/identity-providers/{segment(provider_id)}:disable",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def remove_identity_provider(
+        self,
+        provider_id: str,
+        body: SignInChangeReason,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> IdentityProvider:
+        """Remove a provider that is off (``POST /v1/organization/identity-providers/{providerId}:remove``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/identity-providers/{segment(provider_id)}:remove",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def list_group_mappings(
+        self, provider_id: str, *, as_of: str | None = None, min_position: int | str | None = None
+    ) -> GroupMappings:
+        """The provider's group mappings to teams (R61.7) (``GET /v1/organization/identity-providers/{providerId}/group-mappings``)."""
+        return self.request(
+            "GET",
+            f"/v1/organization/identity-providers/{segment(provider_id)}/group-mappings",
+            params={"as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def put_group_mappings(
+        self,
+        provider_id: str,
+        body: GroupMappingsPut,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> GroupMappings:
+        """Replace the provider's group mappings (R61.7) (``PUT /v1/organization/identity-providers/{providerId}/group-mappings``)."""
+        return self.request(
+            "PUT",
+            f"/v1/organization/identity-providers/{segment(provider_id)}/group-mappings",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def list_verified_domains(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        as_of: str | None = None,
+        min_position: int | str | None = None,
+    ) -> VerifiedDomainPage:
+        """The organization's claimed and verified email domains (R61.5) (``GET /v1/organization/domains``)."""
+        return self.request(
+            "GET",
+            "/v1/organization/domains",
+            params={"cursor": cursor, "limit": limit, "as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def add_verified_domain(self, body: VerifiedDomainCreate, *, idempotency_key: str | None = None) -> VerifiedDomain:
+        """Claim an email domain and get the DNS record that proves it (R61.5) (``POST /v1/organization/domains``)."""
+        return self.request(
+            "POST",
+            "/v1/organization/domains",
+            json=body,
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def update_verified_domain(
+        self,
+        domain_id: str,
+        body: VerifiedDomainUpdate,
+        *,
+        version: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> VerifiedDomain:
+        """Turn joining through a verified domain on or off (R61.6) (``PATCH /v1/organization/domains/{domainId}``)."""
+        return self.request(
+            "PATCH",
+            f"/v1/organization/domains/{segment(domain_id)}",
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
+        ).json()
+
+    def verify_domain(self, domain_id: str, *, idempotency_key: str | None = None) -> VerifiedDomain:
+        """Look up the domain's TXT record now (R61.5) (``POST /v1/organization/domains/{domainId}:verify``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/domains/{segment(domain_id)}:verify",
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def remove_verified_domain(
+        self, domain_id: str, body: SignInChangeReason, *, idempotency_key: str | None = None
+    ) -> None:
+        """Give up a domain (``POST /v1/organization/domains/{domainId}:remove``)."""
+        self.request(
+            "POST",
+            f"/v1/organization/domains/{segment(domain_id)}:remove",
+            json=body,
+            idempotency_key=idempotency_key,
+        )
+        return None
+
+    def list_identity_links(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        as_of: str | None = None,
+        state: str | None = None,
+        min_position: int | str | None = None,
+    ) -> IdentityLinkPage:
+        """Links sent to members to move them to the provider (R61.9) (``GET /v1/organization/identity-links``)."""
+        return self.request(
+            "GET",
+            "/v1/organization/identity-links",
+            params={"cursor": cursor, "limit": limit, "as_of": as_of, "state": state},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def create_identity_links(
+        self, body: IdentityLinksCreate, *, idempotency_key: str | None = None
+    ) -> IdentityLinksCreated:
+        """Create a link for each member who should move to the provider (R61.9, D296) (``POST /v1/organization/identity-links``)."""
+        return self.request(
+            "POST",
+            "/v1/organization/identity-links",
+            json=body,
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def revoke_identity_link(self, link_id: str, *, idempotency_key: str | None = None) -> IdentityLink:
+        """Revoke an open link (``POST /v1/organization/identity-links/{linkId}:revoke``)."""
+        return self.request(
+            "POST",
+            f"/v1/organization/identity-links/{segment(link_id)}:revoke",
+            idempotency_key=idempotency_key,
+        ).json()
+
     def list_teams(
         self,
         *,
@@ -443,7 +808,7 @@ class Operations(Transport):
         as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> TeamPage:
-        """List teams (``GET /v1/teams``)."""
+        """List teams with their members (``GET /v1/teams``)."""
         return self.request(
             "GET",
             "/v1/teams",
@@ -646,6 +1011,29 @@ class Operations(Transport):
             idempotency_key=idempotency_key,
         ).json()
 
+    def list_member_identities(
+        self, member_id: str, *, as_of: str | None = None, min_position: int | str | None = None
+    ) -> MemberIdentities:
+        """The provider identities linked to a member (R61.9) (``GET /v1/members/{memberId}/identities``)."""
+        return self.request(
+            "GET",
+            f"/v1/members/{segment(member_id)}/identities",
+            params={"as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def unlink_member_identity(
+        self, member_id: str, identity_id: str, body: SignInChangeReason, *, idempotency_key: str | None = None
+    ) -> None:
+        """Unlink a wrong provider identity from a member (``POST /v1/members/{memberId}/identities/{identityId}:unlink``)."""
+        self.request(
+            "POST",
+            f"/v1/members/{segment(member_id)}/identities/{segment(identity_id)}:unlink",
+            json=body,
+            idempotency_key=idempotency_key,
+        )
+        return None
+
     def list_invitations(
         self,
         *,
@@ -785,7 +1173,7 @@ class Operations(Transport):
         as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> AgentPage:
-        """List agents (``GET /v1/agents``)."""
+        """List agents (own; admins and auditors: all) (``GET /v1/agents``)."""
         return self.request(
             "GET",
             "/v1/agents",
@@ -815,7 +1203,7 @@ class Operations(Transport):
         as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> DevicePage:
-        """List devices (own; admins: all) (``GET /v1/devices``)."""
+        """List devices (own; admins and auditors: all) (``GET /v1/devices``)."""
         return self.request(
             "GET",
             "/v1/devices",
@@ -2379,15 +2767,10 @@ class Operations(Transport):
         )
         return None
 
-    def get_briefing(
-        self, session_id: str, *, as_of: str | None = None, min_position: int | str | None = None
-    ) -> Briefing:
+    def get_briefing(self, session_id: str, *, min_position: int | str | None = None) -> Briefing:
         """The session's briefing (R29.4) (``GET /v1/sessions/{sessionId}/briefing``)."""
         return self.request(
-            "GET",
-            f"/v1/sessions/{segment(session_id)}/briefing",
-            params={"as_of": as_of},
-            headers={"Baton-Min-Position": text(min_position)},
+            "GET", f"/v1/sessions/{segment(session_id)}/briefing", headers={"Baton-Min-Position": text(min_position)}
         ).json()
 
     def start_lane(self, session_id: str, body: LaneStart, *, idempotency_key: str | None = None) -> Lane:
@@ -2549,6 +2932,7 @@ class Operations(Transport):
         owner: str | None = None,
         playbook: str | None = None,
         step: str | None = None,
+        item: str | None = None,
         cursor: str | None = None,
         limit: int | None = None,
         as_of: str | None = None,
@@ -2565,6 +2949,7 @@ class Operations(Transport):
                 "owner": owner,
                 "playbook": playbook,
                 "step": step,
+                "item": item,
                 "cursor": cursor,
                 "limit": limit,
                 "as_of": as_of,
@@ -3794,6 +4179,14 @@ class Operations(Transport):
         return self.request(
             "POST",
             f"/v1/imports/{segment(import_id)}:complete",
+            idempotency_key=idempotency_key,
+        ).json()
+
+    def abandon_import(self, import_id: str, *, idempotency_key: str | None = None) -> Import:
+        """End an open import that will not complete; its report stays (``POST /v1/imports/{importId}:abandon``)."""
+        return self.request(
+            "POST",
+            f"/v1/imports/{segment(import_id)}:abandon",
             idempotency_key=idempotency_key,
         ).json()
 

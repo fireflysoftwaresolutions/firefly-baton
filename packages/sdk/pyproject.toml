@@ -8,6 +8,7 @@ version = "26.12.0.dev0"
 description = "Typed Python client for every firefly baton operation, with helpers for the Claude Agent SDK and the OpenAI Agents SDK."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Firefly Software Foundation" }]
 classifiers = [

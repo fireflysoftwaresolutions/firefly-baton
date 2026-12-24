@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from collections.abc import Mapping
 from typing import Any, cast
 
 from baton_cli import render, resolve
@@ -68,7 +69,9 @@ def task_delegate(context: Context, options: argparse.Namespace) -> int:
         to = next(iter(cast(dict[str, str], holder).values()))
         body: dict[str, Any] = {"to": to, "reason": reason, "base_version": current["version"]}
         item = client.delegate_item(options.item, cast(Any, body))
-    context.emit(item, f"Delegated {item['id']} to {render.name(item.get('assignee'))}; their inbox has it.")
+    context.emit(
+        item, f"Delegated {item['id']} to {render.holder(item.get('assignee'), in_text=True)}; their inbox has it."
+    )
     return DONE
 
 
@@ -243,7 +246,7 @@ def unit_rows(units: list[Any]) -> list[list[object]]:
         [
             unit["id"],
             unit["state"],
-            render.name(unit.get("responsible")),
+            render.holder(unit.get("responsible")),
             render.name(unit.get("accountable")),
             unit.get("due_date"),
             unit["title"],
@@ -333,9 +336,9 @@ def plan_distribute(context: Context, options: argparse.Namespace) -> int:
         rows = [
             [
                 proposal["unit"]["id"],
-                render.name(proposal.get("current")),
+                render.holder(proposal.get("current")),
                 "->",
-                _override(options.set, proposal["unit"]["id"]) or render.name(proposal.get("proposed")),
+                _override(options.set, proposal["unit"]["id"]) or render.holder(proposal.get("proposed")),
                 proposal.get("why"),
             ]
             for proposal in preview["units"]
@@ -426,7 +429,7 @@ def work_assign(context: Context, options: argparse.Namespace) -> int:
             current = next(s for s in client.get_run(run)["steps"] if s["id"] == step)
             result = client.assign_step(run, step, cast(Any, body), version=current["version"])
     unit = cast(dict[str, Any], result.get("item") or result.get("step") or {})
-    holder = render.name(unit.get("assignee") or unit.get("responsible"))
+    holder = render.holder(unit.get("assignee") or unit.get("responsible"))
     warnings = [warning["text"] for warning in result.get("warnings") or []]
     context.emit(result, render.lines(f"{options.unit}: responsible {holder}.", *warnings))
     return DONE
@@ -493,15 +496,6 @@ def work_answer(context: Context, options: argparse.Namespace) -> int:
     return DONE
 
 
-def _requester(attribution: Any) -> str:
-    """Who asked: the person, or the person's agent when an agent asked for itself."""
-    person = render.name(render.dig(attribution, "member"))
-    agent = render.fields(attribution, "agent")
-    if not agent:
-        return person
-    return f"{person}'s agent {agent.get('label') or agent.get('host_kind') or agent.get('id')}"
-
-
 def _unit_of(request: Any) -> str:
     """The item or step asked for, as people name it: ``DOC-…`` or ``stp_…`` (the API's ``item:``/``step:`` unit)."""
     unit = str(render.dig(request, "take", "unit") or request.get("subject") or "")
@@ -517,7 +511,7 @@ def work_requests(context: Context, options: argparse.Namespace) -> int:
             if request["kind"] == "take"
         ]
     rows = [
-        [request["id"], request["state"], _requester(request.get("from")), _unit_of(request)] for request in requests
+        [request["id"], request["state"], render.holder(request.get("from")), _unit_of(request)] for request in requests
     ]
     empty = (
         "You sent no take requests."
@@ -529,6 +523,9 @@ def work_requests(context: Context, options: argparse.Namespace) -> int:
 
 
 # The board ---------------------------------------------------------------------------------------------------
+
+_LANES_BEYOND_HOLDERS = frozenset({"plan", "milestone", "priority"})
+"""Groupings whose lanes name no holder: a card's line names its lane, then who holds the card."""
 
 
 def _board_scope(client: BatonClient, context: Context, options: argparse.Namespace) -> dict[str, Any]:
@@ -564,15 +561,15 @@ def board_show(context: Context, options: argparse.Namespace) -> int:
             context.out.write(client.get_board_markdown(**filters))
             return DONE
         board = client.get_board(**filters)
-        cards: list[Any] = []
+        cards: list[tuple[str, str | None, Mapping[str, Any]]] = []
         for lane in board["lanes"]:
             for cell in lane["cells"]:
                 cards += [(cell["state"], lane["label"], card) for card in cell.get("cards") or []]
-        if options.all:
+        if options.all:  # every card of each column, without its lane
             cards = []
             for column in board["columns"]:
                 for card in client.iterate(client.list_board_cards, state=column["state"], **filters):
-                    cards.append((column["state"], render.name(card.get("responsible")), card))
+                    cards.append((column["state"], None, card))
     columns = " · ".join(
         f"{column['label']} {column['count']}"
         + (f" of {column['limit']}" if column.get("limit") else "")
@@ -580,7 +577,17 @@ def board_show(context: Context, options: argparse.Namespace) -> int:
         for column in board["columns"]
     )
     labels = {column["state"]: column["label"] for column in board["columns"]}
-    rows = [[labels.get(state, state), lane, card["id"], card["title"]] for state, lane, card in cards]
+    named = board.get("by") in _LANES_BEYOND_HOLDERS and not options.all
+    rows = [
+        [
+            labels.get(state, state),
+            *([lane] if named else []),
+            render.holder(card.get("responsible")),
+            card["id"],
+            card["title"],
+        ]
+        for state, lane, card in cards
+    ]
     text = render.lines(f"{board['scope']['label']}: {columns}", render.table(rows))
     if board.get("read_only"):
         text += f"\nread only: {board.get('read_only_reason') or 'you may not move cards here'}"
@@ -612,7 +619,7 @@ def board_move(context: Context, options: argparse.Namespace) -> int:
             body["base_version"] = client.get_item(options.item)["version"]
         result = client.move_item(options.item, cast(Any, body))
     item = result["item"]
-    text = f"{item['id']} is {item['state']}, held by {render.name(result['card'].get('responsible'))}."
+    text = f"{item['id']} is {item['state']}, held by {render.holder(result['card'].get('responsible'), in_text=True)}."
     if result.get("take_request"):
         text = f"Asked to take {item['id']}: request {render.dig(result, 'take_request', 'id')}."
     warnings = [warning["text"] for warning in result.get("warnings") or []]

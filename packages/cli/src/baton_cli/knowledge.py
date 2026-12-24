@@ -25,9 +25,11 @@ def _handoff_row(handoff: Any) -> list[object]:
     return [
         handoff["id"],
         handoff["state"],
-        render.name(handoff.get("sender")),
+        render.holder(handoff.get("sender")),
         "->",
-        render.name(receiver.get("member")) if receiver.get("member") else receiver.get("kind"),
+        render.holder(receiver)
+        if any(receiver.get(key) for key in ("member", "team", "agent"))
+        else str(receiver.get("kind") or "-").replace("_", " "),
         f"{len(render.items(handoff, 'claims'))} claims, {len(render.items(handoff, 'items'))} items",
     ]
 
@@ -71,7 +73,7 @@ def _remember_accepted(context: Context, claims: list[Any], session: str) -> int
     """Keep the new tokens of the carried claims: for this device's CLI, and in the receiving session's hook cache."""
     held = [claim for claim in claims if isinstance(claim.get("fencing_token"), int)]
     for claim in held:
-        context.remember_claim(claim)
+        context.remember_claim(claim, session=session)
     from baton_cli.hook.cache import adopt_claims
 
     folder = context.data / "sessions"
@@ -155,8 +157,10 @@ def register_handoff(actions: Commands) -> None:
     where.add_argument(
         "--session",
         metavar="<ses_ id>",
-        help="the session that receives the claims (default: baton gives them to the agent session you run this in, "
-        "else your latest live session in the handoff's project, else parks them; the answer says which)",
+        help="the session that receives the claims (default: baton matches them to your live sessions in the handoff's "
+        "project: documents, datasets and questions go first to your latest chat or Cowork session working in their "
+        "source, files of a git repository to the coding session you run this in, else your latest coding session; "
+        "with no fitting session the claims park; the answer says which)",
     )
     where.add_argument("--park", action="store_true", help="park the claims until one of your sessions adopts them")
     for action, verb in (
@@ -498,7 +502,7 @@ def register(commands: Commands) -> None:
     show.add_argument("lesson", metavar="L-…")
     add = lesson.add("add", "record a lesson", lesson_add)
     add.add_argument("title")
-    add.add_argument("--kind", required=True, help="bug, process, data, writing, research, … (your words)")
+    add.add_argument("--kind", required=True, help="research, writing, data, process, bug, … (your words)")
     add.add_argument("--severity", choices=["low", "medium", "high", "critical"], default="medium")
     add.add_argument("--prevent", required=True, help="what prevents it next time")
     add.add_argument("--happened")

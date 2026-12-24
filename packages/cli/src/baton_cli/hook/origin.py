@@ -10,7 +10,6 @@ with ``BATON_URL`` replaces the login.
 
 from __future__ import annotations
 
-import ipaddress
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -74,6 +73,8 @@ def normalize_origin(url: str) -> str:
 def _is_loopback(host: str) -> bool:
     if host in _LOOPBACK_NAMES:
         return True
+    import ipaddress  # only for an origin that is not a loopback name
+
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:

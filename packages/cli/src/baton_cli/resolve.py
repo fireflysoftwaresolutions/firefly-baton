@@ -90,10 +90,15 @@ def team_id(client: BatonClient, given: str) -> str:
     """A ``team_`` id, or a team's name (compared without case)."""
     if given.startswith("team_"):
         return given
+    return team(client, given)[0]
+
+
+def team(client: BatonClient, given: str) -> tuple[str, str]:
+    """A team's ``team_`` id and name, from either (a name compared without case), for a command that prints it."""
     wanted = given.casefold()
-    for team in client.iterate(client.list_teams):
-        if str(team["name"]).casefold() == wanted:
-            return cast(str, team["id"])
+    for found in client.iterate(client.list_teams):
+        if found["id"] == given or str(found["name"]).casefold() == wanted:
+            return cast(str, found["id"]), cast(str, found["name"])
     raise CommandError(f"no team named {given}", NOT_FOUND)
 
 

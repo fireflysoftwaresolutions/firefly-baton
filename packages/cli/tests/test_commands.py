@@ -130,6 +130,67 @@ def test_login_runs_the_device_grant_and_stores_the_token_under_its_origin(
     assert "btn_dev_new" not in out + err
 
 
+def test_login_to_another_server_says_to_point_codex_at_it_again(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    """D312: Codex's [mcp_servers.baton] table is written at the login origin; a new origin needs the install again."""
+    config = Path(sandbox["CODEX_HOME"]) / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[mcp_servers.baton]\nurl = "https://old.example/mcp"\n', encoding="utf-8")
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200, {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "x", "expires_in": 600, "interval": 5}
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = Reply(
+        200, {"access_token": "btn_dev_new", "expires_in": 7_776_000, "device": DEVICE, "organization": ORG}
+    )
+
+    code, _, err = Run(sandbox, repository)("login", "--url", server.origin)
+
+    assert code == 0
+    assert "https://old.example/mcp" in err
+    assert "baton hooks install --codex" in err
+
+
+def test_a_command_rotates_a_device_token_a_day_old_and_sends_the_new_one(baton: Run, server: FakeServer) -> None:
+    """ADR 0009: rotated on use at most daily; the CLI shares the hooks' one-at-a-time rotation (C-BE-11)."""
+    import time
+
+    from baton_cli.hook import rotation
+
+    rotation.record(Path(baton.environment["BATON_DATA_DIR"]), server.origin, now=time.time() - 2 * 24 * 3600)
+    server.routes[("POST", "/v1/tokens/current:rotate")] = Reply(200, {"token": "btn_dev_next", "token_info": {}})
+    server.routes[("GET", "/v1/me")] = Reply(
+        200, {"member": {"display_name": "Ana"}, "organization": ORG, "principal": {"kind": "device"}}
+    )
+
+    code, _, _ = baton("whoami")
+
+    assert code == 0
+    assert server.paths()[-2:] == ["POST /v1/tokens/current:rotate", "GET /v1/me"]
+    assert server.requests[-1].headers["authorization"] == "Bearer btn_dev_next"
+    assert read_secret(device_item(server.origin), baton.environment) == "btn_dev_next"
+
+
+def test_login_starts_the_device_tokens_day_so_the_new_token_is_not_rotated_at_once(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200, {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "x", "expires_in": 600, "interval": 5}
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = Reply(
+        200, {"access_token": "btn_dev_new", "expires_in": 7_776_000, "device": DEVICE, "organization": ORG}
+    )
+    import time
+
+    state = Path(sandbox["BATON_DATA_DIR"]) / "rotation" / f"{server.origin.replace(':', '_').replace('/', '_')}.json"
+    state.parent.mkdir(parents=True)
+    state.write_text('{"rotated_at": 0}', encoding="utf-8")  # the previous token's day, long past
+
+    Run(sandbox, repository)("login", "--url", server.origin)
+
+    assert json.loads(state.read_text(encoding="utf-8"))["rotated_at"] > time.time() - 60
+
+
 def test_login_reports_a_denied_approval_with_exit_2(
     sandbox: dict[str, str], repository: Path, server: FakeServer
 ) -> None:
@@ -284,6 +345,126 @@ def test_claim_opens_a_direct_session_and_renew_and_release_send_the_fencing_tok
     assert server.requests[3].body == {"fencing_token": 1043}
     assert server.requests[4].body == {"fencing_token": 1043}
     assert read_secret(session_item(server.origin, SESSION), baton.environment) == "btn_ses_direct"
+
+
+ENDED = {
+    "type": "https://baton.firefly.dev/problems/session-ended",
+    "title": "Session ended",
+    "status": 409,
+    "detail": "The session has ended; start a new one.",
+}
+NEW_SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d5"
+
+
+def _new_session(token: str = "btn_ses_new") -> Reply:  # noqa: S107 (a test token)
+    return Reply(
+        201,
+        {
+            "session": {"id": NEW_SESSION},
+            "session_token": {"token": token, "token_info": {}},
+            "answer": {},
+            "briefing": {},
+            "resumed": False,
+            "lost_claims": [],
+        },
+    )
+
+
+def _claims_while_session_ended(server: FakeServer) -> None:
+    def create(request: Recorded) -> Reply:
+        if request.body["session"] == SESSION:
+            return Reply(409, ENDED)
+        return Reply(200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": []})
+
+    server.routes[("POST", "/v1/claims")] = create
+    server.routes[("POST", "/v1/sessions")] = _new_session()
+
+
+def test_a_command_whose_direct_session_ended_runs_once_more_in_a_new_session(baton: Run, server: FakeServer) -> None:
+    """ADR 0037 decision 3: the server refused before changing anything, so the command runs again in a new one."""
+    (Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json").write_text(
+        json.dumps({server.origin: SESSION}), encoding="utf-8"
+    )
+    _claims_while_session_ended(server)
+
+    code, _, _ = baton("claim", "src/api/**")
+
+    assert code == 0
+    posts = [path for path in server.paths() if path.startswith("POST")]
+    assert posts == ["POST /v1/claims", "POST /v1/sessions", "POST /v1/claims"]
+    assert server.requests[-1].body["session"] == NEW_SESSION
+    stored = json.loads((Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json").read_text("utf-8"))
+    assert stored == {server.origin: NEW_SESSION}
+
+
+def test_a_named_session_that_ended_leaves_the_live_direct_session_alone(baton: Run, server: FakeServer) -> None:
+    """The server's session-ended is about the session the command named, so nothing runs again in a new one."""
+    stored = Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json"
+    stored.write_text(json.dumps({server.origin: SESSION}), encoding="utf-8")
+    server.routes[("POST", "/v1/runs/run_1:carry")] = Reply(409, ENDED)
+    server.routes[("POST", "/v1/sessions")] = _new_session()
+
+    code, _, _ = baton("run", "carry", "run_1", "--session", NEW_SESSION)
+
+    assert (code, [path for path in server.paths() if path.startswith("POST")]) == (3, ["POST /v1/runs/run_1:carry"])
+    assert json.loads(stored.read_text(encoding="utf-8")) == {server.origin: SESSION}
+
+
+def test_ending_another_session_keeps_the_direct_session(baton: Run, server: FakeServer) -> None:
+    stored = Path(baton.environment["BATON_DATA_DIR"]) / "direct-session.json"
+    stored.write_text(json.dumps({server.origin: SESSION}), encoding="utf-8")
+    server.routes[("POST", f"/v1/sessions/{NEW_SESSION}:end")] = Reply(202)
+
+    code, _, _ = baton("session", "end", NEW_SESSION)
+
+    assert (code, json.loads(stored.read_text(encoding="utf-8"))) == (0, {server.origin: SESSION})
+
+
+def test_an_agent_session_that_ended_is_left_to_its_hooks(baton: Run, server: FakeServer) -> None:
+    """BATON_SESSION is the host's session: its next hook call starts the new one, never a CLI command."""
+    baton.environment["BATON_SESSION"] = SESSION
+    _claims_while_session_ended(server)
+
+    code, out, err = baton("claim", "src/api/**")
+
+    assert code == 3
+    assert "POST /v1/sessions" not in server.paths()
+    assert "start a new one" in out + err
+
+
+def test_mcp_headers_never_prints_the_token_of_a_session_that_ended(baton: Run, server: FakeServer) -> None:
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    (data / "direct-session.json").write_text(json.dumps({server.origin: SESSION}), encoding="utf-8")
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_ended", expires_in=60)
+    server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(409, ENDED)
+    server.routes[("POST", "/v1/sessions")] = _new_session("btn_ses_fresh")
+
+    code, out, _ = baton("mcp-headers")
+
+    assert code == 0
+    assert json.loads(out) == {"Authorization": "Bearer btn_ses_fresh"}
+    assert server.requests[0].headers["authorization"] == "Bearer btn_ses_ended"  # checked with its own token
+
+
+def test_a_claim_is_kept_with_the_session_that_holds_it_also_after_a_renew(baton: Run, server: FakeServer) -> None:
+    """baton watch names a session for a save under a claim only when this device knows which session holds it."""
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201,
+        {"session": {"id": SESSION}, "session_token": {"token": "btn_ses_direct", "token_info": {}}, "answer": {},
+         "briefing": {}, "resumed": False, "lost_claims": []},
+    )  # fmt: skip
+    server.routes[("POST", "/v1/claims")] = Reply(
+        200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": [], "text": ""}
+    )
+    server.routes[("POST", f"/v1/claims/{CLAIM}:renew")] = Reply(200, _claim(fencing=1043))
+
+    baton("claim", "src/api/**")
+    claimed = json.loads((Path(baton.environment["BATON_DATA_DIR"]) / "claims.json").read_text(encoding="utf-8"))
+    baton("renew", CLAIM)
+    renewed = json.loads((Path(baton.environment["BATON_DATA_DIR"]) / "claims.json").read_text(encoding="utf-8"))
+
+    assert claimed[CLAIM]["session"] == SESSION
+    assert (renewed[CLAIM]["session"], renewed[CLAIM]["fencing_token"]) == (SESSION, 1043)
 
 
 def test_a_conflicting_claim_exits_3(baton: Run, server: FakeServer) -> None:

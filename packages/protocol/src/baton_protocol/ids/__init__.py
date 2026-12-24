@@ -19,7 +19,8 @@ PREFIXES: frozenset[str] = frozenset(
         "org", "team", "mbr", "sva", "agt", "dev", "tok", "dlg", "ses", "lan", "act", "run", "stp", "dec", "msg",
         "clm", "hof", "req", "inb", "res", "chk", "apr", "jre", "chn", "ckp", "txt", "prj", "src", "bnd", "ini",
         "lbl", "cmt", "imp", "dsr", "lve", "inv", "rne", "rsk", "icn", "tre", "sts", "sll", "pln", "ntc", "lsn",
-        "itm", "cpe", "dal", "cit", "scp", "mst", "awy", "dst",
+        "itm", "cpe", "dal", "cit", "scp", "mst", "awy", "dst", "pcf",
+        "idp", "ipt", "gmp", "dom", "idn", "lnk",
     }
 )  # fmt: skip
 

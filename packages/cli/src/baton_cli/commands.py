@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from typing import Any, cast
 
 from baton_cli.context import CONFLICT, DONE, FAIL_CLOSED, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
@@ -59,7 +60,7 @@ def session_end(context: Context, session: str | None) -> int:
         target = session or context.session(client)
         body: SessionEnd = {"reason": "cli"}
         client.end_session(target, body)
-        context.forget_direct_session(client.origin)
+        context.forget_direct_session(client.origin, target)
     context.emit({"session": target, "ended": True}, f"Ended {target}; its session-bound claims are released.")
     return DONE
 
@@ -124,11 +125,14 @@ def status(context: Context) -> int:
 
 def who(context: Context, paths: list[str], *, source: str | None = None) -> int:
     """``baton who <path>`` and ``baton check <paths>``: foreign claims on paths, without claiming (P2)."""
+    watched = _watched_folder(context)
+    if watched is not None:
+        return _who_in_folder(context, watched[0], paths)
     repository = _repository(context)
     keys = [_wire(repository, context.cwd, path) for path in paths]
     try:
         with context.client() as client:
-            place = _place(client, repository, keys[0], source)
+            place = place_of(client, repository, keys[0], source)
             if place is None:
                 context.emit(
                     {"coordinated": False}, "This repository is not coordinated by baton (no project binds it)."
@@ -169,18 +173,24 @@ def _offline_check(context: Context, repository: Repository, keys: list[str]) ->
 def claim(
     context: Context, patterns: list[str], *, mode: str, reason: str | None, wait: bool, source: str | None = None
 ) -> int:
-    repository = _repository(context)
+    watched = _watched_folder(context)
+    repository = _repository(context) if watched is None else None
     for pattern in patterns:
         try:
             parse_pattern(pattern)
         except PathRuleError as error:
             raise CommandError(f"{pattern}: {error}") from error
     with context.client() as client:
-        place = _place(client, repository, _folder(repository, context.cwd), source)
+        if repository is None:  # a watched folder: its project and source
+            place: dict[str, str] | None = (
+                {"project": watched[0].project, "source": watched[0].source} if watched else None
+            )
+        else:
+            place = place_of(client, repository, _folder(repository, context.cwd), source)
         if place is None:
             raise CommandError("this repository is not coordinated by baton: bind it to a project first")
         resource: dict[str, Any] = {"kind": "path", **place, "patterns": patterns}
-        if repository.branch:
+        if repository is not None and repository.branch:
             resource["branches"] = repository.branch
         body: dict[str, Any] = {"resource": resource, "mode": mode, "session": context.session(client), "wait": wait}
         if reason:
@@ -188,13 +198,13 @@ def claim(
         try:
             outcome = client.create_claim(cast(ClaimRequest, body))
         except BatonProblemError as problem:
-            if problem.status == 409:
+            if problem.status == 409 and problem.slug != "session-ended":  # an ended session runs again (cli.run)
                 context.emit(problem.problem, problem.detail or "baton: the claim conflicts with another holder")
                 return CONFLICT
             raise
     held = outcome["claim"]
     if outcome["outcome"] in _LIVE_OUTCOMES:
-        context.remember_claim(cast(dict[str, object], held))
+        context.remember_claim(cast(dict[str, object], held), session=body["session"])
     text = outcome.get("text") or f"{outcome['outcome']}: {held['id']} ({held['mode']}) on {held['resource_key']}"
     context.emit(outcome, text)
     return CONFLICT if outcome["outcome"] == "denied" else DONE
@@ -355,7 +365,13 @@ def trace(context: Context, node: str, *, direction: str | None, hops: int | Non
 
 
 def mcp_headers(context: Context) -> int:
-    """The header helper of the MCP configurations: a session token for the login origin's ``/mcp`` only (C-DX-04)."""
+    """The header helper of the MCP configurations: a session token for the login origin's ``/mcp`` only (C-DX-04).
+
+    The host runs it within its own timeout, as it runs a hook, so the device token's rotation gets a hook's budget.
+    """
+    from baton_cli.hook.entry import EVENT_BUDGET
+
+    context = replace(context, rotation_budget=EVENT_BUDGET)
     try:
         origin = context.origin()
     except CommandError as error:
@@ -371,8 +387,10 @@ def mcp_headers(context: Context) -> int:
         with context.client() as client:
             session = context.session(client)
             token = read_secret(session_item(origin, session), context.environment)
+            if token and _session_ended(origin, session, token):
+                token = None  # ADR 0037 decision 3: never hand the host an ended session's token
             if not token:
-                context.forget_direct_session(origin)
+                context.forget_direct_session(origin, session)
                 session = context.start_direct_session(client)
                 token = read_secret(session_item(origin, session), context.environment)
     except BatonError as error:
@@ -398,8 +416,44 @@ def _now() -> float:
 def _repository(context: Context) -> Repository:
     repository = context.repository()
     if repository is None:
-        raise CommandError("run this inside a git repository")
+        raise CommandError("run this inside a git repository, or a folder baton watch add mapped")
     return repository
+
+
+def _watched_folder(context: Context) -> tuple[Any, str] | None:
+    """The folder ``baton watch add`` mapped that holds the current folder, outside any git repository (R14.7)."""
+    if context.repository() is not None:
+        return None
+    from baton_cli.watch.folders import covering
+
+    return covering(context.data, context.cwd)
+
+
+def _who_in_folder(context: Context, folder: Any, paths: list[str]) -> int:
+    """``baton who`` and ``baton check`` in a watched folder: its source's paths, relative to the folder's root."""
+    keys: list[str] = []
+    for path in paths:
+        absolute = os.path.realpath(path if os.path.isabs(path) else os.path.join(context.cwd, path))
+        key = to_wire_path(folder.root, absolute, case_insensitive=folder.case_insensitive)
+        if key is None:
+            raise CommandError(f"{path} is outside the watched folder {folder.root}")
+        keys.append(key)
+    try:
+        with context.client() as client:
+            body = {"project": folder.project, "source": folder.source, "paths": keys}
+            result = client.check_paths(cast(CheckRequest, body))
+    except (BatonUnavailableError, BatonProblemError) as error:
+        # A folder has no cached policy to fail closed by: unreachable, or failing on its side, it fails open.
+        if isinstance(error, BatonProblemError) and error.status < 500:
+            raise
+        context.emit({"decision": "allow", "offline": True}, "baton unreachable: working uncoordinated")
+        return UNREACHABLE
+    conflicted = any(item["status"] == "conflict" for item in result["results"])
+    lines = [f"{item.get('path') or '-'}: {item['status']}" for item in result["results"]]
+    if result.get("text"):
+        lines.append(result["text"])
+    context.emit(result, "\n".join(lines))
+    return CONFLICT if conflicted or result["decision"] == "deny" else DONE
 
 
 def _wire(repository: Repository, cwd: str, path: str) -> str:
@@ -424,7 +478,7 @@ def _folder(repository: Repository, cwd: str) -> str | None:
     return folder or None
 
 
-def _place(client: BatonClient, repository: Repository, path: str | None, named: str | None) -> dict[str, str] | None:
+def place_of(client: BatonClient, repository: Repository, path: str | None, named: str | None) -> dict[str, str] | None:
     """Where paths of this repository live in baton: the project and the source, for a check or a claim.
 
     A project can hold several sources (a repository, a folder, a document library), so the source goes with the
@@ -479,6 +533,19 @@ def _fencing_token(context: Context, client: BatonClient, claim_id: str) -> int:
     if not isinstance(current, int):
         raise CommandError(f"{claim_id} has no fencing token for you: pass --fencing-token", INVALID)
     return current
+
+
+def _session_ended(origin: str, session: str, token: str) -> bool:
+    """Whether the server says ``session`` ended, asked with its own token (409 ``session-ended``). Any other answer,
+    or none, keeps the token: the host's own call then reports what is wrong."""
+    try:
+        with BatonClient(origin, token) as client:
+            client.get_session(session)
+    except BatonProblemError as problem:
+        return problem.slug == "session-ended"
+    except BatonError:
+        return False
+    return False
 
 
 def _is_login_mcp(url: str, origin: str) -> bool:

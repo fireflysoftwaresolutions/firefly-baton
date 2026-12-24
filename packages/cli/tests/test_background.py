@@ -95,6 +95,19 @@ def test_the_heartbeat_stops_when_the_server_ended_the_session_or_the_token(
     assert len(seen) == 1
 
 
+def test_a_session_that_ended_on_the_server_stops_the_heartbeat_and_is_recorded_as_ended(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    """ADR 0037 decision 3: the next hook starts a new session; the cache says this one ended, so a later 401
+    token-revoked for it counts as an ended session too, and never as a lost device."""
+    seen = _beats(server, Reply(409, {"type": "https://baton.firefly.dev/problems/session-ended", "status": 409}))
+
+    run(live.path, os.getpid(), sandbox, sleep=lambda s: None, beats=5)
+
+    assert len(seen) == 1
+    assert SessionCache.open(live.path.parents[1], "codex", "host-1").data.get("server_ended") == SESSION
+
+
 def test_the_heartbeat_stops_when_the_session_ended(
     live: SessionCache, server: FakeServer, sandbox: dict[str, str]
 ) -> None:

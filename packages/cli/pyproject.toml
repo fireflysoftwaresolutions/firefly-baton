@@ -5,9 +5,10 @@ build-backend = "uv_build"
 [project]
 name = "firefly-baton-cli"
 version = "26.12.0.dev0"
-description = "The baton command: sign-in, commands, host hook adapters, git hooks, the background heartbeat and the outage buffer."
+description = "The baton command for work that people and their agents share, such as research, documents, data analysis, operations and code: claims, sessions, items and handoffs from a terminal, and the hooks that keep agents coordinated."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Firefly Software Foundation" }]
 classifiers = [
@@ -36,6 +37,9 @@ dependencies = [
 [project.optional-dependencies]
 # baton import devkit: only devkit users need the importer (uv tool install 'firefly-baton-cli[devkit]').
 devkit = ["firefly-baton-devkit-import==26.12.0.dev0"]
+# baton watch: the companion for folders that are not git (ADR 0039); only members who watch a folder need it
+# (uv tool install 'firefly-baton-cli[watch]'). The hook never imports it.
+watch = ["watchfiles==1.3.0"]
 
 [project.scripts]
 baton = "baton_cli.main:main"

@@ -14,13 +14,77 @@ background, and buffers events while the server cannot be reached, so baton neve
 
 ## Install
 
-You need Python 3.11 or later from [uv](https://docs.astral.sh/uv/) or python.org (not the Microsoft Store
-Python), on macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later.
+`baton` runs on macOS 14 or later, Windows 11, and Linux with glibc 2.31 or later. Install it as a tool, in an
+environment of its own, with pipx, [uv](https://docs.astral.sh/uv/getting-started/installation/), or on macOS
+Homebrew.
+
+Each release publishes `firefly-baton-cli-requirements.txt` on its GitHub release: every package the CLI installs,
+at the version the release was tested with, and the SHA-256 of each of its files. Install with that file, so your
+computer never gets a newer `httpx`, `keyring`, or `platformdirs` than the release was tested with. The commands
+are the same in a terminal on macOS and Linux and in PowerShell on Windows 11.
+
+With pipx, which checks every file against the release's hashes and stops at one that differs:
 
 ```bash
-uv tool install firefly-baton-cli
+pipx upgrade-shared
+pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
+```
+
+The first command updates pipx's own copy of pip. Without it, pipx 1.6 and later update that copy during the
+install, with the requirements file, whose hashes stop it before the CLI installs. pipx before 1.6 has no
+`upgrade-shared` command and needs only the second line.
+
+With Homebrew on macOS, whose formula pins the same files by their SHA-256:
+
+```bash
+brew install fireflysoftwaresolutions/baton/firefly-baton-cli
+```
+
+With uv, which takes the release's versions from the file but does not check its hashes:
+
+```bash
+uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+```
+
+`latest/download` is the newest release. For another one, write its tag instead, such as
+`releases/download/v26.12.0/firefly-baton-cli-requirements.txt`: the file pins the CLI's own version too, so the
+command installs exactly that release.
+
+uv brings its own Python 3.11 or later; pipx needs one from python.org or your system. The Microsoft Store Python
+keeps its files in another folder than the one baton reads, so baton does not work with it. Then check that the
+command runs:
+
+```bash
 baton --help
 ```
+
+`baton import devkit` needs the `devkit` extra, and `baton watch` the `watch` extra: write
+`"firefly-baton-cli[devkit]"`, `"firefly-baton-cli[watch]"`, or `"firefly-baton-cli[devkit,watch]"` in place of
+`firefly-baton-cli`. The requirements file covers both.
+
+| To | pipx | uv | Homebrew |
+| --- | --- | --- | --- |
+| Upgrade | `pipx upgrade-shared`, then the install command with `--force` after `install` | The install command with `--force` after `install` | `brew upgrade firefly-baton-cli` |
+| Remove | `pipx uninstall firefly-baton-cli` | `uv tool uninstall firefly-baton-cli` | `brew uninstall firefly-baton-cli` |
+
+The install command reads the newest release's file, so running it again with `--force` moves to that release;
+`uv tool upgrade` keeps the version the file pinned. The hooks that `baton hooks install` writes keep working after
+an upgrade: they run the installed `baton` by a path that each of these upgrades keeps.
+
+To check the requirements file before you install with it, download it with the release's `SHA256SUMS`, which the
+release workflow signs, and check both (replace `v26.12.0` with the release; on macOS, `shasum -a 256` in place of
+`sha256sum`):
+
+```bash
+gh release download v26.12.0 --repo fireflysoftwaresolutions/firefly-baton \
+  --pattern firefly-baton-cli-requirements.txt --pattern 'SHA256SUMS*'
+sha256sum --check --ignore-missing SHA256SUMS
+cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
+  --certificate-identity https://github.com/fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml@refs/tags/v26.12.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Then give the downloaded file's path to `-c` or `--constraints` in place of the address.
 
 ## Sign in
 
@@ -205,6 +269,7 @@ which the MCP configurations call, prints a session token, never the device toke
 
 | Symptom | What to do |
 | --- | --- |
+| `baton: command not found`, or in PowerShell `baton is not recognized` | The tool folder is not on your `PATH` yet: run `uv tool update-shell` (or `pipx ensurepath`), then open a new terminal. |
 | `not signed in` | `baton login --url https://<your server>` |
 | `is not a server you logged in to` | `BATON_URL` names another server: sign in to it with `baton login --url …`, or unset `BATON_URL`. |
 | The hooks do not run | `baton doctor`: it reports missing, turned off (`disableAllHooks`), or moved hooks; run `baton hooks install` again. In Codex, trust the hooks with `/hooks`. |

@@ -4,7 +4,24 @@
 dry_run=…, identity_map=…)`` sends it to the import API and returns the server's report.
 """
 
-from baton_import.importer import ImportOutcome, LocalPlan, batches, plan_import, run_import
+from baton_import.importer import (
+    ImportOutcome,
+    LocalPlan,
+    batches,
+    identity_map_for,
+    local_machines,
+    plan_import,
+    run_import,
+)
 from baton_import.records import ImportRecord
 
-__all__ = ["ImportOutcome", "ImportRecord", "LocalPlan", "batches", "plan_import", "run_import"]
+__all__ = [
+    "ImportOutcome",
+    "ImportRecord",
+    "LocalPlan",
+    "batches",
+    "identity_map_for",
+    "local_machines",
+    "plan_import",
+    "run_import",
+]

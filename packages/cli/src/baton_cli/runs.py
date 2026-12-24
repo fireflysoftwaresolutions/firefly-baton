@@ -73,7 +73,7 @@ def _step_rows(steps: list[Any]) -> list[list[object]]:
             step["number"],
             step["id"],
             step["state"],
-            render.name(step.get("assignee")),
+            render.holder(step.get("assignee")),
             f"{step['estimate_minutes']}m" if step.get("estimate_minutes") else None,
             step["name"],
         ]
@@ -99,6 +99,15 @@ def run_ls(context: Context, options: argparse.Namespace) -> int:
     return DONE
 
 
+def _ended(run: Any) -> str:
+    """Who ended the run and why, once the server says: "Ended by Ana Ruiz: <the reason>"; nothing before it ends."""
+    by = f" by {render.name(run['ended_by'])}" if run.get("ended_by") else ""
+    reason = render.dig(run, "end_reason", "text")
+    if not by and not reason:
+        return ""
+    return f"Ended{by}: {reason}" if reason else f"Ended{by}"
+
+
 def run_show(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         run = client.get_run(options.run, as_of=options.as_of)
@@ -106,6 +115,7 @@ def run_show(context: Context, options: argparse.Namespace) -> int:
     text = render.lines(
         f"{run['id']}  {run['state']}  {run['mode']}  {render.dig(run, 'goal', 'text')}",
         _progress(run),
+        _ended(run),
         render.table(_step_rows(run["steps"])),
     )
     context.emit(run, text)
@@ -239,7 +249,9 @@ def step_reassign(context: Context, options: argparse.Namespace) -> int:
         body["base_version"] = _current_step(client, run, step)["version"]
         updated = client.reassign_step(run, step, cast(Any, body))
     context.emit(
-        updated, f"Step {updated['number']} ({updated['name']}) is now {render.name(updated.get('assignee'))}'s."
+        updated,
+        f"Step {updated['number']} ({updated['name']}) is now held by "
+        f"{render.holder(updated.get('assignee'), in_text=True)}.",
     )
     return DONE
 
@@ -331,9 +343,14 @@ def register(commands: Commands) -> None:
     )
     ls = run.add("ls", "list runs", run_ls, read=True)
     ls.add_argument("--project")
-    ls.add_argument("--state", choices=["running", "blocked", "done", "orphaned"])
+    ls.add_argument(
+        "--state",
+        choices=["running", "blocked", "done", "ended", "orphaned"],
+        help="only runs in that state; done: ended with nothing open; ended: ended with a reason while a step, a "
+        "decision or an approval was still open",
+    )
     ls.add_argument("--mine", action="store_true", help="only the runs you own")
-    show = run.add("show", "one run with its steps and progress", run_show, read=True)
+    show = run.add("show", "one run with its steps and progress, and who ended it and why", run_show, read=True)
     show.add_argument("run")
     start = run.add("start", "start a run in this session", run_start)
     start.add_argument("goal")

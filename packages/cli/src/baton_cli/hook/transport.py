@@ -14,14 +14,15 @@ Rules:
 
 from __future__ import annotations
 
-import base64
-import http.client
 import json
-import ssl
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
+
+if TYPE_CHECKING:
+    import ssl
 
 USER_AGENT = "baton-cli"
 _contexts: dict[tuple[str, str], ssl.SSLContext] = {}
@@ -118,6 +119,8 @@ def _send(
     connect: float,
     environment: Mapping[str, str],
 ) -> Response:
+    import http.client  # here, not at the top: a hook that skips the network during an outage never loads it
+
     target = urlsplit(origin)
     secure = target.scheme == "https"
     host = target.hostname or ""
@@ -127,6 +130,8 @@ def _send(
     connection: http.client.HTTPConnection
     if proxy is None:
         connection = (
+            # _tls is ssl.create_default_context, so the certificate and the host name are verified.
+            # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
             http.client.HTTPSConnection(host, port, timeout=connect, context=_tls(environment))
             if secure
             else http.client.HTTPConnection(host, port, timeout=connect)
@@ -134,6 +139,8 @@ def _send(
     else:
         proxy_host, proxy_port, proxy_headers = proxy
         if secure:
+            # _tls is ssl.create_default_context, so the certificate and the host name are verified.
+            # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
             connection = http.client.HTTPSConnection(proxy_host, proxy_port, timeout=connect, context=_tls(environment))
             connection.set_tunnel(host, port, headers=proxy_headers)
         else:
@@ -164,6 +171,8 @@ def _tls(environment: Mapping[str, str]) -> ssl.SSLContext:
     key = (cafile, capath)
     context = _contexts.get(key)
     if context is None:
+        import ssl
+
         if cafile or capath:
             context = ssl.create_default_context(cafile=cafile or None, capath=capath or None)
         else:
@@ -187,6 +196,8 @@ def _proxy(scheme: str, host: str, environment: Mapping[str, str]) -> tuple[str,
         return None
     headers: dict[str, str] = {}
     if proxy.username:
+        import base64
+
         credentials = f"{unquote(proxy.username)}:{unquote(proxy.password or '')}".encode()
         headers["Proxy-Authorization"] = "Basic " + base64.b64encode(credentials).decode("ascii")
     return proxy.hostname, proxy.port or 80, headers

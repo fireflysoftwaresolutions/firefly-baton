@@ -7,6 +7,7 @@ every machine whatever its time zone.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
@@ -39,26 +40,58 @@ def moment(text: object) -> str:
     return text[:16].replace("T", " ")
 
 
+NOBODY = "Nobody yet"
+"""Who holds work nobody holds, as the console's board names its lane and a card's footer."""
+
+_ENDS_IN_TEAM = re.compile(r"\bteam$", re.IGNORECASE)
+
+
 def name(ref: object) -> str:
-    """The display name of a MemberRef, TeamRef, AgentRef or AssigneeRef (its person first, then the agent)."""
+    """The display name of a MemberRef, ProjectRef or service account. Who holds or did work (an AssigneeRef, an
+    assignee, an Attribution) reads through :func:`holder`, and a team through :func:`team`."""
     if not isinstance(ref, Mapping):
         return "-"
     fields = cast(Mapping[str, Any], ref)
-    kind = fields.get("kind")
-    if kind in ("person", "team", "agent", "lane"):
-        member, team, agent = fields.get("member"), fields.get("team"), fields.get("agent")
-        if kind == "team" and team:
-            return f"team {name(team)}"
-        if kind == "agent" and agent:
-            return f"{name(member)}'s agent {dig(agent, 'label') or dig(agent, 'host_kind') or ''}".rstrip()
-        if kind == "lane":
-            return f"lane {dig(fields, 'lane', 'label') or dig(fields, 'lane', 'id') or ''}".rstrip()
-        return name(member)
     for key in ("display_name", "name", "label", "slug", "id"):
         value = fields.get(key)
         if isinstance(value, str) and value:
             return value
     return "-"
+
+
+def team(ref: object, *, in_text: bool = False) -> str:
+    """A team as the console names it: "Payments team", never "Platform team team"; in a sentence (``in_text``) "the
+    Payments team"."""
+    words = name(ref)
+    words = words if _ENDS_IN_TEAM.search(words) else f"{words} team"
+    return f"the {words}" if in_text else words
+
+
+def holder(ref: object, *, in_text: bool = False) -> str:
+    """Who holds or did the work, in the console's words (DESIGN.md, People, agents and teams): "Ben Ortiz"; the
+    person first for an agent, "Ben Ortiz · Claude" (its host kind when it has no label); a lane after its agent, "Ben
+    Ortiz · Claude (lane review)"; "Payments team"; "Nobody yet". In a sentence (``in_text``) a team reads "the
+    Payments team" and nobody "nobody yet".
+
+    It reads every shape that names one: an AssigneeRef, an item's or a step's assignee, a handoff's receiver, and an
+    Attribution (who did something), which can name a service account instead of a person. A handoff to an agent
+    names the person only inside the agent. A step names its lane by id only, so its line names the person and the
+    agent alone. On a Windows code page without "·" the CLI's output stream writes "?" in its place
+    (``baton_cli.main``)."""
+    who: Mapping[str, Any] = cast(Mapping[str, Any], ref) if isinstance(ref, Mapping) else {}
+    if who.get("kind") == "team":
+        return team(who.get("team"), in_text=in_text)
+    member, agent = who.get("member"), who.get("agent")
+    member = member or dig(agent, "member")
+    words = [name(member)] if member else []
+    if agent:
+        words.append(str(dig(agent, "label") or dig(agent, "host_kind")))
+    if not words and who.get("service_account"):
+        words.append(name(who["service_account"]))
+    if not words:
+        return NOBODY.lower() if in_text else NOBODY
+    lane = dig(who, "lane", "label") if who.get("kind") == "lane" else None
+    return " · ".join(words) + (f" (lane {lane})" if lane else "")
 
 
 def counts(values: Mapping[str, object]) -> str:

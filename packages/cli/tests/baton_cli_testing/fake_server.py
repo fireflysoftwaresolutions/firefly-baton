@@ -42,6 +42,9 @@ class FakeServer:
         self.routes: dict[tuple[str, str], Handler | Reply] = {}
         self.requests: list[Recorded] = []
         self.arrivals: list[float] = []
+        self.down = False
+        """While True, every connection is closed without an answer, as a server that went away (an outage); the
+        origin stays the same, so the clients find it again once it is False."""
         self._lock = threading.Lock()
         server = self
 
@@ -50,6 +53,9 @@ class FakeServer:
                 del format, args
 
             def _serve(self) -> None:
+                if server.down:
+                    self.close_connection = True
+                    return
                 arrived = time.monotonic()
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""

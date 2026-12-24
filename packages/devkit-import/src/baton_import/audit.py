@@ -7,7 +7,8 @@ machine's month is one chain across its files: ``audit/<user>@<machine>/YYYY-MM.
 earlier devkit published), then ``YYYY-MM/YYYY-MM-DD.jsonl`` per day, where a day too large to publish is a
 ``YYYY-MM-DD.held.json`` naming the head the next day goes on from. Publishing cleaned some records (``cleaned``:
 their hash covers the line their machine keeps): their hash cannot be checked here, and neither can the link of a
-record whose sealed lines hold a stand-in.
+record whose sealed lines hold a stand-in, or of one that lines outside the chain separate from a held day. Such a
+link travels as ``unchecked`` with the lines sealed into it, so the server sees the reason itself (D339).
 
 Each record carries what the server needs to check it again (C-MG-01): the record itself, the hash it must link
 to and the bytes sealed in between. Only the records before a unit's first break are imported; the break is
@@ -81,7 +82,8 @@ def _stand_in(value: Any) -> bool:
 @dataclass(frozen=True, slots=True)
 class Link:
     """How the record's ``prev`` is checked: ``seal`` (``prev == seal(after, tail)``), ``held`` (``prev`` equals
-    the link a held day's record names) or ``unchecked`` (devkit cannot check it either, with the reason)."""
+    the link a held day's record names) or ``unchecked`` (devkit cannot check it either: the reason, and the lines
+    sealed into it that show it, with ``after_held`` when they follow a held day)."""
 
     kind: str
     after: str = ""
@@ -107,6 +109,9 @@ class Link:
             out["held"] = self.held
         else:
             out["note"] = self.note
+            out["tail_b64"] = base64.b64encode(self.tail).decode("ascii")
+            if self.after_held:
+                out["after_held"] = True
         return out
 
 
@@ -166,11 +171,15 @@ def _verify_file(unit: Unit, path: Path, rel: str, state: ChainState) -> None:
         if isinstance(value, dict) and value.get("v") == V2:
             record: dict[str, Any] = value
             if state.blind:
-                link = Link("unchecked", note="a line sealed before it was cleaned before it was published")
+                link = Link(
+                    "unchecked", tail=state.tail, note="a line sealed before it was cleaned before it was published"
+                )
             elif state.link is None:
                 link = Link("seal", after=state.last, tail=state.tail, after_held=state.resumed)
             elif state.tail:
-                link = Link("unchecked", note="lines outside the chain follow a held day")
+                link = Link(
+                    "unchecked", tail=state.tail, after_held=True, note="lines outside the chain follow a held day"
+                )
             else:
                 link = Link("held", held=state.link)
             want = link.expected()
