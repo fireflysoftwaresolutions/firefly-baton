@@ -66,7 +66,8 @@ async def test_an_active_session_is_due_only_once_its_organizations_idle_time_ha
     quiet = active(organization, quiet=dt.timedelta(minutes=20))
     await added(organization, working, quiet)
 
-    due = await in_unit(sweeping(organization), lambda: sessions.due(organization.id, AT, 100))
+    found = await in_unit(sweeping(organization), lambda: sessions.due(organization.id, AT, 100))
+    due = {session.id for session in found}
 
     assert quiet.id in due
     assert working.id not in due, "19 minutes without activity is not yet the organization's 20"
@@ -81,7 +82,7 @@ async def test_a_claims_foreign_key_check_does_not_wait_on_a_session_the_sweep_h
 
     async def sweep_holding_it() -> list[Any]:
         due = await sessions.due(organization.id, AT, 100)
-        assert lapsed.id in due
+        assert lapsed.id in {session.id for session in due}
         async with baton.transaction("baton_app", organization.id) as other:
             return list(
                 await other.fetch(
