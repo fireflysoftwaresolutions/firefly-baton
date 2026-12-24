@@ -7,6 +7,7 @@ The client turns every host path into the wire form with ``to_wire_path``; the s
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from baton_protocol.paths.errors import InvalidPathError
 from baton_protocol.paths.text import (
@@ -34,7 +35,7 @@ def validate_wire_path(path: str) -> str:
         raise InvalidPathError("character", "the path holds a backslash or a control character")
     if DRIVE.match(path):
         raise InvalidPathError("drive", "the path starts with a drive letter")
-    if nfc(path) != path:
+    if not unicodedata.is_normalized("NFC", path):
         raise InvalidPathError("not-nfc", "the path is not in Unicode NFC")
     segments = path.split("/")
     if len(segments) > MAX_SEGMENTS:

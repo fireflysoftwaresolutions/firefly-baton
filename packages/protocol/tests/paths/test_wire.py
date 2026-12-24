@@ -1,8 +1,11 @@
 """Wire paths: what the server accepts, and how a client turns a host path into one (claims.md, ADR 0022)."""
 
+import sys
 import unicodedata
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from baton_protocol.paths import (
     InvalidPathError,
@@ -118,3 +121,28 @@ def test_a_path_key_is_casefolded_unless_the_project_is_case_sensitive() -> None
 
 def test_ancestor_keys_include_the_root_and_the_path_itself() -> None:
     assert ancestor_keys(path_key("src/API/x.py")) == ("", "src", "src/api", "src/api/x.py")
+
+
+def test_exactly_the_control_and_surrogate_code_points_are_refused_wherever_they_stand() -> None:
+    refused = {
+        code
+        for code in range(sys.maxunicode + 1)
+        for text in (f"docs/{chr(code)}.md", f"{chr(code)}docs/a.md", f"docs/a.md{chr(code)}")
+        if _refusal(text) == "character"
+    }
+    controls = {code for code in range(sys.maxunicode + 1) if unicodedata.category(chr(code)) in ("Cc", "Cs")}
+    assert refused == controls | {ord("\\")}
+
+
+def _refusal(path: str) -> str | None:
+    try:
+        validate_wire_path(path)
+    except InvalidPathError as error:
+        return error.reason
+    return None
+
+
+@given(st.text(alphabet=st.characters(max_codepoint=0x7F, exclude_characters="/"), min_size=1, max_size=12))
+def test_an_ascii_segment_folds_to_its_canonical_caseless_form(segment: str) -> None:
+    caseless = unicodedata.normalize("NFC", unicodedata.normalize("NFD", segment).casefold())
+    assert path_key(f"docs/{segment}") == ("docs", caseless)

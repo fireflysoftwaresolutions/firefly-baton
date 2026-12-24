@@ -22,8 +22,13 @@ def is_control(character: str) -> bool:
     return category in ("Cc", "Cs")
 
 
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+"""The code points ``is_control`` refuses: the C0 and C1 controls with DEL (general category Cc) and the surrogates
+(Cs). Unicode never adds a code point to either category, so one search answers what a test per character does."""
+
+
 def has_control(text: str) -> bool:
-    return any(is_control(character) for character in text)
+    return _CONTROL.search(text) is not None
 
 
 def nfc(text: str) -> str:
@@ -37,4 +42,6 @@ def fold(text: str) -> str:
     Unicode's canonical caseless match gets one key whatever form it arrived in (``ß`` and ``SS``, NFC and NFD,
     combining marks such as U+0345 that fold to a spacing letter).
     """
+    if text.isascii():
+        return text.lower()  # ASCII is its own NFD and NFC, and its case folding is its lower case
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold())
