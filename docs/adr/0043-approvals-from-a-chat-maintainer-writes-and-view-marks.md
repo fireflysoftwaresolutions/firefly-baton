@@ -183,12 +183,12 @@ Modeled with the Security engineer (2026-12-21); one change from the review (dec
 
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21, D170): Claude Desktop stays a confirmed chat host for `baton_step_approve` and ADR 0044's three destructive tools. It may keep its OAuth tokens where another process of the same user can read them, and such a process could call those tools without the host's confirmation; the risk is accepted because the team works there, the token reaches only `/mcp` with the consented scopes and never `admin`, and a revocation ends it within 5 seconds. The threat model records it under accepted residual risks.
 
-> **Amended** (2026-12-24, D858, D861, D881): decision 9's refusal of a withdrawn request is now narrower. While
-> the step runs, an answer through `answerRequest` or `baton_step_approve`, approve or reject, goes through
-> `approveStep`'s check first: one whose approval would count toward none of the approvals still needed (the caller
-> holds none of their roles now, or their approval counts already) answers 403 `forbidden` with them in `missing`,
-> and nothing is recorded; a request of a step that left running, or any other request no longer open, still
-> answers 409 `transition-not-allowed`. An approval that leaves the step waiting withdraws the requests that can no
-> longer count (`approver_ineligible`), asks who can still give a missing role, and tells the run's owner once
-> which roles nobody can give. Decision 6 gains `lead`: a lead of the owning team of the run's project gives it
-> (R2.11, R2.12), counted before `maintainer`; a member granted maintainer who leads no owning team cannot.
+**Amended** (2026-12-24, D858, D861, D881): decision 9's refusal of a withdrawn request is now narrower. While
+the step runs, an answer through `answerRequest` or `baton_step_approve`, approve or reject, goes through
+`approveStep`'s check first: one whose approval would count toward none of the approvals still needed (the caller
+holds none of their roles now, or their approval counts already) answers 403 `forbidden` with them in `missing`,
+and nothing is recorded; a request of a step that left running, or any other request no longer open, still
+answers 409 `transition-not-allowed`. An approval that leaves the step waiting withdraws the requests that can no
+longer count (`approver_ineligible`), asks who can still give a missing role, and tells the run's owner once
+which roles nobody can give. Decision 6 gains `lead`: a lead of the owning team of the run's project gives it
+(R2.11, R2.12), counted before `maintainer`; a member granted maintainer who leads no owning team cannot.
