@@ -1187,6 +1187,37 @@ async def test_the_briefing_lists_three_live_sessions_and_stays_within_16_kib_on
     assert len(json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()) <= NFR6_CEILING
 
 
+async def test_with_eight_other_live_sessions_the_briefing_lists_three_and_counts_the_other_five(
+    harness: Harness,
+) -> None:
+    """AC-459 (R29.4, D649): short labels, so the text cuts nothing; the text and the structured briefing list the
+    same three sessions and both count the other five."""
+    harness.sources.sessions = [
+        {"id": f"ses_{n}", "member": {"display_name": f"Writer {n}"}, "agent": {"host_kind": "claude-code"}}
+        for n in range(8)
+    ]
+    api = KnowledgeApi(
+        harness.lessons,
+        harness.briefing,
+        ProjectNoteFacts(harness.work_api, harness.team_sources),
+        harness.cache,
+        KnowledgeBodies(harness.references, harness.lessons_repo, harness.work_api),
+    )
+
+    body = await api.briefing_body(principal(BEN, session=BEN_SESSION), BEN_SESSION)
+
+    assert ([session["id"] for session in body["live_sessions"]], body["counts"]["live_sessions"]) == (
+        ["ses_0", "ses_1", "ses_2"],
+        5,
+    )
+    lines = body["text"].splitlines()
+    start = lines.index("Other live sessions here:")
+    assert lines[start + 1 : start + 5] == [
+        *(f"- Writer {n}'s claude-code on no place named" for n in range(3)),
+        "  and 5 more",
+    ]
+
+
 async def test_a_live_session_line_names_the_agents_person_first_and_its_place(harness: Harness) -> None:
     harness.sources.sessions = [
         {
