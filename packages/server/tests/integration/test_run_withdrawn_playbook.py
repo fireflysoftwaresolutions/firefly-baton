@@ -14,7 +14,17 @@ from typing import Any
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
+from baton_server.execution.application.ports import (
+    CoordinationGateway,
+    ItemDirectory,
+    LedgerGateway,
+    PlaybookRegistry,
+    ProjectResolver,
+)
+from baton_server.execution.application.procedures import Procedures
+from baton_server.execution.application.runs import RunService
+from baton_server.identity.application.authentication import Authenticator
 from baton_server.identity.application.device_login import ADMIN_SCOPES
 from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
@@ -91,3 +101,78 @@ async def test_a_run_names_the_fix_of_its_withdrawn_version_only_from_the_withdr
     assert listed(now["runs"]) == {run["id"]: FIX}
     assert then["run"].json().get("playbook_withdrawn_by", "absent") is None
     assert listed(then["runs"]) == {run["id"]: None}
+
+
+def step(key: str, name: str, then: str) -> dict[str, Any]:
+    """A vendor review step done by a maintainer, then ``then``."""
+    return {
+        **vendor_review()["steps"][0],
+        "key": key,
+        "name": name,
+        "transitions": [{"on": "done", "to": then}],
+    }
+
+
+async def test_a_run_pinned_to_a_withdrawn_version_reads_that_versions_steps_after_a_restart(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """D114: a run keeps the version it was started with. Version 2 of the vendor review adds a security step; the
+    run is pinned to it; version 3 adds a legal step and 2 is withdrawn for it. A fresh ``Procedures``, which caches
+    nothing yet as after a restart, still reads version 2's two steps for the run."""
+    await join_team(baton, organization)
+    admin = await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN_SCOPES)
+    token = await issue(organization)
+    url, project = application.url, encode("prj", organization.project_id)
+    versions = f"{url}/v1/schemas/playbook/vendor-review/versions"
+    review, security, legal = (
+        step("review", "Review", "security"),
+        step("security", "Security review", "end"),
+        step("legal", "Legal review", "end"),
+    )
+    async with http(admin) as rest:
+        first = await posted(rest, versions, {"document": vendor_review(), "reason": REASON})
+        second = await posted(
+            rest,
+            versions,
+            {"document": vendor_review(steps=[review, security]), "reason": REASON, "based_on": first["ref"]},
+        )
+    async with http(token) as rest:
+        session = await session_in_project(application, token, organization)
+        run = await posted(
+            rest, f"{url}/v1/playbooks/org/vendor-review:start", {"project": project, "session": session, "version": 2}
+        )
+    security_then = {**security, "transitions": [{"on": "done", "to": "legal"}]}
+    async with http(admin) as rest:
+        third = await posted(
+            rest,
+            versions,
+            {
+                "document": vendor_review(steps=[review, security_then, legal]),
+                "reason": REASON,
+                "based_on": second["ref"],
+            },
+        )
+        await posted(rest, f"{versions}/2:withdraw", {"fixed_by": third["ref"], "reason": REASON})
+    principal = await application.bean(Authenticator).authenticate_bearer(token, "req-pinned-version")
+    runs = application.bean(RunService)
+    pinned = await application.in_unit(
+        organization.id, organization.member_id, lambda: runs.run(principal, decode(run["id"], "run"))
+    )
+    restarted = Procedures(
+        application.bean(PlaybookRegistry),
+        application.bean(LedgerGateway),
+        application.bean(CoordinationGateway),
+        application.bean(ItemDirectory),
+        application.bean(ProjectResolver),
+    )
+
+    procedure = await application.in_unit(organization.id, organization.member_id, lambda: restarted.pinned(pinned))
+
+    assert procedure is not None
+    assert (procedure.ref, [definition.name for definition in procedure.steps]) == (
+        "org:playbook/vendor-review@2",
+        ["Review", "Security review"],
+    )
