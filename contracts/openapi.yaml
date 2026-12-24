@@ -18074,6 +18074,8 @@ components:
           type: string
           enum: [request, decision, approval, mention, handoff, delegated_item, team_assignment, contention, break, session_ended,
             change_not_applied, notice, assignment, consulted, informed, lock_expiring]
+          description: 'contention is written from the next release (R6.5: the holder hears that someone met their
+            claim); v1 writes none, and clients show it when it comes'
         ref:
           type: string
           description: 'What the item is about, such as step:<stp_ id> for a run step''s approval. Two standing

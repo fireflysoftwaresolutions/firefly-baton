@@ -7302,7 +7302,10 @@ export interface components {
         InboxItem: {
             /** @example inb_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
-            /** @enum {string} */
+            /**
+             * @description contention is written from the next release (R6.5: the holder hears that someone met their claim); v1 writes none, and clients show it when it comes
+             * @enum {string}
+             */
             kind: "request" | "decision" | "approval" | "mention" | "handoff" | "delegated_item" | "team_assignment" | "contention" | "break" | "session_ended" | "change_not_applied" | "notice" | "assignment" | "consulted" | "informed" | "lock_expiring";
             /** @description What the item is about, such as step:<stp_ id> for a run step's approval. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either */
             ref: string;
