@@ -220,6 +220,39 @@ async def test_an_initiatives_report_reads_its_risks_as_they_were_and_not_before
     assert "did_not_exist_as_of" in not_yet.json()
 
 
+async def test_a_projects_reports_as_of_a_moment_before_it_existed_answer_that_it_did_not_exist_then(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """The field survey is registered after the moment: its project report, standup and who's working, as of the
+    moment, answer 404 with the moment's commit time instead of an empty report; read now, they answer."""
+    token = await issue(organization)
+    url = application.url
+    since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    async with http(token) as rest:
+        moment = (await rest.get(f"{url}/v1/reports/overview")).headers["Baton-Journal-Position"]
+        field = await sent(
+            rest,
+            f"{url}/v1/projects",
+            {
+                "key": f"{organization.slug}/field-survey",
+                "name": "Field survey",
+                "team": encode("team", organization.team_id),
+            },
+        )
+        reads = {
+            "project": (f"{url}/v1/reports/project", {"project": field["id"], "days": 7}),
+            "standup": (f"{url}/v1/reports/standup", {"project": field["id"], "since": since}),
+            "who": (f"{url}/v1/reports/who", {"project": field["id"]}),
+        }
+        then = {name: await rest.get(path, params={**query, "as_of": moment}) for name, (path, query) in reads.items()}
+        now = {name: await rest.get(path, params=query) for name, (path, query) in reads.items()}
+    assert {name: answer.status_code for name, answer in now.items()} == {"project": 200, "standup": 200, "who": 200}
+    assert {name: answer.status_code for name, answer in then.items()} == {"project": 404, "standup": 404, "who": 404}
+    assert all("did_not_exist_as_of" in answer.json() for answer in then.values()), [a.text for a in then.values()]
+
+
 async def session_at(running: Running, token: str, org: Organization, folder: str) -> str:
     """A Claude Code session of the token's person in the study's project, working in a folder of its source."""
     principal = await running.bean(Authenticator).authenticate_bearer(token, "req-note-as-of")
