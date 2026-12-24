@@ -53,7 +53,7 @@ AC-48	named	Queries by path match by overlap
 AC-49	open	Retention removes the oldest and the rest still verifies
 AC-50	open	Live events arrive and survive a reconnect
 AC-51	named	[e2e] An agent learns of its grant at its next hook call
-AC-52	open	The MCP server offers the tools and the briefing
+AC-52	named	The MCP server offers the tools and the briefing
 AC-53	named	[e2e] MCP and REST give the same conflict answer
 AC-54	named	An MCP client without a token is told how to authenticate
 AC-55	named	A retried claim with the same key changes nothing
