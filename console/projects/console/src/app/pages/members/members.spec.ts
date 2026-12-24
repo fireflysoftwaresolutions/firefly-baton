@@ -116,6 +116,18 @@ describe('MembersPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  it('shows a member who is not an admin her own team’s people only, read-only, with no action column', async () => {
+    const payments = {id: 'team_payments', name: 'Payments', archived: false, version: 1, members: ['mbr_lea', 'mbr_ana', 'mbr_ben', 'mbr_tom'].map((id) => ({member: {id, display_name: id}, role: 'member' as const}))} as Team;
+    const ledger = {id: 'team_ledger', name: 'Ledger', archived: false, version: 1, members: [{member: {id: 'mbr_cara', display_name: 'Cara Lind'}, role: 'lead' as const}]} as Team;
+    const element = await render('member', [payments, ledger], [person('mbr_ben', 'Ben Okafor', 'member'), person('mbr_tom', 'Tom Nguyen', 'member'), person('mbr_cara', 'Cara Lind', 'member')]);
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('The Payments team has 4 members.');
+    const names = [...element.querySelectorAll('.org-members .row-item .cell:first-child')].map((cell) => visibleText(cell));
+    expect(names.map((name) => name.replace(/^[A-Z]{2} /, ''))).toEqual(['Ana Ruiz', 'Ben Okafor', 'Lea Park (you)', 'Tom Nguyen']);
+    expect(element.querySelector('.org-members.with-actions')).toBeNull();
+    expect(element.querySelectorAll('.org-members .row-item .cell.end')).toHaveLength(0);
+    expect(element.querySelector('.org-members .row-head')!.children).toHaveLength(5);
+  });
+
   it('shows a member who is not an admin no way to invite', async () => {
     const element = await render('member');
     expect(element.querySelector('.org-members')).not.toBeNull();
@@ -127,6 +139,8 @@ describe('MembersPage', () => {
     const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
     const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
     const machine = (id: string, owner: typeof lea): Device => ({id, member: owner, kind: 'local', name: id, platform: 'macos', status: 'active', created_at: '2026-11-02T09:00:00Z', version: 1});
+    // Lea and Ana share the Payments team, so a member sees Ana's row, with her devices and agents unseen.
+    const sharedTeam = {id: 'team_payments', name: 'Payments', archived: false, version: 1, members: [{member: lea, role: 'lead'}, {member: ana, role: 'member'}]} as Team;
     const agentOf = (id: string, owner: typeof lea, on: Device): Agent => ({id, member: owner, host_kind: 'claude_code', label: 'Claude Code', device: {id: on.id, name: on.name, kind: on.kind}, capabilities: [], version: 1});
     const leaMbp = machine('lea-mbp', lea);
     const anaMbp = machine('ana-mbp', ana);
@@ -142,7 +156,7 @@ describe('MembersPage', () => {
 
     it('leaves another person’s devices and agents and working now empty for a member, who is given only her own (D703)', async () => {
       // As the server answers a member: her own devices and agents, nobody else's.
-      const element = await render('member', [], [], undefined, {'/v1/devices': [leaMbp], '/v1/agents': [agentOf('agt_lea', lea, leaMbp)]});
+      const element = await render('member', [sharedTeam], [], undefined, {'/v1/devices': [leaMbp], '/v1/agents': [agentOf('agt_lea', lea, leaMbp)]});
       expect(cellsOf(element, 'Lea Park')).toEqual(['1 device, 1 agent', 'none']);
       expect(cellsOf(element, 'Ana Ruiz')).toEqual(['', '']);
       await expectNoAxeViolations(element);
@@ -157,7 +171,7 @@ describe('MembersPage', () => {
     it('shows no label without a value on a phone: another person’s empty cells are left out for a member', async () => {
       await page.viewport(390, 844);
       try {
-        const element = await render('member', [], [], undefined, {'/v1/devices': [leaMbp], '/v1/agents': [agentOf('agt_lea', lea, leaMbp)]});
+        const element = await render('member', [sharedTeam], [], undefined, {'/v1/devices': [leaMbp], '/v1/agents': [agentOf('agt_lea', lea, leaMbp)]});
         const shown = (name: string) => {
           const row = [...element.querySelectorAll('.org-members .row-item')].find((one) => one.querySelector('.cell bdi')?.textContent === name)!;
           return [...row.querySelectorAll<HTMLElement>('.cell[data-label]')].filter((cell) => cell.checkVisibility()).map((cell) => cell.dataset['label']);

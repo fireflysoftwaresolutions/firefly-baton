@@ -3,7 +3,9 @@
    role, teams, and the machines and agents that act for them; import placeholders and erased members after them.
    Role tokens and the --space-* scale only. */
 :host{display:block}
-.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) minmax(0,0.8fr) 5.5rem;--cols-phone:minmax(0,1fr) auto}
+.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) minmax(0,0.8fr);--cols-phone:minmax(0,1fr) auto}
+/* Only an admin acts on people: the action column is theirs alone. */
+.org-members.with-actions{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) minmax(0,0.8fr) 5.5rem}
 /* The longest of a person's labels on a phone, "Devices and agents", sets the one label column of every row. */
 .org-members{--label-width:7.5rem}
 /* Rows with and without their More button keep one height. */

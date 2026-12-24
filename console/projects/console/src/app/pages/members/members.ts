@@ -35,6 +35,7 @@ import {
   memberAgents,
   memberTeams,
   membersContext,
+  teamsContext,
   mergeLines,
   mergeToast,
   placeholderLine,
@@ -106,17 +107,23 @@ export class MembersPage {
    * "none", which would say something false, and a phone leaves them out rather than show a label with no value.
    */
   protected readonly unseen = (member: Member) => !this.overseer() && member.id !== this.readerId();
-  /** People in name order: everyone active, and for admins also those removed. */
-  protected readonly people = computed(() =>
-    (this.members() ?? [])
+  /** The reader's own teams: a member who oversees nothing reads only their people (console.md, People). */
+  private readonly readerTeams = computed(() => this.teams().filter((team) => !team.archived && (team.members ?? []).some((one) => one.member.id === this.readerId())));
+  private readonly scoped = computed(() => !this.overseer());
+  /** People in name order: everyone active, and for admins also those removed; a member's own teams' people only. */
+  protected readonly people = computed(() => {
+    const mates = new Set(this.readerTeams().flatMap((team) => (team.members ?? []).map((one) => one.member.id)));
+    return (this.members() ?? [])
       .filter((member) => member.kind === 'person' && (member.status === 'active' || (this.admin() && member.status === 'deactivated')))
-      .sort((a, b) => a.display_name.localeCompare(b.display_name)),
-  );
+      .filter((member) => !this.scoped() || mates.has(member.id) || member.id === this.readerId())
+      .sort((a, b) => a.display_name.localeCompare(b.display_name));
+  });
   protected readonly placeholders = computed(() => (this.members() ?? []).filter((member) => member.kind === 'placeholder' && member.status === 'active'));
   protected readonly erased = computed(() => (this.members() ?? []).filter((member) => member.status === 'erased'));
   protected readonly context = computed(() => {
     if (this.failure() && !this.members()) return 'baton could not load the members';
     if (!this.members()) return 'Loading the members…';
+    if (this.scoped()) return teamsContext(this.readerTeams(), this.people().length);
     return membersContext(this.organization(), this.members() ?? []);
   });
   protected readonly successors = computed(() =>

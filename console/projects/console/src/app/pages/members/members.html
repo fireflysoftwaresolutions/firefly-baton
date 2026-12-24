@@ -16,7 +16,7 @@
   </section>
 } @else {
   <section class="card list org-members" [class.with-actions]="admin()" [attr.aria-label]="'Members of ' + organization()">
-    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span>Working now</span><span></span></div>
+    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span>Working now</span>@if (admin()) {<span></span>}</div>
     <div class="row-list lined" btRows>
       @for (member of people(); track member.id) {
         <div class="row-item" [class.is-read]="member.status !== 'active'">
@@ -42,11 +42,13 @@
             <span class="trunc" [attr.data-tip]="agentNamesOf(member) || null">{{ devicesOf(member) }}@if (agentNamesOf(member); as names) {<span class="vh">: {{ names }}</span>}</span>
           </span>
           <span class="cell" data-label="Working now" [class.unseen]="unseen(member)" [class.quiet]="workingOf(member) === 'none'"><span class="trunc">{{ workingOf(member) }}</span></span>
-          <span class="cell end">
-            @if (admin() && member.status === 'active' && member.id !== readerId()) {
-              <button type="button" class="btn quiet icon reveal" popovertarget="member-menu" [attr.aria-label]="'More for ' + member.display_name" data-tip="More" (click)="openMenu(member, $event)"><bt-icon name="ellipsis" /></button>
-            }
-          </span>
+          @if (admin()) {
+            <span class="cell end">
+              @if (member.status === 'active' && member.id !== readerId()) {
+                <button type="button" class="btn quiet icon reveal" popovertarget="member-menu" [attr.aria-label]="'More for ' + member.display_name" data-tip="More" (click)="openMenu(member, $event)"><bt-icon name="ellipsis" /></button>
+              }
+            </span>
+          }
         </div>
       }
       @if (admin()) {

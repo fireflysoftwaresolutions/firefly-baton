@@ -54,10 +54,13 @@ test.describe('Members', () => {
     await expect(page.locator('.org-members')).not.toContainText('ana@old-mac');
   });
 
-  test('lists the organization’s people read-only for someone who is not an admin', async ({page, world, consoleErrors}) => {
+  test('lists a member’s own team read-only for someone who is not an admin, with no action column', async ({page, world, consoleErrors}) => {
     await world('full', 'ben');
     await signIn(page, '/org/people');
-    await expect(page.locator('.page-head .context')).toHaveText('8 people in Acme');
+    // Ben is in the Payments team only: People shows its four people, never Cara's Ledger team (console.md, People).
+    await expect(page.locator('.page-head .context')).toHaveText('The Payments team has 4 members.');
+    await expect(page.locator('.org-members .row-item').filter({hasText: 'Cara Lind'})).toHaveCount(0);
+    await expect(page.locator('.org-members .row-item')).toHaveCount(4);
     const ben = page.locator('.org-members .row-item').filter({hasText: 'Ben Okafor'});
     await expect(ben).toContainText('(you)');
     // Ben is given only his own devices and agents (D703): his row counts them, anyone else's two cells stay empty.

@@ -1,4 +1,4 @@
-import {agentListName, agentName, chatName, isDirect, isDirectSession, claimPattern, count, defaultDestinations, firstName, isCodingSession, listOf, possessive, sessionBound, type Agent, type AgentRef, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
+import {agentListName, agentName, chatName, isDirect, isDirectSession, claimPattern, count, defaultDestinations, firstName, isCodingSession, listOf, possessive, sessionBound, teamName, type Agent, type AgentRef, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
 
 const ROLES: Record<Member['org_role'], string> = {admin: 'Admin', auditor: 'Auditor', member: 'Member'};
 
@@ -36,6 +36,16 @@ export function teamsOf(member: Member, teams: readonly Team[]): string {
 export function membersContext(organization: string, members: readonly Member[]): string {
   const people = members.filter((member) => member.kind === 'person' && member.status === 'active').length;
   return `${count(people, 'person', 'people')} in ${organization}`;
+}
+
+/**
+ * A member's People, her own teams' people read-only (console.md, People, Not an admin): "The Payments team has 4
+ * members.", "Your 2 teams have 6 members.", or none.
+ */
+export function teamsContext(teams: readonly Pick<Team, 'name'>[], people: number): string {
+  if (!teams.length) return 'You are in no team yet';
+  if (teams.length === 1) return `The ${teamName(teams[0].name)} has ${count(people, 'member')}.`;
+  return `Your ${teams.length} teams have ${count(people, 'member')}.`;
 }
 
 /** The agents that act for a person: how many, and how many of them run in the cloud. */
