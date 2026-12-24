@@ -20,7 +20,9 @@ own, so a replica needs no backup.
 The [restore runbook](runbooks/restore.md) has every step. In short:
 
 1. Restore the base backup and replay the archived write-ahead log up to the moment you choose.
-2. Apply again every member erasure recorded since the backup, so erased data does not come back.
+2. Apply again every member erasure recorded after the moment you restored, so erased data does not come back: list
+   them with `deploy/postgres/erasures.sql` from a database that still holds the later journal, then run
+   `baton-server erasures reapply erasures.jsonl` on the restored one. It exits with `0` once none waits.
 3. Verify the journal and the state before anyone writes:
 
    ```bash

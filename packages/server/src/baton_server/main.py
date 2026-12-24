@@ -7,7 +7,8 @@ bootstrap --slug acme --name Acme --admin-issuer <issuer> --admin-subject <subje
 default team and the single-use admin binding that the subject's first console sign-in redeems; it refuses when an
 organization exists, unless ``--allow-additional`` says this deployment holds more than one. ``baton-server job ls``
 lists the scheduled jobs and ``baton-server job run <name>`` runs one once, in the server's configuration, with the
-scheduler off (:mod:`baton_server.shared.jobs_command`).
+scheduler off (:mod:`baton_server.shared.jobs_command`); ``baton-server erasures reapply <file>`` applies again, after a
+restore, the member erasures the restore lost (:mod:`baton_server.privacy.adapters.restore_command`).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from uvicorn.config import STARTUP_FAILURE
 from uvicorn.lifespan.on import LifespanOn
 
 from baton_server.app import BatonApplication, configuration_path, create_application
+from baton_server.privacy.adapters import restore_command
 from baton_server.shared import jobs_command
 
 APP = "baton_server.main:app"
@@ -174,6 +176,9 @@ def parser() -> argparse.ArgumentParser:
     jobs_command.add_arguments(
         commands.add_parser("job", help="list the scheduled jobs, or run one once in this server's configuration")
     )
+    restore_command.add_arguments(
+        commands.add_parser("erasures", help="after a restore, apply again the member erasures the restore lost")
+    )
     return root
 
 
@@ -226,6 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return asyncio.run(bootstrap(arguments))
     if arguments.command == "job":
         return jobs_command.command(arguments)
+    if arguments.command == "erasures":
+        return restore_command.command(arguments)
     return serve()
 
 

@@ -1,0 +1,226 @@
+"""Applying again, after a restore, an erasure the restore lost, on in-memory ports: what each member of the restored
+database needs, the erasure list ``deploy/postgres/erasures.sql`` writes, and what ``baton-server erasures reapply``
+prints and answers."""
+
+import argparse
+import contextlib
+import datetime as dt
+import io
+import json
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_server.privacy.adapters import restore_command
+from baton_server.privacy.application.restore import (
+    ErasureListError,
+    ErasureReapplication,
+    ListedErasure,
+    ReappliedErasure,
+    parse_erasures,
+)
+from baton_server.privacy.application.services import DataRequestService
+from baton_server.privacy.application.work import DataRequestWork, Outcome, Reapplied
+from baton_server.privacy.domain.requests import RequestKind, RequestState
+from baton_server.shared.kernel.principal import OrgRole
+from packages.server.tests.unit.privacy.fakes import ORG, MemberRow, World, member, person
+from packages.server.tests.unit.shared.clock import START
+
+ANA = person("ana")
+ADA = person("ada", role=OrgRole.ADMIN, stepped_up=START + dt.timedelta(minutes=10))
+RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
+
+
+@pytest.fixture
+def world() -> World:
+    return World()
+
+
+def work(world: World) -> DataRequestWork:
+    return DataRequestWork(
+        world.requests,
+        world.people,
+        world.profiles,
+        world.source_list(),
+        world.sweep,
+        world.notices,
+        world.journal,
+        world.clock,
+    )
+
+
+def service(world: World) -> DataRequestService:
+    return DataRequestService(world.requests, world.people, world.notices, world.journal, world.clock)
+
+
+async def test_a_deactivated_member_the_restore_brought_back_is_erased_in_the_jobs_order(world: World) -> None:
+    await service(world).ask(ANA, RequestKind.EXPORT, None, "for my records")
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    assert await work(world).reapply(ORG, member("ana")) is Reapplied.REAPPLIED
+
+    assert world.people.locked == [member("ana")]
+    assert world.people.erased == [member("ana")]
+    assert world.sweep.calls == [(member("ana"), "former member 1")]
+    assert world.store.texts, "her request's reason is a text she wrote"
+    assert all(text_id in world.store.erased for text_id in world.store.texts)
+    assert "data_request.completed" not in world.types(), "no erasure request of hers was restored"
+
+
+async def test_her_approved_erasure_request_the_restore_brought_back_completes(world: World) -> None:
+    request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
+    world.people.people[member("ana")] = MemberRow("deactivated")
+    await service(world).answer(ADA, request.id, approve=True, reason=None)
+
+    assert await work(world).reapply(ORG, member("ana")) is Reapplied.REAPPLIED
+
+    assert world.people.erased == [member("ana")]
+    assert world.requests.rows[request.id].state is RequestState.COMPLETED
+    assert world.types()[-1] == "data_request.completed"
+    assert await work(world).process(ORG, request.id) is Outcome.NOTHING
+    assert world.people.erased == [member("ana")], "the job finds her erasure done"
+
+
+async def test_a_request_still_to_be_answered_stays_open_for_the_admin(world: World) -> None:
+    request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    assert await work(world).reapply(ORG, member("ana")) is Reapplied.REAPPLIED
+
+    assert world.people.erased == [member("ana")]
+    assert world.requests.rows[request.id].state is RequestState.REQUESTED
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [("erased", Reapplied.ALREADY_ERASED), ("active", Reapplied.ACTIVE)],
+)
+async def test_an_erased_or_active_member_is_left_as_restored(world: World, status: str, outcome: Reapplied) -> None:
+    world.people.people[member("ana")] = MemberRow(status)
+
+    assert await work(world).reapply(ORG, member("ana")) is outcome
+
+    assert world.people.erased == []
+    assert world.sweep.calls == []
+
+
+async def test_a_member_the_restored_database_does_not_hold_needs_nothing(world: World) -> None:
+    assert await work(world).reapply(ORG, member("zoe")) is Reapplied.ABSENT
+    assert world.people.erased == []
+
+
+async def test_a_legal_hold_leaves_the_erasure_to_the_people_who_set_it(world: World) -> None:
+    world.people.people[member("ana")] = MemberRow("deactivated")
+    world.people.organization_row.legal_hold = True
+
+    assert await work(world).reapply(ORG, member("ana")) is Reapplied.HELD
+
+    assert world.people.erased == []
+
+
+def line(org: uuid.UUID, member_id: uuid.UUID, seq: int, recorded_at: str = "2026-12-22T09:00:00.000000Z") -> str:
+    return json.dumps({"org": str(org), "member": str(member_id), "seq": seq, "recorded_at": recorded_at})
+
+
+def test_the_list_is_read_in_each_organizations_journal_order_once_per_erasure() -> None:
+    other = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000000001")
+    lines = [line(ORG, member("ben"), 12), "", line(other, member("eve"), 3), line(ORG, member("ana"), 7)]
+
+    listed = parse_erasures([*lines, lines[0]])
+
+    assert [(item.org_id, item.seq, item.member_id) for item in listed] == sorted(
+        [(other, 3, member("eve")), (ORG, 7, member("ana")), (ORG, 12, member("ben"))]
+    )
+    assert listed[0].recorded_at == RECORDED
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not json",
+        "[1, 2]",
+        json.dumps({"org": str(ORG), "seq": 1, "recorded_at": "2026-12-22T09:00:00Z"}),
+        json.dumps({"org": "acme", "member": str(member("ana")), "seq": 1, "recorded_at": "2026-12-22T09:00:00Z"}),
+        json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": 0, "recorded_at": "2026-12-22T09:00:00Z"}),
+        json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": True, "recorded_at": "2026-12-22T09:00:00Z"}),
+        json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": 1, "recorded_at": "2026-12-22T09:00:00"}),
+    ],
+)
+def test_a_line_that_is_not_an_erasure_is_refused_by_its_number(bad: str) -> None:
+    with pytest.raises(ErasureListError, match=r"^line 2 "):
+        parse_erasures([line(ORG, member("ben"), 12), bad])
+
+
+class CannedReapplication:
+    def __init__(self, outcomes: dict[uuid.UUID, Reapplied]) -> None:
+        self.outcomes = outcomes
+        self.given: list[ListedErasure] = []
+
+    async def reapply(self, erasures: Sequence[ListedErasure]) -> list[ReappliedErasure]:
+        self.given = list(erasures)
+        return [ReappliedErasure(item, self.outcomes[item.member_id]) for item in erasures]
+
+
+class CannedBeans:
+    def __init__(self, reapplication: CannedReapplication) -> None:
+        self.reapplication = reapplication
+
+    def get_bean(self, bean_type: type[Any]) -> Any:
+        assert bean_type is ErasureReapplication
+        return self.reapplication
+
+
+def run(tmp_path: Path, lines: list[str], outcomes: dict[uuid.UUID, Reapplied]) -> tuple[int, str, str, list[Any]]:
+    listing = tmp_path / "erasures.jsonl"
+    listing.write_text("".join(f"{item}\n" for item in lines), encoding="utf-8")
+    reapplication = CannedReapplication(outcomes)
+
+    @contextlib.asynccontextmanager
+    async def start() -> AsyncIterator[CannedBeans]:
+        yield CannedBeans(reapplication)
+
+    out, err = io.StringIO(), io.StringIO()
+    code = restore_command.command(argparse.Namespace(file=str(listing)), start=start, out=out, err=err)
+    return code, out.getvalue(), err.getvalue(), reapplication.given
+
+
+def test_the_command_prints_each_erasure_by_its_ids_and_exits_0_when_nothing_waits(tmp_path: Path) -> None:
+    lines = [line(ORG, member("ana"), 7), line(ORG, member("ben"), 12)]
+
+    code, out, err, given = run(
+        tmp_path, lines, {member("ana"): Reapplied.REAPPLIED, member("ben"): Reapplied.ALREADY_ERASED}
+    )
+
+    assert (code, err) == (0, "")
+    assert [item.seq for item in given] == [7, 12]
+    assert out.splitlines() == [
+        f"re-applied: member {encode('mbr', member('ana'))} of organization {encode('org', ORG)} "
+        "(journal entry 7, recorded 2026-12-22T09:00:00.000000Z)",
+        f"already erased: member {encode('mbr', member('ben'))} of organization {encode('org', ORG)} "
+        "(journal entry 12, recorded 2026-12-22T09:00:00.000000Z)",
+        "2 erasures: 1 re-applied, 1 already erased",
+    ]
+
+
+@pytest.mark.parametrize("outcome", [Reapplied.ACTIVE, Reapplied.HELD, Reapplied.FAILED])
+def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_path: Path, outcome: Reapplied) -> None:
+    lines = [line(ORG, member("ana"), 7), line(ORG, member("ben"), 12)]
+
+    code, out, _, _ = run(tmp_path, lines, {member("ana"): Reapplied.ABSENT, member("ben"): outcome})
+
+    assert code == 1
+    waiting = out.splitlines()[1]
+    assert waiting.startswith(f"{outcome.value}: member {encode('mbr', member('ben'))}")
+    assert "run this command again" in waiting
+    assert out.splitlines()[-1] == f"2 erasures: 1 absent, 1 {outcome.value}"
+
+
+def test_the_command_refuses_a_list_it_cannot_read_and_starts_nothing(tmp_path: Path) -> None:
+    code, out, err, given = run(tmp_path, [line(ORG, member("ana"), 7), "{"], {})
+
+    assert (code, out, given) == (2, "", [])
+    assert "line 2 is not an erasure" in err
