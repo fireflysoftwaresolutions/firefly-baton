@@ -13917,7 +13917,8 @@ components:
         did_not_exist_as_of. Today''s permissions decide what the past shows; others'' sessions ended over 24 hours
         before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep
         (heartbeat times, a session''s lease end) are null in an as_of answer. A time names its moment in UTC; one
-        outside the years 1 to 9999 in UTC answers 422 validation.'
+        outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet
+        answers 422 validation at /query/as_of before it reads anything, never the present state.'
     MinPosition:
       name: Baton-Min-Position
       in: header
