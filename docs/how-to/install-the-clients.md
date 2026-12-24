@@ -1,7 +1,7 @@
 # Install the clients on macOS, Windows, and Linux
 
 This guide gets the `baton` command, and with it the hooks for Claude Code, Codex, and git, onto a computer, so that
-you and your coding agents work with baton from it. Chat apps need nothing installed: see
+you and your agents on that computer work with baton. Chat apps need nothing installed: see
 [Connect Claude](../connect-claude.md) and [Connect ChatGPT](../connect-chatgpt.md).
 
 ## Before you begin

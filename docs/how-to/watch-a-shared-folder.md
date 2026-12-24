@@ -1,6 +1,6 @@
 # Watch a shared folder
 
-This guide shows a person how to have baton record the edits they save in a folder that is not git, such as a
+This guide shows a person how to have baton record the edits they save in a shared folder, such as a
 SharePoint, OneDrive, or Google Drive folder synced to their computer, and warn them when a file they save is
 someone else's claim. The `baton watch` companion records and warns; it never blocks, changes, or reverts a file.
 

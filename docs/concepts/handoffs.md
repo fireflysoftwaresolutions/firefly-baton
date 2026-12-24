@@ -45,22 +45,23 @@ Lea accepts in, or to Claude Code when she accepts in the console.
 
 The receiver can name one of their live sessions in the project, which then gets every claim, or park every claim for
 a later session. Otherwise baton chooses among the receiver's live sessions in the project, the most recently active
-first:
+first. In these rules, a program on the Claude Agent SDK or the OpenAI Agents SDK counts as a Claude Code or Codex
+session:
 
 - **Everything but files of a git repository,** such as documents, datasets, folder paths, and questions, goes to
   the first of:
   1. The receiver's latest chat or Cowork session working in their source, when the handoff carries no files of a
      git repository and its documents, datasets, and folder paths all belong to one source. Questions belong to no
      source and go with them.
-  2. The session that accepts, when it is an agent session (a coding session, a chat, or Cowork).
-  3. The receiver's latest coding session.
+  2. The session that accepts, when it is an agent session (Claude Code, Codex, a chat, or Cowork).
+  3. The receiver's latest Claude Code or Codex session.
   4. The receiver's latest chat or Cowork session.
 - **Files of a git repository** go to the first of:
-  1. The session that accepts, when it is a coding session (Claude Code, Codex, or an SDK runner).
-  2. The receiver's latest coding session.
+  1. The session that accepts, when it is a Claude Code or Codex session.
+  2. The receiver's latest Claude Code or Codex session.
 - **With no fitting session,** the claims **park**: reserved for the receiver's next session in the project, which
-  adopts them when it starts. A coding session adopts the files of its own repository and every other claim; a chat
-  or Cowork session adopts every claim but files of a git repository. Nobody else can claim a parked part. A parked
+  adopts them when it starts. A Claude Code or Codex session adopts the files of its own repository and every other
+  claim; a chat or Cowork session adopts every claim but files of a git repository. Nobody else can claim a parked part. A parked
   claim lapses after the project's maximum hold, and the next one in line gets the part.
 
 Accepting in the console, or with the `baton` command outside an agent, is not accepting in an agent session, so the

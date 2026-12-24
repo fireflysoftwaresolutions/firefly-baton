@@ -249,7 +249,7 @@ baton login --url https://baton.example.org
 
 uv brings its own Python. To move to the next release, run the same command again with `--force` after `install`;
 `uv tool upgrade` keeps the version the file pinned. To import a devkit handoff repository, install
-`"firefly-baton-cli[devkit]"` instead. To watch a folder that is not git, such as a synced SharePoint, OneDrive or
+`"firefly-baton-cli[devkit]"` instead. To watch a shared folder, such as a synced SharePoint, OneDrive or
 Google Drive folder, install `"firefly-baton-cli[watch]"` (both extras: `"firefly-baton-cli[devkit,watch]"`); the
 Homebrew formula includes it. If the shell then says `baton: command not found`
 (PowerShell: `baton is not recognized`), run `uv tool update-shell` and open a new terminal. These commands install

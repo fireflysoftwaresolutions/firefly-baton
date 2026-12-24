@@ -47,7 +47,7 @@ The hook files never change with a version: their command text stays the same (A
 | Message | Fix |
 | --- | --- |
 | `… is not a firefly-baton checkout …` (exit 2) | Run it inside the checkout, or pass the repository root as its argument |
-| `version '…' is not CalVer YY.MM.PATCH` | Set the CLI's version with `dev calver --next`, then build again |
+| `version '…' is not CalVer YY.MM.PATCH` | Set the release version with `uv run python tools/release_version.py set 26.12.0` (your version), then build again |
 | `… differs from the portable skill …` or `… the CLI's version gives …` | Run the build |
 | `… differs from the JSON in contracts/packaging.md …` | Copy the contract's entry; a change to the hooks starts in the contract |
 | `… does not match its schema at …` | Fix the field it names; the check's schemas follow each host's manifest reference |

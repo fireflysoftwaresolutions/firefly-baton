@@ -5,9 +5,10 @@ work, how people ask for and give out work, and who may change each of those dec
 
 ## A plan holds the work for one goal
 
-A plan is a Markdown document with an owner: a plan, a spec, a spike, a bug fix, a decision record, or a document.
-Plans of the first four kinds hold work: each work item and each playbook run belongs to at most one plan. A plan
-also has settings, versioned apart from its text, so changing them never touches the text's approval:
+A plan is a Markdown document with an owner: a plan, a spec, a decision record, a document, a spike, or a bug fix.
+Plans, specs, spikes, and bug fixes hold work: each work item and each playbook run belongs to at most one of them.
+Decision records and documents hold none. A plan also has settings, versioned apart from its text, so changing them
+never touches the text's approval:
 
 - **Open to take:** whether anyone in the project may take its unassigned work without asking.
 - **Default accountable:** who answers for a new step when nobody else is named.

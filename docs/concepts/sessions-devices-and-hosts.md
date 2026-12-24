@@ -49,12 +49,12 @@ branch), its host, its device, and the claims it holds.
 | --- | --- |
 | Active | The session acted recently |
 | Idle | The session is alive but has not acted for a while |
-| Stale | No sign of life: 90 seconds without a heartbeat for a coding session, 10 minutes without a call for a chat |
+| Stale | No sign of life: 90 seconds without a heartbeat for a Claude Code or Codex session, 10 minutes without a call for a chat |
 | Ended | The host ended it, the person or an admin ended it, or its device was revoked |
 
 A session's start brings a **briefing** of at most 2,000 characters: the handoffs waiting for the person, their
-items, items locked by others, who else works there, and the lessons the project's agents follow. Inside one coding
-session, parallel subagents work in **lanes**, whose claims never conflict with each other.
+items, items locked by others, who else works there, and the lessons the project's agents follow. Inside one Claude
+Code or Codex session, parallel subagents work in **lanes**, whose claims never conflict with each other.
 
 An agent can read the briefing again later (`baton_briefing`, or `GET /v1/sessions/{id}/briefing`). That read
 shows the work as it is now: a past moment does not apply to it, and a request with `as_of` answers `422`. It leaves
