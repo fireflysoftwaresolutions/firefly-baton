@@ -141,7 +141,6 @@ function chatLine(session: Session, facts: AcceptFacts, code: readonly Claim[], 
   if (!other.length) {
     return `When you accept, your ${chat} holds ${claimList(code)} while you use it. They end 10 minutes after the chat’s last call to baton${codeEnds}${then}.`;
   }
-  const otherEnds = ends.other ? `: at ${ends.other} unless you use it again` : '';
   if (!code.length) {
     // In the reader's words, never tokens or calls: how long it holds them, and that working on them keeps them.
     const them = other.length === 1 ? 'it' : 'them';

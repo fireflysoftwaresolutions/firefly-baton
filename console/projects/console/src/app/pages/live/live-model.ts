@@ -172,13 +172,6 @@ export interface ReaderConflict {
   readonly until: string | null;
 }
 
-/** "Your Claude Code session on lea-mbp asked for X. Ben Okafor holds it, as part of src/**\/*.sql, until 11:10." */
-export function conflictRow(conflict: ReaderConflict): string {
-  const held = conflict.heldAs && conflict.heldAs !== conflict.asked ? `, as part of ${conflict.heldAs},` : '';
-  const until = conflict.until ? ` until ${conflict.until}` : '';
-  return `${conflict.whose} asked for ${conflict.asked}. ${conflict.holder} holds it${held}${until}.`.replace(',.', '.');
-}
-
 interface ContextInput {
   readonly rows: readonly SessionRow[];
   readonly people: readonly PersonGroup[];

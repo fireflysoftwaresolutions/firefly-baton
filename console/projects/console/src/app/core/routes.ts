@@ -26,11 +26,6 @@ export const workLink = (key: string, view?: 'list' | 'plans' | 'milestones') =>
 export const settingsLink = (key: string, page?: 'members' | 'sources' | 'claim-rules' | 'lessons') =>
   page ? projectLink(key, 'settings', page) : projectLink(key, 'settings');
 
-/** The address of a work type or a playbook in the organization's Work types. */
-export const workTypeLink = (key: string) => ['/org/work-types', key];
-export const playbookLink = (namespace: string, name: string) => ['/org/work-types/playbooks', namespace, name];
-export const teamLink = (id: string) => ['/org/teams', id];
-
 /** The same page of another project: `/projects/acme/eu-fee-launch/live/in-use` becomes Payments' Live, In use. */
 export function sameModuleIn(url: string, key: string): string[] | null {
   const path = url.split(/[?#]/)[0];

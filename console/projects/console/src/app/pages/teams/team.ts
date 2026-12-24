@@ -1,5 +1,5 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
-import {Router, RouterLink} from '@angular/router';
+import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {AgentMark, Avatar, Banner, Icon, PageHeader, Rows, Sheet, Skeleton, StateChip, agentListName, chipFor, listOf, type Team, type TeamView, type Trail} from 'baton-ui';
 import {BatonApi, toApiError} from '../../core/api';
@@ -139,7 +139,6 @@ export class TeamPage {
   private readonly api = inject(BatonApi);
   private readonly projects = inject(Projects);
   private readonly session = inject(ConsoleSession);
-  private readonly router = inject(Router);
   protected readonly view = signal<TeamView | null>(null);
   protected readonly failure = signal<number | null>(null);
   protected readonly open = signal<Row | null>(null);

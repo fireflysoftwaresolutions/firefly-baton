@@ -187,5 +187,3 @@ export class HostBridge {
     this.transport.post({jsonrpc: '2.0', id, error: {code: -32601, message: 'Method not found'}});
   }
 }
-
-export const HOST_BRIDGE = new InjectionToken<HostBridge>('HOST_BRIDGE');

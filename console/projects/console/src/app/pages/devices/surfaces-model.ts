@@ -61,13 +61,6 @@ export const SURFACES: readonly SurfaceRow[] = [
 /** The example the page gives while every surface is on. */
 const EXAMPLE = SURFACES[1];
 
-/** The setting the page's three option cards offer, in their order; the first is the default. */
-export const SETTINGS: readonly {readonly setting: ContactSetting; readonly name: string; readonly default: boolean}[] = [
-  {setting: 'nobody', name: 'The console', default: true},
-  {setting: 'admins', name: 'Admins, by name', default: false},
-  {setting: 'text', name: 'A contact you write', default: false},
-];
-
 export const CONTACT_LIMIT = 200;
 /** The admins the setting admins names at most (EC-157). */
 export const NAMED_ADMINS = 3;

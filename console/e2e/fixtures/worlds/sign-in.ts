@@ -212,4 +212,3 @@ export function previewOf(world: SignInWorld, days: number): SignInPolicyPreview
   return {suspend_after_days: days, stopped_at_once: stopped.length, warned_at_once: warned.length, members: names.slice(0, 20)};
 }
 
-export const fixtureNow = NOW;

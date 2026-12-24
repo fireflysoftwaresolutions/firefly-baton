@@ -1,7 +1,5 @@
 import {count, parseMarkdown, type MdBlock, type MdInline, type Plan} from 'baton-ui';
 
-export const KIND_LABELS: Record<Plan['kind'], string> = {plan: 'Plan', spec: 'Spec', spike: 'Spike', bugfix: 'Bug fix', adr: 'ADR', doc: 'Doc'};
-
 /** The plan's state chip: its state, or Doc for a document, which has versions and no approval. */
 export function planChipState(plan: Pick<Plan, 'kind' | 'state'>): 'draft' | 'approved' | 'superseded' | 'doc' {
   return plan.kind === 'doc' || !plan.state ? 'doc' : plan.state;

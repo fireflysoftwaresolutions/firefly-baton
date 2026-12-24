@@ -8,7 +8,23 @@ import {BatonApi} from '../core/api';
 import {Projects} from '../core/projects';
 import {liveLink, projectLink} from '../core/routes';
 import {ConsoleNav} from '../shell/nav';
-import {hitLink} from '../shell/search-box';
+
+/** Where a search hit opens in the console, or null when v1 has no page for it. */
+function hitLink(hit: SearchHit, projectKey: string | null): string | null {
+  const [base, anchor] = hit.ref.split('#');
+  switch (hit.kind) {
+    case 'item':
+      return `/items/${encodeURIComponent(base)}`;
+    case 'plan':
+      return `/plans/${encodeURIComponent(base)}${anchor ? '#' + anchor : ''}`;
+    case 'comment':
+      return anchor && /^T-/.test(base) ? `/items/${encodeURIComponent(base)}#${anchor}` : null;
+    case 'note_section':
+      return projectKey ? `/projects/${projectKey}${anchor ? '#' + anchor : ''}` : null;
+    default:
+      return null;
+  }
+}
 
 const HIT_GROUP: Partial<Record<SearchHit['kind'], {readonly group: string; readonly word: string; readonly icon: IconName}>> = {
   item: {group: 'Work', word: 'work item', icon: 'list-checks'},

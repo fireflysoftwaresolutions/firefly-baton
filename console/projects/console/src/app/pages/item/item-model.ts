@@ -1,4 +1,4 @@
-import {absoluteTime, durationWords, firstName, type AccountingTime, type ChangelogEntry, type Criterion, type WorkItem} from 'baton-ui';
+import {absoluteTime, firstName, type AccountingTime, type ChangelogEntry, type Criterion, type WorkItem} from 'baton-ui';
 
 /** The sections of an item's description, in reading order, with their headings. */
 export const DESCRIPTION_SECTIONS: readonly {readonly key: keyof NonNullable<WorkItem['description']>; readonly heading: string}[] = [
@@ -144,5 +144,3 @@ export function changeWords(entry: Pick<ChangelogEntry, 'type' | 'change'>): str
 export function estimateText(minutes: number | null | undefined): string | null {
   return minutes ? minutesShort(minutes) : null;
 }
-
-export const describeDuration = (minutes: number) => durationWords(minutes * 60);

@@ -67,5 +67,4 @@
 }
 .wcard > footer{justify-content:space-between}
 .wcard > footer .due{display:inline-flex;align-items:center;gap:var(--space-1)}
-.work-list{--cols:minmax(0,2fr) 8.5rem minmax(0,1.6fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
 
