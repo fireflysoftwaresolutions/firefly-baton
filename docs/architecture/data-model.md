@@ -1793,6 +1793,7 @@ CREATE TABLE claims (
   granted_at         timestamptz,
   hold_until         timestamptz,                         -- session-bound: granted_at + max hold
   lease_end          timestamptz,                         -- member-bound and parked only (parked: accept time + max hold)
+  last_renewed_at    timestamptz,                         -- member-bound locks: the time the latest renewal counted lease_end from; null until the first renewal (0081)
   linked_branch      text,                                -- member-bound locks
   carried_by_handoff_id uuid,
   parked_from_handoff_id uuid,                            -- parked: the accepted handoff (FK in Handoffs and inbox)
@@ -1881,6 +1882,11 @@ CREATE INDEX claim_patterns_candidates_ix ON claim_patterns (org_id, source_id, 
 
 A parked claim keeps `state = 'granted'`, so `claims_scope_live_ix`, `claims_project_live_ix`, the candidate index
 and every `live(…)` test see it unchanged; only its holder (a member, no session) and its end (`lease_end`) differ.
+`last_renewed_at` is set to the database time of each renewal of a member-bound lock, the time its new `lease_end`
+counts from, and stays null for a lock never renewed and for every other claim; `claims_history` has the column
+too, so a work item read `as_of` shows its lock as it stood then (D887): the claim versions valid at the moment,
+found by the item's `item:` scope key on `claims_history_scope_ix`, since the history has no index on `item_id`,
+with the time remaining counted from that moment. No index reads claims by their last renewal.
 `claims_parked_due_ix` is kept apart from `claims_lock_due_ix` so each sweep reads only its own class, ordered by its
 due column like the other sweeps. `claims_parked_member_ix` serves the adoption read of every coding session start
 (one probe, usually no row); `claims_member_live_ix` would also serve it but walks every live claim of the member.
@@ -3776,7 +3782,9 @@ ADR 0016.
   validated after the commit, and builds no index (see the 0072 entry of the changelog). Revision 0079 takes no
   table lock: it replaces `baton_partition_bounds`, `baton_journal_ensure_partitions`, and
   `baton_history_apply_retention` with the same signatures, answers, and owners. Revision 0080 takes no table lock
-  either: it replaces `baton_history_apply_retention` again, with the same signature, answers, and owner.
+  either: it replaces `baton_history_apply_retention` again, with the same signature, answers, and owner. Revision 0081
+  locks `claims` and `claims_history` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries (every 50 ms, for at
+  most 30 seconds), then adds `claims.last_renewed_at` (nullable, in history too, so only the catalog changes).
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3877,6 +3885,17 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a work item lock's last renewal
+
+- **Added:** `claims.last_renewed_at` (`timestamptz`, null), in `claims_history` too: for a member-bound lock, the
+  time its latest renewal counted `lease_end` from; null until the first renewal and for every other claim. Revision
+  0081, expand only: only the catalog changes, no row is rewritten and no version ends; it locks `claims` and its
+  history in `ACCESS EXCLUSIVE` mode with `NOWAIT`, retried every 50 ms for at most 30 seconds. No index: nothing
+  reads claims by their last renewal. It backs the lock's `last_renewed_at` in openapi.yaml.
+- **Changed:** a work item read `as_of` shows its lock as it stood then (D887), from the claim versions valid at the
+  moment, found by the item's `item:` scope key on `claims_history_scope_ix` (0037); no new index. It showed no lock
+  before.
 
 ### 2026-12-24: history retention reads table partitions only
 
