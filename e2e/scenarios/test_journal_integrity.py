@@ -56,18 +56,24 @@ def test_an_altered_entry_breaks_the_chain_at_that_entry(acme: Acme, ana: Seat, 
     assert auditor.call("verifyJournal", body={"chain": chain}).expect(200).json()["verified"] is True
     assert offline.verify(before).verified is True  # the two verifiers agree on the untouched chain
 
-    target = next(line["entry"] for line in before[1:] if "entry" in line and line["entry"]["seq"] == TAMPERED_SEQ)
+    # The first entry from TAMPERED_SEQ that has a payload to alter (a claim.withdrawn has none).
+    target = next(
+        line["entry"]
+        for line in before[1:]
+        if "entry" in line and line["entry"]["seq"] >= TAMPERED_SEQ and line["entry"]["payload"]
+    )
+    seq = int(target["seq"])
     key = "outcome" if "outcome" in target["payload"] else next(iter(target["payload"]))
     original = target["payload"][key]
-    baton_database.alter_journal_payload(chain_id=target["chain"], seq=TAMPERED_SEQ, key=key, value="tampered")
+    baton_database.alter_journal_payload(chain_id=target["chain"], seq=seq, key=key, value="tampered")
     try:
         server = auditor.call("verifyJournal", body={"chain": chain}).expect(200).json()
         independent = offline.verify(export(acme, chain))
-        assert (server["verified"], server["failure"], server["at_seq"]) == (False, "altered", TAMPERED_SEQ)
-        assert (independent.verified, independent.failure, independent.at_seq) == (False, "altered", TAMPERED_SEQ)
+        assert (server["verified"], server["failure"], server["at_seq"]) == (False, "altered", seq)
+        assert (independent.verified, independent.failure, independent.at_seq) == (False, "altered", seq)
     finally:
         # The scenarios after this one share the organization: the entry gets its value back, so its chain verifies
         # and the state still agrees with the journal (the key is often the entry's ``after``, which jsonb puts
         # first, and ``baton verify state`` reads it).
-        baton_database.alter_journal_payload(chain_id=target["chain"], seq=TAMPERED_SEQ, key=key, value=original)
+        baton_database.alter_journal_payload(chain_id=target["chain"], seq=seq, key=key, value=original)
     assert auditor.call("verifyJournal", body={"chain": chain}).expect(200).json()["verified"] is True
