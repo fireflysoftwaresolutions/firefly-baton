@@ -161,6 +161,7 @@ export const DEVICES = {
   'ana-claude': {id: 'dev_claude_ana', name: 'Claude', kind: 'connector', platform: 'claude.ai'},
   'ben-xps': {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'Windows 11'},
   'ben-claude': {id: 'dev_claude_ben', name: 'Claude', kind: 'connector', platform: 'Claude Desktop'},
+  'ben-chatgpt': {id: 'dev_chatgpt_ben', name: 'ChatGPT', kind: 'connector', platform: 'chatgpt.com'},
   'cara-web': {id: 'dev_cara_web', name: 'cara-web', kind: 'cloud', platform: 'Linux'},
 } satisfies Record<string, DeviceRef>;
 
@@ -185,6 +186,7 @@ export const AGENTS = {
   'ana-codex': agentOn('ana', 'codex', DEVICES['ana-mbp'], 'Codex'),
   'ben-codex': agentOn('ben', 'codex', DEVICES['ben-xps'], 'Codex'),
   'ben-cowork': agentOn('ben', 'claude', DEVICES['ben-claude'], 'Claude Cowork'),
+  'ben-chatgpt': agentOn('ben', 'chatgpt', DEVICES['ben-chatgpt'], 'ChatGPT'),
   'cara-code': agentOn('cara', 'claude_code', DEVICES['cara-web'], 'Claude Code'),
 } satisfies Record<string, AgentRef & {member: AgentRef['member']; device: DeviceRef}>;
 export type AgentKey = keyof typeof AGENTS;
@@ -519,6 +521,21 @@ export function buildWorld(reader: Person = 'lea'): World {
       leaseMinutes: 58,
     },
     {id: 'ses_lea_study', who: 'lea', agent: 'lea-cowork', app: 'Claude Cowork', project: study, state: 'ended', branch: null, startedMinutesAgo: 120, lastSeenSecondsAgo: 5400},
+    // Ben's ChatGPT updated the fee model sheet and waits, so the study's people work in Claude Cowork and ChatGPT
+    // alike; his Claude Cowork is the latest chat he used, which a handoff to him picks first (R35.12).
+    {
+      id: 'ses_ben_sheet',
+      who: 'ben',
+      agent: 'ben-chatgpt',
+      project: study,
+      state: 'idle',
+      branch: null,
+      startedMinutesAgo: 34,
+      lastSeenSecondsAgo: 240,
+      activity: 'Update the EU volumes in the fee model',
+      place: place('src_pricing', 'documents', 'Pricing', {kind: 'document', label: 'Fee model.xlsx'}),
+      leaseMinutes: 52,
+    },
     {
       id: 'ses_ana_cc',
       who: 'ana',
@@ -596,6 +613,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {id: 'clm_ben_orders', session: 'ses_ben_cowork', patterns: [], mode: 'shared', leaseMinutes: 58, grantedMinutesAgo: 28, token: 82, connector: true, resource: {kind: 'dataset', dataset: {namespace: 'sales', name: 'orders', partition: [{key: 'region', value: 'EU'}]}, branches: '**'}},
     {id: 'clm_ben_fr', session: 'ses_ben_cowork', patterns: [], mode: 'intent', leaseMinutes: 58, grantedMinutesAgo: 20, token: 83, connector: true, resource: {kind: 'named', named: 'question:eu-fees-fr', branches: '**'}},
     {id: 'clm_ben_deck', session: 'ses_ben_cowork', patterns: [], mode: 'intent', leaseMinutes: 58, grantedMinutesAgo: 12, token: 84, connector: true, resource: {kind: 'doc', document: 'Pricing deck.pptx', uri: `${pricing}/Pricing deck.pptx`, branches: '**'}},
+    {id: 'clm_ben_sheet', session: 'ses_ben_sheet', patterns: [], mode: 'exclusive', leaseMinutes: 52, grantedMinutesAgo: 30, token: 85, reason: 'Update the EU volumes in the fee model.', connector: true, resource: {kind: 'doc', document: 'Fee model.xlsx', uri: `${pricing}/sheets/Fee model.xlsx`, branches: '**'}},
     {id: 'clm_lea_europe', session: 'ses_lea_study', patterns: [], mode: 'exclusive', leaseMinutes: 968, grantedMinutesAgo: 110, token: 79, reason: 'market sizing for Europe', carriedBy: 'hof_study', resource: {kind: 'doc_part', document: 'EU fee study.docx', uri: `${pricing}/EU fee study.docx`, part: {scheme: 'heading', path: ['Market sizing', 'Europe'], label: 'Market sizing/Europe'}, branches: '**'}},
     {id: 'clm_lea_question', session: 'ses_lea_study', patterns: [], mode: 'exclusive', leaseMinutes: 968, grantedMinutesAgo: 100, token: 80, carriedBy: 'hof_study', resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}},
     {id: 'clm_ana_api', session: 'ses_ana_cc', patterns: ['src/api/**'], mode: 'exclusive', leaseMinutes: 10, grantedMinutesAgo: 40, queueLength: 1, reason: 'refund refactor', token: 70, carriedBy: 'hof_refunds'},

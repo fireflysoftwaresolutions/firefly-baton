@@ -16,7 +16,7 @@ const device = (id: string, name: string, owner: Person, extra: Partial<Device> 
 });
 
 /**
- * Devices at the moment: 7 machines and 3 connectors, each person's own (R46.9); their ids match DEVICES in world.ts.
+ * Devices at the moment: 7 machines and 4 connectors, each person's own (R46.9); their ids match DEVICES in world.ts.
  * lea-studio and ana-studio have run only their owners' own CLI, so no agent runs on them.
  */
 export function buildDevices(): Device[] {
@@ -29,6 +29,7 @@ export function buildDevices(): Device[] {
     device('dev_claude_ana', 'Claude', 'ana', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-17T09:00:00Z'}),
     device('dev_ben_xps', 'ben-xps', 'ben', {platform: 'windows', os_version: '11'}),
     device('dev_claude_ben', 'Claude', 'ben', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'Claude Desktop', created_at: '2026-12-15T09:00:00Z'}),
+    device('dev_chatgpt_ben', 'ChatGPT', 'ben', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'chatgpt.com', created_at: '2026-12-16T09:00:00Z'}),
     device('dev_cara_web', 'cara-web', 'cara', {kind: 'cloud', platform: 'cloud', os_version: null}),
     device('dev_omar_mbp', 'omar-mbp', 'omar', {last_seen_at: '2026-12-19T09:00:00Z'}),
   ];
@@ -52,5 +53,6 @@ export function buildTokens(): Token[] {
     token('tok_ana_studio2', 'dev_ana_studio', 'session', ['read', 'claims'], 1),
     token('tok_ben_xps', 'dev_ben_xps', 'device', ['read', 'claims', 'work'], 80),
     token('tok_ben_claude', 'dev_claude_ben', 'connector', ['read', 'claims', 'handoffs', 'inbox'], 5),
+    token('tok_ben_chatgpt', 'dev_chatgpt_ben', 'connector', ['read', 'claims', 'work'], 5),
   ];
 }

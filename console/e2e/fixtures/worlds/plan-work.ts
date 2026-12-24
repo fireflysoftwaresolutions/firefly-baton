@@ -88,6 +88,7 @@ const CAN_DO: Record<AgentKey, {capabilities: string[]; capacity: number; create
   'ana-codex': {capabilities: ['code'], capacity: 3, created: '2026-11-20T09:10:00Z'},
   'ben-codex': {capabilities: ['code', 'data', 'review'], capacity: 3, created: '2026-11-02T09:10:00Z'},
   'ben-cowork': {capabilities: ['research', 'review'], capacity: 3, created: '2026-12-15T09:05:00Z'},
+  'ben-chatgpt': {capabilities: ['data', 'writing'], capacity: 3, created: '2026-12-16T09:05:00Z'},
   'cara-code': {capabilities: ['code'], capacity: 2, created: '2026-11-02T09:10:00Z'},
 };
 export const AGENTS = (Object.keys(WORLD_AGENTS) as AgentKey[]).map((key) => {

@@ -116,7 +116,7 @@ test.describe('Work board, teams and choosing an organization', () => {
     await signIn(page, '/org/teams');
     await page.getByRole('link', {name: 'Payments'}).click();
     await expect(page.getByRole('heading', {level: 1, name: 'Payments team'})).toBeVisible();
-    await expect(page.locator('.page-head .context')).toHaveText('Led by Lea Park; 4 people and 7 agents in its 3 projects');
+    await expect(page.locator('.page-head .context')).toHaveText('Led by Lea Park; 4 people and 8 agents in its 3 projects');
     await page.getByRole('button', {name: 'Ana Ruiz'}).click();
     const sheet = page.getByRole('dialog', {name: 'Ana Ruiz'});
     await expect(sheet).toContainText('Claude Code');

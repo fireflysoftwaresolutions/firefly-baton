@@ -3,7 +3,7 @@ import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 test.describe('Inbox', () => {
   test.skip(realServer, 'Runs on the fixture world until the server seeds the same inbox.');
 
-  test('gives a research handoff to the receiver’s Cowork session, the only session they have live there', async ({page, world, isMobile}) => {
+  test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world, isMobile}) => {
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
@@ -13,6 +13,7 @@ test.describe('Inbox', () => {
     await expect(carries).toContainText('Question: eu-fees-de');
     const pick = detail.getByRole('group', {name: 'Give the claims to'});
     await expect(pick.getByRole('radio', {name: /Claude Cowork/})).toBeChecked();
+    await expect(pick.getByRole('radio', {name: /ChatGPT/})).not.toBeChecked();
     await expect(detail.locator('.outcome')).toContainText('EU fee study.docx › Market sizing/Europe and Question: eu-fees-de');
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');

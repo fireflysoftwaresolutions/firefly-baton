@@ -109,7 +109,7 @@ DEVICES: tuple[DeviceSeed, ...] = (
 
 @dataclass(frozen=True)
 class AgentSeed:
-    """An agent and its person: ``connector`` agents are Claude in claude.ai, the others run on a device."""
+    """An agent and its person: ``connector`` agents are Claude in claude.ai or ChatGPT, the others run on a device."""
 
     key: str
     person: str
@@ -126,6 +126,7 @@ AGENTS: tuple[AgentSeed, ...] = (
     AgentSeed("lea-cowork", "lea", "Claude Cowork", ("review", "writing"), 3),
     AgentSeed("ana-code", "ana", "Claude Code", ("code", "writing", "review"), 3, "ana-mbp", "claude-code"),
     AgentSeed("ben-codex", "ben", "Codex", ("code", "data", "review"), 3, "ben-xps", "codex"),
+    AgentSeed("ben-chatgpt", "ben", "ChatGPT", ("data", "writing"), 3, None, "mcp:chatgpt"),
     AgentSeed("lea-code", "lea", "Claude Code", ("code", "review"), 3, "lea-mbp", "claude-code"),
     AgentSeed("raj-code", "raj", "Claude Code", ("code", "review"), 3, "raj-tp", "claude-code"),
 )
@@ -389,7 +390,7 @@ SESSIONS: tuple[SessionSeed, ...] = (
     SessionSeed("ses-ana-claude", "ana-claude", "acme/eu-fee-launch", "benchmarks", None),
     SessionSeed("ses-ana-drafts", "ana-code", "acme/eu-fee-launch", "share", ("folder", "drafts/")),
     SessionSeed("ses-ben-volumes", "ben-codex", "acme/eu-fee-launch", "orders", ("dataset", "sales.orders")),
-    SessionSeed("ses-ben-sheet", "ben-codex", "acme/fee-pricing", "sheet", ("document", "Fee model.xlsx")),
+    SessionSeed("ses-ben-sheet", "ben-chatgpt", "acme/fee-pricing", "sheet", ("document", "Fee model.xlsx")),
     SessionSeed("ses-lea-cc", "lea-code", "acme/payments", "payments", ("branch", "feat/export-paging")),
 )
 
@@ -960,7 +961,7 @@ def _device_token(world: DemoWorld, name: str) -> str:
 
 
 def _connector_token(world: DemoWorld, agent: AgentSeed) -> str | None:
-    """The connector token of a Claude agent in claude.ai, issued in its person's console when a session must start."""
+    """The connector token of a chat agent, issued in its person's console when a session must start."""
     if agent.key not in world.connector_tokens:
         answer = world.api(agent.person).call(
             "createConnectorToken",

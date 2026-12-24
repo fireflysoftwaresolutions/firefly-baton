@@ -28,6 +28,16 @@ test.describe('Live', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('shows Ben’s ChatGPT on the Fee model sheet beside his Claude Cowork in Fee pricing study, both chat apps by name', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/fee-pricing/live');
+    const ben = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Ben Okafor'})});
+    await expect(ben.getByRole('img', {name: 'ChatGPT, working for Ben Okafor'})).toBeVisible();
+    await expect(ben.getByRole('img', {name: 'Claude Cowork, working for Ben Okafor'})).toBeVisible();
+    await expect(ben.getByRole('button', {name: /^Fee model\.xlsx, document, exclusive/})).toBeVisible();
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('answers the person herself as the server does: her console sign-in only in her sessions, her terminal while it holds a claim, and never as an agent (D726)', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

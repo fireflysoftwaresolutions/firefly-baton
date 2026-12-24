@@ -150,6 +150,18 @@ def test_every_agent_names_its_person_and_keeps_its_capabilities(seeded: Seeded)
         assert sorted(found["capabilities"]) == sorted(agent.capabilities), agent.key
 
 
+def test_the_live_agents_work_in_claude_chatgpt_claude_code_and_codex(seeded: Seeded) -> None:
+    world = seeded.world
+    hosts = set()
+    for seed in SESSIONS:
+        person = next(agent.person for agent in AGENTS if agent.key == seed.agent)
+        session = world.api(person).call("getSession", path={"sessionId": world.sessions[seed.key]}).expect(200).json()
+        hosts.add(session["host_kind"])
+    assert hosts == {"mcp:claude-ai", "mcp:chatgpt", "claude-code", "codex"}
+    sheet = world.api("ben").call("getSession", path={"sessionId": world.sessions["ses-ben-sheet"]}).expect(200).json()
+    assert (sheet["host_kind"], sheet["agent"]["label"]) == ("mcp:chatgpt", "ChatGPT")
+
+
 def test_every_session_works_at_a_source_and_a_part_of_it(seeded: Seeded) -> None:
     world = seeded.world
     for seed in SESSIONS:
