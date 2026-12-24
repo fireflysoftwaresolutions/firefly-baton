@@ -232,10 +232,12 @@ class MilestoneService:
         await self._record(principal, project_id, events)
         return (await self._views(principal, [milestone]))[0]
 
-    async def find_or_create(self, principal: Principal, project_id: uuid.UUID, name: str) -> Milestone:
+    async def find_or_create(
+        self, principal: Principal, project_id: uuid.UUID, name: str, *, pointer: str = "/name"
+    ) -> Milestone:
         """The deprecated ``ProjectUpdate.milestone`` and the devkit import: the open milestone of this name, or a
-        new one (ADR 0045 decision 4)."""
-        found = await self._milestones.by_name(principal.org_id, project_id, milestone_name(name))
+        new one (ADR 0045 decision 4); a name a milestone cannot have answers 422 at ``pointer``, the caller's field."""
+        found = await self._milestones.by_name(principal.org_id, project_id, milestone_name(name, pointer))
         if found is not None:
             return found
         milestone, events = Milestone.create(

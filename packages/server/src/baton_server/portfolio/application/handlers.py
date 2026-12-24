@@ -134,11 +134,19 @@ class CreateProjectHandler(_PortfolioHandler, CommandHandler[CreateProject, Body
 @command_handler
 @service
 class UpdateProjectHandler(_PortfolioHandler, CommandHandler[UpdateProject, Body]):
+    """The deprecated ``milestone`` of the update finds the open milestone of that name or creates it, so the answer's
+    ``next_milestone`` and the milestone operations see it (ADR 0045 decision 4)."""
+
+    def __init__(self, portfolio: PortfolioService, bodies: PortfolioBodies, milestones: MilestoneService) -> None:
+        super().__init__(portfolio, bodies)
+        self._milestones = milestones
+
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: UpdateProject) -> Body:
-        return await self._bodies.project(
-            await self._p.update_project(m.principal, m.project_id, m.changes, m.based_on, m.reason, m.work_to)
-        )
+        view = await self._p.update_project(m.principal, m.project_id, m.changes, m.based_on, m.reason, m.work_to)
+        if isinstance(m.changes.milestone, str):
+            await self._milestones.find_or_create(m.principal, m.project_id, m.changes.milestone, pointer="/milestone")
+        return await self._bodies.project(view)
 
 
 @command_handler

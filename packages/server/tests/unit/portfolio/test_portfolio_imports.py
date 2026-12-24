@@ -11,11 +11,13 @@ import pytest
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import ImportHistory, PortfolioApi
+from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.domain.notes import SectionName
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainKind
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from packages.server.tests.unit.portfolio.fakes import MemoryMilestones
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
     ANA,
     BEN,
@@ -187,6 +189,24 @@ async def test_a_note_import_sets_the_front_matter_and_writes_sections_only_when
         "Stable, two PSPs.",
         TrustLevel.IMPORTED,
     )
+
+
+async def test_a_note_imports_milestone_finds_or_creates_the_open_milestone_of_that_name(harness: Harness) -> None:
+    """ADR 0045 decision 4: the devkit note's ``milestone`` names a milestone record of the project, found again by
+    its name on a later import rather than added twice."""
+    milestones = MemoryMilestones()
+    service = MilestoneService(
+        harness.projects, harness.service.access, harness.journal, harness.clock, milestones=milestones
+    )
+    api = PortfolioApi(harness.service, milestones=service)
+    project_id = await project(api)
+    for _ in range(2):
+        await api.import_note(
+            importer(), project_id, front={"milestone": "M2"}, sections=[], original_time=WHEN, original_member=BEN
+        )
+
+    assert [(m.project_id, m.name, m.state.value) for m in milestones.rows.values()] == [(project_id, "M2", "open")]
+    assert len(harness.entries("milestone.created")) == 1
 
 
 async def test_sections_of_kind_other_import_under_keys_from_their_titles(harness: Harness, api: PortfolioApi) -> None:

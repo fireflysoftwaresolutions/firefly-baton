@@ -23,6 +23,7 @@ from typing import Any, Final
 
 from baton_protocol.canonical import format_time
 from baton_server.portfolio.application.access import require_scope
+from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import REASON_LIMIT, PortfolioDeps, PortfolioService
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
@@ -124,9 +125,12 @@ def _reason_of(history: Sequence[ImportHistory]) -> tuple[str, uuid.UUID | None]
 class PortfolioImports:
     """The import use cases over the portfolio's records; ``PortfolioApi`` publishes them."""
 
-    def __init__(self, service: PortfolioService) -> None:
+    def __init__(self, service: PortfolioService, milestones: MilestoneService | None = None) -> None:
+        """``milestones`` finds or creates the milestone a note's front matter names; a slice without it keeps only
+        the project's old milestone text."""
         self._service = service
         self._d: PortfolioDeps = service.deps
+        self._milestones = milestones
 
     async def _text(
         self, principal: Principal, field: str, text: str, limit: int, author: uuid.UUID | None
@@ -280,6 +284,9 @@ class PortfolioImports:
             raise ValidationFailed("Unknown front matter.", errors=[(f"/front/{unknown[0]}", "not a note field")])
         if front:
             await self._change_project(principal, project, self._front(front), origin)
+        milestone = front.get("milestone")
+        if milestone and self._milestones is not None:  # the open milestone of that name (ADR 0045 decision 4)
+            await self._milestones.find_or_create(principal, project_id, milestone, pointer="/front/milestone")
         now = await self._d.clock.now()
         for key, (_, title, text) in zip(keys, sections, strict=True):
             if len(text) > SECTION_LIMIT:

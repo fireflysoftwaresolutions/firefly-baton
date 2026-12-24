@@ -415,6 +415,22 @@ def test_a_project_move_is_previewed_with_the_open_work_of_who_leaves(web: Web) 
     assert web.client.get(path, headers=bearer("root")).headers["baton-journal-position"] == "9"
 
 
+def test_the_deprecated_milestone_of_an_update_finds_or_creates_the_open_milestone_of_that_name(web: Web) -> None:
+    """ADR 0045 decision 4: ``ProjectUpdate.milestone`` names a milestone record, so v1 clients and the milestone
+    operations see the same one; the same name again, spaced differently, finds it rather than adding another."""
+    created = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{created['id']}"
+    for version, name in ((1, "Q1 close"), (2, "Q1  close")):
+        changed = web.client.patch(
+            path, headers=bearer("ana", **{"If-Match": f'"{version}"'}), json={"milestone": name}
+        )
+        assert answer(changed, "updateProject", 200)["next_milestone"]["name"] == "Q1 close"
+    listed = answer(web.client.get(f"{path}/milestones", headers=bearer("ben")), "listMilestones", 200)
+    assert [(m["name"], m["state"]) for m in listed["items"]] == [("Q1 close", "open")]
+    too_long = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"3"'}), json={"milestone": "Q" * 101})
+    assert [e["pointer"] for e in answer(too_long, "updateProject", 422)["errors"]] == ["/milestone"]
+
+
 def test_milestones_are_created_read_listed_changed_and_closed_over_http(web: Web) -> None:
     project = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{project['id']}/milestones"
