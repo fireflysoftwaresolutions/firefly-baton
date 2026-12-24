@@ -5,7 +5,7 @@ integration suite's PostgreSQL 17. A load balancer reads ``/actuator/health/read
 
 - On ``SIGTERM`` readiness fails at once while the replica keeps serving for its drain delay, so the load balancer
   stops sending it requests before it stops accepting them.
-- When the replica's LISTEN connection is lost and cannot come back for more than 5 seconds, readiness fails, and
+- When the live stream's LISTEN connection is lost and cannot come back for more than 5 seconds, readiness fails, and
   it passes again once the connection is back. A connection that comes back at once leaves readiness up. The
   management port's ``baton_live_listen_down_seconds`` says how long it has been down, and 0 once it is back.
 - Every ``baton_*`` metric is served at ``/actuator/prometheus``, and a replica with no checkpoint sink (the test
@@ -32,6 +32,7 @@ import asyncpg
 import httpx
 import pytest
 
+from baton_server.integration.live.components import CHANNELS
 from baton_server.shared.observability.metrics import LISTEN_DOWN, METRICS
 from packages.server.tests.integration.conftest import BatonDatabase
 from packages.server.tests.mcp.support import free_port
@@ -166,18 +167,29 @@ def test_sigterm_fails_readiness_at_once_and_the_replica_serves_through_the_drai
     assert replica.process.returncode == 0, replica.logs()
 
 
+def _listens_to(query: str) -> str:
+    """The channel of a ``LISTEN "channel"`` statement."""
+    return query.split(maxsplit=1)[1].strip('"')
+
+
 async def _listen_backend(connection: asyncpg.Connection, database: str) -> int:
-    """The pid of the replica's LISTEN connection: the one backend of the role whose last statement is a LISTEN."""
+    """The pid of the live stream's LISTEN connection, the one readiness reports: the one backend of the role whose
+    last statement is a LISTEN on a live stream channel. The replica's other LISTEN connections (its lesson cache's)
+    are not it."""
     deadline = time.monotonic() + 10
+    listening: list[tuple[int, str]] = []
     while time.monotonic() < deadline:
-        pids = await connection.fetch(
-            "SELECT pid FROM pg_stat_activity WHERE datname = $1 AND usename = 'baton_app' AND query ILIKE 'LISTEN %'",
+        rows = await connection.fetch(
+            "SELECT pid, query FROM pg_stat_activity"
+            " WHERE datname = $1 AND usename = 'baton_app' AND query ILIKE 'LISTEN %'",
             database,
         )
-        if len(pids) == 1:
-            return int(pids[0]["pid"])
+        listening = [(int(row["pid"]), str(row["query"])) for row in rows]
+        live = [pid for pid, query in listening if _listens_to(query) in CHANNELS]
+        if len(live) == 1:
+            return live[0]
         await asyncio.sleep(0.1)
-    pytest.fail("the replica's LISTEN connection did not show in pg_stat_activity")
+    pytest.fail(f"the live stream's LISTEN connection did not show as one backend in pg_stat_activity: {listening}")
 
 
 def _listen_status(replica: Replica) -> tuple[int, str]:
