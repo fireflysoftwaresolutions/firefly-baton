@@ -419,6 +419,28 @@ def test_a_baton_the_installer_did_not_write_stops_it_with_exit_6(site: Site, pl
     assert not place.root.exists()
 
 
+def test_uninstall_of_a_folder_the_installer_did_not_write_stops_with_exit_2_and_removes_nothing(
+    site: Site, place: Place
+) -> None:
+    # BATON_INSTALL_DIR set to the home folder, which holds the person's own cli, uv and python folders
+    for name in ("cli", "uv", "python"):
+        (place.home / name).mkdir()
+        (place.home / name / "theirs.txt").write_text("the person's file\n", encoding="utf-8")
+
+    result = _install(site.first.scripts, place, BATON_ACTION="uninstall", BATON_INSTALL_DIR=str(place.home))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    refusal = (
+        "is not a folder this installer wrote (it holds neither cli/current nor .baton-install): check "
+        "BATON_INSTALL_DIR; nothing was removed"
+    )
+    assert refusal in result.stderr
+    if POSIX:  # Windows PowerShell writes the error in the console's code page, which may not hold "í"
+        assert f"baton install: {place.home} {refusal}" in result.stderr
+    for name in ("cli", "uv", "python"):
+        assert (place.home / name / "theirs.txt").is_file()
+
+
 @pytest.mark.skipif(
     not POSIX, reason="a stand-in uname is a POSIX script; install.ps1 reads the architecture from .NET"
 )
@@ -550,6 +572,7 @@ def test_the_cli_installs_from_the_release_runs_and_uninstalls(site: Site, place
         check=True,
     ).stdout
     assert json.loads(direct)["url"] == f"{release.base}/{wheel_name('firefly-baton-cli', release.version)}"
+    assert (place.root / ".baton-install").is_file()  # what lets the uninstall tell the folder is baton's
 
     again = _install(release.scripts, place)
 
@@ -620,6 +643,13 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
     launched = subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False)
     assert launched.returncode == 0
 
+    # A release before the marker wrote no .baton-install: the current link alone makes the folder baton's.
+    (place.root / ".baton-install").unlink()
+    removed = _install(second.scripts, place, BATON_ACTION="uninstall")
+
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert not place.root.exists()
+
 
 def _sdist(folder: Path) -> Path:
     """A source distribution whose build, which an installer allowing sdists runs, takes flit_core from PyPI."""
@@ -677,3 +707,21 @@ def test_a_requirement_without_a_hash_or_an_sdist_stops_the_upgrade_with_exit_5(
     assert not (place.root / "cli" / second.version).exists()
     assert _current(place) == first.version
     assert subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False).returncode == 0
+
+
+def test_uninstall_removes_what_a_failed_first_install_left(site: Site, place: Place, tmp_path: Path) -> None:
+    changed = tmp_path / "httpx.txt"
+    assert tamper([str(site.first.files / FILE), "httpx", "--out", str(changed)]) == 0
+    scripts = _scripts(site, "first-httpx-changed", site.first, changed)
+
+    failed = _install(scripts, place)
+
+    assert failed.returncode == 5, failed.stdout + failed.stderr
+    assert (place.root / ".baton-install").is_file()
+    assert (place.root / "uv").is_dir()
+    assert _current(place) == ""
+
+    removed = _install(scripts, place, BATON_ACTION="uninstall")
+
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert not place.root.exists()

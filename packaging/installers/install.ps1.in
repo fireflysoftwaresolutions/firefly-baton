@@ -101,6 +101,8 @@ function Install-FireflyBaton {
         $cli = [System.IO.Path]::Combine($root, 'cli')
         $current = [System.IO.Path]::Combine($cli, 'current')
         $launcher = [System.IO.Path]::Combine($bin, 'baton.exe')
+        # Written into <root> with its first folders, so an uninstall can tell a folder this script wrote from any other.
+        $marker = [System.IO.Path]::Combine($root, '.baton-install')
 
         # The launcher is this script's when it is a copy of the baton.exe of a version it installed.
         function Test-OurLauncher {
@@ -114,6 +116,11 @@ function Install-FireflyBaton {
         }
 
         if ($action -eq 'uninstall') {
+            # <root> may be any folder BATON_INSTALL_DIR names, such as the home folder: remove nothing from one
+            # without the current junction or the marker.
+            if ((Test-Path -LiteralPath $root -PathType Container) -and -not (Get-LinkLeaf $current) -and -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+                Stop-Install 2 "$root is not a folder this installer wrote (it holds neither cli/current nor .baton-install): check BATON_INSTALL_DIR; nothing was removed"
+            }
             $currentBaton = [System.IO.Path]::Combine($current, 'Scripts\baton.exe')
             if (Test-Path -LiteralPath $currentBaton) {
                 if ((Invoke-Native $currentBaton @('hooks', 'uninstall')) -ne 0) {
@@ -127,6 +134,7 @@ function Install-FireflyBaton {
                     $path = [System.IO.Path]::Combine($root, $folder)
                     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
                 }
+                if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
             } catch {
                 Stop-Install 5 "could not remove everything under ${root}: close the programs that run baton, then run this again ($($_.Exception.Message))"
             }
@@ -182,6 +190,9 @@ function Install-FireflyBaton {
 
         try {
             New-Item -ItemType Directory -Path $uvDir, $cli -Force | Out-Null
+            if (-not (Test-Path -LiteralPath $marker)) {
+                Set-Content -LiteralPath $marker -Encoding Ascii -Value "This folder holds the baton CLI's installation; BATON_ACTION=uninstall with install.sh or install.ps1 removes it."
+            }
             if ($archive -ne ([System.IO.Path]::Combine($uvDir, $uvFile))) { Move-Item -LiteralPath $archive -Destination ([System.IO.Path]::Combine($uvDir, $uvFile)) -Force }
         } catch {
             Stop-Install 2 "cannot write ${root}: set BATON_INSTALL_DIR to a folder you can write"

@@ -73,11 +73,18 @@ baton_install() {
     done
     launcher="$bin/baton"
     target="$root/cli/current/bin/baton"
+    # Written into <root> with its first folders, so an uninstall can tell a folder this script wrote from any other.
+    marker="$root/.baton-install"
 
     # The launcher is this script's when it is a symbolic link to <root>/cli/current/bin/baton.
     ours() { [ -L "$launcher" ] && [ "$(readlink "$launcher")" = "$target" ]; }
 
     if [ "$action" = uninstall ]; then
+        # <root> may be any folder BATON_INSTALL_DIR names, such as the home folder: remove nothing from one without
+        # the current link or the marker.
+        if [ -d "$root" ] && [ ! -L "$root/cli/current" ] && [ ! -f "$marker" ]; then
+            fail 2 "$root is not a folder this installer wrote (it holds neither cli/current nor .baton-install): check BATON_INSTALL_DIR; nothing was removed"
+        fi
         if [ -x "$target" ]; then
             "$target" hooks uninstall ||
                 say "baton hooks uninstall failed; the uninstall goes on (baton doctor of another install names the hooks left)"
@@ -86,6 +93,7 @@ baton_install() {
             rm -f "$launcher"
         fi
         rm -rf "$root/cli" "$root/uv" "$root/python"
+        rm -f "$marker"
         rmdir "$root" 2>/dev/null || :
         say "removed baton from $root; its state and your credentials stay where they are"
         exit 0
@@ -172,6 +180,8 @@ baton_install() {
         fail 4 "$requirements has SHA-256 $got, not $requirements_sha256 as baton $version's installer expects; nothing changed"
 
     mkdir -p "$uv_dir" "$root/cli" 2>/dev/null || fail 2 "cannot write $root: set BATON_INSTALL_DIR to a folder you can write"
+    [ -f "$marker" ] || printf '%s\n' "This folder holds the baton CLI's installation; BATON_ACTION=uninstall with install.sh or install.ps1 removes it." >"$marker" ||
+        fail 2 "cannot write $marker: set BATON_INSTALL_DIR to a folder you can write"
     if [ "$archive" != "$uv_dir/$uv_file" ]; then
         mv -f "$archive" "$uv_dir/$uv_file" || fail 2 "cannot write $uv_dir: set BATON_INSTALL_DIR to a folder you can write"
     fi
