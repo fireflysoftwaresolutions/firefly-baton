@@ -10,27 +10,33 @@ copies the session's lease end into the claims store the way that read does.
 from __future__ import annotations
 
 import datetime as dt
+import itertools
+import json
+import os
 import uuid
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pyfly.testing import PyFlyTestClient
 
+from baton_cli import heartbeat as heartbeat_process
+from baton_cli.hook.transport import Response
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.application.jobs import ClaimSweeper
 from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
-from baton_server.execution.domain.sessions import SessionTimers
+from baton_server.execution.domain.sessions import SessionState, SessionTimers
 from baton_server.shared.web.security import Limit, RateLimitBuckets
 from packages.server.tests.unit.coordination.builders import SOURCE
 from packages.server.tests.unit.execution.slices import EXECUTION_BEANS, HOOK_BEANS, Slice
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.web.support import answer, bearer, web_client
-from packages.server.tests.web.test_hooks_web import CALLERS, fixture_event, session_caller, start
+from packages.server.tests.web.test_hooks_web import CALLERS, Bridge, fixture_event, session_caller, start
 
 LEASE = dt.timedelta(minutes=10)
 
@@ -149,6 +155,57 @@ async def test_heartbeats_every_thirty_seconds_for_two_hours_keep_the_claim_and_
         "at": format_time(world.clock.current + LEASE),
         "seconds_remaining": 600,
     }
+
+
+async def test_the_clis_heartbeats_keep_a_quiet_sessions_claim_and_its_token_through_15_minutes(
+    client: PyFlyTestClient, world: Slice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-472: Ana's Claude Code session holds src/a.py with the default 10-minute lease, and her agent calls no tool
+    from 10:00 to 10:15 while the host runs. The CLI's own heartbeat process beats against this server: time passes
+    only while it waits (never past 10:15), and before each beat the session sweeper ticks. baton hears the session at
+    least every 30 seconds in that time, and at 10:15, after the claim sweeper's pass, the claim is still granted with
+    its token unchanged."""
+    ten = world.clock.current
+    quarter_past = ten + dt.timedelta(minutes=15)
+    wire, ana = started(client, "ana")
+    (granted,) = edit(client, world, "ana", wire, "src/a.py", seq=2)["granted"]
+    bridge = Bridge(client)
+    heard: list[tuple[dt.datetime, int]] = []
+
+    def call(method: str, origin: str, path: str, **rest: Any) -> Response:
+        reply = bridge(method, origin, path, **rest)
+        if path == f"/v1/sessions/{wire}/heartbeat":
+            heard.append((world.clock.current, reply.status))
+        return reply
+
+    def wait(seconds: float) -> None:
+        world.clock.current = min(world.clock.current + dt.timedelta(seconds=seconds), quarter_past)
+        as_the_database_reads_it(world, ana)
+        world.state.sessions[ana].tick(now=world.clock.current, timers=SessionTimers())
+
+    monkeypatch.setattr(heartbeat_process, "call", call)
+    cache = tmp_path / "session.json"
+    cache.write_text(
+        json.dumps({"session": wire, "origin": "http://127.0.0.1:8080", "seq": 2, "repo": {"branch": "main"}}),
+        encoding="utf-8",
+    )
+    environment = {"BATON_TOKEN": "ana", "BATON_DATA_DIR": str(tmp_path / "data"), "HOME": str(tmp_path)}
+
+    heartbeat_process.run(cache, os.getpid(), environment, alive=lambda _pid: True, sleep=wait, beats=31)
+    await sweep(world)
+    again = edit(client, world, "ana", wire, "src/a.py", seq=3, held=[granted])
+
+    assert f"{ten:%H:%M}" == "10:00"
+    assert world.clock.current == quarter_past
+    assert {status for _, status in heard} == {200}
+    moments = [ten, *(at for at, _ in heard), quarter_past]
+    gaps = [(later - earlier).total_seconds() for earlier, later in itertools.pairwise(moments)]
+    assert heard[0][0] == ten
+    assert max(gaps) <= 30, gaps
+    assert world.state.sessions[ana].state is SessionState.ACTIVE
+    kept = world.claims_store.rows[decode(granted["claim"], "clm")]
+    assert (kept.state, kept.fencing_token) == (ClaimState.GRANTED, granted["fencing_token"])
+    assert (again["decision"], again["lost"], again["granted"]) == ("allow", [], [])
 
 
 async def test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_and_who_holds_it_since_when(

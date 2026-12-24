@@ -466,7 +466,7 @@ AC-468	named	Needs attention lists the waits and the stale holders
 AC-469	open	A sub-agent's work is a lane of its host session
 AC-470	named	A source is split between projects only by disjoint prefixes
 AC-471	named	Document URIs are compared after normalization
-AC-472	open	A session keeps sending heartbeats while its agent thinks
+AC-472	named	A session keeps sending heartbeats while its agent thinks
 AC-473	named	A sole shared holder is upgraded at once; one beside another holder waits
 AC-474	named	A wait ends expired after its wait time, and a waiter can withdraw
 AC-475	named	The 51st waiter is denied
