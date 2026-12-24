@@ -8,6 +8,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.ledger.domain.accounting import (
     ActiveInterval,
+    EstimateScope,
     GroupBy,
     Placement,
     Span,
@@ -16,6 +17,7 @@ from baton_server.ledger.domain.accounting import (
     calendar_windows,
     calibration,
     figure,
+    numbered_rows,
     period,
     place_event,
     zone,
@@ -563,12 +565,52 @@ def test_parallel_sessions_count_once_in_wall_time_and_each_in_agent_time() -> N
 
 
 def test_a_figure_over_fewer_than_three_people_shows_others_no_number_and_each_person_their_share() -> None:
-    """AC-157, AC-507 (in part: no run or item ratio): Estimates meet actuals per step, run, item and kind of work."""
+    """AC-157: A figure over fewer than 3 people shows no number."""
     spans = [span(ANA, uuid.UUID(int=1), 0, 30), span(BEN, uuid.UUID(int=2), 10, 50)]
     lead = figure(spans, LEA)
     assert (lead.wall_minutes, lead.agent_minutes, lead.suppressed) == (None, None, "fewer than 3 people")
     own = figure(spans, ANA)
     assert (own.wall_minutes, own.contributors, own.suppressed) == (30.0, 1, None)
+
+
+def on_step(step: uuid.UUID, *members: uuid.UUID) -> list[Span]:
+    return [Span(uuid.UUID(int=n + 1), member, at(0), at(30), step_id=step) for n, member in enumerate(members)]
+
+
+def scope(*steps: tuple[uuid.UUID, list[Span]]) -> EstimateScope:
+    return EstimateScope(frozenset(step for step, _ in steps), tuple(span for _, spans in steps for span in spans))
+
+
+def test_a_kind_of_work_whose_difference_from_its_numbered_rows_is_one_persons_time_shows_no_number() -> None:
+    """P, Q and R work on item A and S alone on item B, in one kind of work: a fifth reader sees A's step, run and
+    item, but neither B's rows nor the kind of work, whose difference from A's rows would be S's time (ADR 0055)."""
+    a, b = uuid.UUID(int=101), uuid.UUID(int=102)
+    on_a, on_b = (a, on_step(a, ANA, BEN, CARA)), (b, on_step(b, LEA))
+    rows = [scope(on_a), scope(on_a), scope(on_b), scope(on_b), scope(on_a), scope(on_b), scope(on_a, on_b)]
+    #        step A,     run A,       step B,      run B,       item A,      item B,      kind of work
+
+    assert numbered_rows(rows, uuid.UUID(int=5)) == [True, True, False, False, True, False, False]
+
+
+def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_number() -> None:
+    first, second, third = uuid.UUID(int=111), uuid.UUID(int=112), uuid.UUID(int=113)
+    steps = [
+        (first, on_step(first, ANA, BEN, CARA)),
+        (second, on_step(second, *(uuid.UUID(int=n) for n in (21, 22, 23)))),
+        (third, on_step(third, LEA)),
+    ]
+    rows = [scope(steps[0]), scope(steps[1]), scope(steps[2]), scope(*steps)]
+
+    assert numbered_rows(rows, uuid.UUID(int=5)) == [True, True, False, False]
+
+
+def test_rows_of_the_readers_own_time_alone_all_show_their_numbers() -> None:
+    api, ui = uuid.UUID(int=121), uuid.UUID(int=122)
+    rows = [scope((api, on_step(api, ANA))), scope((ui, on_step(ui, ANA))), scope((api, on_step(api, ANA)))]
+    rows.append(scope((api, on_step(api, ANA)), (ui, on_step(ui, ANA))))
+
+    assert numbered_rows(rows, ANA) == [True, True, True, True]
+    assert numbered_rows(rows, LEA) == [False, False, False, False]  # one person's time is hers to see only
 
 
 def test_a_figure_over_three_people_is_shown_to_anyone() -> None:

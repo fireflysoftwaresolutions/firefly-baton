@@ -737,7 +737,6 @@ async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_the
 
 
 async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harness: Harness) -> None:
-    """AC-507 (in part: no run or item ratio): Estimates meet actuals per step, run, item and kind of work."""
     shared, solo = uuid.UUID(int=41), uuid.UUID(int=42)
     for n, member in enumerate((ANA, BEN, CARA)):
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=shared, project=harness.project))
@@ -756,7 +755,100 @@ async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harn
         None,
         "fewer than 3 people",
     )
-    assert rows["kind_of_work:backend"].ratio == 1.75
+    # the kind of work's median less the shared step's ratio would give Ben's solo step: it shows no number either
+    assert (rows["kind_of_work:backend"].ratio, rows["kind_of_work:backend"].suppressed) == (
+        None,
+        "fewer than 3 people",
+    )
+
+
+async def test_estimates_meet_actuals_per_step_run_item_and_kind_of_work(harness: Harness) -> None:
+    """AC-507 (R36.3): Estimates meet actuals per step, run, item and kind of work: Ana's run U-1 in T-1 had "api"
+    (estimated 60 minutes, took 84) and "ui" (60, took 60); she reads 1.4, 1.0, 1.2 for U-1 and T-1, and 1.4 for
+    backend work."""
+    api, ui, run = uuid.UUID(int=51), uuid.UUID(int=52), uuid.UUID(int=53)
+    harness.clock.current = dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.UTC)  # both steps ended by noon
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 84, step=api, project=harness.project))
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=2), 84, 144, step=ui, project=harness.project))
+    harness.execution.plans = [
+        Planned(NodeRef.of(NodeType.STEP, api), 60, "backend", frozenset({api})),
+        Planned(NodeRef.of(NodeType.STEP, ui), 60, "frontend", frozenset({ui})),
+        Planned(NodeRef.of(NodeType.RUN, run), 120, None, frozenset({api, ui}), ITEM_ID),
+    ]
+
+    view = await harness.accounting.estimates(AccountingEstimates(principal(ANA), run_id=run))
+
+    assert [(row.ref, row.estimate_minutes, row.actual_minutes, row.ratio) for row in view.rows] == [
+        (f"step:{encode('stp', api)}", 60, 84.0, 1.4),
+        (f"step:{encode('stp', ui)}", 60, 60.0, 1.0),
+        (f"run:{encode('run', run)}", 120, 144.0, 1.2),
+        (f"item:{harness.item}", 120, 144.0, 1.2),
+        ("kind_of_work:backend", 60, 84.0, 1.4),
+        ("kind_of_work:frontend", 60, 60.0, 1.0),
+    ]
+
+
+async def test_the_teams_backend_figure_over_two_members_shows_lea_no_number(harness: Harness) -> None:
+    """AC-507 (R36.2): Lea reads the team's backend figure, which covers Ana and Ben: "fewer than 3 people" and no
+    number."""
+    anas, bens = uuid.UUID(int=54), uuid.UUID(int=55)
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 84, step=anas, project=harness.project))
+    await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 0, 30, step=bens, project=harness.project))
+    harness.execution.plans = [
+        Planned(NodeRef.of(NodeType.STEP, anas), 60, "backend", frozenset({anas})),
+        Planned(NodeRef.of(NodeType.STEP, bens), 30, "backend", frozenset({bens})),
+    ]
+
+    view = await harness.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=harness.project, kind_of_work="backend")
+    )
+
+    backend = next(row for row in view.rows if row.ref == "kind_of_work:backend")
+    assert (backend.actual_minutes, backend.ratio, backend.suppressed) == (None, None, "fewer than 3 people")
+
+
+async def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_number_to_a_fifth_reader(
+    harness: Harness,
+) -> None:
+    """P, Q and R on item A's run and S alone on item B's run, in one kind of work: Lea reads A's rows only (ADR
+    0055: no difference between rows shows S's time)."""
+    a, b, run_a, run_b = (uuid.UUID(int=n) for n in (61, 62, 63, 64))
+    item_b, _ = WorkItem.create(
+        id=uuid.UUID(int=98),
+        org_id=ORG,
+        human_id="T-ihu5cyodam76",
+        type="task",
+        project_id=harness.project,
+        initiative_id=None,
+        title="Refunds export",
+        actor=Actor(ANA, ProjectRole.MAINTAINER),
+        now=harness.clock.current,
+    )
+    harness.items.rows[item_b.id] = item_b
+    for n, member in enumerate((ANA, BEN, CARA)):
+        await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=a, project=harness.project))
+    await harness.intervals.add(interval(OUTSIDER, uuid.UUID(int=9), 0, 60, step=b, project=harness.project))
+    harness.execution.plans = [
+        Planned(NodeRef.of(NodeType.STEP, a), 20, "backend", frozenset({a})),
+        Planned(NodeRef.of(NodeType.RUN, run_a), 20, None, frozenset({a}), ITEM_ID),
+        Planned(NodeRef.of(NodeType.STEP, b), 30, "backend", frozenset({b})),
+        Planned(NodeRef.of(NodeType.RUN, run_b), 30, None, frozenset({b}), item_b.id),
+    ]
+
+    view = await harness.accounting.estimates(AccountingEstimates(principal(LEA), project_id=harness.project))
+
+    assert [(row.ref.split(":")[0], row.ratio, row.suppressed) for row in view.rows] == [
+        ("step", 1.5, None),
+        ("run", 1.5, None),
+        ("step", None, "fewer than 3 people"),
+        ("run", None, "fewer than 3 people"),
+        ("item", 1.5, None),
+        ("item", None, "fewer than 3 people"),
+        ("kind_of_work", None, "fewer than 3 people"),
+    ]
+    anas = await harness.accounting.estimates(AccountingEstimates(principal(ANA), project_id=harness.project))
+    kind = anas.rows[-1]
+    assert (kind.actual_minutes, kind.ratio, kind.suppressed) == (30.0, None, "fewer than 3 people")  # her share
 
 
 async def test_a_step_of_an_ended_run_shows_against_its_estimate_and_calibrates_nothing(harness: Harness) -> None:

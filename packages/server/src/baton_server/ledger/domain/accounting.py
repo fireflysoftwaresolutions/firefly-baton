@@ -198,6 +198,39 @@ def figure(spans: Sequence[Span], reader_member_id: uuid.UUID | None) -> Figure:
     return Figure(_minutes(_union(shown)), _minutes(agent), len(people))
 
 
+@dataclass(frozen=True, slots=True)
+class EstimateScope:
+    """A row of the estimates report as the differencing rule reads it: the steps its time is made of and its spans."""
+
+    steps: frozenset[uuid.UUID]
+    spans: tuple[Span, ...]
+
+
+def _may_show(spans: Iterable[Span], reader_member_id: uuid.UUID | None) -> bool:
+    people = {span.member_id for span in spans if span.member_id is not None}
+    return len(people) >= MINIMUM_PEOPLE or people <= {reader_member_id}
+
+
+def numbered_rows(rows: Sequence[EstimateScope], reader_member_id: uuid.UUID | None) -> list[bool]:
+    """Whether each row of an estimates report carries a number (R36.2, ADR 0055), decided in the report's order,
+    innermost first (steps, runs, items, kinds of work): its time is the reader's alone or covers at least 3 people,
+    and so is the part of it outside every earlier row inside it (whose steps it holds) that carries a number, so
+    that no difference between rows shows the time of fewer than 3 other people."""
+    shown: list[bool] = []
+    for index, row in enumerate(rows):
+        numbered = _may_show(row.spans, reader_member_id)
+        if numbered:
+            covered = {
+                span
+                for inner, inner_shown in zip(rows[:index], shown, strict=True)
+                if inner_shown and inner.steps and inner.steps <= row.steps
+                for span in inner.spans
+            }
+            numbered = _may_show((span for span in row.spans if span not in covered), reader_member_id)
+        shown.append(numbered)
+    return shown
+
+
 def against_estimate(
     spans: Sequence[Span], estimate_minutes: int | None, reader_member_id: uuid.UUID | None
 ) -> tuple[Figure, float | None]:
@@ -214,12 +247,12 @@ def calibration(
     samples: Sequence[tuple[Sequence[Span], int | None]], reader_member_id: uuid.UUID | None
 ) -> tuple[Figure, float | None]:
     """R28.9 under D21: the median ratio of actual to estimated time of the samples (a kind of work's last
-    finished steps), shown only when the samples together cover at least 3 people."""
+    finished steps), shown only when the samples together cover at least 3 people or are the reader's alone."""
     spans = [span for sample, _ in samples for span in sample]
     shown = figure(spans, reader_member_id)
     people = {span.member_id for span in spans if span.member_id is not None}
     ratios = [_union(sample).total_seconds() / 60 / estimate for sample, estimate in samples if estimate and sample]
-    if len(people) < MINIMUM_PEOPLE or not ratios:
+    if not (len(people) >= MINIMUM_PEOPLE or people <= {reader_member_id}) or not ratios:
         return shown, None
     return shown, round(statistics.median(ratios), 2)
 
