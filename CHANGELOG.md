@@ -143,8 +143,9 @@ The first release of firefly baton. To move a deployment of an earlier build to 
 - **Signed releases.** Install the `baton` command with one paste command on macOS, Windows 11, and Linux: the
   release's `install.sh` or `install.ps1` installs it from the files of the GitHub release, never from a package
   index, and checks every file by its hash; run it again to upgrade. `baton doctor` opens with **installed by**,
-  which says how the command was installed and how to upgrade it, and fails a `baton` installed by name from a
-  package index with the commands that replace it. Programs name the SDK's wheel on the release by
+  which says how the command was installed and how to upgrade it, and fails a `baton`, or a package it installs with
+  it, that came by name from a package index or from a file other than its own wheel of the release, with the
+  commands that replace it. Programs name the SDK's wheel on the release by
   its address and hash. The server comes as the image `ghcr.io/fireflysoftwaresolutions/firefly-baton-server`,
   signed with cosign and with its SBOM. Every release file, the Claude Code and Codex plugins, the skill, the
   ChatGPT app, and the cloud setups included, has a build provenance attestation and is listed in the signed

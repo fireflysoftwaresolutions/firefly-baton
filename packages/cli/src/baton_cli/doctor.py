@@ -102,19 +102,13 @@ def examine(context: Context) -> Findings:
 
 
 def _installed(context: Context, found: Findings) -> None:
-    """How this CLI was installed and its upgrade command; an install by name from an index fails (ADR 0054)."""
-    from importlib import metadata
-
+    """How this CLI was installed and its upgrade command; any of baton's four distributions installed by name from
+    an index, or from a file that is not its wheel of the release, fails (ADR 0054)."""
     from baton_cli import installation
 
     del context
-    try:
-        distribution = metadata.distribution(installation.DISTRIBUTION)
-    except metadata.PackageNotFoundError:
-        found.add("warn", "installed by", f"no installed metadata of {installation.DISTRIBUTION}: it runs from files")
-        return
-    state, detail = installation.check(distribution.read_text("direct_url.json"), distribution.version, sys.prefix)
-    found.add(state, "installed by", detail)
+    for state, detail in installation.checks(installation.installed(), sys.prefix):
+        found.add(state, "installed by", detail)
 
 
 def _watch(context: Context, found: Findings) -> None:

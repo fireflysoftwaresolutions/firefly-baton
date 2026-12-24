@@ -86,22 +86,25 @@ line.
 
 ## What `baton doctor` says about the install
 
-The `installed by` line reads where the installed `firefly-baton-cli` package came from. In the lines below,
-`VERSION` is the installed release, `FOLDER` is where it is installed, and `PASTE` is the install command of step 1
-for your system: the `curl … | sh` command on macOS and Linux, the `irm … | iex` command on Windows.
+The `installed by` line reads where the installed `firefly-baton-cli` package came from, and where the packages it
+installs with it came from: `firefly-baton-sdk`, `firefly-baton-protocol`, and `firefly-baton-devkit-import` when it
+is there. Each one must be its own wheel of the installed release. In the lines below, `VERSION` is the installed
+release, `FOLDER` is where it is installed, and `PASTE` is the install command of step 1 for your system: the
+`curl … | sh` command on macOS and Linux, the `irm … | iex` command on Windows.
 
 | What `baton doctor` prints | How the command was installed | What to do |
 | --- | --- | --- |
 | `ok    installed by: the GitHub release, baton VERSION in FOLDER: upgrade with PASTE` | The install script, from the files of baton's GitHub release | Nothing. To upgrade, run `PASTE` |
-| `ok    installed by: Homebrew, baton VERSION from the GitHub release: upgrade with brew upgrade firefly-baton-cli` | A Homebrew formula, from the files of baton's GitHub release | Nothing. To upgrade, run `brew upgrade firefly-baton-cli` |
+| `ok    installed by: Homebrew, baton VERSION from the GitHub release: upgrade with brew upgrade firefly-baton-cli` | A Homebrew formula, from the files of baton's GitHub release, which Homebrew downloads and installs from its own folder | Nothing. To upgrade, run `brew upgrade firefly-baton-cli` |
 | `ok    installed by: a development checkout (editable): FOLDER` | A clone of the repository, with `uv sync`, as in [Getting started](../getting-started.md) | Nothing. To update, pull and run `uv sync` again |
 | `FAIL  installed by: baton was installed from a package index, where anyone can publish its name: remove it with REMOVAL, then install it with PASTE` | By name from a package index, with pip, pipx, or `uv tool install` | Run the removal command, then `PASTE` |
-| `FAIL  installed by: baton was installed from URL, which is no file of baton's GitHub release: remove it with REMOVAL, then install it with PASTE` | From a file that is not one of the installed release's files on GitHub | Run the removal command, then `PASTE` |
+| `FAIL  installed by: baton was installed from URL, which is not its wheel on baton's GitHub release: remove it with REMOVAL, then install it with PASTE` | From a file that is not the CLI's wheel of the installed release on GitHub, such as a local build or another release's wheel | Run the removal command, then `PASTE` |
+| `FAIL  installed by: firefly-baton-sdk was installed from a package index, where anyone can publish its name: remove it with REMOVAL, then install baton with PASTE` | A package the CLI installs with it came by name from an index, or from a file that is not its own wheel of the release; the line names that package | Run the removal command, then `PASTE` |
 | `warn  installed by: no installed metadata of firefly-baton-cli: it runs from files` | Not installed as a package at all | Install it with `PASTE` |
 
 `REMOVAL` is the command that removes that install, chosen by where it is installed:
 `uv tool uninstall firefly-baton-cli` for `uv tool`, `pipx uninstall firefly-baton-cli` for pipx, and
-`pip uninstall firefly-baton-cli` otherwise. A `FAIL` line makes `baton doctor` end with exit code 2.
+`pip uninstall` with the package's name otherwise. A `FAIL` line makes `baton doctor` end with exit code 2.
 
 ## Upgrade to the next release
 

@@ -35,10 +35,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# baton import devkit: only devkit users need the importer (uv tool install 'firefly-baton-cli[devkit]').
+# baton import devkit: the devkit importer. The release's install scripts install it with the CLI (ADR 0054, nothing
+# goes to a package index); a Homebrew install leaves it out.
 devkit = ["firefly-baton-devkit-import==26.12.0.dev0"]
-# baton watch: the companion for folders that are not git (ADR 0039); only members who watch a folder need it
-# (uv tool install 'firefly-baton-cli[watch]'). The hook never imports it.
+# baton watch: the companion for folders that are not git (ADR 0039). The release's install scripts and Homebrew
+# install it with the CLI; the hook never imports it.
 watch = ["watchfiles==1.3.0"]
 
 [project.scripts]
