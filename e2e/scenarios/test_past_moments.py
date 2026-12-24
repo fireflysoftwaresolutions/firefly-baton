@@ -37,8 +37,12 @@ def test_lea_reads_anas_claim_as_of_a_moment_it_was_live_and_an_item_made_later_
     held = claim(ana.api, project, ["src/api/**"], session=start_session(ana, project=project))["claim"]
     after(acme, datetime.fromisoformat(held["granted_at"].replace("Z", "+00:00")))
     noon = server_now(acme)
+    at_noon = lea.api.call("listClaims", query={"project": project.id, "live": "true", "limit": 1}).expect(200)
+    head_at_noon = int(at_noon.headers["baton-journal-position"])
     after(acme, noon)
     release(ana.api, held["id"], held["fencing_token"])
+    since = lea.api.call("listClaims", query={"project": project.id, "live": "true", "limit": 1}).expect(200)
+    head_after_release = int(since.headers["baton-journal-position"])
     item = (
         lea.api.call("createItem", body={"project": project.id, "type": "bug", "title": "T-9 refunds round down"})
         .expect(201)
@@ -49,7 +53,9 @@ def test_lea_reads_anas_claim_as_of_a_moment_it_was_live_and_an_item_made_later_
     then = lea.api.call("listClaims", query={"project": project.id, "as_of": moment, "limit": 200}).expect(200)
     states = {one["id"]: one["state"] for one in then.json()["items"]}
     assert states.get(held["id"]) == "granted", "Ana's claim was live then"
-    assert then.headers.get("baton-journal-position"), "the answer names the journal position it reflects"
+    reflected = int(then.headers["baton-journal-position"])
+    # As of noon, the answer reflects no write after noon: not the release, which a read after it sees.
+    assert reflected <= head_at_noon < head_after_release, (reflected, head_at_noon, head_after_release)
     now = lea.api.call("listClaims", query={"project": project.id, "live": "true", "limit": 200}).expect(200)
     assert held["id"] not in [one["id"] for one in now.json()["items"]], "and is not live now"
 
