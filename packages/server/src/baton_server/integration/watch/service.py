@@ -51,6 +51,7 @@ from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFai
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, PathMention
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.text import sanitize_inline
 
 DEVICE_TOKEN = "device"  # noqa: S105 - a token kind, not a secret
 FOLDER = "folder"
@@ -163,7 +164,11 @@ class WatchService:
         if role is ProjectRole.VIEWER:
             raise Forbidden(VIEWER_REFUSAL)
         if folder.archived:
-            raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
+            # An archived project is read-only (R21.5), and the refusal names it, as a refused claim there does.
+            project = sanitize_inline(folder.project_name, 80) if folder.project_name else "The project"
+            raise Forbidden(
+                f"{project} is archived: baton watch records no saves there.", slug=ProblemType.ARCHIVED_PROJECT
+            )
         return folder
 
     async def _record_group(

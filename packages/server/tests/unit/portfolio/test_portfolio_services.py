@@ -302,6 +302,9 @@ async def test_coordination_finds_the_project_of_a_path_by_the_longest_covering_
         "web/app/src/main.ts": SourceBinding(web, "git", archived=False),
         "services/pay/a.py": SourceBinding(payments, "git", archived=False),
     }
+    many = await api.projects_of_paths(ORG, source, paths)
+    assert found is not None
+    assert (found.project_name, many["services/pay/a.py"].project_name) == ("web", "payments")  # for a refusal
     await harness.service.archive_project(principal(CARL), web, ARCHIVE_WHY)
     assert await api.project_of_path(ORG, source, "web/app/x") == SourceBinding(web, "git", archived=True)
 

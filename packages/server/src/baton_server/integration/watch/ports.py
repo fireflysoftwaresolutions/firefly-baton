@@ -30,6 +30,8 @@ class WatchedFolder:
     source_kind: str
     archived: bool
     base_uri: str | None = None
+    project_name: str | None = None
+    """The project's name, for a refusal that names it; not yet sanitized."""
 
 
 class WatchedSources(Protocol):

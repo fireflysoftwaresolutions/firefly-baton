@@ -9,7 +9,7 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from pyfly.container import service
@@ -127,6 +127,8 @@ class SourceBinding:
     archived: bool
     base_uri: str | None = None
     """A folder's synced library (``Source.base_uri``): its claims share the library's scope (ADR 0031, D75)."""
+    project_name: str | None = field(default=None, compare=False)
+    """The project's name, for a refusal that names it; two answers for one binding are equal whatever it is."""
 
 
 @service
@@ -348,6 +350,7 @@ class PortfolioApi:
             source.kind.value,
             archived=project.status is ProjectStatus.ARCHIVED,
             base_uri=source.base_uri,
+            project_name=project.name,
         )
 
     async def projects_of_paths(
@@ -366,6 +369,7 @@ class PortfolioApi:
                     source.kind.value,
                     archived=project.status is ProjectStatus.ARCHIVED,
                     base_uri=source.base_uri,
+                    project_name=project.name,
                 )
         return answers
 

@@ -42,7 +42,9 @@ class PortfolioWatchedSources(WatchedSources):
         binding = await self._portfolio.get().project_of_path(org_id, source_id, path)
         if binding is None:
             return None
-        return WatchedFolder(binding.project_id, binding.source_kind, binding.archived, binding.base_uri)
+        return WatchedFolder(
+            binding.project_id, binding.source_kind, binding.archived, binding.base_uri, binding.project_name
+        )
 
     async def roles(self, principal: Principal) -> Mapping[uuid.UUID, ProjectRole]:
         return await self._portfolio.get().roles(principal)

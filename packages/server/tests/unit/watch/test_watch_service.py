@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.integration.watch.ports import WatchedFolder
 from baton_server.integration.watch.service import WatchService
@@ -272,10 +273,16 @@ async def test_a_viewer_of_the_project_is_refused(world: World) -> None:
     assert world.entries() == []
 
 
-async def test_an_archived_project_is_refused(world: World) -> None:
-    world.sources.folders[FOLDER] = WatchedFolder(PROJECT, "folder", archived=True)
-    with pytest.raises(Forbidden):
+async def test_an_archived_project_is_refused_by_its_name(world: World) -> None:
+    """A save in a folder of archived Legacy is refused naming Legacy, as a claim there is (R21.5)."""
+    world.sources.folders[FOLDER] = WatchedFolder(PROJECT, "folder", archived=True, project_name="Legacy")
+    with pytest.raises(Forbidden) as refused:
         await observe(world, observation(1))
+
+    assert (refused.value.slug, refused.value.detail) == (
+        ProblemType.ARCHIVED_PROJECT,
+        "Legacy is archived: baton watch records no saves there.",
+    )
 
 
 async def test_the_project_of_a_source_and_path_is_read_once_per_call(world: World) -> None:
