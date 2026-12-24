@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from baton_server.identity.application.api import TeamRoster
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.ports import (
     ClaimsHere,
     Contribution,
@@ -31,19 +32,27 @@ from baton_server.shared.kernel.principal import OrgRole, Principal
 from packages.server.tests.unit.portfolio.fakes import FakeDirectory
 
 
+def _present(moment: AsOf | None) -> None:
+    """These fakes keep no versions: a past read runs on PostgreSQL (the integration suite)."""
+    if moment is not None:
+        raise RuntimeError("the in-memory lessons keep no versions; read the past on PostgreSQL")
+
+
 class MemoryLessons:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Lesson] = {}
         self.active_reads = 0
         self.locked: list[list[uuid.UUID]] = []
 
-    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID) -> Lesson | None:
+    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID, *, moment: AsOf | None = None) -> Lesson | None:
+        _present(moment)
         return copy.deepcopy(self.rows.get(lesson_id))
 
     async def human_ids(self, org_id: uuid.UUID, lesson_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {lesson_id: self.rows[lesson_id].human_id for lesson_id in lesson_ids if lesson_id in self.rows}
 
-    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Lesson | None:
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf | None = None) -> Lesson | None:
+        _present(moment)
         return next((copy.deepcopy(x) for x in self.rows.values() if x.human_id == human_id), None)
 
     async def add(self, lesson: Lesson) -> None:
@@ -78,14 +87,18 @@ class MemoryLessons:
         rows.sort(key=lambda x: (x.last_seen, x.id), reverse=True)
         return rows
 
-    async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
+    async def list(
+        self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Lesson]:
+        _present(moment)
         rows = self._matches(org_id, query)
         if page.after is not None:
             ids = [x.id for x in rows]
             rows = rows[ids.index(page.after.id) + 1 :] if page.after.id is not None and page.after.id in ids else rows
         return page_of(rows[: page.limit + 1], page, lambda x: Cursor((None,), x.id))
 
-    async def count(self, org_id: uuid.UUID, query: LessonQuery) -> int:
+    async def count(self, org_id: uuid.UUID, query: LessonQuery, *, moment: AsOf | None = None) -> int:
+        _present(moment)
         return len(self._matches(org_id, query))
 
     async def active(

@@ -181,7 +181,7 @@ class RecallLessonsHandler(_LessonHandler, CommandHandler[RecallLessons, Body]):
 class GetLessonHandler(_LessonHandler, QueryHandler[GetLesson, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: GetLesson) -> Body:
-        return await self._bodies.lesson(await self._lessons.lesson(query.principal, query.lesson))
+        return await self._bodies.lesson(await self._lessons.lesson(query.principal, query.lesson, moment=query.moment))
 
 
 @query_handler
@@ -200,6 +200,7 @@ class ListLessonsHandler(_LessonHandler, QueryHandler[ListLessons, Body]):
             shared=query.shared,
             recorded_by=query.recorded_by,
             recorded_trust=query.recorded_trust,
+            moment=query.moment,
         )
         return await self._bodies.lesson_page(query.principal.org_id, page)
 

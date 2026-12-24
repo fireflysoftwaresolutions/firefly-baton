@@ -21,7 +21,7 @@ from pyfly.data.transaction import Propagation, TransactionTemplate
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.knowledge.application.asks import LessonAsks
 from baton_server.knowledge.application.ports import LessonCache, LessonQuery, LessonRepository, RecallMarks, Sessions
 from baton_server.knowledge.domain.lessons import (
@@ -184,17 +184,25 @@ class LessonService:
         await self._d.cache.evict(lesson.org_id)
         self._asked(lesson, waited)
 
-    async def resolve_lesson(self, principal: Principal, ref: str) -> Lesson:
-        """A lesson the caller may see: global, or of a visible project or initiative; and, unless shared, the
-        caller's own (D47)."""
-        lesson: Lesson | None = None
+    async def _find(self, principal: Principal, ref: str, moment: AsOf | None) -> Lesson | None:
         if is_human_id(ref, "L"):
-            lesson = await self._d.lessons.get_by_human_id(principal.org_id, ref)
-        elif is_typeid(ref, "lsn"):
+            return await self._d.lessons.get_by_human_id(principal.org_id, ref, moment=moment)
+        if is_typeid(ref, "lsn"):
             try:
-                lesson = await self._d.lessons.get(principal.org_id, decode(ref, "lsn"))
+                return await self._d.lessons.get(principal.org_id, decode(ref, "lsn"), moment=moment)
             except InvalidTypeIdError:
-                lesson = None
+                return None
+        return None
+
+    async def resolve_lesson(self, principal: Principal, ref: str, *, moment: AsOf | None = None) -> Lesson:
+        """A lesson the caller may see: global, or of a visible project or initiative; and, unless shared, the
+        caller's own (D47). As of ``moment``, the lesson as it stood then (404 ``did_not_exist_as_of`` when it was
+        recorded later and the caller sees it now; today's rights decide)."""
+        lesson = await self._find(principal, ref, moment)
+        if lesson is None and moment is not None:
+            present = await self._find(principal, ref, None)
+            if present is not None and await self._visible(principal, present):
+                raise NotFound.did_not_exist("lesson", moment.committed_at)
         if lesson is None or not await self._visible(principal, lesson):
             raise NotFound("lesson")
         return lesson
@@ -279,9 +287,9 @@ class LessonService:
         await self._changed(lesson, waited=False)
         return lesson
 
-    async def lesson(self, principal: Principal, ref: str) -> Lesson:
+    async def lesson(self, principal: Principal, ref: str, *, moment: AsOf | None = None) -> Lesson:
         require_scope(principal, Scope.READ)
-        return await self.resolve_lesson(principal, ref)
+        return await self.resolve_lesson(principal, ref, moment=moment)
 
     async def list_lessons(
         self,
@@ -296,9 +304,10 @@ class LessonService:
         shared: bool | None = None,
         recorded_by: uuid.UUID | None = None,
         recorded_trust: str | None = None,
+        moment: AsOf | None = None,
     ) -> LessonPage:
         """``listLessons``; ``total`` counts every match across pages when the filter asks for unshared lessons, the
-        count a bulk confirmation states (D62)."""
+        count a bulk confirmation states (D62); as of ``moment``, the lessons as they stood then."""
         require_scope(principal, Scope.READ)
         query = LessonQuery(
             visible_projects=await self._d.portfolio.visible_projects(principal),
@@ -311,8 +320,8 @@ class LessonService:
             recorded_by_member_id=recorded_by,
             recorded_trust=parse_enum(TrustLevel, recorded_trust, "/recorded_trust") if recorded_trust else None,
         )
-        page = await self._d.lessons.list(principal.org_id, query, PageRequest.of(limit, cursor))
-        total = await self._d.lessons.count(principal.org_id, query) if shared is False else None
+        page = await self._d.lessons.list(principal.org_id, query, PageRequest.of(limit, cursor), moment=moment)
+        total = await self._d.lessons.count(principal.org_id, query, moment=moment) if shared is False else None
         return LessonPage(list(page.items), page.next_cursor, total)
 
     async def update_lesson(

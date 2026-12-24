@@ -100,6 +100,7 @@ async def web() -> AsyncIterator[Web]:
         LessonRepository: harness.lessons_repo,
         References: references,
         WorkApi: harness.work_api,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)

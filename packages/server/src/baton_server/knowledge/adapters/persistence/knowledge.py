@@ -34,6 +34,7 @@ from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
 
 ACTIVE = tuple(status.value for status in LessonStatus if status is not LessonStatus.RETIRED)
@@ -205,11 +206,23 @@ class SqlLessons(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], LessonRep
         )
         return await self._lessons(org_id, rows)
 
-    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID) -> Lesson | None:
+    async def _then(self, org_id: uuid.UUID, moment: Moment, where: Any) -> Lesson | None:
+        """The one lesson ``where`` names as it stood at ``moment``."""
+        past = await AsOfReader(self._require_session()).one(
+            LessonModel, moment, lambda t: and_(t.c.org_id == org_id, where(t.c))
+        )
+        found = await self._lessons(org_id, [past] if past is not None else [])
+        return found[0] if found else None
+
+    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID, *, moment: Moment | None = None) -> Lesson | None:
+        if moment is not None:
+            return await self._then(org_id, moment, lambda c: c.id == lesson_id)
         found = await self._where(org_id, LessonModel.id == lesson_id)
         return found[0] if found else None
 
-    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Lesson | None:
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: Moment | None = None) -> Lesson | None:
+        if moment is not None:
+            return await self._then(org_id, moment, lambda c: c.human_id == human_id)
         found = await self._where(org_id, LessonModel.human_id == human_id)
         return found[0] if found else None
 
@@ -230,8 +243,23 @@ class SqlLessons(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], LessonRep
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
-        """``listLessons``: newest first, then id ascending."""
+    async def list(
+        self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Lesson]:
+        """``listLessons``: newest first, then id ascending; as of ``moment``, the lessons as they stood then."""
+        if moment is not None:
+            past = await page_as_of(
+                self._require_session(),
+                LessonModel,
+                moment,
+                lambda t: and_(*_matching(t.c, org_id, query)),
+                page,
+                org_id=org_id,
+                sort_property="created_at",
+                item=lambda row: row,
+                descending=True,
+            )
+            return Page(await self._lessons(org_id, list(past.items)), past.next_cursor)
         order = sort("created_at")
         after = position(page, LessonModel, org_id=org_id, sort_property="created_at")
         spec: Specification[LessonModel] = Specification(
@@ -252,8 +280,15 @@ class SqlLessons(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], LessonRep
         )
         return {row.id: row.human_id for row in rows}
 
-    async def count(self, org_id: uuid.UUID, query: LessonQuery) -> int:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's count
-        """Every lesson ``list`` returns across its pages."""
+    async def count(self, org_id: uuid.UUID, query: LessonQuery, *, moment: Moment | None = None) -> int:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's count
+        """Every lesson ``list`` returns across its pages (as of ``moment`` when given)."""
+        if moment is not None:
+            past = (
+                AsOfReader(self._require_session())
+                .union(LessonModel, moment, lambda t: and_(*_matching(t.c, org_id, query)))
+                .subquery("as_of")
+            )
+            return int(await self._require_session().scalar(select(func.count()).select_from(past)) or 0)
         found = await self._require_session().scalar(
             select(func.count()).select_from(LessonModel).where(*_matching(LessonModel, org_id, query))
         )

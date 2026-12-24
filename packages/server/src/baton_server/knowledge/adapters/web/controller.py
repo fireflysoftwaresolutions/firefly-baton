@@ -1,10 +1,13 @@
 """``/v1/lessons`` (R29): each operation sends its command or query on pyfly's buses, the mutating ones through the
 command gateway (one unit with the idempotency key). Authorization follows each operation's
-``x-baton-authorization``; who may see, change or confirm a lesson is the handler's to check.
+``x-baton-authorization``; who may see, change or confirm a lesson is the handler's to check. ``listLessons`` and
+``getLesson`` run in ``StateReads``: they answer ``Baton-Journal-Position`` and, with ``as_of``, the lessons as they
+stood at that moment with ``Baton-As-Of`` (ADR 0036).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from pyfly.container import rest_controller
@@ -22,7 +25,7 @@ from pyfly.web import (
     request_mapping,
 )
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from baton_server.knowledge.adapters.web.models import (
     LessonAnchorsBody,
@@ -52,9 +55,11 @@ from baton_server.knowledge.application.commands import (
 from baton_server.knowledge.application.lessons import LessonText
 from baton_server.knowledge.domain.lessons import LessonAnchors
 from baton_server.knowledge.domain.values import UNSET
+from baton_server.shared.kernel.versions import etag
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
-from baton_server.shared.web.representation import based_on, body_id, json_answer, query_bool, query_id
+from baton_server.shared.web.representation import based_on, body_id, query_bool, query_id
 
 READ = "hasPermission('scope:read')"
 WORK = "hasPermission('scope:work')"
@@ -79,9 +84,10 @@ def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
 @rest_controller
 @request_mapping("/v1")
 class LessonController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     @get_mapping("/lessons")
     @pre_authorize(READ)
@@ -96,9 +102,11 @@ class LessonController:
         recorded_trust: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
+        principal = current_principal()
         query = ListLessons(
-            current_principal(),
+            principal,
             limit=limit,
             cursor=cursor,
             project_id=query_id(project, "prj", "project"),
@@ -109,7 +117,10 @@ class LessonController:
             recorded_by=query_id(recorded_by, "mbr", "recorded_by"),
             recorded_trust=recorded_trust,
         )
-        return json_answer(await self._queries.query(query))
+        found, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(replace(query, moment=moment))
+        )
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/lessons")
     @pre_authorize(WORK)
@@ -129,9 +140,12 @@ class LessonController:
 
     @get_mapping("/lessons/{lesson_id}")
     @pre_authorize(READ)
-    async def get_lesson(self, lesson_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetLesson(current_principal(), lesson_id))
-        return json_answer(body, version=body["version"])
+    async def get_lesson(self, lesson_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal = current_principal()
+        body, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetLesson(principal, lesson_id, moment))
+        )
+        return JSONResponse(body, headers={"ETag": etag(body["version"]), **at.headers()})
 
     @patch_mapping("/lessons/{lesson_id}")
     @pre_authorize(WORK)

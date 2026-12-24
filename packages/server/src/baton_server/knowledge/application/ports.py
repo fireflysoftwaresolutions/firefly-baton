@@ -44,11 +44,17 @@ class LessonQuery:
 
 
 class LessonRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID) -> Lesson | None: ...
-    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Lesson | None: ...
+    """With ``moment``, a read answers the lessons as they stood at that past moment (ADR 0036)."""
+
+    async def get(self, org_id: uuid.UUID, lesson_id: uuid.UUID, *, moment: AsOf | None = None) -> Lesson | None: ...
+    async def get_by_human_id(
+        self, org_id: uuid.UUID, human_id: str, *, moment: AsOf | None = None
+    ) -> Lesson | None: ...
     async def add(self, lesson: Lesson) -> None: ...
     async def save(self, lesson: Lesson, *, based_on: int) -> None: ...
-    async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
+    async def list(
+        self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Lesson]:
         """Newest first by ``created_at``, then id ascending (the contract's ``x-baton-sort`` of ``listLessons``)."""
         ...
 
@@ -56,7 +62,7 @@ class LessonRepository(Protocol):
         """The devkit ids (``L-…``) of these lessons, for answers that name a successor or a merge target."""
         ...
 
-    async def count(self, org_id: uuid.UUID, query: LessonQuery) -> int:
+    async def count(self, org_id: uuid.UUID, query: LessonQuery, *, moment: AsOf | None = None) -> int:
         """Every lesson ``list`` would return across its pages."""
         ...
 

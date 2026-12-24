@@ -116,6 +116,8 @@ class RecallLessons(Command[Body]):
 class GetLesson(Query[Body]):
     principal: Principal
     lesson: str
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,8 @@ class ListLessons(Query[Body]):
     shared: bool | None = None
     recorded_by: uuid.UUID | None = None
     recorded_trust: str | None = None
+    moment: AsOf | None = None
+    """Read as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 # -- team views (R31) ------------------------------------------------------------------------------------------------
