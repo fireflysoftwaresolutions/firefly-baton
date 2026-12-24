@@ -121,14 +121,15 @@ test.describe('Inbox', () => {
     expect(below).toBe(column);
   });
 
-  test('names who sent each row whole, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
+  test('names who sent each row whole with its time, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
-    const rows = page.getByRole('region', {name: 'Waiting for you'}).locator('bt-inbox-item');
+    // Both cards: For your information holds the dated times (Dec 20, 16:40), the widest the time column shows.
+    const rows = page.locator('bt-inbox-item');
     await expect(rows.first()).toBeVisible();
     const cut = await rows.evaluateAll((items) =>
       items.flatMap((item) =>
-        [...item.querySelectorAll<HTMLElement>('.sender, .deadline, .since, .kindword, .project')]
+        [...item.querySelectorAll<HTMLElement>('.sender, .deadline, .since, .kindword, .project, .cell.end .trunc')]
           .filter((part) => {
             // The text's own laid-out width, in fractions of a pixel: scrollWidth rounds, so a name cut by less than
             // a pixel still shows its ellipsis while scrollWidth equals clientWidth.
@@ -141,27 +142,6 @@ test.describe('Inbox', () => {
       ),
     );
     expect(cut, isMobile ? 'parts cut at 390 px' : 'parts cut at 1440 px').toEqual([]);
-  });
-
-  test('shows when each row came whole at 1440 px, a date and its time included', async ({page, world, isMobile}) => {
-    test.skip(isMobile, 'On a phone the time takes the row’s whole width under its meta.');
-    await world('full', 'lea');
-    await signIn(page, '/inbox');
-    const rows = page.locator('bt-inbox-item');
-    await expect(rows.first()).toBeVisible();
-    // The time column's box against its text's own width: a dated time (Dec 20, 16:40) is the widest it holds.
-    const cut = await rows.evaluateAll((items) =>
-      items.flatMap((item) =>
-        [...item.querySelectorAll<HTMLElement>('.cell.end .trunc')]
-          .filter((box) => {
-            const text = document.createRange();
-            text.selectNodeContents(box);
-            return text.getBoundingClientRect().width > box.getBoundingClientRect().width + 0.01;
-          })
-          .map((box) => box.textContent?.trim()),
-      ),
-    );
-    expect(cut).toEqual([]);
   });
 
   test('casts the side sheet’s shadow to its left only, so a full-page capture shows one clean sheet column', async ({page, world, isMobile}) => {
