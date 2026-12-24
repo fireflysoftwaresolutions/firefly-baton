@@ -226,6 +226,7 @@ async def test_a_start_refuses_a_plan_beside_an_existing_item_and_a_title_withou
 
 
 async def test_a_step_starts_once_its_entry_criteria_hold() -> None:
+    """AC-227 (in part: step stays pending): A step does not start before its entry criteria hold."""
     world = World()
     principal, run = await started(world)
     error = await refused(
@@ -318,6 +319,7 @@ async def test_a_running_step_is_approved_only_once_it_waits_for_its_approvals()
 
 
 async def test_a_rejection_sends_a_review_back_and_a_leaving_step_withdraws_its_requests() -> None:
+    """AC-277 (in part: assignee sees reason, short reason refused): A rejection sends the run back with its reason."""
     world = World()
     principal, run = await started(world)
     for key in ("frame", "plan-sources", "collect", "screen", "extract", "fact-check", "synthesize"):
@@ -581,7 +583,7 @@ async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_
     world = World()
     world.projects.maintainers.add(BEN)
     principal, run, approve = await deliverable_review(world)
-    needs = (await world.playbooks.step_details(principal, run, [approve]))[approve.id].needs
+    needs = (await world.playbooks.step_details(principal, run, [approve]))[approve.id].needs or ()
     assert [need for need in needs if need["type"] == "approval"] == [
         {"type": "approval", "detail": "1 approval by requester"},
         {"type": "approval", "detail": "1 approval by maintainer"},
@@ -696,7 +698,26 @@ async def test_an_approval_no_member_can_give_now_says_so_in_the_steps_needs() -
     await world.runs.transition_step(principal, run.id, frame.id, "start")
     world.inbox.approvers[frame.id] = {"maintainer": frozenset({BEN})}
     asked = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
-    assert {"type": "approval", "detail": "1 approval by maintainer"} in asked.needs
+    assert {"type": "approval", "detail": "1 approval by maintainer"} in (asked.needs or ())
     world.inbox.approvers[frame.id] = {"maintainer": frozenset()}
     nobody = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
-    assert {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"} in nobody.needs
+    assert {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"} in (nobody.needs or ())
+
+
+async def test_a_step_whose_playbook_definition_is_not_found_still_answers_its_last_checkpoint() -> None:
+    """R52.8 resumes any step from its last checkpoint, so a step whose definition its pinned version no longer has
+    still answers it; it needs what a step outside a playbook needs, an approval a decision asked for among them."""
+    world = World()
+    principal, run = await started(world)
+    frame = step_of(run, "frame")
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+    checkpoint = await world.playbooks.post_checkpoint(principal, run.id, frame.id, note="Read the brief first")
+    stored = world.state.runs[run.id]
+    stored.step(frame.id).definition_key = "retired-step"
+    stored.step(frame.id).needs_approval = True
+
+    details = await world.playbooks.step_details(principal, stored, [stored.step(frame.id)])
+    (body,) = await world.views.steps(principal.org_id, stored, [stored.step(frame.id)], START, details)
+
+    assert details[frame.id].last_checkpoint == checkpoint
+    assert body["needs"] == [{"type": "approval", "detail": "an approval is missing"}]

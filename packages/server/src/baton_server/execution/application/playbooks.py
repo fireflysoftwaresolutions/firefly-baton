@@ -670,19 +670,17 @@ class PlaybookRuns:
         latest: Mapping[uuid.UUID, StepCheckpoint] | None = None,
     ) -> dict[uuid.UUID, StepDetail]:
         """Every step's last checkpoint, which any step resumes from (R52.8), whether or not a playbook defines it; a
-        playbook step's outcomes, needs and transitions too, with the ledger read only for the steps that are current
-        (running, blocked or unverified, and pending ones whose dependencies are closed)."""
+        step its playbook defines has its outcomes, needs and transitions too, with the ledger read only for the steps
+        that are current (running, blocked or unverified, and pending ones whose dependencies are closed)."""
         if latest is None:
             latest = await self.latest_checkpoints(principal.org_id, [step.id for step in steps])
         by_number = {step.number: step for step in run.steps}
         procedure = await self._procedures.of(run)
         found: dict[uuid.UUID, StepDetail] = {}
         for step in steps:
-            if step.definition_key is None:
-                found[step.id] = StepDetail(last_checkpoint=latest.get(step.id))
-                continue
             definition = procedure.step(step.definition_key) if procedure is not None else None
-            if definition is None or procedure is None:
+            if definition is None or procedure is None:  # outside a playbook, or a step its version no longer has
+                found[step.id] = StepDetail(last_checkpoint=latest.get(step.id))
                 continue
             current = step.state in (StepState.RUNNING, StepState.BLOCKED, StepState.UNVERIFIED) or (
                 step.state is StepState.PENDING and all(by_number[n].state.closed for n in step.depends_on)

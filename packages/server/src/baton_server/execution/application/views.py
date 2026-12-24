@@ -170,12 +170,13 @@ class Names:
 
 @dataclass(frozen=True, slots=True)
 class StepDetail:
-    """What a step's body shows beside the row: every step's last checkpoint (R52.7, R52.8); for a playbook step
-    (R49.2, R49.3, R49.4, OQ-81) the outcomes it may close with and where each leads (``Step.transitions`` bodies),
-    what it still needs, the marks of its results and the results it recorded."""
+    """What a step's body shows beside the row: every step's last checkpoint (R52.7, R52.8); for a step its playbook
+    defines (R49.2, R49.3, R49.4, OQ-81) the outcomes it may close with and where each leads (``Step.transitions``
+    bodies), what it still needs (None for any other step, whose needs its row gives), the marks of its results and
+    the results it recorded."""
 
     outcomes: tuple[str, ...] = (DONE_OUTCOME,)
-    needs: tuple[Mapping[str, str], ...] = ()
+    needs: tuple[Mapping[str, str], ...] | None = None
     marks: tuple[Mapping[str, Any], ...] = ()
     last_checkpoint: StepCheckpoint | None = None
     results: tuple[uuid.UUID, ...] | None = None
@@ -184,8 +185,8 @@ class StepDetail:
 
 @dataclass(frozen=True, slots=True)
 class RunDetail:
-    """A playbook run's body beside the row: its item by human id, its steps' details, and the version that fixes its
-    pinned version once that is withdrawn."""
+    """A run's body beside the row: its item by human id, its steps' details, and the version that fixes its pinned
+    version once that is withdrawn."""
 
     item: str | None = None
     steps: Mapping[uuid.UUID, StepDetail] = field(default_factory=dict[uuid.UUID, StepDetail])
@@ -786,7 +787,7 @@ def checkpoint_body(checkpoint: StepCheckpoint, names: Names) -> dict[str, Any]:
 
 
 def _needs(step: Step, detail: StepDetail | None) -> list[dict[str, str]]:
-    if detail is not None and step.definition_key is not None:
+    if detail is not None and detail.needs is not None:
         return [dict(need) for need in detail.needs]
     return (
         [{"type": "approval", "detail": "an approval is missing"}] if step.needs_approval and not step.approved else []
@@ -803,10 +804,10 @@ def step_body(
     approvals: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The contract's ``Step`` with its RACI roles (R28.10, R28.11): the responsible as ``assignee`` with its kind,
-    one accountable person, the consulted and the informed in a stable order; a playbook step with its definition,
-    outcomes, needs, marks and last checkpoint (``detail``); its approvals as the ledger answers them, oldest first
-    (``approvals``, D94); while it is skipped, why, as authored text (baton's own words with no author for a step
-    the run never reached, D431)."""
+    one accountable person, the consulted and the informed in a stable order; its last checkpoint and, where its
+    playbook defines it, its outcomes, needs and marks (``detail``); its approvals as the ledger answers them,
+    oldest first (``approvals``, D94); while it is skipped, why, as authored text (baton's own words with no author
+    for a step the run never reached, D431)."""
     responsible = step.responsible
     evidence = step.evidence
     recorded = (
