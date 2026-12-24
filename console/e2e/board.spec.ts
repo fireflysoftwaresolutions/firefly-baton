@@ -310,6 +310,14 @@ test.describe('Live', () => {
     await control.click();
     const panel = page.getByRole('dialog', {name: 'Show a past moment'});
     await expect(panel).toBeVisible();
+    // The quick picks sit under their label, every line of them starting at its edge.
+    const quick = panel.getByRole('group', {name: 'Quick picks'});
+    const label = (await quick.locator('.muted').boundingBox())!;
+    const starts = await quick.getByRole('button').evaluateAll((buttons) => {
+      const boxes = buttons.map((one) => one.getBoundingClientRect());
+      return boxes.filter((box, index) => index === 0 || box.top > boxes[index - 1].top + 1).map((box) => Math.round(box.left));
+    });
+    expect(starts.every((left) => Math.abs(left - Math.round(label.x)) <= 1)).toBe(true);
     await panel.getByRole('button', {name: 'Yesterday at 17:00'}).click();
     await expect(page).toHaveURL(/as_of=/);
     const banner = page.getByRole('region', {name: 'Past moment'});
