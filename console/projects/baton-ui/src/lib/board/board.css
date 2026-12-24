@@ -58,6 +58,10 @@
 @media (max-width:759px){
   .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),calc(100vw - 2 * var(--margin) - var(--space-8)));scroll-snap-type:x mandatory;scroll-padding-inline:0}
   .wb-head,.wb-col{scroll-snap-align:start}
+  /* One column on screen at a time: each cell names its column (its group's label already says it to a screen
+     reader), and the lane's name stays at the left edge as the lanes scroll sideways. */
+  .wb[data-workboard] .wb-col::before{content:attr(data-column) / "";font:var(--type-label);color:var(--muted)}
+  .wb-lane-head{position:sticky;left:0;justify-self:start;max-width:calc(100vw - 2 * var(--margin))}
   .toolbar-note{margin-top:calc(-1 * var(--space-2))}
 }
 .wcard > footer{justify-content:space-between}

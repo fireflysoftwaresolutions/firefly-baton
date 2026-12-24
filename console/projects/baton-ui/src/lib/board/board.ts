@@ -96,6 +96,7 @@ interface Held {
               class="wb-col"
               role="group"
               [attr.aria-label]="column.label + (laneHeads() ? ', ' + lane.name : '')"
+              [attr.data-column]="column.label"
               [attr.data-drop]="dropState(column.key, lane.key)"
               (dragover)="onDragOver($event, column.key, lane.key)"
               (dragleave)="onDragLeave($event, column.key, lane.key)"

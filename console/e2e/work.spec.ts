@@ -41,6 +41,22 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(await board.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   });
 
+  test('names the column in each cell on a phone, and keeps the lane’s name in view as it scrolls sideways', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'A desktop shows the column heads above every lane.');
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    const lane = page.locator('.wb-lane').first();
+    const cells = lane.locator('.wb-col');
+    await expect(cells).toHaveCount(5);
+    const names = await cells.evaluateAll((all) => all.map((cell) => getComputedStyle(cell, '::before').content));
+    // Shown, with no alternative text: the cell's group label already says the column to a screen reader.
+    expect(names).toEqual(['"Ready" / ""', '"In progress" / ""', '"Blocked" / ""', '"In review" / ""', '"Done" / ""']);
+    // Scrolled to the last column, the lane still says whose it is.
+    await page.locator('.wb').evaluate((board) => board.scrollTo({left: board.scrollWidth}));
+    await expect.poll(() => page.locator('.wb').evaluate((board) => board.scrollLeft)).toBeGreaterThan(0);
+    await expect(lane.locator('.wb-lane-head')).toBeInViewport({ratio: 1});
+  });
+
   test('moves a card with the keyboard and confirms it with Undo', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/work');
