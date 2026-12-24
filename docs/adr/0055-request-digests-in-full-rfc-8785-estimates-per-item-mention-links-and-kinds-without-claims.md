@@ -32,7 +32,7 @@ Four acceptance criteria could not be built or proved because the contract had n
 
 ### Forces
 
-- **What must not change:** the journal's canonical content and hash (events.md), checkpoint digests and the
+- **What must not change:** the journal's canonical content and hash (events.md), checkpoint digests, and the
   digests of the registry documents already published. Clients compute no request digest, so the server is the
   only place that computes one.
 - A digest that a person's confirmation binds must never be shared by two bodies that the server would act on
