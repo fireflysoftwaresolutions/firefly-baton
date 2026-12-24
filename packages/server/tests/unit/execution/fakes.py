@@ -860,6 +860,8 @@ class Coordination:
         """The sessions whose claim scopes each revocation locked first, in the order it named them."""
         self.scope_checks: list[list[uuid.UUID]] = []
         """The sessions whose claim scopes each revocation read again under its session row locks."""
+        self.connector_renewals: list[tuple[uuid.UUID, Attribution]] = []
+        """Each session whose connector claims a call asked to renew, with the renewal's attribution."""
 
     async def lock_scopes_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> frozenset[str]:
         self.scope_locks.append(list(session_ids))
@@ -903,6 +905,10 @@ class Coordination:
             self.renewed.append((project_id, branch))
         self.worked.append(dict(worked))
         return len(worked) + (1 if branch is not None else 0)
+
+    async def renew_connector_claims(self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution) -> int:
+        self.connector_renewals.append((session_id, attribution))
+        return 0
 
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: Any = None

@@ -417,8 +417,19 @@ class CoordinationApi:
     async def renew_connector_claims(
         self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution | None = None
     ) -> int:
-        """Every call of a connector session renews its connector claims at half-life (ADR 0040)."""
-        return await self.claims.renew_connector_claims(org_id, session_id, attribution or Attribution.system(org_id))
+        """Every call of a connector session renews its connector claims at half-life (ADR 0040). Call it outside any
+        unit, once the call's own unit committed, with the caller's transaction settings: the claims are renewed in
+        one ``READ COMMITTED`` unit of their own, inside their scope locks, retried on a transient failure."""
+
+        async def renew() -> int:
+            return await self.claims.renew_connector_claims(
+                org_id, session_id, attribution or Attribution.system(org_id)
+            )
+
+        async def attempt() -> int:
+            return await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(renew)
+
+        return await retry_transient(attempt)()
 
     async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
         """The latest lease end of the session's live connector claims (its stale timeout counts from it)."""

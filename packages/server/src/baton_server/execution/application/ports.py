@@ -650,6 +650,12 @@ class CoordinationGateway(Protocol):
         unit of its own inside its ``item:`` scope lock. Returns the locks renewed."""
         ...
 
+    async def renew_connector_claims(self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution) -> int:
+        """ADR 0040 after a call of a connector session commits: its connector claims with less than half their
+        lease left, each renewed to a full lease from now, journaled with ``attribution``. Call it outside any unit:
+        coordination renews them in a unit of its own, inside their scope locks. Returns the claims renewed."""
+        ...
+
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:

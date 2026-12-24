@@ -272,6 +272,9 @@ class CoordinationClaims(CoordinationGateway):
             principal, project_id=project_id, branch=branch, worked=worked, activity_items=activity_items
         )
 
+    async def renew_connector_claims(self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution) -> int:
+        return await self._coordination.get().renew_connector_claims(org_id, session_id, attribution)
+
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:

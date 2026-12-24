@@ -737,7 +737,20 @@ class SessionService(ConsoleSessionStarter):
         await self._record(session, events, self.attribution_of(session, principal.trust))
         if was_stale and session.state is not SessionState.STALE:
             await self._adopt_after_commit(session, principal.trust, tell=True)
+        if session.liveness is Liveness.CALLS:
+            await self._renew_connector_claims_after_commit(session, principal.trust)
         return session
+
+    async def _renew_connector_claims_after_commit(self, session: Session, trust: TrustLevel) -> None:
+        """ADR 0040: a call of a connector session renews its connector claims at half-life once the call's unit
+        commits, in a unit of coordination's own, since the beat takes no scope lock (P4); journaled as the call. A
+        failure there is logged by pyfly and never undoes the call."""
+        attribution = self.attribution_of(session, trust)
+
+        async def renew() -> None:
+            await self._coordination.renew_connector_claims(session.org_id, session.id, attribution)
+
+        await after_commit(renew)
 
     async def work_of(self, session: Session) -> SessionWork | None:
         """In the heartbeat's or call's unit (P4, R24.2): what this session works on, whatever kind of work it is:
