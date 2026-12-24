@@ -130,6 +130,12 @@ export class ClaimDetail {
     const silence = lastSeen ? shortSpan(Math.max(0, Math.round((this.clock.now().getTime() - new Date(lastSeen).getTime()) / 1000))) : null;
     return {state, silence};
   });
+  /** A chat or Cowork session through the connector renews by its calls, not by heartbeats (ADR 0040). */
+  protected readonly callsBaton = computed(() => {
+    const loaded = this.loaded();
+    if (!loaded) return false;
+    return loaded.claim.lease_class === 'connector' || (loaded.session?.device ?? loaded.claim.holder.device)?.kind === 'connector';
+  });
   /** A path in a repository: its fencing token is a fact its reader acts on; any other part keeps it for agents. */
   protected readonly repositoryPath = computed(() => {
     const claim = this.loaded()?.claim;
@@ -160,9 +166,7 @@ export class ClaimDetail {
     const seen = lastSeen ? `${holderPossessive(claim)} ${agent} was last seen at ${absoluteTime(new Date(lastSeen), now, this.zone)}.` : null;
     const end = claim.lease_end ? new Date(claim.lease_end.at) : null;
     const lapses = !end ? null : end > now ? `The claim lapses by itself at ${absoluteTime(end, now, this.zone)}, ${relativeTime(end, now)}.` : 'The claim lapses by itself now.';
-    // A chat or Cowork session through the connector renews by its calls, not by heartbeats (ADR 0040).
-    const connector = claim.lease_class === 'connector' || (loaded.session?.device ?? claim.holder.device)?.kind === 'connector';
-    const heading = connector ? 'Its session stopped calling baton' : 'Its session stopped sending heartbeats';
+    const heading = this.callsBaton() ? 'Its session stopped calling baton' : 'Its session stopped sending heartbeats';
     return {heading, body: [seen, lapses].filter(Boolean).join(' ')};
   });
   protected readonly breakWarning = computed(() => {
@@ -174,6 +178,7 @@ export class ClaimDetail {
       const seen = silence ? ` (last seen ${silence} ago)` : '';
       return `${first}’s session is ${state} now${seen}. ${first} may be editing these files.`;
     }
+    if (state === 'stale' && this.callsBaton()) return `${first}’s session stopped calling baton.`;
     if (state === 'stale') return `${first}’s session is stale${silence ? ` (no heartbeat for ${silence})` : ''}.`;
     return undefined;
   });

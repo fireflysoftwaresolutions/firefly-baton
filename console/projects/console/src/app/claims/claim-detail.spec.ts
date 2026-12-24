@@ -190,6 +190,16 @@ describe('ClaimDetail', () => {
     expect(dialog.querySelector('input[type=checkbox]')).toBeNull();
   });
 
+  it('says in the Break dialog that a stale chat holder’s session stopped calling baton, with no heartbeat to count', async () => {
+    const cowork = {id: 'agt_ana_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const connector = {id: 'dev_claude', name: 'Claude', kind: 'connector' as const};
+    const stale = session({state: 'stale', agent: cowork, host_kind: 'claude', device: connector, liveness: 'calls'});
+    const {fixture, element, button} = await render({...anaApi, lease_class: 'connector', holder: holder(ana, {agent: cowork, device: connector})}, {holderSession: stale});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    expect(visibleText(element.querySelector('dialog .dlg .warn'))).toBe('Ana’s session stopped calling baton.');
+  });
+
   it('says how the claim ended when it ended before the break, and nothing was broken', async () => {
     const {fixture, element, button} = await render(anaApi, {holderState: 'stale'});
     button('Break claim…')!.click();
