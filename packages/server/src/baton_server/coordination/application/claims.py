@@ -105,6 +105,7 @@ from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.persistence.retryable import SerializationFailure
 
 SESSION_END_BATCH = 50
@@ -205,6 +206,19 @@ class CheckResult:
 
 
 VIEWER_REFUSAL = "You view this project, so you cannot claim in it."
+WHOLE_SOURCE = {"folder": "folder", "git": "repository"}
+"""How a root claim names the source by its kind; any other kind reads "source"."""
+
+
+def root_claim_refusal(source_kind: str, project_name: str | None) -> str:
+    """``root-claim-needs-maintainer``'s detail: maintainers and organization admins may claim a source's root in a
+    project that enforces claims (R8.9), so the refusal says who may, why, and what to do instead."""
+    whole = WHOLE_SOURCE.get(source_kind, "source")
+    project = sanitize_inline(project_name, 80) if project_name else "this project"
+    return (
+        f"Claiming the whole {whole} needs a maintainer of {project} or an admin, because {project} stops conflicting "
+        "edits. Claim the part you work on, or ask a maintainer."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -807,8 +821,10 @@ class ClaimService:
         if policy.enforcement is Enforcement.ENFORCE and any(p.pattern.root_like for p in patterns):
             role = await self._projects.role_of(principal, project.project_id)
             if role is not ProjectRole.MAINTAINER and principal.org_role is not OrgRole.ADMIN:
+                named = await self._projects.project(principal.org_id, project.project_id)
                 raise Forbidden(
-                    "A root pattern needs a maintainer in this project.", slug=ProblemType.ROOT_CLAIM_NEEDS_MAINTAINER
+                    root_claim_refusal(project.source_kind, named.name if named is not None else None),
+                    slug=ProblemType.ROOT_CLAIM_NEEDS_MAINTAINER,
                 )
         return project
 
