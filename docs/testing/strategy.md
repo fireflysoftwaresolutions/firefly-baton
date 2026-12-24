@@ -15,6 +15,7 @@ it covers (AGENTS.md, "Tests").
 - [Rules for every scenario](#rules-for-every-scenario)
 - [Acceptance criteria map](#acceptance-criteria-map)
 - [Criteria for rules that had none](#criteria-for-rules-that-had-none)
+- [Decision deadline and import map criteria](#decision-deadline-and-import-map-criteria)
 - [Abuse case map](#abuse-case-map)
 - [Gaps and open decisions](#gaps-and-open-decisions)
 
@@ -302,6 +303,22 @@ AC-469 to AC-514 (requirements v51, D783) give a criterion to each v1 rule that 
 | AC-511 | R54.10 | `packages/server/tests/integration/test_plans_teams_backfill.py::test_watchers_become_informed_people_with_the_watchers_version` | integration | in part | No test reads the upgraded item's responsible from its assignee, or the step's |
 | AC-512 | R57.12 | `packages/server/tests/web/test_work.py::test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transition` | unit | planned | No test opens a board of 1,000 cards against the 1-second bound |
 | AC-514 | R58.10 | `console/projects/console/src/app/pages/project/tabs.spec.ts` ("shows a complete bind command for each kind of place, with the kind the CLI requires and an address it accepts") | unit | in part | No test reads the policy with its editor, `baton project set --priority`, or that the CLI has no policy command |
+
+## Decision deadline and import map criteria
+
+AC-515 to AC-521 (requirements v56, D867) cover a decision's deadline, which is shown and never enforced, and an
+open import's identity map (`updateImport`). None carries `[e2e]`: the requirements name the server tests that prove
+each (D883), and `e2e/harness/tests/test_traceability.py` keeps this table true as it does the two before it.
+
+| Criterion | Requirements | Tests | Level | State | Gap |
+| --- | --- | --- | --- | --- | --- |
+| AC-515 | R28.15 | `packages/server/tests/web/test_execution_web.py::test_a_decision_answers_the_deadline_it_was_asked_with_and_refuses_one_already_past`, `packages/server/tests/unit/execution/test_execution_domain.py::test_a_decision_keeps_the_deadline_it_was_asked_with_and_journals_it`, `packages/server/tests/integration/test_execution_repositories.py::test_a_decision_reads_back_with_the_deadline_it_was_asked_with` | unit, integration | proved | |
+| AC-516 | R28.15 | `packages/server/tests/unit/execution/test_execution_domain.py::test_a_decision_deadline_is_after_now_and_within_366_days` | unit | proved | |
+| AC-517 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_an_open_import_takes_a_new_map_whole_and_journals_its_digest_and_counts`, `packages/server/tests/unit/devkit/test_import_web.py::test_an_open_import_changes_its_map_at_the_version_it_read_and_answers_its_etag` | unit | proved | |
+| AC-518 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_a_resumed_import_maps_the_machine_found_since_and_imports_its_trail`, `packages/server/tests/unit/devkit/test_import_service.py::test_a_batch_after_the_change_imports_the_trail_of_the_machine_the_new_map_names` | unit | proved | |
+| AC-519 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_an_identity_whose_records_the_import_applied_keeps_its_member` | unit | proved | |
+| AC-520 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_its_starter_or_an_admin_with_a_recent_sign_in_changes_the_map_under_create_imports_rules`, `packages/server/tests/unit/devkit/test_import_web.py::test_another_member_cannot_see_or_change_an_import_s_map` | unit | proved | |
+| AC-521 | R32.20 | `packages/server/tests/unit/devkit/test_import_service.py::test_a_change_names_the_version_it_read`, `packages/server/tests/unit/devkit/test_import_service.py::test_an_ended_import_keeps_its_map` | unit | proved | |
 
 ## Abuse case map
 

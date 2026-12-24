@@ -21,7 +21,14 @@ LOWER_LEVEL_CRITERIA = frozenset(f"AC-{number}" for number in range(452, 469))
 # Its map of AC-469 to AC-514, the rules that had no criterion (D783); AC-479 and AC-513 are [e2e], in the map above.
 RULES_SECTION = "## Criteria for rules that had none"
 RULES_CRITERIA = frozenset(f"AC-{number}" for number in range(469, 515)) - {"AC-479", "AC-513"}
-SECTIONS = ((LOWER_LEVEL_SECTION, LOWER_LEVEL_CRITERIA), (RULES_SECTION, RULES_CRITERIA))
+# Its map of AC-515 to AC-521, a decision's deadline and an open import's identity map (requirements v56, D867).
+DEADLINE_AND_MAP_SECTION = "## Decision deadline and import map criteria"
+DEADLINE_AND_MAP_CRITERIA = frozenset(f"AC-{number}" for number in range(515, 522))
+SECTIONS = (
+    (LOWER_LEVEL_SECTION, LOWER_LEVEL_CRITERIA),
+    (RULES_SECTION, RULES_CRITERIA),
+    (DEADLINE_AND_MAP_SECTION, DEADLINE_AND_MAP_CRITERIA),
+)
 # Criteria without [e2e] that the scenarios prove too; the strategy names them in one sentence.
 ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24", "AC-423", "AC-444", "AC-445", "AC-447", "AC-449", "AC-451"})
 _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
@@ -95,7 +102,8 @@ def test_the_map_lists_as_many_end_to_end_criteria_as_it_says() -> None:
     """The map's opening names its count ("The 43 criteria marked `[e2e]`"); a row added or lost must change it."""
     stated = re.search(r"^The (\d+) criteria marked `\[e2e\]`", STRATEGY.read_text(encoding="utf-8"), re.MULTILINE)
     assert stated is not None
-    end_to_end = [key for key in mapped() if key.startswith("AC-") and key not in LOWER_LEVEL_CRITERIA | RULES_CRITERIA]
+    lower = LOWER_LEVEL_CRITERIA | RULES_CRITERIA | DEADLINE_AND_MAP_CRITERIA
+    end_to_end = [key for key in mapped() if key.startswith("AC-") and key not in lower]
     assert len(end_to_end) == int(stated.group(1))
 
 
@@ -108,11 +116,12 @@ def section_rows(heading: str) -> list[str]:
 
 
 def lower_level_rows() -> list[str]:
-    """The rows of both lower-level sections: AC-452 to AC-468, and AC-469 to AC-514 but the two [e2e] ones."""
+    """The rows of the lower-level sections: AC-452 to AC-468, AC-469 to AC-514 but the two [e2e] ones, and AC-515 to
+    AC-521."""
     return [line for heading, _ in SECTIONS for line in section_rows(heading)]
 
 
-@pytest.mark.parametrize(("heading", "criteria"), SECTIONS, ids=["452-to-468", "469-to-514"])
+@pytest.mark.parametrize(("heading", "criteria"), SECTIONS, ids=["452-to-468", "469-to-514", "515-to-521"])
 def test_each_lower_level_map_has_one_row_per_criterion_of_its_range(heading: str, criteria: frozenset[str]) -> None:
     rows = [found.group(1) for line in section_rows(heading) if (found := _ROW.match(line))]
     assert sorted(rows) == sorted(criteria)  # each once, none missing, none from elsewhere
