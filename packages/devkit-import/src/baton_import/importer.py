@@ -334,6 +334,12 @@ def _open(
     raise RuntimeError(f"no import opened after {MAX_REOPENS} completed imports of this repository")
 
 
+def _user_at_machine(identity: str) -> bool:
+    """Whether a map key is a devkit identity, ``user@machine``, as the server checks one."""
+    user, at, machine = identity.partition("@")
+    return bool(user and at and machine)
+
+
 def _target(entry: Mapping[str, str]) -> dict[str, str]:
     """An identity map entry as the server answers it: the member and, when it has one, the device name."""
     out = {"member": str(entry["member"])}
@@ -351,11 +357,13 @@ def _remap(
 ) -> dict[str, Any]:
     """The resumed import with this run's identity map: it kept the map it was opened with, so when this run maps
     otherwise, the import takes this run's map whole (``updateImport``), at the version just read; -> the import as
-    it is now. A server that answers no map keeps its own."""
+    it is now. A server that answers no map keeps its own. An entry whose key is not ``user@machine`` (an erasure
+    renamed it ``former member <n>``) is no devkit identity, so no run maps it: it goes back as the server holds it."""
     if "identity_map" not in current:
         return current
     held: Mapping[str, Any] = current["identity_map"] or {}
-    wanted = {identity: _target(target) for identity, target in sorted(mapped.items())}
+    renamed = {identity: target for identity, target in held.items() if not _user_at_machine(identity)}
+    wanted = dict(sorted({**renamed, **{identity: _target(target) for identity, target in mapped.items()}}.items()))
     if held == wanted:
         return current
     added, dropped = len(wanted.keys() - held.keys()), len(held.keys() - wanted.keys())

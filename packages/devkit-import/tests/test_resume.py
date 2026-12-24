@@ -8,7 +8,7 @@ import dataclasses
 import json as jsonlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -242,3 +242,53 @@ def test_an_import_that_ended_meanwhile_is_tried_again_once(handoff: Path) -> No
     with pytest.raises(ProblemError):
         run_import(endless, handoff, dry_run=False)
     assert endless.times == 3
+
+
+class MappedServer(Server):
+    """The server after updateImport: each import answers its identity map and version, and a ``PATCH`` replaces
+    the map at the version read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.patches: list[Any] = []
+
+    def _body(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {**super()._body(row), "identity_map": row.get("identity_map", {}), "version": row.get("version", 1)}
+
+    def request(self, method: str, path: str, *, json: object = None, idempotency_key: str | None = None) -> Answer:
+        if method != "PATCH":
+            return super().request(method, path, json=json, idempotency_key=idempotency_key)
+        self.calls.append((method, path))
+        row = self.imports[path.rsplit("/", 1)[1]]
+        assert isinstance(json, dict)
+        sent = cast("dict[str, Any]", json)
+        assert sent["base_version"] == row.get("version", 1)
+        self.patches.append(sent)
+        row.update(identity_map=sent["identity_map"], version=row.get("version", 1) + 1)
+        return Answer(self._body(row))
+
+
+ERASED = {"former member 1": {"member": BEN}}
+"""What the erasure sweep leaves of Ben's machine in an open import's map: his identity renamed, his member kept."""
+
+
+def test_a_resumed_import_whose_map_an_erasure_renamed_keeps_the_renamed_entry(handoff: Path) -> None:
+    """An erasure renames an identity of the open import's map to ``former member <n>``, which no devkit run maps:
+    the resumed run sends that entry back unchanged with its own, and sends nothing when it adds none."""
+    server = MappedServer()
+    server.stop_after = 0
+    with pytest.raises(ConnectionError):
+        run_import(server, handoff, dry_run=False, member=ANA, machines=HERE)
+    stopped = next(iter(server.imports))
+    server.imports[stopped].update(identity_map={**ERASED, HERE[0]: {"member": ANA}}, version=2)
+    server.stop_after = None
+
+    same = run_import(server, handoff, dry_run=False, plan=moved(handoff), member=ANA, machines=HERE)
+    assert (same.import_id, same.state, server.patches) == (stopped, "completed", [])
+
+    server.imports[stopped]["state"] = "open"
+    found = {"ana@m-new": {"member": ANA}}
+    run_import(server, handoff, dry_run=False, plan=moved(handoff), identity_map=found, member=ANA, machines=HERE)
+    assert server.patches == [
+        {"identity_map": {**ERASED, HERE[0]: {"member": ANA}, "ana@m-new": {"member": ANA}}, "base_version": 2}
+    ]

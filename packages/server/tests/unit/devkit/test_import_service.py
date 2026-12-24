@@ -21,6 +21,7 @@ from baton_sdk import BatonProblemError
 from baton_server.integration.devkit.appliers import approver_of
 from baton_server.integration.devkit.ports import History, Scope
 from baton_server.integration.devkit.service import ImportService, import_body, public
+from baton_server.privacy.adapters.persistence.sweep import replaced
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
@@ -1138,6 +1139,35 @@ async def test_an_identity_whose_records_the_import_applied_keeps_its_member(
     kept = await world.service.get(admin, row.id)
     assert (kept.identity_map, kept.version) == (OWN, 1)
     assert world.journal.of_type("import.map_changed") == []
+
+
+async def test_an_import_whose_map_an_erasure_renamed_takes_the_read_map_plus_a_new_machine(
+    world: World, tmp_path: Any
+) -> None:
+    """The erasure sweep renames an identity of an open import's map, and of what the import applied, to
+    ``former member <n>``, which is not user@machine: a map that carries that entry back as the import holds it
+    passes, with a machine found since, and keeps the renamed entry."""
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    await world.service.batch(admin, row.id, chain_of(tmp_path, 2))
+    erased = world.store.rows[row.id]
+    world.store.rows[row.id] = dataclasses.replace(
+        erased,
+        identity_map=replaced(erased.identity_map, {MACHINE}, "former member 1"),
+        report=replaced(erased.report, {MACHINE}, "former member 1"),
+        version=erased.version + 1,
+    )
+    read = await world.service.get(admin, row.id)
+    new = {**read.identity_map, NEW_MACHINE: {"member": encode("mbr", BEN_ID)}}
+
+    changed = await world.service.update_map(admin, row.id, new, based_on=read.version)
+
+    assert changed.identity_map == {"former member 1": {"member": encode("mbr", ANA_ID)}, **new}
+    assert world.journal.of_type("import.map_changed")[-1]["added"] == 1
+    for wrong in ({"former member 2": new[NEW_MACHINE]}, {"former member 1": new[NEW_MACHINE]}):  # new, or moved
+        with pytest.raises(ValidationFailed) as malformed:
+            await world.service.update_map(admin, row.id, {**new, **wrong}, based_on=3)
+        assert malformed.value.extensions["errors"] == [{"pointer": "/identity_map", "message": "key"}]
 
 
 async def test_a_change_names_the_version_it_read(world: World) -> None:

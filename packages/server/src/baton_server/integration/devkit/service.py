@@ -347,7 +347,7 @@ class ImportService:
         if row.state != "open":
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "The import is no longer open.")
         require_version(row.version, based_on, representation=import_body(row))
-        _check_map(identity_map)
+        _check_map(identity_map, row.identity_map)
         await self._may_map(principal, identity_map, member_id)
         _keeps_applied(row, identity_map)
         changed = await self._store.replace_map(principal.org_id, import_id, dict(identity_map))
@@ -647,10 +647,13 @@ def _member_of(target: Mapping[str, str]) -> uuid.UUID | None:
         return None
 
 
-def _check_map(identity_map: Mapping[str, Any]) -> None:
+def _check_map(identity_map: Mapping[str, Any], current: Mapping[str, Any] | None = None) -> None:
+    """createImport's map rules; for updateImport, an entry the ``current`` map holds with the same target passes
+    whatever its key, since an erasure renamed it ``former member <n>`` there and the map must carry it back."""
     for identity, target in identity_map.items():
         user, at, machine = identity.partition("@")
-        if not (user and at and machine) or len(identity) > 255:
+        kept = current is not None and identity in current and current[identity] == target
+        if not kept and (not (user and at and machine) or len(identity) > 255):
             raise ValidationFailed("An identity map key is user@machine.", errors=[("/identity_map", "key")])
         if not isinstance(target, Mapping) or not isinstance(target.get("member"), str):
             raise ValidationFailed("Each identity maps to {member, device_name}.", errors=[("/identity_map", "value")])
