@@ -3,8 +3,9 @@
 On a database of its own (the jobs walk every organization), the hourly checkpoint job lists the organizations in a
 resolver unit and writes, a page per unit under each organization, a checkpoint for each chain with new entries to a
 directory sink, recording each sink write; a chain is stale while its first entry past the newest checkpoint the sink
-took is older than the cutoff; retention reads the organization's months; and the sink job retries a checkpoint the
-sink refused once the sink takes writes again.
+took is older than the cutoff; retention reads the organization's months, and an organization whose retention is
+refused ends the run failed once the others ran; and the sink job retries a checkpoint the sink refused once the sink
+takes writes again.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from baton_server.journal.adapters.persistence import (
     TextRepository,
 )
 from baton_server.journal.adapters.sink.directory import DirectorySink
-from baton_server.journal.application.jobs import JournalJobs
+from baton_server.journal.application.jobs import JournalJobs, JournalRetentionError
 from baton_server.journal.application.services import CheckpointWriter, JournalService
 from baton_server.journal.domain.verification import Checkpoint, CheckpointReason
 from baton_server.shared.kernel.events import ChainRef
@@ -193,3 +194,35 @@ async def test_retention_reads_each_organizations_months_and_the_organizations_o
     latest = await in_unit(settings(org), lambda: CheckpointRepository().latest(org.id, chain_id), read_only=True)
     assert latest is not None
     assert latest.reason is CheckpointReason.RETENTION  # written before anything is removed
+
+
+async def test_retention_refused_in_one_organization_runs_the_others_and_then_ends_failed(
+    own_database: BatonDatabase, context: ApplicationContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An organization whose retention is refused keeps its journal for the next night; the organizations after it in
+    the night's order still get their retention, and the run then ends failed, naming only the organizations it could
+    not prune, so a night where every organization fails never reads as a success."""
+    refused, other = sorted([await create_organization(own_database) for _ in range(2)], key=lambda org: org.id)
+    reads = RetentionRepository.retention_months
+
+    async def refusing(gateway: RetentionRepository, org_id: uuid.UUID) -> int:
+        if org_id == refused.id:
+            raise LookupError(f"organization {org_id} is not visible in this unit")
+        return await reads(gateway, org_id)
+
+    monkeypatch.setattr(RetentionRepository, "retention_months", refusing)
+    jobs = Jobs(tmp_path)
+
+    with pytest.raises(JournalRetentionError, match=r"journal retention failed for 1 of \d+ organizations") as ended:
+        await jobs.jobs.retention()
+
+    assert ended.value.failed == (refused.id,)
+    assert str(other.id) not in str(ended.value)
+    for org, reason in ((refused, None), (other, CheckpointReason.RETENTION)):
+        chain_id = await chain_of(org, ChainRef.organization(org.id))
+        latest = await in_unit(
+            settings(org),
+            lambda org=org, chain_id=chain_id: CheckpointRepository().latest(org.id, chain_id),
+            read_only=True,
+        )
+        assert (latest.reason if latest is not None else None) is reason, org.id

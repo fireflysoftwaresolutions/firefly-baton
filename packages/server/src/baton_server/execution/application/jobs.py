@@ -12,12 +12,14 @@ Ended sessions follow the organization's journal retention (D548, D573): every n
 journal's own retention (02:20) and before the night's state verification (03:40), each organization's sessions that
 ended before its cutoff go in batches of 1,000, one unit each: ``EndedSessions`` runs the batch's SQL (revision 0057)
 and the unit journals it as ``retention.state_removed`` with its cutoff. An organization under a legal hold keeps
-them.
+them; one whose batch fails keeps them for the next night while the others run, and the run then ends failed
+(``SessionRetentionError``).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 
 from pyfly.container import service
@@ -39,6 +41,20 @@ RETENTION_BATCH = 1000
 RETENTION_BATCHES_PER_RUN = 1000
 """At most a million sessions a night per organization; a backlog past it goes on the next night."""
 _log = get_logger(__name__)
+
+
+class SessionRetentionError(RuntimeError):
+    """The night's session retention failed for some organizations: each kept its ended sessions for the next night,
+    the others' past their retention were removed. Raised once every organization ran, so the scheduler logs the run
+    as failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"session retention failed for {len(failed)} of {organizations} organizations "
+            f"({removed} sessions removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
 
 
 @service
@@ -82,10 +98,15 @@ class SessionRetention:
 
         A backlog of 67,776 sessions past a three-month retention on the NFR-6 data set took 9.2 s, every statement
         of a batch (47,040 with the checks of its deletes) on an index; the ttl leaves room for slower disks and a
-        cold cache, and stays inside the night's slot before the state verification."""
+        cold cache, and stays inside the night's slot before the state verification.
+
+        An organization whose batch fails is logged and keeps its sessions for the next night while the others run;
+        once they all ran, :class:`SessionRetentionError` names the organizations that failed, so the scheduler
+        reports the run as failed and a night where every organization failed never reads as a success."""
         with bind_transaction_settings(TransactionSettings.resolver(RETENTION_REQUEST_ID)):
             organizations = await self._organizations()
         removed = 0
+        failed: list[uuid.UUID] = []
         for org_id in organizations:
             with bind_transaction_settings(TransactionSettings.system(org_id, RETENTION_REQUEST_ID)):
                 try:
@@ -96,6 +117,9 @@ class SessionRetention:
                             break
                 except Exception:
                     _log.exception("session retention failed", org_id=str(org_id))
+                    failed.append(org_id)
+        if failed:
+            raise SessionRetentionError(failed, len(organizations), removed)
         return removed
 
     @transactional(read_only=True)

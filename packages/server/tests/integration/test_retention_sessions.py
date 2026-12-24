@@ -18,6 +18,7 @@ only theirs, and the records that stay let go of them.
   removes the sessions nothing names, where it failed on ``claims_activity_id_fk`` before revision 0058.
 - Each batch is journaled as ``retention.state_removed``; a legal hold removes nothing, one an admin sets while the
   batch reads the organization too.
+- An organization whose batch is refused keeps its sessions; the others still run, and the run then ends failed.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from typing import Any
 
 import pytest
 
-from baton_server.execution.application.jobs import SessionRetention
+from baton_server.execution.application.jobs import SessionRetention, SessionRetentionError
 from baton_server.journal.adapters.persistence import JournalRepository
 from baton_server.journal.application.api import Journal
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
@@ -757,3 +758,35 @@ async def test_a_run_message_from_a_session_past_the_retention_lets_go_of_it(
         "from_member_id": organization.member_id,
         "text_id": text_id,
     }
+
+
+async def test_retention_refused_in_one_organization_removes_the_others_sessions_and_then_ends_failed(
+    baton: BatonDatabase,
+    retention: SessionRetention,
+    organization: Organization,
+    other_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An organization whose batch the database refuses keeps its sessions for the next night; the organizations after
+    it in the night's order still lose their ended sessions, and the run then ends failed, naming only the
+    organizations it could not clean, so a night where every organization fails never reads as a success."""
+    refused, other = sorted([organization, other_organization], key=lambda org: org.id)
+    await keep_three_months(baton, other)
+    ids = await seeded(baton, other)
+    batch = EndedSessions.remove_past_retention
+
+    async def refusing(sessions: EndedSessions, org_id: uuid.UUID, limit: int) -> tuple[int, Any]:
+        if org_id == refused.id:
+            raise PermissionError("permission denied for function baton_sessions_apply_retention")
+        return await batch(sessions, org_id, limit)
+
+    monkeypatch.setattr(EndedSessions, "remove_past_retention", refusing)
+
+    with pytest.raises(SessionRetentionError, match=r"session retention failed for 1 of \d+ organizations") as ended:
+        await retention.remove_past_retention()
+
+    assert ended.value.failed == (refused.id,)
+    assert str(other.id) not in str(ended.value)
+    assert ended.value.removed >= 1  # the other organization's session past the retention
+    assert not await present(baton, "sessions", ids.past)
+    assert await present(baton, "sessions", ids.inside)

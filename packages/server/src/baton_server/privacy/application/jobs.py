@@ -19,13 +19,15 @@ finds five tries counted when it never finished.
 
 ``retain`` once a day on one replica (pyfly's cluster lock) deletes, per organization, the completed requests that
 ended and the refused or failed ones asked for longer ago than the organization's journal retention; a legal hold
-stops it.
+stops it. An organization whose deletes fail keeps its requests for the next night while the others run, and the run
+then ends failed (``DataRequestRetentionError``).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 
 from pyfly.container import service
@@ -43,6 +45,20 @@ RUN_REQUEST_ID = "data-request-work"
 RETAIN_REQUEST_ID = "data-request-retention"
 BATCH = 50
 _log = get_logger(__name__)
+
+
+class DataRequestRetentionError(RuntimeError):
+    """The night's retention of finished data requests failed for some organizations: each kept its requests for the
+    next night, the others' past their retention were deleted. Raised once every organization ran, so the scheduler
+    logs the run as failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"data request retention failed for {len(failed)} of {organizations} organizations "
+            f"({removed} requests removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
 
 
 def months_before(moment: dt.datetime, months: int) -> dt.datetime:
@@ -93,14 +109,23 @@ class DataRequestJobs:
 
     @scheduled(cron="40 3 * * *", lock="baton.data-request-retention", lock_ttl=dt.timedelta(minutes=50))
     async def retain(self) -> int:
-        """Delete finished requests older than each organization's retention; answers how many."""
+        """Delete finished requests older than each organization's retention; answers how many.
+
+        An organization whose deletes fail is logged and keeps its requests for the next night while the others run;
+        once they all ran, :class:`DataRequestRetentionError` names the organizations that failed, so the scheduler
+        reports the run as failed and a night where every organization failed never reads as a success."""
         removed = 0
-        for org_id in await self._organizations(RETAIN_REQUEST_ID):
+        failed: list[uuid.UUID] = []
+        organizations = await self._organizations(RETAIN_REQUEST_ID)
+        for org_id in organizations:
             with bind_transaction_settings(TransactionSettings.system(org_id, RETAIN_REQUEST_ID)):
                 try:
                     removed += await self._retain(org_id)
                 except Exception:
                     _log.exception("data request retention failed", org_id=str(org_id))
+                    failed.append(org_id)
+        if failed:
+            raise DataRequestRetentionError(failed, len(organizations), removed)
         return removed
 
     async def _organizations(self, request_id: str) -> list[uuid.UUID]:

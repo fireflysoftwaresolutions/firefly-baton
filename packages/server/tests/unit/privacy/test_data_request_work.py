@@ -1,6 +1,6 @@
 """What the job does with a due request, on in-memory ports: the export document, its counted tries and its lease,
-the erasure in its order, the expiry of an unused window, a legal hold, a request another unit holds; and the
-retention cutoff."""
+the erasure in its order, the expiry of an unused window, a legal hold, a request another unit holds; the retention
+cutoff, and a retention refused in one organization, which ends the run failed once the others ran."""
 
 import datetime as dt
 import json
@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from baton_server.privacy.application.jobs import months_before
+from baton_server.privacy.application.jobs import DataRequestJobs, DataRequestRetentionError, months_before
 from baton_server.privacy.application.services import DataRequestService
 from baton_server.privacy.application.work import DataRequestWork, ExportDue, Outcome
 from baton_server.privacy.domain.processing import CATEGORIES
@@ -16,6 +16,7 @@ from baton_server.privacy.domain.requests import EXPORT_LEASE, DataRequest, Requ
 from baton_server.shared.kernel.principal import OrgRole
 from packages.server.tests.unit.privacy.fakes import ORG, MemberRow, World, member, person
 from packages.server.tests.unit.shared.clock import START
+from packages.server.tests.unit.shared.transactions import memory_transactions
 
 ANA = person("ana")
 ADA = person("ada", role=OrgRole.ADMIN, stepped_up=START + dt.timedelta(minutes=10))
@@ -256,3 +257,46 @@ async def test_an_unused_window_expires_with_its_artifact_and_is_journaled(world
 )
 def test_the_retention_cutoff_counts_calendar_months(moment: dt.datetime, months: int, cutoff: dt.datetime) -> None:
     assert months_before(moment, months) == cutoff
+
+
+class NoExportReads:
+    """The export's read-only snapshot, which the retention never opens."""
+
+    async def lift_timeouts(self) -> None:
+        return None
+
+
+REFUSED_ORG = uuid.UUID("0193e2a4-0000-7000-8000-000000000001")
+"""An organization the night's order visits before the world's own."""
+
+
+async def test_retention_refused_in_one_organization_removes_the_others_requests_and_then_ends_failed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An organization whose deletes the database refuses keeps its finished requests for the next night; the
+    organizations after it in the night's order still lose theirs, and the run then ends failed, naming only the
+    organizations it could not clean, so a night where every organization fails never reads as a success."""
+    request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
+    await service(world).answer(ADA, request.id, approve=False, reason="Your records are under audit.")
+    world.clock.advance(days=430)  # asked for longer ago than the 13 months the organization keeps
+    delete = world.requests.delete_finished_before
+
+    async def organization_ids() -> list[uuid.UUID]:
+        return [REFUSED_ORG, ORG]
+
+    async def refusing(org_id: uuid.UUID, cutoff: dt.datetime) -> int:
+        if org_id == REFUSED_ORG:
+            raise PermissionError("permission denied for table data_requests")
+        return await delete(org_id, cutoff)
+
+    monkeypatch.setattr(world.people, "organization_ids", organization_ids)
+    monkeypatch.setattr(world.requests, "delete_finished_before", refusing)
+    jobs = DataRequestJobs(work(world), world.requests, world.people, NoExportReads(), world.clock)
+
+    expected = r"data request retention failed for 1 of 2 organizations \(1 requests removed from the others\)"
+    with memory_transactions(), pytest.raises(DataRequestRetentionError, match=expected) as failed:
+        await jobs.retain()
+
+    assert failed.value.failed == (REFUSED_ORG,)
+    assert str(ORG) not in str(failed.value)
+    assert request.id not in world.requests.rows

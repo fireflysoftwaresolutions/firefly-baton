@@ -12,12 +12,15 @@ lease ends in ten minutes are warned once, as holder notices, and the holders of
 hour hear once (``lock_expiring``). A failure in one organization or scope is logged and the next one goes on.
 
 ``clean`` runs daily on one replica: terminal claims leave 30 days after they ended, in batches of 1,000, each batch
-with its ``retention.state_removed`` entry in the same unit (data-model "Retention", ADR 0036).
+with its ``retention.state_removed`` entry in the same unit (data-model "Retention", ADR 0036). An organization whose
+batch fails keeps its ended claims for the next day while the others run, and the run then ends failed
+(``ClaimCleanupError``).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 
 from pyfly.container import service
@@ -41,6 +44,20 @@ ENDED_CLAIMS_KEPT = timedelta(days=30)
 CLEANUP_BATCH = 1000
 CLEANUP_BATCHES_PER_RUN = 100
 _log = get_logger(__name__)
+
+
+class ClaimCleanupError(RuntimeError):
+    """The day's cleanup of ended claims failed for some organizations: each kept its ended claims for the next day,
+    the others' past the 30 days were removed. Raised once every organization ran, so the scheduler logs the run as
+    failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"claim cleanup failed for {len(failed)} of {organizations} organizations "
+            f"({removed} claims removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
 
 
 @service
@@ -128,10 +145,15 @@ class ClaimSweeper:
 
     @scheduled(fixed_rate=timedelta(days=1), lock="baton.claim-cleanup", lock_ttl=timedelta(hours=1))
     async def clean(self) -> int:
-        """The day's cleanup of ended claims, on one replica; returns the claims removed."""
+        """The day's cleanup of ended claims, on one replica; returns the claims removed.
+
+        An organization whose batch fails is logged and keeps its ended claims for the next day while the others run;
+        once they all ran, :class:`ClaimCleanupError` names the organizations that failed, so the scheduler reports
+        the run as failed and a day where every organization failed never reads as a success."""
         with bind_transaction_settings(TransactionSettings.resolver(CLEAN_REQUEST_ID)):
             organizations = await self._organizations()
         removed = 0
+        failed: list[uuid.UUID] = []
         for org_id in organizations:
             with bind_transaction_settings(TransactionSettings.system(org_id, CLEAN_REQUEST_ID)):
                 try:
@@ -142,6 +164,9 @@ class ClaimSweeper:
                             break
                 except Exception:
                     _log.exception("claim cleanup failed", org_id=str(org_id))
+                    failed.append(org_id)
+        if failed:
+            raise ClaimCleanupError(failed, len(organizations), removed)
         return removed
 
     @retry_transient

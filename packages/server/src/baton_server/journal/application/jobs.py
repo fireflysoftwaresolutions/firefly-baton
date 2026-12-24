@@ -8,7 +8,8 @@ lets a missed tick catch up; a chain checkpointed since has nothing past its che
 ``retention`` runs daily at 02:20 on one replica, a page of 50 chains per unit, each chain after its retention
 checkpoint, with the organization's ``retention_months``; nothing is removed under a legal hold. It ends before the
 03:05 checkpoint tick and the 03:17 partition maintenance (``shared.persistence.maintenance``), which drops the months
-it emptied.
+it emptied. An organization whose retention fails keeps its journal for the next night while the others run, and the
+run then ends failed (``JournalRetentionError``).
 
 ``sink_health`` runs every 30 seconds on every replica: it retries this replica's checkpoints that could not be
 written, a unit per organization, once the sink is writable again, and sets ``baton_checkpoint_sink_healthy``.
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
@@ -60,6 +62,20 @@ SINK_REQUEST_ID = "journal-checkpoint-sink"
 STATE_REQUEST_ID = "journal-state-verification"
 CHECKPOINT_LOOK_BACK = dt.timedelta(days=1)
 _log = get_logger(__name__)
+
+
+class JournalRetentionError(RuntimeError):
+    """The night's journal retention failed for some organizations: each kept its journal for the next night, the
+    others' entries past their retention were removed. Raised once every organization ran, so the scheduler logs the
+    run as failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"journal retention failed for {len(failed)} of {organizations} organizations "
+            f"({removed} entries removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,9 +127,15 @@ class JournalJobs:
 
     @scheduled(cron="20 2 * * *", lock="baton.journal-retention", lock_ttl=dt.timedelta(minutes=40))
     async def retention(self) -> int:
-        """The day's journal retention of every organization; returns the entries removed."""
+        """The day's journal retention of every organization; returns the entries removed.
+
+        An organization whose retention fails is logged and keeps its journal for the next night while the others
+        run; once they all ran, :class:`JournalRetentionError` names the organizations that failed, so the scheduler
+        reports the run as failed and a night where every organization failed never reads as a success."""
         removed = 0
-        for org_id in await self._organizations(RETENTION_REQUEST_ID):
+        failed: list[uuid.UUID] = []
+        organizations = await self._organizations(RETENTION_REQUEST_ID)
+        for org_id in organizations:
             with bind_transaction_settings(TransactionSettings.system(org_id, RETENTION_REQUEST_ID)):
                 try:
                     page = PageRequest(limit=RETENTION_PAGE)
@@ -125,6 +147,9 @@ class JournalJobs:
                         page = PageRequest.of(RETENTION_PAGE, done.next_cursor)
                 except Exception:
                     _log.exception("journal retention failed", org_id=str(org_id))
+                    failed.append(org_id)
+        if failed:
+            raise JournalRetentionError(failed, len(organizations), removed)
         return removed
 
     @scheduled(fixed_delay=dt.timedelta(seconds=30))
