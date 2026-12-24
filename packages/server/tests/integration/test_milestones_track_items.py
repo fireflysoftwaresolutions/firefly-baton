@@ -76,7 +76,13 @@ async def test_the_overview_counts_a_milestones_items_and_closing_it_with_one_op
     unnamed = await confirmed_post(
         application, organization, organization.member_id, lea, close, {"event": "close", "base_version": 1}
     )
-    assert answer(unnamed, "transitionMilestone", 422)["slug"] == "reason-required"
+    refused = answer(unnamed, "transitionMilestone", 422)
+    assert (refused["slug"], refused["detail"], refused["open_items"]) == (
+        "reason-required",
+        f"Interim readout has 1 open item, {DE_SECTION}: closing it needs a reason of 10 to 500 characters that names"
+        " it.",
+        [DE_SECTION],
+    )
     held, field = await overview()
     assert (held["Interim readout"]["state"], field) == ("open", "Interim readout")
     reason = f"{DE_SECTION}: the DE section moves to the final report"

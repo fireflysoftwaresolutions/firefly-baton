@@ -62,26 +62,34 @@ def milestone_name(value: str, pointer: str = "/name") -> str:
     return name
 
 
-def _reason(reason: TextField | None, *, needed: bool, open_items: Sequence[str] = ()) -> TextField | None:
+def _reason(
+    reason: TextField | None, *, needed: bool, open_items: Sequence[str] = (), name: str = ""
+) -> TextField | None:
+    """A reason of 10 to 500 characters where one is ``needed``; closing milestone ``name`` with ``open_items``
+    needs one that names each of them, and the refusal names the milestone and its open items (R58.5)."""
     if reason is not None and len(reason.text.strip()) > REASON_MAXIMUM:
         raise ValidationFailed("A reason has at most 500 characters.", errors=[("/reason", "at most 500")])
     if not needed:
         return reason
-    if reason is None or len(reason.text.strip()) < REASON_MINIMUM:
-        raise ValidationFailed(
-            "This change needs a reason of 10 to 500 characters.",
-            errors=[("/reason", "10 to 500 characters")],
-            slug=ProblemType.REASON_REQUIRED,
-        )
-    missing = [human_id for human_id in open_items if human_id not in reason.text]
-    if missing:
+    short = reason is None or len(reason.text.strip()) < REASON_MINIMUM
+    named = reason is not None and not short and all(human_id in reason.text for human_id in open_items)
+    if open_items and not named:
+        count = f"{len(open_items)} open item{'s' if len(open_items) > 1 else ''}"
+        them = "them" if len(open_items) > 1 else "it"
         error = ValidationFailed(
-            f"Closing a milestone with open items needs a reason that names them: {', '.join(missing[:10])}.",
+            f"{name} has {count}, {', '.join(open_items[:10])}: closing it needs a reason of 10 to 500 characters "
+            f"that names {them}.",
             errors=[("/reason", "name the open items")],
             slug=ProblemType.REASON_REQUIRED,
         )
         error.extensions["open_items"] = list(open_items)
         raise error
+    if short:
+        raise ValidationFailed(
+            "This change needs a reason of 10 to 500 characters.",
+            errors=[("/reason", "10 to 500 characters")],
+            slug=ProblemType.REASON_REQUIRED,
+        )
     return reason
 
 
@@ -182,7 +190,9 @@ class Milestone(AggregateRoot[uuid.UUID]):
             allowed = sorted(e.value for e, sources in _FROM.items() if self.state in sources)
             raise TransitionNotAllowed("milestone", self.state.value, chosen.value, allowed)
         needed = chosen is not MilestoneEvent.CLOSE or bool(open_items)
-        why = _reason(reason, needed=needed, open_items=open_items if chosen is MilestoneEvent.CLOSE else ())
+        why = _reason(
+            reason, needed=needed, open_items=open_items if chosen is MilestoneEvent.CLOSE else (), name=self.name
+        )
         next_version = require_version(self.version, based_on)
         source = self.state
         self.state = _TO[chosen]
