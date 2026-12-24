@@ -169,15 +169,22 @@ through any other tool answers 403 `person-required` with `how` the person does 
 
 ### Answers
 
-- `structuredContent` conforms to the tool's `outputSchema` and has the same content as the REST answer of its
-  operation (R11.3); a contract test compares them for every tool.
+- `structuredContent` conforms to the tool's `outputSchema` and has the content of the REST answer of its operation
+  (R11.3), with one difference: every `AuthoredText` that carries `framed` carries the same frame in `text`, in an
+  answer and in a refusal's `problem` alike. Hosts show the structured content to the model too, so text a person or
+  agent wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A
+  contract test compares, for every tool, the structured content with the REST answer in which each such
+  `AuthoredText.text` is replaced by its `framed`. The one exception is `baton_board`'s snapshot, which keeps each
+  `text` as written because the MCP App shows it to people, with its frame still in `framed`
+  ([mcp-app.md](mcp-app.md#the-snapshot)).
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
   conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). The text part is built from fixed
   templates; every free text written by a person or agent goes through `frame()`, and every name, title, label,
   branch, path, key or option label through `sanitize_inline()`, exactly as
   [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3, OQ-6,
   C-AI-03). The renderer never concatenates person-written text itself. The structured content carries texts as
-  `AuthoredText` (`text`, `author`, `framed`), where `framed` is the output of `frame()`.
+  `AuthoredText` (`text`, `author`, `framed`), where `framed` is the output of `frame()` and `text` holds the same
+  frame (above).
 - `notices` for the session (grants from the queue, breaks, lease warnings, handoffs, requests, and others' claims
   granted since its last call that overlap its place, `claim_overlap`, as `Notice.kind` defines it) are added to the
   text part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered
@@ -270,12 +277,20 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 - MCP conformance suites for 2025-11-25 and 2026-07-28 against the running server.
 - One test per tool: input examples validate against `inputSchema`; the answer validates against `outputSchema`;
-  the structured content equals the REST answer of the mapped operation; the text part stays under its limits and
-  frames every authored text.
+  the structured content equals the REST answer of the mapped operation with each `AuthoredText.text` replaced by
+  its `framed` (`baton_board`: as written); the text part stays under its limits and frames every authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-24: authored text framed in structured content
+
+- **Changed:** every `AuthoredText` in a tool's `structuredContent`, an answer's or a refusal's `problem`, carries
+  its frame in `text` as well as in `framed`, with the shape unchanged; before this, `text` held what the person or
+  agent wrote, unframed, beside the framed form, and hosts that show the structured content to the model passed it
+  on raw. `baton_board`'s snapshot keeps the text as written for the MCP App. The structured content therefore equals
+  the REST answer with each such text replaced by its frame, and the compatibility tests compare that.
 
 ### 2026-12-24: a lesson's prevention kind beside its text
 
