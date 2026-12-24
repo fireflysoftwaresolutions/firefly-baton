@@ -285,6 +285,8 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - **Changed:** `baton_session` with a delegated token whose delegation names one project opens in that project when
   the call names none (REST `startSession` still names its project); resuming a session through `baton_session`
   records the recall of the lessons it shows, as opening one does (D628).
+- **Added:** `$defs` `Conflict.carried_by`: a claim a pending handoff carries names the handoff and its receiver,
+  so its text never asks "your other session" to hand it over.
 - **Added:** `baton_run_carry`, `carryRun` as a tool, for agent hosts and `/mcp/all` (D759); `baton_step.parts`
   and `$defs` `Step.part`: a step with instances many starts one instance per named part (D761).
 - **Added:** `baton_handoff_respond.park` (`HandoffAccept.park`, ADR 0046): accepting with it parks every

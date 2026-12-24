@@ -5624,6 +5624,34 @@
      ],
      "default": "certain",
      "description": "possible: two parts of one document named by different schemes, or a heading by id against a heading by text; listed to both holders, never a conflict (ADR 0031)"
+    },
+    "carried_by": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "handoff": {
+       "type": "string",
+       "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "receiver": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "description": "The handoff's receiver as Handoff.receiver names it to this reader (a member's display name, a team's name); null when the reader may not see it"
+      }
+     },
+     "required": [
+      "handoff",
+      "receiver"
+     ],
+     "additionalProperties": false,
+     "description": "A claim a pending handoff carries: it waits for the handoff's receiver until the handoff is answered or expires (R35.5), so the conflict names the handoff and its receiver, never \"your other session\"; null for any other claim"
     }
    },
    "required": [
