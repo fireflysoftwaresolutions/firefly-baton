@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from baton_protocol.ids import encode
 from baton_server.privacy.adapters import restore_command
@@ -322,3 +323,35 @@ def test_the_command_refuses_a_list_it_cannot_read_and_starts_nothing(tmp_path: 
 
     assert (code, out, given) == (2, "", [])
     assert "line 2 is not an erasure" in err
+
+
+class UniqueViolationError(Exception):
+    """A database refusal, as asyncpg raises one: its SQLSTATE, and a message that quotes the row's values."""
+
+    sqlstate = "23505"
+
+
+async def test_a_failed_erasure_is_logged_by_its_error_class_and_sqlstate_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message or a traceback can quote column values, an email among them: the log keeps the class and the state."""
+    reapplication = ErasureReapplication(object.__new__(DataRequestWork))
+
+    async def refuse(*_: object) -> Reapplied:
+        raise UniqueViolationError("Key (email)=(ana@example.com) already exists.")
+
+    monkeypatch.setattr(reapplication, "_one", refuse)
+    erasure = ListedErasure(ORG, 7, member("ana"), RECORDED)
+
+    with structlog.testing.capture_logs() as logs:
+        (done,) = await reapplication.reapply([erasure])
+
+    assert done.outcome is Reapplied.FAILED
+    assert logs == [
+        {
+            "event": "erasure re-application failed",
+            "log_level": "error",
+            "org_id": str(ORG),
+            "member_id": str(member("ana")),
+            "error": "UniqueViolationError",
+            "sqlstate": "23505",
+        }
+    ]

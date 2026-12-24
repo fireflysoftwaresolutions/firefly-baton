@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from baton_protocol.ids import encode
 from baton_server.identity.adapters import revocations_command
@@ -244,3 +245,39 @@ def test_the_command_refuses_a_list_it_cannot_read_and_starts_nothing(tmp_path: 
 
     assert (code, out, reapplication.given) == (2, [], None)
     assert "line 2 is not a revocation" in err
+
+
+class UniqueViolationError(Exception):
+    """A database refusal, as asyncpg raises one: its SQLSTATE, and a message that quotes the row's values."""
+
+    sqlstate = "23505"
+
+
+async def test_a_failed_line_is_logged_by_its_error_class_and_sqlstate_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message or a traceback can quote column values, an email among them: the log keeps the class and the state."""
+    reapplication = object.__new__(RevocationReapplication)
+
+    async def refuse(_: ListedRevocation) -> Revoked:
+        raise UniqueViolationError("Key (email)=(ana@example.com) already exists.")
+
+    async def no_organizations() -> list[uuid.UUID]:
+        return []
+
+    monkeypatch.setattr(reapplication, "_one", refuse)
+    monkeypatch.setattr(reapplication, "_organization_ids", no_organizations)
+
+    with structlog.testing.capture_logs() as logs:
+        report = await reapplication.reapply([listed(RevocationKind.MEMBER, BEN, 6)])
+
+    assert [line.outcome for line in report.lines] == [Revoked.FAILED]
+    assert logs == [
+        {
+            "event": "revocation re-application failed",
+            "log_level": "error",
+            "kind": "member",
+            "org_id": str(ORG),
+            "subject_id": str(BEN),
+            "error": "UniqueViolationError",
+            "sqlstate": "23505",
+        }
+    ]

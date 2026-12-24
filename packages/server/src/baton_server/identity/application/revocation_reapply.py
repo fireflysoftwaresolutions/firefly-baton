@@ -59,7 +59,7 @@ from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.transactions import TransactionSettings
-from baton_server.shared.persistence.retryable import retry_transient
+from baton_server.shared.persistence.retryable import retry_transient, sqlstate
 
 CLIENT_ID_MAX = 200
 REQUEST_ID = "revocation-reapply"
@@ -241,18 +241,22 @@ class RevocationReapplication:
         self._clock = clock
 
     async def reapply(self, revocations: Sequence[ListedRevocation]) -> RevocationReport:
-        """Each revocation in the order given, with what it needed; one that fails is logged and the next goes on.
+        """Each revocation in the order given, with what it needed; one that fails is logged, by its error's class and
+        SQLSTATE only, and the next goes on.
         Then every console session of every organization ends: sign-outs are never journaled, so none is listed."""
         lines: list[RevokedLine] = []
         for listed in revocations:
             try:
                 outcome = await self._one(listed)
-            except Exception:
-                _log.exception(
+            except Exception as error:
+                # The class and the SQLSTATE only: a message or a traceback can quote column values (D816).
+                _log.error(
                     "revocation re-application failed",
                     kind=listed.kind.value,
                     org_id=str(listed.org_id),
                     subject_id=str(listed.subject_id),
+                    error=type(error).__name__,
+                    sqlstate=sqlstate(error),
                 )
                 outcome = Revoked.FAILED
             lines.append(RevokedLine(listed, outcome))

@@ -12,8 +12,9 @@ the successor the member's last deactivation before it named (null when the list
 
 and ``baton-server erasures reapply <file>`` (``privacy/adapters/restore_command.py``) hands them to
 ``ErasureReapplication``, which applies each one in a unit of its own, in each organization's journal order, as its
-system attribution: ``DataRequestWork.reapply`` decides what the member needs. One that fails is logged and the next
-one goes on. Running it twice is safe: an erasure applied already answers ``already erased``.
+system attribution: ``DataRequestWork.reapply`` decides what the member needs. One that fails is logged, by its error's
+class and SQLSTATE only, and the next one goes on. Running it twice is safe: an erasure applied already answers
+``already erased``.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from pyfly.logging import get_logger
 
 from baton_server.privacy.application.work import DataRequestWork, Reapplied
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
-from baton_server.shared.persistence.retryable import retry_transient
+from baton_server.shared.persistence.retryable import retry_transient, sqlstate
 
 REQUEST_ID = "erasure-reapply"
 _log = get_logger(__name__)
@@ -106,9 +107,14 @@ class ErasureReapplication:
             with bind_transaction_settings(TransactionSettings.system(erasure.org_id, REQUEST_ID)):
                 try:
                     outcome = await self._one(erasure.org_id, erasure.member_id, erasure.successor_id)
-                except Exception:
-                    _log.exception(
-                        "erasure re-application failed", org_id=str(erasure.org_id), member_id=str(erasure.member_id)
+                except Exception as error:
+                    # The class and the SQLSTATE only: a message or a traceback can quote column values (D816).
+                    _log.error(
+                        "erasure re-application failed",
+                        org_id=str(erasure.org_id),
+                        member_id=str(erasure.member_id),
+                        error=type(error).__name__,
+                        sqlstate=sqlstate(error),
                     )
                     outcome = Reapplied.FAILED
             done.append(ReappliedErasure(erasure, outcome))
