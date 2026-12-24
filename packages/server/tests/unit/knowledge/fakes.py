@@ -243,9 +243,13 @@ class FakeBriefingSources:
         self.adopted: dict[uuid.UUID, Mapping[str, Any]] = {}
         self.own: list[Mapping[str, Any]] = []
         self.steps: list[StepToResume] = []
+        self.acknowledged: list[str] = []
 
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         return Listing(self.handoffs[:limit], len(self.handoffs))
+
+    async def acknowledge_handoffs(self, principal: Principal, handles: Sequence[str]) -> None:
+        self.acknowledged.extend(handles)
 
     async def accepted_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         return Listing([], 0)

@@ -21,7 +21,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import Principal, Scope
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.handoffs.fakes import Delivered
 from packages.server.tests.unit.handoffs.test_member_removal import bodies
@@ -358,6 +358,26 @@ async def test_a_pending_handoff_reminds_its_receiver_every_four_hours() -> None
     reminders = [i for i in world.inbox.of(member(BEN)) if i.summary == "Reminder: a handoff waits for you."]
     assert len(reminders) == 1
     assert world.handoffs.rows[handoff.id].version == 1, "a reminder is no new version"
+
+
+async def test_a_briefing_shown_acknowledges_its_handoffs_once_and_not_for_a_token_without_the_handoffs_scope() -> None:
+    """``acknowledge_shown``: the handoffs a session start's briefing showed their receiver become acknowledged, each
+    once; a token that may not act on handoffs, such as a service account's without ``handoffs``, still starts its
+    session, and the handoffs it was shown stay proposed."""
+    world = World()
+    api = HandoffsApi(world.service, bodies(world))
+    first = await world.hand(ANA, to=BEN)
+    second = await world.hand(ANA, to=BEN)
+    narrow = dataclasses.replace(BEN, scopes=BEN.scopes - {Scope.HANDOFFS})
+
+    await api.acknowledge_shown(narrow, [first.id, second.id])
+    assert [world.handoffs.rows[h.id].state for h in (first, second)] == [HandoffState.PROPOSED] * 2
+
+    await api.acknowledge_shown(BEN, [first.id, second.id, first.id])
+    assert [world.handoffs.rows[h.id].state for h in (first, second)] == [HandoffState.ACKNOWLEDGED] * 2
+    assert sorted(e.subject_id for e in world.entries("handoff.acknowledged")) == sorted(
+        [str(first.id), str(second.id)]
+    )
 
 
 async def test_acknowledging_is_the_receivers_and_marks_it_seen() -> None:

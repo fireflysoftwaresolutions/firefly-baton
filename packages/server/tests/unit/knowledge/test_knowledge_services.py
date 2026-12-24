@@ -444,6 +444,29 @@ async def test_a_pending_handoff_shows_its_next_steps_in_the_briefing(harness: H
     assert "finish the rounding tests, then open the pull request" in line  # AC-128: what the receiver does next
 
 
+async def test_a_starts_briefing_acknowledges_the_pending_handoffs_its_text_shows_and_only_those(
+    harness: Harness,
+) -> None:
+    """A briefing shown to the receiver acknowledges each pending handoff it shows (the state machine's "briefing
+    shown"); the two beyond the five it lists are only counted, so they stay proposed."""
+    harness.sources.handoffs = [representation("handoff", n) for n in range(7)]
+
+    briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION, recall=True)
+
+    assert "Pending handoffs for you:" in briefing.text
+    assert harness.sources.acknowledged == [f"hof_{n}" for n in range(5)]
+
+
+async def test_a_read_of_the_briefing_acknowledges_no_handoff(harness: Harness) -> None:
+    """D628: ``getBriefing`` and ``baton_briefing`` are reads and write nothing; only the start acknowledges."""
+    harness.sources.handoffs = [representation("handoff", n) for n in range(2)]
+
+    briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
+
+    assert "handoff from" in briefing.text
+    assert harness.sources.acknowledged == []
+
+
 async def test_a_lesson_the_starts_briefing_shows_is_journaled_as_recalled_from_the_briefing(harness: Harness) -> None:
     await harness.lesson(stack=["Python"])
 

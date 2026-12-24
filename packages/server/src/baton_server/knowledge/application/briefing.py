@@ -43,6 +43,8 @@ LIVE_SHOWN: Final = 3
 """The other live sessions a briefing lists (D649): a session is its largest entry, and the JSON stays within 16 KiB
 (NFR-6); ``reportWho`` and ``baton_who`` list them all."""
 DECISION_WINDOW: Final = dt.timedelta(days=7)
+PENDING_HANDOFFS: Final = "Pending handoffs for you"
+"""The title of the pending handoffs' section; a start acknowledges the handoffs it shows."""
 _FOLDING: Final = {
     "Other live sessions here": 0,
     "Your Now items": 1,
@@ -261,6 +263,9 @@ class BriefingService:
         lessons = lessons[: composed.shown.get("Lessons", 0)]
         if recall:
             await self._lessons.mark_recalled(principal, session_id, lessons, surface="briefing", now=now)
+            shown = pending.items[: composed.shown.get(PENDING_HANDOFFS, 0)]
+            if shown:
+                await self._sources.acknowledge_handoffs(principal, [str(record["id"]) for record in shown])
         return Briefing(
             session_id,
             project_id,
@@ -340,7 +345,7 @@ class BriefingService:
             authored = (context, sender, None) if isinstance(context, str) and context else None
             return ("handoff from {}", (sender,), authored)
 
-        listed("Pending handoffs for you", pending, handoff)
+        listed(PENDING_HANDOFFS, pending, handoff)
         sections.append(self._steps_section(steps, now))
         if note is not None and note.text.text:
             author = names.get(note.updated_by_member_id) if note.updated_by_member_id else None
