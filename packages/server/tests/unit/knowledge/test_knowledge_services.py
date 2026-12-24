@@ -418,7 +418,8 @@ def representation(kind: str, n: int) -> dict[str, Any]:
     return {"id": f"dec_{n}", "question": HOSTILE, "recommended": "A", "asked_by": {"member": person}}
 
 
-async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_its_budget(harness: Harness) -> None:
+async def crowded(harness: Harness) -> None:
+    """More of every list than 2,000 characters hold, with hostile text in each: the briefing must fold."""
     harness.sources.handoffs = [representation("handoff", n) for n in range(7)]
     harness.sources.sessions = [representation("session", n) for n in range(2)]
     harness.sources.claims = [representation("claim", n) for n in range(2)]
@@ -438,6 +439,10 @@ async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_i
         )
     await harness.lesson(trust=TrustLevel.DEVICE_CLI, prevention=HOSTILE, stack=["Python"])
     await harness.lesson(trust=TrustLevel.DEVICE_CLI, prevention="not about this stack", stack=["Rust"])
+
+
+async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_its_budget(harness: Harness) -> None:
+    await crowded(harness)
     briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
     text = briefing.text
     assert len(text) <= BRIEFING_LIMIT
@@ -453,6 +458,20 @@ async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_i
     assert briefing.counts["pending_handoffs"] == 2
     assert briefing.counts["locked_by_others"] == 2
     assert [r.lesson.prevention.text if r.lesson.prevention else None for r in briefing.lessons] == [HOSTILE]
+
+
+async def test_two_session_starts_with_the_same_data_give_the_same_text(harness: Harness) -> None:
+    """AC-388: a start is no pure read, it acknowledges the handoffs it shows and journals the lessons it recalls;
+    the start of another session with the same data still gives the same text, cut the same way. (Within one
+    session a lesson shows once an hour, R29.3, so the second start is another session's.)"""
+    await crowded(harness)
+    other = uuid.uuid4()
+    harness.sessions.facts[other] = SessionFacts(other, BEN, harness.project, "feat/x", True)
+    first = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION, recall=True)
+    second = await harness.briefing.compose(principal(BEN, session=other), other, recall=True)
+    assert "more" in first.text  # the text was cut, so the folding order decided it
+    assert second.text == first.text
+    assert [r.lesson.id for r in second.lessons] == [r.lesson.id for r in first.lessons]
 
 
 async def test_a_pending_handoff_shows_its_next_steps_in_the_briefing(harness: Harness) -> None:
