@@ -62,6 +62,8 @@ export class DefinitionsPage {
   private readonly latestBox = viewChild<ElementRef<HTMLInputElement>>('latestBox');
   /** Each read of the registry's number: only the last one's answer or failure counts. */
   private registryRequest = 0;
+  /** The choice the list shown answers: a refused read sets the box back to it, so the box and the list agree. */
+  private shownLatest = true;
   protected readonly kindFilter = signal<RegistryKind | null>(null);
   protected readonly fromFilter = signal<'baton' | 'org' | null>(null);
 
@@ -154,17 +156,19 @@ export class DefinitionsPage {
       // An answer to an earlier request never replaces the list of the last one, even when it asked the same thing.
       if (request === this.registryRequest) {
         this.registry.set(all);
+        this.shownLatest = latest;
         this.registryFailure.set(null);
       }
     } catch (error) {
       if (request !== this.registryRequest) return;
       if (this.registry()) {
-        // The list shown stays, and so does the choice it answers: it is no longer busy.
-        this.latestOnly.set(!latest);
+        // The list shown stays, and the box goes back to the choice it answers, which an earlier dropped read did not
+        // change; the list is no longer busy.
+        this.latestOnly.set(this.shownLatest);
         this.registryBusy.set(false);
         // The box may not have rendered the reader's click yet, so its binding sees no change: set it back too.
         const box = this.latestBox()?.nativeElement;
-        if (box) box.checked = !latest;
+        if (box) box.checked = this.shownLatest;
         this.registryNotice.set(latest ? 'baton could not load the latest versions' : 'baton could not load every version');
       } else {
         this.registryFailure.set(toApiError(error));
