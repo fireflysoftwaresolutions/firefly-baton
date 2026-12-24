@@ -12225,6 +12225,15 @@ paths:
       operationId: createDataRequest
       tags: [data-requests]
       summary: Request an export or an erasure
+      description: 'A member asks for an export of their own data with any of their tokens, their agents'' included.
+        An erasure, and any request about another member, is the person''s own: from the console or an admin token. A
+        token an agent holds (a session, connector, delegated or service token, and a device token, since this write
+        takes no person confirmation) answers 403 person-required naming the console page /my-data, before the member
+        or their open request is read, so an agent learns nothing of who has asked already. Only an admin asks about
+        another member (403 forbidden otherwise; an auditor reads every member''s requests as the person but asks only
+        for their own). member defaults to the caller; an unknown member answers 404; an erasure of an erased member,
+        and a second open request of the same kind for one member, answer 409 transition-not-allowed. Journaled
+        data_request.created in the organization chain, the reason as a text.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -12253,8 +12262,10 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [read]
-        roles: the member for their own data; admins for anyone
+        roles: 'the member for their own data; an erasure, or another member''s data (admins only), as the person,
+          never through a token an agent holds (403 person-required)'
         viewer: unaffected
+      x-baton-problems: [person-required]
   /v1/data-requests/{dataRequestId}:
     get:
       operationId: getDataRequest
