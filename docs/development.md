@@ -90,6 +90,13 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
 | `cannot find PATH in packages …: name one with --package` | The path is in more than one package: add `--package`. |
 | `PATH is not in HEAD` | Git has no version of that file: save its before-copy and pass `--baseline FILE=<that file>`. |
 
+## Run two end-to-end suites side by side
+
+`npm run test:e2e` in `console/` starts its own fixture server and Angular dev server on ports that are free when
+the run starts, so two runs side by side never share fixture data. Set `BATON_E2E_PORT` and `BATON_FIXTURE_PORT` to
+name the ports, for example to reuse servers already running. Each server the Python end-to-end harness starts
+answers health checks on a free management port of its own, never on the default 9090.
+
 ## See also
 
 [Test strategy](testing/strategy.md) · [AGENTS.md](../AGENTS.md#tests)
