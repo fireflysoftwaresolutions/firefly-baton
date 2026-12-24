@@ -82,6 +82,13 @@ async def test_an_agent_holding_an_admins_token_cannot_ask_for_another_members_e
     assert own.member_id == member("ada")
 
 
+async def test_an_agent_holding_an_admins_token_learns_nothing_of_whether_a_member_exists(world: World) -> None:
+    """The person check comes before the member lookup: an unknown member answers the agent 403 ``person-required``,
+    as a known one does, never 404, so an agent cannot probe which member ids exist."""
+    with pytest.raises(PersonRequired):
+        await service(world).ask(ADMIN_AGENT, RequestKind.EXPORT, member("nobody"), None)
+
+
 async def test_an_unknown_member_answers_404(world: World) -> None:
     with pytest.raises(NotFound):
         await service(world).ask(ADA, RequestKind.EXPORT, member("nobody"), None)
