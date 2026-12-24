@@ -686,7 +686,9 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         evidence: Sequence[uuid.UUID] = (),
         unchecked_ok: Sequence[int] = (),
         open_children: Sequence[str] = (),
+        missing: Sequence[str] = (),
     ) -> TransitionOutcome:
+        """``missing``: what the item's template still requires before done (R41.4), which no reason replaces."""
         chosen = parse_enum(ItemEvent, event, "/event")
         next_version = require_version(self.version, based_on)
         if self.state not in _FROM[chosen]:
@@ -702,6 +704,13 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             require_reason(reason)
         unchecked: list[int] = []
         if chosen is ItemEvent.DONE:
+            if missing:
+                raise Conflict(
+                    ProblemType.EXIT_CRITERIA_UNMET,
+                    f"{self.human_id} cannot be done yet: it needs {missing[0]}; no reason replaces a required check "
+                    "or approval.",
+                    extensions={"missing": list(missing)},
+                )
             unchecked = self._check_done(reason, unchecked_ok, open_children)
         source = self.state
         if chosen is ItemEvent.UNBLOCK:

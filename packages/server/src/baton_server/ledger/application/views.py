@@ -41,12 +41,13 @@ class EvidenceCheck:
 
 @dataclass(frozen=True, slots=True)
 class EvidenceApproval:
-    """An approval or rejection of the step, by its member."""
+    """An approval or rejection of the step, by its member; of an item, of one of its results (``result_id``)."""
 
     id: uuid.UUID
     verdict: str
     member_id: uuid.UUID | None
     at: dt.datetime
+    result_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@ from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.plans import PlanApprovals
 from baton_server.work.application.ports import (
     Directory,
+    DoneRequirements,
     Inbox,
     ItemLocks,
     ItemProgress,
@@ -114,6 +115,27 @@ class ExecutionSessions(Sessions):
 
     async def session_branch(self, principal: Principal, session_id: uuid.UUID) -> str | None:
         return (await self._execution.get().session_facts(principal, session_id)).branch
+
+
+@component
+class ExecutionDoneRequirements(DoneRequirements):
+    """The item template's checks and approvals as execution's single-step procedure decides them (R49.5)."""
+
+    def __init__(self, execution: Provider[ExecutionApi]) -> None:
+        self._execution = execution
+
+    async def missing_for_done(
+        self,
+        org_id: uuid.UUID,
+        item_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None,
+        template_ref: str,
+        requester: uuid.UUID | None,
+    ) -> Sequence[str]:
+        return await self._execution.get().item_done_needs(
+            org_id, item_id, project_id=project_id, template_ref=template_ref, requester=requester
+        )
 
 
 @component

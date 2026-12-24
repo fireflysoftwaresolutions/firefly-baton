@@ -739,6 +739,35 @@ class ResultService:
             uncited_findings=uncited,
         )
 
+    async def item_evidence(self, org_id: uuid.UUID, item_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """What an item's done is decided from (R41.4, R49.5): its live results in its project, the checks on them,
+        and the approvals and rejections of each of them, newest first."""
+        visible = frozenset({project_id}) if project_id is not None else frozenset[uuid.UUID]()
+        page = await self._results.list(
+            org_id,
+            ResultQuery(visible_projects=visible, projectless=project_id is None, item_id=item_id),
+            PageRequest.of(STEP_RESULTS_LIMIT, None),
+        )
+        results = [r for r in page.items if r.state is not ResultState.SUPERSEDED]
+        ids = [r.id for r in results]
+        checks = await self._checks.for_results(org_id, ids) if ids else {}
+        approvals = await self._approvals.for_targets(org_id, TargetKind.RESULT, ids) if ids else {}
+        return StepEvidence(
+            results=tuple(EvidenceResult(r.id, r.kind.value, r.state.value) for r in results),
+            checks=tuple(
+                EvidenceCheck(c.id, c.kind, c.result_id, c.outcome is CheckOutcome.PASSED, c.independent)
+                for found in checks.values()
+                for c in found
+            ),
+            approvals=tuple(
+                EvidenceApproval(
+                    a.id, a.verdict.value, a.approver.member_id or a.approver.on_behalf_of, a.created_at, result_id
+                )
+                for result_id in ids
+                for a in approvals.get(result_id, [])
+            ),
+        )
+
     async def approver_inputs(
         self, reader: Principal, step_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID
     ) -> ApproverInputs | None:

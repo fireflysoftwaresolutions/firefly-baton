@@ -37,6 +37,7 @@ from baton_server.execution.domain.procedures import (
     approval_needs,
     approvals_counted,
     approvals_missing,
+    done_needs,
 )
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.ledger.application.api import EvidenceApproval
@@ -173,13 +174,62 @@ class Procedures:
         """Who of ``among`` holds ``role`` now, as the inbox asks them (D848): the run's starter holds ``requester``,
         the leads of the project's owning team ``lead`` (D881), and the members with at least a project role on the
         run's project that role."""
+        return await self._holders(run.org_id, run.project_id, run.owner_member_id, role, among)
+
+    async def _holders(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        requester: uuid.UUID | None,
+        role: str,
+        among: Collection[uuid.UUID],
+    ) -> frozenset[uuid.UUID]:
         if role == REQUESTER:
-            return frozenset(among) & {run.owner_member_id}
-        if run.project_id is None:
+            return frozenset(among) & ({requester} if requester is not None else set[uuid.UUID]())
+        if project_id is None:
             return frozenset()
         if role == LEAD:
-            return await self._projects.leads_of(run.org_id, run.project_id, among=among)
-        return await self._projects.members_with_role(run.org_id, run.project_id, ProjectRole(role), among=among)
+            return await self._projects.leads_of(org_id, project_id, among=among)
+        return await self._projects.members_with_role(org_id, project_id, ProjectRole(role), among=among)
+
+    async def item_needs(
+        self,
+        org_id: uuid.UUID,
+        item_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None,
+        template_ref: str,
+        requester: uuid.UUID | None,
+    ) -> list[str]:
+        """What an item still needs before it is done (R41.4, R49.5), as the single-step procedure's gate names it:
+        its template's required checks passed by someone independent on its live results, then its required approvals
+        by role, each approver counted toward one role it holds now (D859). An item's approval is an approval of one of
+        its live results given after that result's newest rejection; ``requester`` is the member who asked for the
+        work, the item's creator."""
+        template = self._templates.get((org_id, template_ref))
+        if template is None:
+            template = self._keep(
+                self._templates, (org_id, template_ref), await self._registry.item_template(org_id, template_ref)
+            )
+        if not (template.checks or template.approvals):
+            return []
+        evidence = await self._ledger.item_evidence(org_id, item_id, project_id)
+        by_result: dict[uuid.UUID | None, list[EvidenceApproval]] = {}
+        for approval in evidence.approvals:
+            by_result.setdefault(approval.result_id, []).append(approval)
+        approvers = frozenset(member for given in by_result.values() for member in approvals_given(given, None))
+        held: dict[uuid.UUID, set[str]] = {member: set() for member in approvers}
+        if approvers:
+            for approval in template.approvals:
+                for member in await self._holders(org_id, project_id, requester, approval.role, approvers):
+                    held[member].add(approval.role)
+        facts = StepFacts(
+            results=tuple(ResultFact(r.id, r.kind, r.state) for r in evidence.results),
+            checks=tuple(CheckFact(c.id, c.kind, c.result_id, c.passed, c.independent) for c in evidence.checks),
+            approvals=approvals_counted(template.approvals, held),
+            approvers=approvers,
+        )
+        return [need.detail for need in done_needs(template, facts)]
 
     async def require_approver(
         self, run: ProgressRun, step: Step, definition: StepDefinition, member: uuid.UUID | None

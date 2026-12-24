@@ -48,6 +48,7 @@ from baton_server.execution.application.ports import (
     UnverifiedStep,
     UnverifiedSteps,
 )
+from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import (
     VISIBLE_AFTER_END,
@@ -342,8 +343,10 @@ class ExecutionApi:
         item_runs: ItemRuns | None = None,
         playbooks: PlaybookRuns | None = None,
         unverified: UnverifiedSteps | None = None,
+        procedures: Procedures | None = None,
     ) -> None:
         self._unverified = unverified
+        self._procedures = procedures
         self._playbooks = playbooks
         self._plan_runs = plan_runs
         self._identity = identity
@@ -488,6 +491,23 @@ class ExecutionApi:
 
     # -- work's plans -------------------------------------------------------------------------------------------
 
+    async def item_done_needs(
+        self,
+        org_id: uuid.UUID,
+        item_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None,
+        template_ref: str,
+        requester: uuid.UUID | None,
+    ) -> list[str]:
+        """Work's done gate (R41.4, R49.5): each required check and approval of the item's template it still lacks,
+        named as the single-step procedure names them; [] when it may be done."""
+        if self._procedures is None:
+            raise RuntimeError("execution was built without its procedures")
+        return await self._procedures.item_needs(
+            org_id, item_id, project_id=project_id, template_ref=template_ref, requester=requester
+        )
+
     async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> PlanWork:
         """The steps of the plan's runs the caller may see (``sees_run``: an owner who left a run's project no longer
         does), with their roles, and the ids of those runs; as of ``moment``, the runs and steps as they stood then
@@ -523,11 +543,15 @@ class ExecutionApi:
         a run that is not in that plan; nothing moves until every run passes."""
         runs = [await self.runs.writable_run(principal, run_id) for run_id in dict.fromkeys(run_ids)]
         for n, run in enumerate(runs):
+            ref = encode("run", run.id)
             if leaving is not None and run.plan_id != leaving:
-                raise ValidationFailed("The run is not in this plan.", errors=[(f"/runs/{n}", "not in the plan")])
+                raise ValidationFailed(
+                    f"The run {ref} is not in this plan.", errors=[(f"/runs/{n}", f"not in the plan: {ref}")]
+                )
             if within is not None and run.project_id not in within:
                 raise ValidationFailed(
-                    "A run joins a plan of its own project or initiative.", errors=[(f"/runs/{n}", "other scope")]
+                    f"The run {ref} is of another project: a run joins a plan of its own project or initiative.",
+                    errors=[(f"/runs/{n}", f"other scope: {ref}")],
                 )
         moved: list[uuid.UUID] = []
         for run in runs:

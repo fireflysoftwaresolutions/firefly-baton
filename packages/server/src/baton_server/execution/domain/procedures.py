@@ -575,6 +575,20 @@ def exit_needs(run: ProgressRun, definition: StepDefinition, facts: StepFacts, *
     return needs
 
 
+def done_needs(template: TemplateRequirements, facts: StepFacts) -> list[Need]:
+    """What an item still needs before it is done (R41.4, R49.5): ``facts`` are its live results, the checks on them
+    and its approvals by role. Its template's required checks, then its required approvals, as the single-step
+    procedure's exit gate names them (ADR 0034 decision 6); the done-when criteria are the item's own."""
+    gate = StepDefinition(
+        key="work",
+        name="Do the work",
+        performer=Performer(role="contributor"),
+        checks=template.checks,
+        approvals=template.approvals,
+    )
+    return [*_required_needs(gate, facts), *approval_needs(gate, facts)]
+
+
 def needs_of(run: ProgressRun, step: Step, definition: StepDefinition, facts: StepFacts) -> list[Need]:
     """``Step.needs``: to start for a pending step, to close for a running or blocked one, none once closed; a step
     that waits for its approvals was closed by someone who stated its criteria hold, so only what they cannot

@@ -266,6 +266,11 @@ class LedgerApi:
         of its findings lack a citation whose latest fact check passed."""
         return await self._results.step_evidence(org_id, step_id, project_id)
 
+    async def item_evidence(self, org_id: uuid.UUID, item_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """What an item's done is decided from (R41.4, R49.5): its live results in its project, the checks on them,
+        and the approvals and rejections of each, newest first."""
+        return await self._results.item_evidence(org_id, item_id, project_id)
+
     async def step_approvals(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, list[dict[str, Any]]]:

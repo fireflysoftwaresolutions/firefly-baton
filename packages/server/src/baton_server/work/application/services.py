@@ -68,6 +68,7 @@ from baton_server.work.application.ports import (
     CommentRepository,
     DependencyGraph,
     Directory,
+    DoneRequirements,
     Inbox,
     ItemLock,
     ItemLocks,
@@ -164,6 +165,7 @@ class WorkDeps:
     load: WorkLoad | None = None
     history: WorkHistory | None = None
     lock_changes: UnitLockChanges | None = None
+    done: DoneRequirements | None = None
 
 
 def not_kept(what: str) -> ValidationFailed:
@@ -1191,8 +1193,17 @@ class WorkService:
                 branch = await self._d.sessions.session_branch(principal, command.session_id)
             taking = await self._start_takes(principal, item)
         open_children: list[str] = []
+        missing: Sequence[str] = ()
         if event is ItemEvent.DONE:
             open_children = list(await self._d.items.open_children(principal.org_id, item.id))
+            if self._d.done is not None and item.template_ref is not None:
+                missing = await self._d.done.missing_for_done(
+                    principal.org_id,
+                    item.id,
+                    project_id=item.project_id,
+                    template_ref=item.template_ref,
+                    requester=item.created_by_member_id,
+                )
         stored = item.version
         outcome = item.transition(
             event,
@@ -1205,6 +1216,7 @@ class WorkService:
             evidence=command.evidence,
             unchecked_ok=command.unchecked_ok,
             open_children=open_children,
+            missing=missing,
         )
         await self._apply_lock(
             principal, item, outcome, release_reason="item_closed" if not item.state.open else "released"

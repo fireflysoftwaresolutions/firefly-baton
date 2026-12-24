@@ -198,7 +198,7 @@ AC-198	open	A merge confirms no lesson
 AC-199	named	An item of an organization's type needs its required fields
 AC-200	named	A template change leaves existing items on their version
 AC-201	named	[e2e] A project with no repository works end to end
-AC-202	open	A reason does not replace a required check or approval
+AC-202	named	A reason does not replace a required check or approval
 AC-203	named	[e2e] A synced folder and its library URI are one resource
 AC-204	named	One folder at two local paths is one source
 AC-205	named	A source address with credentials is refused
@@ -244,7 +244,7 @@ AC-244	open	A dataset is an address only, and a corpus is versioned
 AC-245	named	A research question queues like a file
 AC-246	open	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
-AC-248	open	An organization adds a check kind
+AC-248	named	An organization adds a check kind
 AC-249	open	The contract test fails on a difference
 AC-250	named	A retried command answers the first answer; another body is refused
 AC-251	open	The choice of lessons is fixed, and no model decides

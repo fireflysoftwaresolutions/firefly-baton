@@ -1028,6 +1028,22 @@ class SpentTime(Protocol):
     ) -> Mapping[uuid.UUID, int | None]: ...
 
 
+class DoneRequirements(Protocol):
+    """The execution context's single-step procedure: what an item's template still requires before it is done."""
+
+    async def missing_for_done(
+        self,
+        org_id: uuid.UUID,
+        item_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID | None,
+        template_ref: str,
+        requester: uuid.UUID | None,
+    ) -> Sequence[str]:
+        """Each required check and approval the item still lacks, named; empty when it may be done (R41.4)."""
+        ...
+
+
 class Sessions(Protocol):
     """The execution context's sessions: the branch a session works on, for ``start`` without a branch (R24.1)."""
 
