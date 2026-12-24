@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import os
 import subprocess
 import sys
@@ -75,7 +76,31 @@ def test_the_heartbeat_renews_with_the_session_token_and_reports_activity(
         {"activity": False, "branch": "main"},
     ]
     assert seen[0].headers["authorization"] == "Bearer btn_ses_secret"
-    assert sleeps == [30.0, 30.0, 30.0]
+    assert len(sleeps) == 3
+    assert all(29.0 < seconds <= 30.0 for seconds in sleeps), sleeps  # what is left of 30 s after each beat
+
+
+def test_a_beat_that_takes_time_still_starts_the_next_one_within_30_seconds(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    """AC-472 (in part: no 15-minute hold): baton hears from the session at least every 30 seconds while its agent
+    thinks, even when each beat takes the server half a second to answer: the wait after a beat is what is left of
+    the 30 seconds. The gaps are read where the requests arrive, so they carry the requests' own transit, a
+    millisecond or so."""
+    arrived: list[float] = []
+    slept: list[float] = []
+
+    def handle(request: Recorded) -> Reply:
+        arrived.append(time.monotonic() + sum(slept))  # the fake sleeps take no time: add what they stood for
+        return Reply(204, delay=0.5)
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}/heartbeat")] = handle
+
+    run(live.path, os.getpid(), sandbox, sleep=slept.append, beats=3)
+
+    gaps = [later - earlier for earlier, later in itertools.pairwise(arrived)]
+    assert len(gaps) == 2
+    assert all(gap <= 30.05 for gap in gaps), gaps
 
 
 def test_a_blank_baton_token_leaves_the_heartbeat_on_the_session_token(

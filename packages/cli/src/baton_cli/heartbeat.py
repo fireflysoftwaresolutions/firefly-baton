@@ -1,11 +1,11 @@
 """``baton heartbeat``: the detached process that keeps a host session's leases alive (UC-6, ADR 0022 point 11).
 
-Started by the session-start hook. Every 30 seconds it renews the session (``POST …/heartbeat``, 5-second budget,
-retried at the next interval), says whether hooks ran since the last beat, and sends the outage buffer when there
-is one. It stops when the host process ends (a crash or a closed window: the leases then expire), when the session
-ends, or when the server no longer knows the session or the token. A session token past its 12 hours, which macOS
-and Windows keep, beats again with the device token, which may renew its device's own sessions (C-BE-12), until the
-hook stores the session's new token.
+Started by the session-start hook. Every 30 seconds, counted from the start of each beat, it renews the session (``POST
+…/heartbeat``, 5-second budget, retried at the next interval), says whether hooks ran since the last beat, and sends the
+outage buffer when there is one. It stops when the host process ends (a crash or a closed window: the leases then
+expire), when the session ends, or when the server no longer knows the session or the token. A session token past its 12
+hours, which macOS and Windows keep, beats again with the device token, which may renew its device's own sessions
+(C-BE-12), until the hook stores the session's new token.
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ def run(
     expired: set[str] = set()
     while beats is None or count < beats:
         count += 1
+        started = time.monotonic()
         data = read_json(cache_file) or {}
         session, origin = data.get("session"), data.get("origin")
         if data.get("ended") or not isinstance(session, str) or not isinstance(origin, str) or not is_alive(host):
@@ -93,7 +94,7 @@ def run(
             return 0  # the session ended on the server, or the token was revoked
         if answer is not None and answer.status in (200, 204) and replay is not None:
             replay(origin)
-        sleep(INTERVAL)
+        sleep(max(0.0, INTERVAL - (time.monotonic() - started)))  # the beat and the replay count in the 30 s
     return 0
 
 
