@@ -92,7 +92,9 @@ def touched_statement(
     if levels < 1:
         raise ValueError("a map groups at least one level below its root")
     depth = len(under_key.split("/")) if under_key else 0
-    statement = text(
+    # Reviewed by the Security engineer: _TOUCHED takes only fixed fragments the module chooses (_UNDER, _AFTER, the
+    # until clause), and every value is a bound parameter below, never request input.
+    statement = text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         _TOUCHED.format(
             until="\n     AND p.recorded_at <= :until" if until is not None else "",
             under=_UNDER if under_key else "",

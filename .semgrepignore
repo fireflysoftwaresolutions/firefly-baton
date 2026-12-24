@@ -39,13 +39,6 @@ tests/
 console/projects/*/src/app/**/*.html
 console/projects/*/src/lib/**/*.html
 
-# Reviewed finding, accepted by the Security engineer on 2026-12-22: no finding.
-# python.sqlalchemy.security.audit.avoid-sqlalchemy-text (line 95): the statement is the module constant _TOUCHED
-# with fixed fragments the code chooses (_UNDER, _AFTER, the until clause); every value is a bound parameter
-# (bindparam), never request input. The entry drops every rule for this one file: replace it with an inline
-# `# nosemgrep` comment on that line once the file's owner can edit it, then remove it.
-packages/server/src/baton_server/coordination/adapters/persistence/claims_map.py
-
 # Reviewed findings, accepted by the Security engineer on 2026-12-23: sqlalchemy-execute-raw-query and
 # formatted-sql-query in the revisions below, and no other rule. Each one runs the DDL constants written in its own
 # file through baton_ddl.execute, as baton_owner at deployment, never request input; 0015 joins table names from
