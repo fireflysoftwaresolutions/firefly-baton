@@ -791,6 +791,7 @@ async def test_a_step_needs_approval_when_a_decision_names_it_and_is_approved_wh
 
 
 async def test_a_decision_reads_back_with_the_deadline_it_was_asked_with(execution: Any, organization: Any) -> None:
+    """AC-515 (R28.15): a decision reads back with the deadline it was asked with."""
     decisions = SqlDecisions()
     due = T0 + dt.timedelta(days=3)
 

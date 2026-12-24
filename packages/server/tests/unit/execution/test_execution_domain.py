@@ -665,6 +665,7 @@ def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
 
 
 def test_a_decision_keeps_the_deadline_it_was_asked_with_and_journals_it() -> None:
+    """AC-515 (R28.15): the decision keeps the deadline it was asked with, and ``decision.opened`` journals it."""
     due = START + dt.timedelta(days=3)
     decision, events = Decision.open(
         org_id=ORG,
@@ -687,6 +688,7 @@ def test_a_decision_keeps_the_deadline_it_was_asked_with_and_journals_it() -> No
     ids=["now", "past", "past 366 days"],
 )
 def test_a_decision_deadline_is_after_now_and_within_366_days(due: dt.datetime) -> None:
+    """AC-516 (R28.15): due now, a minute before, or 366 days and a second after, nothing opens."""
     with pytest.raises(ValidationFailed) as refused:
         Decision.open(
             org_id=ORG,

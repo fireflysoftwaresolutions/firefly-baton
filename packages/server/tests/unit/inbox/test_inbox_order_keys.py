@@ -6,12 +6,16 @@ import datetime as dt
 import uuid
 
 import pytest
+from pyfly.container import Provider
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
 from baton_server.coordination.domain.events import ItemLockRenewed
-from baton_server.inbox.application.api import Decider, DeciderBasis, PassedOver, PassReason, TakeFor
+from baton_server.execution.application.gateways import InboxDecisions
+from baton_server.execution.domain.work import Decision, RunMode
+from baton_server.inbox.application.api import Decider, DeciderBasis, InboxApi, PassedOver, PassReason, TakeFor
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.shared.kernel.events import TextField
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, CARL, ORG, Harness, principal
 from packages.server.tests.unit.inbox.test_step_approvals import STEP, state
 
@@ -101,6 +105,40 @@ async def test_a_lock_warning_ends_when_the_lease_it_warns_of_ends(harness: Harn
     item = await lock_warning(harness, CLAIM, lease_end, "T-ihu5cyodam75")
     stored = harness.inbox.rows[item.id]
     assert (stored.waiting_since, stored.ends_at) == (None, lease_end)
+
+
+class Resolved(Provider[InboxApi]):
+    """The inbox as execution's gateway resolves it, without a container."""
+
+    __slots__ = ("_api",)
+
+    def __init__(self, api: InboxApi) -> None:
+        self._api = api
+
+    def get(self) -> InboxApi:
+        return self._api
+
+
+async def test_a_guided_decision_ends_in_its_addressees_inbox_at_the_deadline_it_was_asked_with(
+    harness: Harness,
+) -> None:
+    """R28.15, R37.14 (D879): the deadline is the inbox item's end; nobody waits on the addressee for it."""
+    due = harness.clock.current + dt.timedelta(days=4, hours=7)
+    decision, _ = Decision.open(
+        org_id=ORG,
+        decision_id=uuid.UUID("0193e2a4-5b1c-7d2e-8f00-dec000000001"),
+        question=TextField("question", "Which fee tier do we test first?", ANA),
+        options=(("A", "One percent"), ("B", "Flat fee")),
+        recommended="A",
+        mode=RunMode.GUIDED,
+        now=harness.clock.current,
+        project_id=harness.project,
+        addressee_member_id=BEN,
+        due_at=due,
+    )
+    await InboxDecisions(Resolved(harness.api)).decision_waiting(decision, "A decision waits for you")
+    item = only(harness, BEN, InboxKind.DECISION)
+    assert (item.ref_id, item.waiting_since, item.ends_at) == (encode("dec", decision.id), None, due)
 
 
 async def test_notices_mentions_and_decisions_neither_wait_nor_end(harness: Harness) -> None:

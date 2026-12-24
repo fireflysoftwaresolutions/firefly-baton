@@ -1080,6 +1080,7 @@ ODD = "ed~in/x@m"  # an identity whose pointer token is escaped
 
 
 async def test_an_open_import_takes_a_new_map_whole_and_journals_its_digest_and_counts(world: World) -> None:
+    """AC-517 (R32.20): the new map whole at the next version, journaled as its digest and counts, never an identity."""
     ana = encode("mbr", ANA_ID)
     first = {ANA: {"member": ana}, "ana@m-old": {"member": ana, "device_name": "old laptop"}}
     row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=first)
@@ -1098,6 +1099,7 @@ async def test_an_open_import_takes_a_new_map_whole_and_journals_its_digest_and_
 async def test_a_batch_after_the_change_imports_the_trail_of_the_machine_the_new_map_names(
     world: World, tmp_path: Any
 ) -> None:
+    """AC-518 (R32.20): a trail the map does not name is refused, and imported once the new map names its machine."""
     trail = audit_records(tmp_path, {f"audit/{NEW_MACHINE}/2026-11.jsonl": chain_lines(2)})
     row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
     with pytest.raises(Conflict) as refused:
@@ -1125,6 +1127,7 @@ async def test_a_batch_after_the_change_imports_the_trail_of_the_machine_the_new
 async def test_an_identity_whose_records_the_import_applied_keeps_its_member(
     world: World, tmp_path: Any, dry_run: bool, applied: str, new: dict[str, dict[str, str]], identity: str
 ) -> None:
+    """AC-519 (R32.20): a map that drops or moves an applied identity is refused at its pointer, and nothing changes."""
     admin = principal(admin=True, stepped_up=True)
     row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=dry_run, identity_map=OWN)
     records = without_audit_of(BEN, fixture_records()) if applied == "placeholder" else chain_of(tmp_path, 2)
@@ -1232,6 +1235,7 @@ async def test_a_changed_entry_names_no_deactivated_or_erased_member_and_a_kept_
 
 
 async def test_a_change_names_the_version_it_read(world: World) -> None:
+    """AC-521 (R32.20): no version answers 428, a stale one 412 with the import as it is now."""
     row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
     with pytest.raises(PreconditionRequired):
         await world.service.update_map(principal(), row.id, OWN, based_on=None)
@@ -1258,6 +1262,7 @@ async def test_a_change_names_the_version_it_read(world: World) -> None:
 async def test_its_starter_or_an_admin_with_a_recent_sign_in_changes_the_map_under_create_imports_rules(
     world: World, who: Any, new: dict[str, dict[str, str]], refusal: Any
 ) -> None:
+    """AC-520 (R32.20): only the starter, or an admin with a recent sign-in, under createImport's rules."""
     row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
     if refusal is None:
         assert (await world.service.update_map(who, row.id, new, based_on=1)).identity_map == new
@@ -1272,6 +1277,7 @@ async def test_its_starter_or_an_admin_with_a_recent_sign_in_changes_the_map_und
 
 
 async def test_an_ended_import_keeps_its_map(world: World) -> None:
+    """AC-521 (R32.20): an abandoned dry run's map change answers 409 ``transition-not-allowed``."""
     row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
     await world.service.abandon(principal(), row.id)
     with pytest.raises(Conflict) as refused:
@@ -1280,6 +1286,7 @@ async def test_an_ended_import_keeps_its_map(world: World) -> None:
 
 
 def test_a_resumed_import_maps_the_machine_found_since_and_imports_its_trail(tmp_path: Any) -> None:
+    """AC-518 (R32.20): a resumed import says how its map changes, takes it, and imports the new machine's trail."""
     world = World()
     root = tmp_path / ".handoff"
     audit_records(root, {f"audit/{MACHINE}/2026-11.jsonl": chain_lines(3)})

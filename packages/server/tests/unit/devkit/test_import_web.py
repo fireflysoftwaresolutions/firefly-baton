@@ -246,6 +246,7 @@ async def test_an_abandoned_import_answers_its_report_and_makes_room_for_another
 
 
 async def test_an_open_import_changes_its_map_at_the_version_it_read_and_answers_its_etag(web: Web) -> None:
+    """AC-517, AC-521 (R32.20): updateImport takes the map at the version it read and answers the new ETag."""
     created = opened(web)
     assert (created["identity_map"], created["version"]) == (OPEN["identity_map"], 1)
     path = f"/v1/imports/{created['id']}"
@@ -298,6 +299,7 @@ async def test_a_map_past_2000_identities_is_refused(web: Web) -> None:
 
 
 async def test_another_member_cannot_see_or_change_an_import_s_map(web: Web) -> None:
+    """AC-520 (R32.20): another member's change answers 404."""
     created = opened(web)
     response = web.client.patch(
         f"/v1/imports/{created['id']}",

@@ -538,7 +538,7 @@ def test_an_auto_decision_is_taken_at_once_and_a_short_withdraw_reason_is_refuse
 def test_a_decision_answers_the_deadline_it_was_asked_with_and_refuses_one_already_past(
     client: PyFlyTestClient,
 ) -> None:
-    """D748: the asker says when the answer is needed; it is shown, never enforced."""
+    """AC-515 (R28.15, D748): the asker says when the answer is needed; it is shown, never enforced."""
     run = run_of(client, session_of(client))
     body = {
         "run": run["id"],
