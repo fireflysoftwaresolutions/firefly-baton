@@ -97,9 +97,10 @@ class DeviceSessions(Protocol):
 
 class HolderNotices(Protocol):
     async def tell_session(
-        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, summary: str
+        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, observer_id: uuid.UUID, listed: str
     ) -> None:
-        """A notice in the holder session's next answer; ``summary`` is baton's words with sanitized slots."""
+        """A notice in the holder session's next answer that keeps the observing member's id and what they saved,
+        worded with the observer's name when it is taken, so an erasure leaves no name behind (D812)."""
         ...
 
     async def tell_member(

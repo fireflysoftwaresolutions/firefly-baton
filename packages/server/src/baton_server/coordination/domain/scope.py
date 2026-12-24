@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from baton_protocol.paths import Pattern, ancestor_keys, covers
+from baton_protocol.paths import InvalidPatternError, Pattern, ancestor_keys, covers, parse_pattern, path_key
 from baton_server.coordination.domain.claims import (
     Claim,
     ClaimPattern,
@@ -183,6 +183,15 @@ class PathCheck:
     answer: PathAnswer
     claims: tuple[Claim, ...] = field(default=())
     resource: Claim | None = None
+
+
+def branch_key_of(branch: str) -> tuple[str, ...]:
+    """A session's branch as the key the claims' branch patterns compare with; a branch git allows but the pattern
+    rules refuse (``{``, ``}``) is compared as its literal, folded segments, never refused."""
+    try:
+        return parse_pattern(branch, branch=True).key
+    except InvalidPatternError:
+        return path_key(branch)
 
 
 def branch_covered(claim: Claim, branch_key: tuple[str, ...] | None) -> bool:

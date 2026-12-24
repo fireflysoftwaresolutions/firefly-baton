@@ -115,7 +115,7 @@ async def test_the_holder_is_told_once_per_claim_in_their_session_and_inbox(worl
     world.conflicts.held["pricing/de.xlsx"] = (held_by_ana(),)
     await observe(world, observation(1), observation(2), observation(3, "pricing/de.xlsx"))
     summary = "baton: Ben Ito saved pricing/eu.xlsx and 1 more inside your claim (seen by baton watch)"
-    assert world.notices.sessions == [(ANA_SESSION, CLAIM, summary)]
+    assert world.notices.sessions == [(ANA_SESSION, CLAIM, BEN, "pricing/eu.xlsx and 1 more")]  # ids (D812)
     assert world.notices.members == [(ANA, CLAIM, PROJECT, summary)]
 
 
@@ -130,7 +130,7 @@ async def test_thirty_autosaves_in_five_minutes_tell_the_holder_once_and_warn_th
     assert [len(answer["conflicts"]) for answer in answers] == [1] * 30
     assert world.types().count("claim.conflict_observed") == 30
     summary = "baton: Ben Ito saved pricing/eu.xlsx inside your claim (seen by baton watch)"
-    assert world.notices.sessions == [(ANA_SESSION, CLAIM, summary)]
+    assert world.notices.sessions == [(ANA_SESSION, CLAIM, BEN, "pricing/eu.xlsx")]
     assert world.notices.members == [(ANA, CLAIM, PROJECT, summary)]
 
 

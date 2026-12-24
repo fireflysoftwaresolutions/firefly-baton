@@ -178,9 +178,10 @@ class WatchHolderNotices(HolderNotices):
         self._inbox = inbox
 
     async def tell_session(
-        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, summary: str
+        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, observer_id: uuid.UUID, listed: str
     ) -> None:
-        await self._sessions.get().add_notice(org_id, session_id, NOTICE_KIND, summary, encode("clm", claim_id))
+        facts = {"observer": str(observer_id), "listed": listed}
+        await self._sessions.get().add_notice_facts(org_id, session_id, NOTICE_KIND, facts, encode("clm", claim_id))
 
     async def tell_member(
         self,

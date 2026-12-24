@@ -288,8 +288,11 @@ class WatchService:
         for (member_id, claim_id), entry in telling.items():
             listed = entry.paths[0] if len(entry.paths) == 1 else f"{entry.paths[0]} and {len(entry.paths) - 1} more"
             summary = holder_notice(observer, listed)
-            if entry.session_id is not None:
-                await self._notices.tell_session(principal.org_id, entry.session_id, claim_id=claim_id, summary=summary)
+            observer_id = principal.member_id
+            if entry.session_id is not None and observer_id is not None:
+                await self._notices.tell_session(
+                    principal.org_id, entry.session_id, claim_id=claim_id, observer_id=observer_id, listed=listed
+                )
             await self._notices.tell_member(
                 principal.org_id, member_id, claim_id=claim_id, project_id=entry.project_id, summary=summary
             )

@@ -6,6 +6,8 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass
 
+from baton_protocol.paths import covers
+from baton_server.coordination.domain.scope import branch_key_of
 from baton_server.shared.kernel.attribution import Attribution
 
 
@@ -38,6 +40,36 @@ class HolderNotice:
     reason: str | None = None
     by_member_id: uuid.UUID | None = None
     resource: str | None = None
+
+
+EVERY_BRANCH_KEY: tuple[str, ...] = ("**",)
+"""The branch key of a claim on every branch (a ``**`` branch scope, or a source with no branches)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimGranted:
+    """A member's claim on a source entered the granted state, at once or from the queue: execution tells every
+    other member's session live on its place, once, in the grant's unit (R10.3, AC-140). Never raised for a
+    renewal, a change of mode or a handoff transfer, nor for a claim with no source (work item locks, named
+    resources) or with no member. ``scope``: the claim's resource as a person reads it (``Claim.resource_text``),
+    which whoever places it in a text cleans there; ``branch_key``: its branch scope's key."""
+
+    org_id: uuid.UUID
+    claim_id: uuid.UUID
+    project_id: uuid.UUID
+    source_id: uuid.UUID
+    holder_member_id: uuid.UUID
+    scope: str
+    branch_key: tuple[str, ...] = EVERY_BRANCH_KEY
+
+    @property
+    def every_branch(self) -> bool:
+        return self.branch_key == EVERY_BRANCH_KEY
+
+    def covers_branch(self, branch: str | None) -> bool:
+        """Whether a session on ``branch`` works where the claim is, as its briefing lists the claims of its source:
+        a session with no branch, on every branch."""
+        return branch is None or covers(self.branch_key, branch_key_of(branch))
 
 
 @dataclass(frozen=True, slots=True)

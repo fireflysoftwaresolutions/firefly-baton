@@ -157,7 +157,7 @@ test.
 | AC-92 | planned: `test_work_items.py` | planned | Senior engineer (Neo) |
 | AC-115 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |
 | AC-128 | [`e2e/scenarios/test_handoffs.py::test_handing_off_to_ones_own_next_session`](../../e2e/scenarios/test_handoffs.py) | written | Backend engineer (Tank) |
-| AC-140 | planned: `test_notices.py`, hook and MCP `status` | planned | Backend engineer (Tank), AI engineer (Rama-Kandra) |
+| AC-140 | [`e2e/scenarios/test_chat_first.py::test_agents_hear_of_a_teammates_claim_on_their_place_at_their_next_call_and_never_before`](../../e2e/scenarios/test_chat_first.py) | written | Backend engineer (Tank) |
 | AC-141 | [`e2e/scenarios/test_chat_first.py::test_both_mcp_versions_list_the_same_tools_and_give_the_same_conflict`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
 | AC-144 | [`e2e/scenarios/test_git_hooks.py::test_enforcement_holds_when_a_host_hook_fails`](../../e2e/scenarios/test_git_hooks.py) | written | DevEx engineer (Kid) |
 | AC-155 | [`e2e/contract/devkit/`](../../e2e/contract/devkit/) | planned | Migration engineer (The Trainman) |

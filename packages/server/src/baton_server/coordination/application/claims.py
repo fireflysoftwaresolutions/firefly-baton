@@ -56,7 +56,9 @@ from baton_server.coordination.domain.claims import (
     ResourceKind,
 )
 from baton_server.coordination.domain.events import (
+    EVERY_BRANCH_KEY,
     CarriedClaimsReleased,
+    ClaimGranted,
     HolderNotice,
     ItemLockChanged,
     ItemLockExpired,
@@ -493,6 +495,25 @@ class ClaimService:
             )
         )
 
+    @staticmethod
+    def _granted(work: _Work, claim: Claim) -> None:
+        """A new grant of a member's claim on a source, at once or from the queue, for execution to tell the other
+        members' sessions live on its place (R10.3); a claim with no source or no member tells nobody."""
+        if claim.source_id is None or claim.project_id is None or claim.holder.member_id is None:
+            return
+        branch = claim.branch_scope.key if claim.branch_scope is not None else EVERY_BRANCH_KEY
+        work.notices.append(
+            ClaimGranted(
+                work.org_id,
+                claim.id,
+                claim.project_id,
+                claim.source_id,
+                claim.holder.member_id,
+                claim.resource_text(),
+                branch,
+            )
+        )
+
     async def _insert(self, scope: ClaimScope, claim: Claim) -> None:
         await scope.insert(claim)
         claim.stored = True
@@ -580,6 +601,7 @@ class ClaimService:
             if waiter.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and waiter.holder.session_id:
                 await self._extend(work.org_id, waiter.holder.session_id, policy.lease_time, now, [waiter])
             self._notice(work, waiter, "granted_from_queue")
+            self._granted(work, waiter)
 
     async def _extend(
         self,
@@ -1036,6 +1058,7 @@ class ClaimService:
             )
             work.add(claim.project_id, _with_paths(event, claim, "claimed"))
             await self._insert(scope, claim)
+            self._granted(work, claim)
             if claim.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and session_id is not None:
                 await self._extend(work.org_id, session_id, policy.lease_time, now, [claim])
             if decision.outcome is Outcome.WARN and claim.patterns:

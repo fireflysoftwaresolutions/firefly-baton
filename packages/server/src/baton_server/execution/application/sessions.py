@@ -21,6 +21,7 @@ from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.api import Adoption, LockCause
 from baton_server.execution.application.handoff_reactions import ParkedClaimAdoption
+from baton_server.execution.application.notices import OVERLAP, rendered
 from baton_server.execution.application.ports import (
     ActivityRepository,
     CoordinationGateway,
@@ -1201,9 +1202,24 @@ class SessionService(ConsoleSessionStarter):
         """``summary`` comes from a baton template whose slots were sanitized or framed by the caller."""
         await self._notices.add(Notice(org_id, uuid7(), session_id, kind, summary[:300], await self._clock.now(), ref))
 
+    async def add_notice_facts(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, kind: str, facts: Mapping[str, str], ref: str | None = None
+    ) -> None:
+        """A notice that names people keeps their ids (``facts``) instead of a text, worded when it is taken (D812)."""
+        notice = Notice(org_id, uuid7(), session_id, kind, "", await self._clock.now(), ref, dict(facts))
+        await self._notices.add(notice)
+
     async def take_notices(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Notice]:
-        """Each pending notice once, in the session's next answer (ADR 0007)."""
-        return await self._notices.take(org_id, session_id, NOTICES_PER_ANSWER)
+        """Each pending notice once, in the session's next answer (ADR 0007); one that keeps ids is worded now, and an
+        overlap notice is left out once the session's member holds no role in the claim's project (R10.3)."""
+        taken = await self._notices.take(org_id, session_id, NOTICES_PER_ANSWER)
+        if all(notice.facts is None for notice in taken):
+            return taken
+        member_id: uuid.UUID | None = None
+        if any(notice.kind == OVERLAP for notice in taken):
+            session = await self._sessions.get(org_id, session_id)
+            member_id = session.member_id if session is not None else None
+        return await rendered(org_id, taken, member_id=member_id, identity=self._identity, projects=self._projects)
 
     async def pending_notices(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         return await self._notices.pending(org_id, session_id)

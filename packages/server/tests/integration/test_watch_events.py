@@ -315,7 +315,7 @@ async def test_thirty_autosaves_inside_a_claim_tell_its_holder_once_across_serve
         )
     assert recorded == 30
     assert [(member, claim) for member, claim, *_ in world.notices.members] == [(world.ben.member_id, held)]
-    assert [(session, claim) for session, claim, _ in world.notices.sessions] == [(world.ben.session_id, held)]
+    assert [(session, claim) for session, claim, *_ in world.notices.sessions] == [(world.ben.session_id, held)]
 
 
 async def test_a_device_whose_data_folder_was_reset_is_recorded_from_its_clock_seeded_sequence(

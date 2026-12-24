@@ -48,8 +48,11 @@ class ToolAnswer:
 
 
 class McpReference:
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: Client, received: list[object] | None = None) -> None:
         self.client = client
+        self.received: list[object] = received if received is not None else []
+        """What the server sent on its own, in order: its notifications and requests, never a call's answer. v1
+        pushes nothing over MCP (R10.3), so a scenario can say no message reached the agent between its calls."""
 
     @property
     def protocol_version(self) -> str:
@@ -93,14 +96,20 @@ async def connect(
     # the check below then fails.
     mode = "legacy" if version in HANDSHAKE_PROTOCOL_VERSIONS else "auto"
     negotiated: str | None = None
+    received: list[object] = []
+
+    async def record(message: object) -> None:
+        if not isinstance(message, Exception):  # a transport fault is the scenario's error, not a message
+            received.append(message)
+
     try:
         async with httpx2.AsyncClient(headers=headers, timeout=30) as http:
             transport = streamable_http_client(url, http_client=http)
             info = mcp_types.Implementation(name=client_name, version="1") if client_name else None
-            async with Client(transport, mode=mode, cache=None, client_info=info) as client:
+            async with Client(transport, mode=mode, cache=None, client_info=info, message_handler=record) as client:
                 negotiated = client.protocol_version
                 if negotiated == version:
-                    yield McpReference(client)
+                    yield McpReference(client, received)
     except BaseExceptionGroup as group:
         # The SDK's task groups wrap whatever the session body raised; a scenario must see the error itself, so
         # that an assertion stays an assertion and FeatureMissingError still marks a slice that is not built.

@@ -628,6 +628,43 @@ class Notices:
     async def pending(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         return sum(1 for notice in self.state.notices if notice.session_id == session_id)
 
+    def _on_place(self, project_id: uuid.UUID, source_id: uuid.UUID, besides_member: uuid.UUID) -> list[Session]:
+        """The rows the SQL selects (its own tests run on PostgreSQL): other members' live sessions on the place."""
+        return [
+            session
+            for session in self.state.sessions.values()
+            if session.live
+            and session.project_id == project_id
+            and session.source_id == source_id
+            and session.member_id is not None
+            and session.member_id != besides_member
+        ]
+
+    async def live_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, source_id: uuid.UUID, *, besides_member: uuid.UUID
+    ) -> frozenset[str]:
+        sessions = self._on_place(project_id, source_id, besides_member)
+        return frozenset(session.branch for session in sessions if session.branch is not None)
+
+    async def add_overlaps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        besides_member: uuid.UUID,
+        branches: Collection[str] | None,
+        facts: Mapping[str, str],
+        ref: str,
+    ) -> int:
+        written = [
+            Notice(org_id, uuid.uuid4(), session.id, "claim_overlap", "", session.last_activity_at, ref, dict(facts))
+            for session in self._on_place(project_id, source_id, besides_member)
+            if branches is None or session.branch is None or session.branch in branches
+        ]
+        self.state.notices.extend(written)
+        return len(written)
+
 
 class Projects:
     """One project, visible to every member but the ``outsiders``."""

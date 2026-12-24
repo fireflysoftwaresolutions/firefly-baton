@@ -441,7 +441,33 @@ class SessionLogRepository(Protocol):
 
 
 class NoticeQueue(Protocol):
-    async def add(self, notice: Notice) -> None: ...
+    async def add(self, notice: Notice) -> None:
+        """Store a notice: its ``facts`` when it keeps ids (D812), else its rendered summary."""
+        ...
+
+    async def live_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, source_id: uuid.UUID, *, besides_member: uuid.UUID
+    ) -> frozenset[str]:
+        """The branches of the live sessions of members other than ``besides_member`` in the project on the source;
+        sessions with no branch left out."""
+        ...
+
+    async def add_overlaps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        besides_member: uuid.UUID,
+        branches: Collection[str] | None,
+        facts: Mapping[str, str],
+        ref: str,
+    ) -> int:
+        """One ``claim_overlap`` notice keeping ``facts`` for every live session of a member other than
+        ``besides_member`` in the project on the source, on no branch or on one of ``branches`` (any when None),
+        written in the calling unit as one statement; how many."""
+        ...
+
     async def take(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> list[Notice]:
         """Remove and return the session's pending notices, oldest first (each is delivered once)."""
         ...

@@ -16,7 +16,7 @@ from pyfly.container import Provider, service
 from pyfly.data.transaction import Isolation, TransactionTemplate
 from pyfly.logging import get_logger
 
-from baton_protocol.paths import InvalidPatternError, covers, parse_pattern, path_key
+from baton_protocol.paths import covers
 from baton_server.coordination.application.bodies import claim_body, conflict_body
 from baton_server.coordination.application.claims import (
     VIEWER_REFUSAL,
@@ -69,7 +69,7 @@ from baton_server.coordination.domain.policy import (
     CoordinationPolicy,
     Enforcement,
 )
-from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck
+from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck, branch_key_of
 from baton_server.coordination.domain.targets import SessionTarget
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.attribution import Attribution
@@ -321,9 +321,7 @@ class CoordinationApi:
         queues = {scope: WaitingQueue(readable(queue, visible)) for scope, queue in waiting.items()}
         return {claim.id: queue_length(claim, queues.get(claim.scope, WaitingQueue(()))) for claim in claims}
 
-    async def active_claim_count(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
-    ) -> int:
+    async def active_claim_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> int:
         """How many live claims the project holds (the note's generated part), counted in SQL; as of ``moment``, how
         many were live then."""
         return await self._reader.live_count(org_id, project_id, moment=moment)
@@ -660,9 +658,5 @@ class CoordinationApi:
 
 
 def _branch_key(branch: str) -> tuple[str, ...]:
-    """A session's branch as the key the claims' branch patterns compare with; a branch git allows but the pattern
-    rules refuse (``{``, ``}``) is compared as its literal, folded segments, never refused."""
-    try:
-        return parse_pattern(branch, branch=True).key
-    except InvalidPatternError:
-        return path_key(branch)
+    """A session's branch as the key the claims' branch patterns compare with, as the overlap notices compare it."""
+    return branch_key_of(branch)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
@@ -1427,13 +1427,15 @@ class RunMessage(AggregateRoot[uuid.UUID]):
 
 NOTICE_KINDS = (
     "granted_from_queue", "claim_lost", "broken", "lease_warning", "max_hold_warning", "handoff", "request", "decision",
-    "lesson", "conflict_after_outage", "policy_changed", "message", "conflict_observed",
+    "lesson", "conflict_after_outage", "policy_changed", "message", "conflict_observed", "claim_overlap",
 )  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
 class Notice(ValueObject):
-    """A pending notice, returned once in the session's next hook answer or MCP tool answer (ADR 0007)."""
+    """A pending notice, returned once in the session's next hook answer or MCP tool answer (ADR 0007). ``facts``:
+    what a notice that names people keeps instead of its text, ids and the resource as a person reads it, so an
+    erasure leaves no name behind (D812); its ``summary`` is empty until it is rendered, when it is taken."""
 
     org_id: uuid.UUID
     id: uuid.UUID
@@ -1442,6 +1444,7 @@ class Notice(ValueObject):
     summary: str
     created_at: dt.datetime
     ref: str | None = None
+    facts: Mapping[str, str] | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         if self.kind not in NOTICE_KINDS:

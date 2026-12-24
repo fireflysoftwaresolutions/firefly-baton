@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -45,7 +45,7 @@ from sqlalchemy import (
     true,
     update,
 )
-from sqlalchemy.dialects.postgresql import TSTZRANGE, distinct_on
+from sqlalchemy.dialects.postgresql import JSONB, TSTZRANGE, distinct_on
 from sqlalchemy.orm import aliased
 
 from baton_protocol.problems import ProblemType
@@ -2642,21 +2642,89 @@ class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]]
         ]
 
 
+_NOTICE_ID = literal_column(
+    "encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) placing "
+    "substring(int8send((extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3) FROM 1 FOR 6), 52, 1), 53, 1), "
+    "'hex')::uuid",
+    Uuid,
+)
+"""A version 7 id per row of an INSERT ... SELECT, as the revisions' backfills make them: the time in milliseconds,
+then random bits."""
+
+_TEXT_KEYS = frozenset({"summary", "ref"})
+
+
+def _facts(payload: dict[str, Any]) -> dict[str, str] | None:
+    """What a notice keeps besides its summary and ref: the ids of one that keeps ids (D812), else nothing."""
+    facts = {key: value for key, value in payload.items() if key not in _TEXT_KEYS}
+    return facts or None
+
+
 @repository
 class SqlNotices(Repository[SessionNoticeModel, tuple[uuid.UUID, uuid.UUID]], NoticeQueue):
-    """Session notices: delivered once, oldest first; kept 7 days after for the cleanup."""
+    """Session notices: delivered once, oldest first; kept 7 days after for the cleanup. A notice that names people
+    keeps their ids, and its text is rendered when it is taken (D812)."""
 
     async def add(self, notice: Notice) -> None:
+        payload: dict[str, Any] = {"ref": notice.ref}
+        payload.update(notice.facts if notice.facts is not None else {"summary": notice.summary})
         await self._require_session().execute(
             insert(SessionNoticeModel).values(
                 org_id=notice.org_id,
                 id=notice.id,
                 session_id=notice.session_id,
                 kind=notice.kind,
-                payload={"summary": notice.summary, "ref": notice.ref},
+                payload=payload,
                 created_at=notice.created_at,
             )
         )
+
+    @staticmethod
+    def _on_place(
+        org_id: uuid.UUID, project_id: uuid.UUID, source_id: uuid.UUID, besides_member: uuid.UUID
+    ) -> list[Any]:
+        """Live sessions of the project on the source whose member is another than ``besides_member``
+        (``sessions_live_project_ix``); a session with no member, whose ``member_id <> …`` is null, never matches."""
+        return [
+            SessionModel.org_id == org_id,
+            SessionModel.project_id == project_id,
+            SessionModel.state.in_(list(LIVE)),
+            SessionModel.source_id == source_id,
+            SessionModel.member_id != besides_member,
+        ]
+
+    async def live_branches(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, source_id: uuid.UUID, *, besides_member: uuid.UUID
+    ) -> frozenset[str]:
+        rows = await self._require_session().scalars(
+            select(SessionModel.branch).distinct().where(*self._on_place(org_id, project_id, source_id, besides_member))
+        )
+        return frozenset(branch for branch in rows if branch is not None)
+
+    async def add_overlaps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        besides_member: uuid.UUID,
+        branches: Collection[str] | None,
+        facts: Mapping[str, str],
+        ref: str,
+    ) -> int:
+        """One INSERT ... SELECT over the place's live sessions, never one statement per session; ``created_at`` is
+        the database's time."""
+        criteria = self._on_place(org_id, project_id, source_id, besides_member)
+        if branches is not None:
+            criteria.append(or_(SessionModel.branch.is_(None), SessionModel.branch.in_(sorted(branches))))
+        payload = cast(literal({**facts, "ref": ref}, JSONB), JSONB)
+        rows = select(SessionModel.org_id, _NOTICE_ID, SessionModel.id, literal("claim_overlap"), payload).where(
+            *criteria
+        )
+        written = await self._require_session().execute(
+            insert(SessionNoticeModel).from_select(["org_id", "id", "session_id", "kind", "payload"], rows)
+        )
+        return int(getattr(written, "rowcount", 0) or 0)
 
     async def pending(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         """The session's undelivered notices, counted without taking them."""
@@ -2706,6 +2774,7 @@ class SqlNotices(Repository[SessionNoticeModel, tuple[uuid.UUID, uuid.UUID]], No
                 summary=row.payload.get("summary", ""),
                 created_at=row.created_at,
                 ref=row.payload.get("ref"),
+                facts=_facts(row.payload),
             )
             for row in taken
         ]

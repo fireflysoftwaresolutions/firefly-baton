@@ -27,6 +27,7 @@ from baton_server.execution.application.commands import (
     TouchSession,
 )
 from baton_server.execution.application.imports import SessionLogImports
+from baton_server.execution.application.notices import QUEUE_GRANT, observed_text, queue_grant_text
 from baton_server.execution.application.playbooks import PlaybookRuns
 from baton_server.execution.application.ports import (
     ActivityRepository,
@@ -133,6 +134,7 @@ __all__ = [
     "StepSite",
     "TouchSession",
     "WorkPlace",
+    "observed_text",
     "surface_of",
 ]
 
@@ -166,14 +168,6 @@ _NOTICE_TEXT = {
     "max_hold_warning": ("max_hold_warning", "baton: one of your claims reaches its maximum hold in 10 minutes"),
     "lapsed": ("claim_lost", "baton: a claim parked for you lapsed"),
 }
-
-
-def _notice_summary(fact: HolderNotice, text: str) -> str:
-    """A grant from the queue names what the waiting session now holds ("granted: src/a.py", AC-51), the resource
-    cleaned inline into its fixed slot; every other notice, and a grant whose resource is unknown, keeps its text."""
-    if fact.kind == "granted_from_queue" and fact.resource:
-        return f"{text}; granted: {sanitize_inline(fact.resource)}"
-    return text
 
 
 LIVE_READ = 50
@@ -367,10 +361,13 @@ class ExecutionApi:
         if kind_text is None:
             return
         if fact.session_id is not None:
-            summary_text = _notice_summary(fact, kind_text[1])
-            await self.sessions.add_notice(
-                fact.org_id, fact.session_id, kind_text[0], summary_text, encode("clm", fact.claim_id)
-            )
+            ref = encode("clm", fact.claim_id)
+            if fact.kind == QUEUE_GRANT and fact.resource:  # what it now holds, worded when taken (AC-51, D812)
+                await self.sessions.add_notice_facts(
+                    fact.org_id, fact.session_id, QUEUE_GRANT, {"resource": fact.resource}, ref
+                )
+            else:
+                await self.sessions.add_notice(fact.org_id, fact.session_id, kind_text[0], kind_text[1], ref)
         summary = await self._inbox_summary(fact)
         if summary is not None and fact.member_id is not None and self._inbox is not None:
             await self._inbox.notify(
@@ -411,8 +408,8 @@ class ExecutionApi:
             return (
                 f"The claim parked for you{_on(fact)} lapsed: no session of yours took it over before its maximum hold."
             )
-        if fact.kind == "granted_from_queue" and await self._quiet_chat(fact):
-            return _notice_summary(fact, _NOTICE_TEXT["granted_from_queue"][1])
+        if fact.kind == QUEUE_GRANT and await self._quiet_chat(fact):
+            return queue_grant_text(fact.resource)
         return None
 
     async def _quiet_chat(self, fact: HolderNotice) -> bool:
@@ -1182,9 +1179,7 @@ class ExecutionApi:
         bodies = await self._views.log_lines(principal.org_id, list(found.values()))
         return dict(zip(found.keys(), bodies, strict=True))
 
-    async def live_session_count(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None
-    ) -> int:
+    async def live_session_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> int:
         """How many live sessions work in the project (the note's generated part); as of ``moment``, how many were
         live then."""
         count = 0

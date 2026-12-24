@@ -28,7 +28,7 @@ from e2e.harness.mcp_client import PROTOCOL_VERSIONS, McpReference, ToolAnswer, 
 from e2e.harness.postgres import BatonDatabase
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, ChatSeat, Seat, chat_seat, disconnect
-from e2e.scenarios.steps import claim, journal, kept_alive, only, start_session
+from e2e.scenarios.steps import claim, journal, kept_alive, only, session_handle, start_session
 
 # The briefing a chat agent gets at the session tool fits a chat's context (R38.5).
 BRIEFING_LIMIT = 2_000
@@ -276,6 +276,30 @@ async def test_mcp_and_rest_give_the_same_conflict_answer(
         assert words in detail, detail
     assert "hand it over" in detail
     assert "pick other work" in detail
+
+
+@pytest.mark.criteria("AC-140")
+async def test_agents_hear_of_a_teammates_claim_on_their_place_at_their_next_call_and_never_before(
+    acme: Acme, ana: Seat, ben: Seat, ana_chatgpt: ChatSeat
+) -> None:
+    """R10.3: Ben claims src/api/** while Ana works in Payments in Claude Code and in ChatGPT. Her Claude Code hears
+    of it in its next prompt's answer and her ChatGPT agent's status lists the claim; baton sends neither of them
+    anything in between, over MCP or otherwise."""
+    anas_claude = ana.host("claude-code")
+    anas_claude.start()
+    bens_session = session_handle(ben.host("claude-code").start())
+    async with ana_chatgpt.connector() as anas_chatgpt:
+        await open_session(anas_chatgpt, "acme/payments")
+        held = claim(ben.api, acme.project(), ["src/api/**"], session=bens_session)["claim"]
+        assert held["state"] == "granted"
+        status = await anas_chatgpt.call("baton_status", {"project": "acme/payments"})
+        prompted = "\n".join(text for run in anas_claude.prompt() for text in run.model_text)
+        pushed = list(anas_chatgpt.received)
+
+    assert "since your last turn: Ben Okafor claimed src/api/**" in prompted, prompted
+    assert not status.is_error, status.text
+    assert "src/api/**" in status.text, status.text  # the status lists Ben's claim
+    assert pushed == []  # nothing reached the chat agent but the answers to its own calls (R10.3)
 
 
 def handoff_to(seat_api: Any, receiver: str, project: str, held: list[dict[str, Any]], note: str) -> dict[str, Any]:

@@ -125,15 +125,17 @@ class Sessions:
 
 @dataclass
 class Notices:
-    sessions: list[tuple[uuid.UUID, uuid.UUID, str]] = field(default_factory=list[tuple[uuid.UUID, uuid.UUID, str]])
+    sessions: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, str]] = field(
+        default_factory=list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, str]]
+    )
     members: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None, str]] = field(
         default_factory=list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None, str]]
     )
 
     async def tell_session(
-        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, summary: str
+        self, org_id: uuid.UUID, session_id: uuid.UUID, *, claim_id: uuid.UUID, observer_id: uuid.UUID, listed: str
     ) -> None:
-        self.sessions.append((session_id, claim_id, summary))
+        self.sessions.append((session_id, claim_id, observer_id, listed))
 
     async def tell_member(
         self,

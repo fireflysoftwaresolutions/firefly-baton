@@ -18,6 +18,7 @@ from urllib.parse import quote
 from baton_protocol.ids import InvalidTypeIdError, decode
 from baton_protocol.paths import InvalidPathError, validate_wire_path
 from baton_protocol.problems import ProblemType
+from baton_server.execution.application.api import observed_text
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.web.representation import rfc3339_moment
@@ -146,9 +147,8 @@ def notification(holder: str, mode: str, path: str) -> str:
 
 
 def holder_notice(observer: str, path: str) -> str:
-    """The holder's notice and inbox line: who saved what inside their claim, in baton's fixed words."""
-    who = sanitize_inline(observer, _SLOT) or "another member"
-    return f"baton: {who} saved {sanitize_inline(path, _SLOT)} inside your claim (seen by baton watch)"
+    """The holder's inbox line: who saved what inside their claim, in the words of the holder session's notice."""
+    return observed_text(observer, path)
 
 
 def observed_payload(seen: Observation, device_id: uuid.UUID) -> dict[str, Any]:
