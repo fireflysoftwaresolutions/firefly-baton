@@ -54,7 +54,7 @@ button.claim:hover .meta {
    card beside an open sheet), never past the card's edge. */
 .claim {
   flex-wrap: wrap;
-  row-gap: 2px;
+  row-gap: var(--space-1);
 }
 .meta {
   min-width: 0;

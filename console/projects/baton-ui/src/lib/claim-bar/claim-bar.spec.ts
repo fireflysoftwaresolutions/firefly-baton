@@ -138,4 +138,14 @@ describe('ClaimBar', () => {
     const edge = host.getBoundingClientRect().right + 0.5;
     for (const part of button.querySelectorAll('.baton, .meta')) expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(edge);
   });
+
+  it('wraps its state line under the key on the spacing scale’s first step, 4 px', async () => {
+    const {fixture} = await render(claim(), {handoff: {to: 'you', until: 'Dec 22, 02:00'}});
+    // The handoff sheet's width on a phone, where the state line goes under the key.
+    (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:342px';
+    const key = (fixture.nativeElement as HTMLElement).querySelector('.baton')!.getBoundingClientRect();
+    const state = (fixture.nativeElement as HTMLElement).querySelector('.meta')!.getBoundingClientRect();
+    expect(state.top).toBeGreaterThan(key.top);
+    expect(state.top - key.bottom).toBeCloseTo(4, 1);
+  });
 });
