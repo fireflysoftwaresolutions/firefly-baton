@@ -405,14 +405,16 @@ async def test_delegating_to_someone_who_cannot_see_the_project_is_refused() -> 
 
 
 async def test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry(harness: Harness) -> None:
+    """AC-93: The lock lives while someone works on its branch (with the coordination test of its expiry)."""
     human_id = await harness.new()
     view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
     lock = harness.locks.locks.pop(view.item.id)
+    expired_at = harness.clock.advance(hours=8, seconds=5)
     await harness.service.on_item_lock_expired(ItemLockExpired(ORG, view.item.id, lock.claim_id, BEN))
     assert (await harness.service.item(principal(BEN), human_id)).item.state is ItemState.READY
     expired = [e for e in harness.entries("item.transitioned") if e.payload["event"] == "lock_expired"]
     assert expired[0].attribution.trust is TrustLevel.SYSTEM
-    assert expired[0].payload["lock_holder"] == str(BEN)
+    assert (expired[0].payload["lock_holder"], expired[0].recorded_at) == (str(BEN), expired_at)
 
 
 async def test_a_lock_that_moved_is_journaled_at_the_units_end_with_its_successor_and_the_same_version(
@@ -745,6 +747,53 @@ async def test_reconcile_closes_items_linked_to_an_already_merged_branch(harness
     assert (await harness.service.item(principal(BEN), late)).item.state is ItemState.DONE
 
 
+async def test_reconcile_lists_four_stale_items_and_applying_it_fixes_the_lockless_and_the_merged_one_only(
+    harness: Harness,
+) -> None:
+    """AC-95: Reconcile lists and repairs stale items."""
+    merge_commit = "d" * 40
+    await harness.service.report_merge(
+        principal(BEN),
+        project_id=harness.project,
+        branch="fix/refund-rounding",
+        into="main",
+        merge_commit=merge_commit,
+        pull_request=None,
+        reason=None,
+    )
+    t4, t5 = await harness.new("Refund ledger export"), await harness.new("Round refunds half up")
+    t6, t7 = await harness.new("Survey card issuers"), await harness.new("survey  CARD issuers")
+    lockless = await harness.service.transition_item(principal(BEN), t4, TransitionInput("start", branch="feat/ledger"))
+    harness.locks.locks.pop(lockless.item.id)
+    merged = await harness.service.transition_item(
+        principal(BEN), t5, TransitionInput("start", branch="fix/refund-rounding")
+    )
+
+    listed = await harness.service.reconcile_report(principal(CARL), harness.project)
+    applied = await harness.service.apply_reconcile(
+        principal(BEN), harness.project, fix_locks=True, close_merged=True, reason=WHY
+    )
+
+    assert (
+        listed.in_progress_without_lock,
+        [(entry.human_id, entry.merge_commit) for entry in listed.open_on_merged_branch],
+        listed.duplicates,
+    ) == ([t4], [(t5, merge_commit)], [sorted([t6, t7])])
+    states = [(await harness.service.item(principal(BEN), ref)).item.state for ref in (t4, t5, t6, t7)]
+    assert states == [ItemState.READY, ItemState.DONE, ItemState.READY, ItemState.READY]
+    assert [
+        (e.subject_id, e.payload["fix"], e.payload.get("merge_commit")) for e in harness.entries("item.reconciled")
+    ] == [
+        (str(lockless.item.id), "lock_missing", None),
+        (str(merged.item.id), "branch_merged", merge_commit),
+    ]
+    assert (applied.in_progress_without_lock, applied.open_on_merged_branch, applied.duplicates) == (
+        [],
+        [],
+        [sorted([t6, t7])],
+    )
+
+
 # Search ------------------------------------------------------------------------------------------------------------
 
 
@@ -833,6 +882,7 @@ async def test_an_items_spent_time_is_what_the_ledger_lets_the_reader_see(harnes
 async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassigned_meanwhile(
     harness: Harness,
 ) -> None:
+    """AC-27: A handoff to an offline member waits for them (the carried item becomes the receiver's)."""
     carried = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
     moved_on = await harness.new("Refund API", by=BEN, assignee_member_id=CARL_IN_PROJECT)
     unassigned = await harness.new("Docs", by=BEN)

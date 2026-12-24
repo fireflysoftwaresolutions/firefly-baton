@@ -358,6 +358,25 @@ async def test_the_producer_cannot_approve_their_own_result(harness: Harness) ->
     assert harness.approvals.rows == {}
 
 
+async def test_neither_the_producers_other_agent_session_nor_the_producer_approves_and_another_member_does(
+    harness: Harness,
+) -> None:
+    """AC-80: Self-approval is refused."""
+    result_id = await harness.commit()  # Ana's coding session produced it
+    check = await harness.service.record_check(RecordCheck(principal(BEN), result_id, "pytest", "passed"))
+    other_session = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000003")
+    refused = []
+    for caller in (principal(ANA, session=other_session, agent=AGENT), principal(ANA)):
+        with pytest.raises(Forbidden) as raised:
+            await harness.service.decide(ApproveResult(caller, result_id, evidence=(check.check.id,)))
+        refused.append((raised.value.status, raised.value.slug))
+    await harness.service.decide(ApproveResult(principal(LEA), result_id, evidence=(check.check.id,)))
+
+    assert refused == [(403, ProblemType.SELF_APPROVAL), (403, ProblemType.SELF_APPROVAL)]
+    (entry,) = harness.entries("approval.recorded")
+    assert (entry.attribution.member_id, entry.payload["evidence"]) == (LEA, [str(check.check.id)])
+
+
 def device_write(member: uuid.UUID) -> Principal:
     """The person's device token on a mutating REST request: an agent's until a person confirmation is used."""
     return dataclasses.replace(principal(member), confirmation_required=True)

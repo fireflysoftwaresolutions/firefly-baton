@@ -134,7 +134,7 @@ describe('InUsePage', () => {
     expect(cards().map((card) => card.querySelector('[role=tree]')?.getAttribute('aria-label'))).toEqual(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'acme/fee-engine']);
   });
 
-  // AC-74 (in part: the tree of 300 paths): each part in use shows its holders, mode, lease and queue without a file list
+  // AC-74: each part in use shows its holders, mode, lease and queue without a file list (with the server's claims map test)
   it('lists each part in use as one flat row, file › part, with its holders as pills and its last change', async () => {
     const {item} = await open();
     const reportId = 'src_pricing:doc:EU fee report.docx';

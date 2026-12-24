@@ -197,6 +197,37 @@ async def test_the_map_shows_claims_and_journaled_paths_of_the_last_30_days_with
     assert body["next_cursor"] is None
 
 
+async def test_twelve_claims_and_300_journaled_paths_make_the_whole_tree_with_each_claims_holder_mode_lease_and_queue(
+    web: Web,
+) -> None:
+    """AC-74: In use needs no file list (with the console's In use spec of the rows)."""
+    held = [claim(web, "ben" if n % 2 else "ana", f"src/module{n:02d}/**")["claim"]["id"] for n in range(11)]
+    waiting = claim(web, "ana", "src/module01/file001.py", wait=True)["claim"]["id"]
+    touched = {f"src/module{n % 12:02d}/file{n:03d}.py" for n in range(300)}
+    for path in sorted(touched):
+        edit(web, path, 5)
+
+    found: list[dict[str, Any]] = []
+    cursor: str | None = ""
+    while cursor is not None:
+        page = answer(
+            web.client.get(f"{MAP}?cursor={cursor}" if cursor else MAP, headers=bearer("ana")), "getClaimsMap"
+        )
+        found.extend(page["nodes"])
+        cursor = page["next_cursor"]
+
+    assert {node["path"] for node in found if node["kind"] == "file"} == touched
+    claims = {c["claim"]: (node["path"], c) for node in found for c in node["claims"]}
+    assert sorted(claims) == sorted([*held, waiting])
+    shown = {
+        path: (c["holder"]["member"]["display_name"], c["mode"], c["lease_end"]["at"], c["queue_length"])
+        for path, c in claims.values()
+    }
+    assert shown["src/module00"] == ("Ana", "exclusive", "2026-12-21T10:10:00.000000Z", 0)
+    assert shown["src/module01"] == ("Ben", "exclusive", "2026-12-21T10:10:00.000000Z", 1)
+    assert [path for path, (_, mode, _, _) in shown.items() if mode != "exclusive"] == []
+
+
 async def test_who_touched_a_path_comes_from_the_last_day_only(web: Web) -> None:
     edit(web, "notes/plan.md", 25 * 60)
     (node,) = [

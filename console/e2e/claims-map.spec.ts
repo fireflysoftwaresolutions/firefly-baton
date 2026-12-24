@@ -1,6 +1,6 @@
 import {createRequire} from 'node:module';
 import type {Page} from '@playwright/test';
-import {expect, realServer, signIn, test} from './support.ts';
+import {expect, realServer, settled, signIn, test} from './support.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -18,6 +18,44 @@ async function expectAccessible(page: Page): Promise<void> {
     return [...all.violations, ...names.violations].flatMap((violation) => violation.nodes.map((node) => `${violation.id} at ${node.target.join(' ')}`));
   });
   expect(violations).toEqual([]);
+}
+
+interface Control {
+  role: string;
+  name: string;
+}
+
+const named = (pattern: RegExp) => (control: Control) => pattern.test(control.name);
+
+/** The focused control's role and name, after checking it has a name and shows its focus: an outline or a shadow on
+ * it, its row or its node. */
+async function focusedControl(page: Page): Promise<Control> {
+  const focused = page.locator(':focus');
+  const [, role = '', name = ''] = /^- ([\w-]+) "((?:[^"\\]|\\.)*)"/.exec(await focused.ariaSnapshot()) ?? [];
+  expect(name, `the control the focus reached (${role}) has a name`).not.toBe('');
+  const shown = await focused.evaluate((element) => {
+    const shows = (el: Element) => {
+      const style = getComputedStyle(el);
+      return (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== 'none';
+    };
+    // A row link shows it on its row, a tree item on its node (system.css).
+    const marks = [element, element.closest('.row-item'), element.querySelector(':scope > .node')];
+    return marks.some((mark) => mark !== null && shows(mark));
+  });
+  expect(shown, `${role} "${name}" shows its focus`).toBe(true);
+  return {role, name};
+}
+
+/** Presses ``key`` until the focused control is the one ``wanted`` picks, at most 150 times, checking every control
+ * the focus reaches on the way; a press that takes the focus out of the page to the browser moves on. */
+async function moveTo(page: Page, key: string, wanted: (control: Control) => boolean): Promise<string> {
+  for (let presses = 0; presses < 150; presses++) {
+    await page.keyboard.press(key);
+    if (!(await page.evaluate(() => document.hasFocus() && document.activeElement !== document.body))) continue;
+    const control = await focusedControl(page);
+    if (wanted(control)) return control.name;
+  }
+  throw new Error(`${key} never reached the control`);
 }
 
 test.describe('Live, In use', () => {
@@ -79,6 +117,46 @@ test.describe('Live, In use', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
     await expect(fees).toBeFocused();
+  });
+
+  // AC-75: by keyboard alone Lea finds Ana's claim in In use and breaks it with a reason: every control she reaches has a
+  // name and a visible focus, the confirmation is announced, and axe finds nothing on People, In use and the dialog
+  test('breaks a claim by keyboard alone, each control named with a visible focus, and People, In use and the dialog pass axe', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A keyboard walk of the desktop layout.');
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/payments/live');
+    await expect(page.getByRole('region', {name: 'People'})).toBeVisible();
+    await settled(page);
+    await expectAccessible(page);
+    // Once round every control of People, then on to In use.
+    expect(await moveTo(page, 'Tab', named(/^Skip to content$/))).toBe('Skip to content');
+    expect(await moveTo(page, 'Tab', named(/^Skip to content$/))).toBe('Skip to content');
+    expect(await moveTo(page, 'Tab', named(/^In use/))).toMatch(/^In use/);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('tree', {name: 'acme/payments'})).toBeVisible();
+    await settled(page);
+    await expectAccessible(page);
+    expect(await moveTo(page, 'Tab', named(/^Skip to content$/))).toBe('Skip to content');
+    expect(await moveTo(page, 'Tab', named(/^Skip to content$/))).toBe('Skip to content');
+    await moveTo(page, 'Tab', (control) => control.role === 'treeitem');
+    expect(await moveTo(page, 'ArrowDown', named(/^api\//))).toMatch(/^api\//);
+    await page.keyboard.press('Enter');
+    // The sheet takes the focus to its heading, so a screen reader hears which claim opened.
+    await expect(page.getByRole('dialog', {name: 'src/api/**'}).getByRole('heading', {name: 'src/api/**'})).toBeFocused();
+    expect(await moveTo(page, 'Tab', named(/^Break claim…$/))).toBe('Break claim…');
+    await page.keyboard.press('Enter');
+    // The dialog opens on its reason, the one thing it needs first.
+    const dialog = page.getByRole('dialog', {name: 'Break Ana Ruiz’s claim on src/api/**?'});
+    await expect(dialog.getByLabel(/^Reason/)).toBeFocused();
+    expect((await focusedControl(page)).name).toMatch(/^Reason/);
+    await settled(page);
+    await expectAccessible(page);
+    await page.keyboard.type('Ana is out today and Ben needs the refund handler.');
+    expect(await moveTo(page, 'Tab', named(/^Break it even though/))).toMatch(/^Break it even though/);
+    await page.keyboard.press('Space');
+    expect(await moveTo(page, 'Tab', named(/^Break claim$/))).toBe('Break claim');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status').filter({hasText: 'Claim broken.'})).toHaveText('Claim broken. Ben Okafor holds src/api/users.py now.');
   });
 
   test('opens and closes a claim lower on the map without moving the map', async ({page, world}) => {

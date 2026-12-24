@@ -8,7 +8,7 @@ AC-3	named	Another organization's data is invisible
 AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	open	An unbound repository is not coordinated
 AC-6	open	Starting an activity starts its work item
-AC-7	open	A transition the state machine forbids is refused
+AC-7	named	A transition the state machine forbids is refused
 AC-8	open	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison
 AC-10	named	The default branch scope covers every branch
@@ -28,12 +28,12 @@ AC-23	named	Other people's text reaches agents only as framed data
 AC-24	named	Waiters are served in arrival order
 AC-25	named	A shared request does not overtake a waiting exclusive one
 AC-26	named	[e2e] An accepted handoff moves the claims with new tokens
-AC-27	open	A handoff to an offline member waits for them
+AC-27	named	A handoff to an offline member waits for them
 AC-28	named	An unaccepted handoff expires and frees its claims
 AC-29	named	The first acceptance of a team handoff wins
 AC-30	named	[e2e] A lead breaks a stale claim
 AC-31	open	A break without the right or the reason is refused
-AC-32	open	A policy change is versioned and validated
+AC-32	named	A policy change is versioned and validated
 AC-33	open	A kind that needs no claim is not checked
 AC-34	open	Advise warns, lets the edit through and grants only intent
 AC-35	named	Lockfiles are exempt
@@ -71,30 +71,30 @@ AC-66	named	[e2e] A commit is recorded with its session
 AC-67	open	A change against an old version is refused
 AC-68	named	`baton who` answers in text and JSON with an exit code
 AC-69	named	Installing hooks twice changes nothing and keeps existing hooks
-AC-70	open	Two note sections change at once; one section never loses an update
+AC-70	named	Two note sections change at once; one section never loses an update
 AC-71	named	Errors are problem details
 AC-72	named	Lists page by cursor
-AC-73	open	The board shows live sessions
-AC-74	open	In use needs no file list
-AC-75	open	The console works by keyboard and passes automated checks
+AC-73	named	The board shows live sessions
+AC-74	named	In use needs no file list
+AC-75	named	The console works by keyboard and passes automated checks
 AC-76	open	People sign in through Keycloak and firefly id
 AC-77	named	Tokens are stored only as hashes
-AC-78	open	A contributor cannot change policy
+AC-78	named	A contributor cannot change policy
 AC-79	named	An agent never has more rights than its member
-AC-80	open	Self-approval is refused
+AC-80	named	Self-approval is refused
 AC-81	open	[e2e] The end-to-end suite runs in CI
 AC-84	open	A standup respects the reader's time zone
 AC-85	named	Parallel sessions are not counted twice
-AC-86	open	The project registry holds devkit's fields
+AC-86	named	The project registry holds devkit's fields
 AC-87	open	An archived project accepts no claims
 AC-88	named	Only members change an initiative
-AC-89	open	A change of scope needs a reason
+AC-89	named	A change of scope needs a reason
 AC-90	named	Done checks the done-when criteria
 AC-91	open	A closed item keeps its state
 AC-92	named	[e2e] Starting an item takes a lock linked to the branch
-AC-93	open	The lock lives while someone works on its branch
+AC-93	named	The lock lives while someone works on its branch
 AC-94	open	Delegating moves the item to a teammate's inbox
-AC-95	open	Reconcile lists and repairs stale items
+AC-95	named	Reconcile lists and repairs stale items
 AC-96	open	A merge closes the branch's items
 AC-97	named	A dependency cycle is refused
 AC-98	named	A parent with open children cannot be done

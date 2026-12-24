@@ -28,7 +28,7 @@ from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcem
 from baton_server.execution.application.ports import KnowledgeGateway, SourceRef
 from baton_server.execution.domain.sessions import SessionState
 from baton_server.identity.domain.tokens import TokenKind
-from baton_server.integration.hooks.answers import SHELL_NOTE
+from baton_server.integration.hooks.answers import SHELL_NOTE, UNCOORDINATED
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Unauthorized
 from baton_server.shared.kernel.principal import (
@@ -242,6 +242,30 @@ def test_a_free_path_is_claimed_automatically_and_the_event_counts_once(client: 
     assert again.headers["idempotency-replayed"] == "true"
     assert answer(again, "postSessionEvent", 200)["granted"] == first["granted"]
     assert len(world.claims_store.rows) == 1
+
+
+async def test_an_edit_in_a_repository_bound_to_no_project_proceeds_and_writes_nothing() -> None:
+    """AC-5 (in part: the one-line briefing): An unbound repository is not coordinated."""
+    unbound = Slice(policy=CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    unbound.projects.project = None
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=unbound.overrides()) as client:
+        started = answer(start(client), "startSession", 201)
+        written = list(unbound.types())
+        edit = client.post(
+            f"/v1/sessions/{started['session']['id']}/events",
+            json=fixture_event("PreToolUse.Edit"),
+            headers=bearer("ana", **{"Idempotency-Key": "edit:unbound"}),
+        )
+        edited = answer(edit, "postSessionEvent", 200)
+
+    assert (started["answer"]["coordinated"], started["answer"]["text"].splitlines()[0]) == (False, UNCOORDINATED)
+    assert (edited["coordinated"], edited["decision"], edited["granted"], edited["text"]) == (
+        False,
+        "allow",
+        [],
+        UNCOORDINATED,
+    )
+    assert (unbound.claims_store.rows, unbound.types()) == ({}, written)
 
 
 def test_a_sub_agents_hook_calls_are_a_lane_of_its_host_session_and_start_no_session(

@@ -518,12 +518,51 @@ async def test_an_admin_changes_a_project_policy_with_the_admin_scope_and_a_fres
 
 
 async def test_a_contributor_cannot_change_the_policy(harness: Harness) -> None:
-    """AC-78 (in part: the policy unchanged): A contributor cannot change policy."""
+    """AC-78: A contributor cannot change policy."""
     project_id = await harness.register()
-    with pytest.raises(Forbidden):
+    before = await harness.service.project_policy(principal(BEN), project_id)
+    with pytest.raises(Forbidden) as raised:  # a fresh sign-in, so only his role refuses him
         await harness.service.put_project_policy(
-            principal(BEN), project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
+            principal(BEN, step_up=True), project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
         )
+    after = await harness.service.project_policy(principal(BEN), project_id)
+    assert raised.value.slug is ProblemType.FORBIDDEN
+    assert (after.version.version, after.effective["enforcement"], after.overrides) == (
+        before.version.version,
+        before.effective["enforcement"],
+        [],
+    )
+    assert before.effective["enforcement"] != "enforce"
+    assert harness.entries("policy.changed") == []
+
+
+async def test_a_lease_time_change_makes_a_journaled_version_and_one_out_of_range_is_refused(harness: Harness) -> None:
+    """AC-32: A policy change is versioned and validated."""
+    project_id = await harness.register()
+    maintainer = principal(ANA, step_up=True)
+    first = await harness.service.project_policy(maintainer, project_id)
+    changed = await harness.service.put_project_policy(
+        maintainer, project_id, {"lease_minutes": 30}, reason=REASON, based_on=1
+    )
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.service.put_project_policy(
+            maintainer, project_id, {"lease_minutes": 90}, reason=REASON, based_on=2
+        )
+    kept = await harness.service.project_policy(maintainer, project_id)
+
+    assert (first.version.version, first.effective["lease_minutes"]) == (1, 10)
+    assert (changed.version.version, changed.effective["lease_minutes"]) == (2, 30)
+    (entry,) = harness.entries("policy.changed")
+    assert (entry.attribution.member_id, entry.payload["policy_version"], entry.payload["changed"]) == (
+        ANA,
+        2,
+        ["lease_minutes"],
+    )
+    assert [harness.memory.texts[text_id].body for _, text_id, _ in entry.text_refs] == [REASON]
+    assert refused.value.extensions["errors"] == [
+        {"pointer": "/document/lease_minutes", "message": "an integer from 2 to 60"}
+    ]
+    assert (kept.version.version, kept.effective["lease_minutes"]) == (2, 30)
 
 
 async def test_changing_the_organization_defaults_needs_an_admin_who_stepped_up(harness: Harness) -> None:

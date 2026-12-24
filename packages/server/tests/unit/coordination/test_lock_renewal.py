@@ -15,8 +15,9 @@ from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.api import CoordinationApi
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import ClaimState, LockCause, ResourceKind
-from baton_server.coordination.domain.events import ItemLockExpiring, ItemLockRenewed
+from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import DomainError
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
@@ -169,6 +170,32 @@ async def test_the_linked_branch_renews_only_code_locks_and_nothing_else_does() 
     assert lock_of(world, code).lease_end == START + dt.timedelta(hours=1) + LOCK_TIME
     assert lock_of(world, writing).lease_end == START + LOCK_TIME
     assert [payload["lock_cause"] for payload in renewed(world)] == ["branch"]
+
+
+async def test_a_branch_lock_whose_only_session_left_the_branch_expires_eight_hours_after_its_last_renewal() -> None:
+    """AC-93: The lock lives while someone works on its branch (with the work test of the item's return to ready)."""
+    world = World()
+    taken_at = START  # 09:00 in the criterion
+    item = await locked(world, branch="fix/refund-rounding")
+    world.clock.advance(hours=1)  # 10:00: the session still works on the branch, then switches to main
+    assert await renew(world, branch="fix/refund-rounding") == 1
+    for _ in range(7):  # its heartbeats on main, every hour until 17:00
+        assert await renew(world, branch="main") == 0
+        world.clock.advance(hours=1)
+    world.clock.advance(minutes=59, seconds=59)  # 17:59:59
+    assert await world.service.sweep_scope(ORG, f"item:{item}", Attribution.system(ORG)) == 0
+    world.clock.advance(seconds=6)  # 18:00:05
+    await world.service.sweep_scope(ORG, f"item:{item}", Attribution.system(ORG))
+
+    lock = lock_of(world, item)
+    assert [payload["lock_cause"] for payload in renewed(world)] == ["branch"]
+    assert (lock.state, lock.lease_end, lock.ended_at) == (
+        ClaimState.EXPIRED,
+        taken_at + dt.timedelta(hours=1) + LOCK_TIME,  # 18:00: never renewed after 10:00
+        taken_at + dt.timedelta(hours=9, seconds=5),  # expired by the sweep at 18:00:05
+    )
+    expired = [(f.item_id, f.holder_member_id) for f in world.seen if isinstance(f, ItemLockExpired)]
+    assert expired == [(item, ANA.member_id)]
 
 
 async def test_another_members_session_renews_nobody_elses_lock() -> None:

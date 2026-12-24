@@ -444,7 +444,7 @@ async def crowded(harness: Harness) -> None:
 
 
 async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_its_budget(harness: Harness) -> None:
-    """AC-111 (in part: 5 Now items and 3 lessons): The briefing is ordered and short."""
+    """AC-27, AC-111 (in part: 5 Now items and 3 lessons): The briefing is ordered and short."""
     await crowded(harness)
     briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
     text = briefing.text

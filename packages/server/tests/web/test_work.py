@@ -249,6 +249,72 @@ def test_a_transition_follows_the_state_machine(web: Web) -> None:
     assert answer(canceled, "transitionItem", 200)["state"] == "canceled"
 
 
+def test_a_backlog_item_moved_to_done_is_refused_with_its_allowed_moves_and_stays_in_backlog(web: Web) -> None:
+    """AC-7: A transition the state machine forbids is refused."""
+    created = answer(create(web, state="backlog"), "createItem", 201)
+    path = f"/v1/items/{created['id']}"
+    refused = answer(
+        web.client.post(f"{path}/transitions", headers=bearer("ana"), json={"event": "done"}), "transitionItem", 409
+    )
+    read = web.client.get(path, headers=bearer("ana"))
+    assert (refused["slug"], refused["allowed_transitions"]) == (
+        "transition-not-allowed",
+        ["cancel", "refine", "start"],
+    )
+    assert (answer(read, "getItem", 200)["state"], read.headers["etag"]) == ("backlog", '"1"')
+
+
+def test_of_two_changes_based_on_version_4_the_second_is_refused_with_version_5(web: Web) -> None:
+    """AC-67 (in part: the current item in the refusal): A change against an old version is refused."""
+    created = answer(create(web), "createItem", 201)
+    path = f"/v1/items/{created['id']}"
+    for version, priority in ((1, "high"), (2, "low"), (3, "normal")):
+        sent = web.client.patch(
+            path, headers=bearer("ben", **{"If-Match": f'"{version}"'}), json={"priority": priority}
+        )
+        answer(sent, "updateItem", 200)
+    ana = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"4"'}), json={"priority": "high"})
+    retitle = {"title": "Export invoices as CSV", "reason": "finance asked for CSV"}
+    ben = web.client.patch(path, headers=bearer("ben", **{"If-Match": '"4"'}), json=retitle)
+    assert (answer(ana, "updateItem", 200)["priority"], ana.headers["etag"]) == ("high", '"5"')
+    refused = answer(ben, "updateItem", 412)
+    assert (refused["slug"], refused["detail"]) == (
+        "stale-version",
+        "The record is at version 5; reload it and apply the change again.",
+    )
+    read = web.client.get(path, headers=bearer("ben"))
+    assert (answer(read, "getItem", 200)["title"], read.headers["etag"]) == ("Export invoices", '"5"')
+
+
+def test_a_move_to_later_needs_a_reason_and_its_changelog_line_names_the_version_time_chain_and_reason(
+    web: Web,
+) -> None:
+    """AC-89: A change of scope needs a reason."""
+    created = answer(create(web, who="ana"), "createItem", 201)
+    path = f"/v1/items/{created['id']}"
+    web.harness.clock.advance(minutes=30)
+    bare = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"1"'}), json={"bucket": "later"})
+    assert answer(bare, "updateItem", 422)["slug"] == "reason-required"
+    reasoned = {"bucket": "later", "reason": "waits for the ledger API"}
+    moved = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"1"'}), json=reasoned)
+    assert (created["bucket"], answer(moved, "updateItem", 200)["bucket"], moved.headers["etag"]) == (
+        "next",
+        "later",
+        '"2"',
+    )
+    line = answer(web.client.get(f"{path}/changelog", headers=bearer("ben")), "listItemChangelog", 200)["items"][0]
+    assert (line["type"], line["version"], line["change"]["changed"], line["at"]) == (
+        "item.changed",
+        2,
+        ["bucket"],
+        "2026-12-21T10:30:00.000000Z",
+    )
+    assert (line["attribution"]["member"]["id"], line["reason"]["text"]) == (
+        encode("mbr", ANA),
+        "waits for the ledger API",
+    )
+
+
 def test_dependencies_refuse_a_cycle(web: Web) -> None:
     first = answer(create(web, title="Schema"), "createItem", 201)
     second = answer(create(web, title="Export"), "createItem", 201)

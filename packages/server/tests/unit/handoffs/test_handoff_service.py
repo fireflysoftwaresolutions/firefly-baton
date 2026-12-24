@@ -122,6 +122,39 @@ async def test_carried_claims_survive_the_senders_session_end_until_the_window_e
     assert stored.live(world.clock.current)
 
 
+async def test_a_handoff_to_an_offline_member_waits_overnight_and_his_acceptance_takes_its_claim_and_item() -> None:
+    """AC-27: A handoff to an offline member waits for them (with the briefing's order test and the work test of an
+    accepted handoff's items)."""
+    world = World()
+    t1 = world.items.add("T-ihu5cyodam75", PROJECT)
+    held = await world.claim(ANA, "src/api/**")
+    lock = await world.coordination.lock_item(ANA, item_id=t1, project_id=PROJECT, branch=None)
+    handoff = await world.hand(ANA, to=BEN, claims=(held.claim.id,), items=("T-ihu5cyodam75",))  # 18:00
+    world.clock.advance(minutes=5)  # 18:05: Ana's session ends; Ben has none
+    await world.claims.service.end_session(ORG, session(ANA), reason="end", attribution=ANA.attribution())
+    world.clock.advance(hours=14, minutes=24)  # 08:29 the next day: the sweeps find nothing due
+    await world.claims.service.sweep_scope(ORG, world.claims.store.rows[held.claim.id].scope, SYSTEM)
+    assert not await world.service.expire(handoff.org_id, handoff.id), "within its 16-hour window"
+    overnight = world.claims.store.rows[held.claim.id]
+    assert (overnight.state, overnight.live(world.clock.current), overnight.holder.member_id) == (
+        ClaimState.GRANTED,
+        True,
+        member(ANA),
+    )
+
+    world.clock.advance(minutes=1)  # 08:30: Ben's session starts and he accepts
+    world.live(BEN, "claude-code")
+    await world.service.accept(BEN, handoff.id, None)
+
+    old = world.claims.store.rows[held.claim.id]
+    new = world.claims.store.rows[old.successor_claim_id or uuid.uuid4()]
+    assert (new.state, new.holder.member_id, new.holder.session_id) == (ClaimState.GRANTED, member(BEN), session(BEN))
+    assert (new.fencing_token or 0) > (held.claim.fencing_token or 0)
+    assert world.claims.store.rows[lock.claim_id].state is ClaimState.TRANSFERRED  # the T-1 lock went with it
+    (fact,) = world.accepted
+    assert (fact.item_ids, fact.to_member_id) == ((t1,), member(BEN))  # work assigns T-1 to Ben from this fact
+
+
 async def test_a_handoff_cannot_carry_someone_elses_claim() -> None:
     """AC-506 (in part: refusal names no claim): Another member's claim is unknown to the sender, as an id that
     names no claim is (404, D699)."""

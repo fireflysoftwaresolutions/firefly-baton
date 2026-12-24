@@ -240,6 +240,31 @@ test.describe('Live', () => {
     await expect(sheet).toBeHidden();
   });
 
+  // AC-73: Lea sees Ana's coding session with her agent, device, project, branch, step, latest status block and claims
+  test('shows a live coding session’s person, agent, device, project, branch, step, status block and claims', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/payments/live');
+    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in Payments');
+    const ana = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Ana Ruiz'})});
+    const row = ana.locator('.row-item[data-session="ses_ana_cc"]');
+    await expect(row.getByRole('img', {name: 'Claude Code, working for Ana Ruiz'})).toBeVisible();
+    await expect(row.getByRole('button', {name: 'Claude Code on ana-mbp'})).toBeVisible();
+    await expect(row.locator('.c-place')).toContainText('acme/payments');
+    await expect(row.locator('.c-place')).toContainText('feat/refunds');
+    await expect(row.locator('.c-doing')).toHaveText('Write tests, step 3 of 5');
+    const pills = row.locator('bt-claim-pill button.pill');
+    await expect(pills).toHaveCount(2);
+    await expect(pills.nth(0)).toHaveAccessibleName('src/api/**, in acme/payments, exclusive, held by Ana Ruiz, until 10:52, 1 waiting');
+    await expect(pills.nth(1)).toHaveAccessibleName(/^docs\/refunds\.md, in acme\/payments, intent, held by Ana Ruiz/);
+    await row.getByRole('button', {name: 'Claude Code on ana-mbp'}).click();
+    const sheet = page.getByRole('dialog', {name: 'Claude Code on ana-mbp'});
+    await expect(sheet.getByRole('region', {name: 'Latest status'})).toContainText(
+      '**Done:** split the refund handler into three services **Check:** ✓ 48 tests pass **Next:** tests for partial refunds',
+    );
+    await expect(sheet.getByRole('definition').filter({hasText: 'feat/refunds'})).toHaveText('acme/payments › feat/refunds');
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('moves between session rows with the arrow keys', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

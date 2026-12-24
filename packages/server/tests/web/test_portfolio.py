@@ -306,6 +306,75 @@ def test_the_note_keeps_each_sections_writer_and_version(web: Web) -> None:
     assert [s["section"] for s in note["sections"]] == ["current_state"]
 
 
+def test_two_sections_saved_from_version_7_both_succeed_and_a_later_save_from_7_gets_the_current_text(
+    web: Web,
+) -> None:
+    """AC-70: Two note sections change at once; one section never loses an update."""
+    created = answer(register(web), "createProject", 201)
+    base = f"/v1/projects/{created['id']}/note/sections"
+
+    def save(who: str, section: str, version: int, text: str) -> TestResponse:
+        headers = bearer(who, **({"If-Match": f'"{version}"'} if version else {}))
+        return web.client.put(f"{base}/{section}", headers=headers, json={"text": text, "reason": "after the standup"})
+
+    for section in ("current_state", "links"):
+        for version in range(7):  # both sections at version 7 when Ana and Ben read the note
+            answer(save("ben", section, version, f"{section} as of version {version + 1}"), "updateNoteSection", 200)
+    ana = save("ana", "current_state", 7, "Refunds ship Friday")
+    ben = save("ben", "links", 7, "https://ci.example/refunds")
+    late = save("ben", "current_state", 7, "Refunds ship Monday")
+
+    assert (answer(ana, "updateNoteSection", 200)["version"], answer(ben, "updateNoteSection", 200)["version"]) == (
+        8,
+        8,
+    )
+    refused = answer(late, "updateNoteSection", 412)
+    assert (refused["slug"], refused["current"]) == (
+        "stale-version",
+        {"section": "current_state", "text": "Refunds ship Friday", "version": 8},
+    )
+    note = answer(web.client.get(f"/v1/projects/{created['id']}/note", headers=bearer("ana")), "getNote", 200)
+    assert {s["section"]: s["text"]["text"] for s in note["sections"]} == {
+        "current_state": "Refunds ship Friday",
+        "links": "https://ci.example/refunds",
+    }
+
+
+def test_the_registry_reads_back_devkits_fields_and_journals_each_change_with_its_reason(web: Web) -> None:
+    """AC-86: The project registry holds devkit's fields."""
+    created = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{created['id']}"
+    changes = [
+        ({"status": "blocked"}, "waits for the bank's API keys"),
+        ({"priority": "high"}, "the Q1 close depends on it"),
+        ({"milestone": "v2.4"}, "ships with the refunds release"),
+        ({"due_date": "2027-01-15"}, "the bank's cut-over date"),
+        ({"tags": ["payments", "api"]}, "found with the other API work"),
+    ]
+    for version, (change, reason) in enumerate(changes, start=1):
+        sent = web.client.patch(
+            path, headers=bearer("ana", **{"If-Match": f'"{version}"'}), json={**change, "reason": reason}
+        )
+        answer(sent, "updateProject", 200)
+
+    read = answer(web.client.get(path, headers=bearer("ben")), "getProject", 200)
+    assert {key: read[key] for key in ("status", "priority", "milestone", "due_date", "tags")} == {
+        "status": "blocked",
+        "priority": "high",
+        "milestone": "v2.4",
+        "due_date": "2027-01-15",
+        "tags": ["payments", "api"],
+    }
+    entries = [
+        e for chain in web.harness.memory.entries_by_chain.values() for e in chain if e.type == "project.changed"
+    ]
+    journaled = [
+        (entry.payload["changed"], [web.harness.memory.texts[text_id].body for _, text_id, _ in entry.text_refs])
+        for entry in entries
+    ]
+    assert journaled == [(list(change), [reason]) for change, reason in changes]
+
+
 def test_a_maintainer_overrides_the_policy_and_an_admin_changes_the_defaults(web: Web) -> None:
     created = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{created['id']}/policy"
