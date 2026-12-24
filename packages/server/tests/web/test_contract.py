@@ -11,20 +11,39 @@ import importlib
 import inspect
 import pkgutil
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 import yaml
+from pyfly.web import OncePerRequestFilter
 
 import baton_server
+from baton_server.integration.console.reports import CspReportFilter
 from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.web.principal import ADMIN_ROLE_PERMISSION, scope_expression
 from baton_server.shared.web.security import PUBLIC_OPERATIONS
 
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "openapi.yaml"
+
+
+def _filter_takes(filter_class: type[OncePerRequestFilter]) -> Callable[[str], bool]:
+    """Whether the filter answers a request to ``path`` itself, by its own rule (``should_not_filter``)."""
+
+    def takes(path: str) -> bool:
+        request = SimpleNamespace(url=SimpleNamespace(path=path))
+        return not filter_class.should_not_filter(cast("Any", None), request)
+
+    return takes
+
+
+# The operations a request filter answers before any controller, with the filter whose rule takes the path.
+FILTERED_OPERATIONS: Mapping[tuple[str, str], Callable[[str], bool]] = {
+    ("POST", "/v1/csp-reports"): _filter_takes(CspReportFilter),
+}
 METHODS = ("get", "post", "put", "patch", "delete")
 _PARAMETER = re.compile(r"\{[^}]+\}")
 
@@ -36,6 +55,8 @@ class Operation:
     path: str
     scopes: tuple[Scope, ...]
     roles: str
+    release: str | None = None
+    """``x-baton-release``: ``next`` or ``later`` for an operation this release does not build yet."""
 
     @property
     def public(self) -> bool:
@@ -74,7 +95,12 @@ def operations() -> dict[tuple[str, str], Operation]:
             authorization = spec["x-baton-authorization"]
             scopes = tuple(Scope(scope) for scope in authorization.get("scopes") or [])
             found[(method.upper(), shape(path))] = Operation(
-                spec["operationId"], method.upper(), path, scopes, str(authorization["roles"])
+                spec["operationId"],
+                method.upper(),
+                path,
+                scopes,
+                str(authorization["roles"]),
+                spec.get("x-baton-release"),
             )
     return found
 
@@ -145,6 +171,20 @@ def test_every_route_carries_the_authorization_of_its_operation() -> None:
         if route.expression != operation.expression():
             wrong.append(f"{operation.operation_id}: {route.expression!r} != {operation.expression()!r}")
     assert wrong == []
+
+
+def test_every_operation_is_served_or_marked_for_a_later_release() -> None:
+    """An operation the contract publishes, and the CLI and the SDK call, answers: a route serves it, or a request
+    filter its own path rule gives it to, or it is marked ``x-baton-release: next`` or ``later`` (D788). Anything
+    else answers 404 to every client that follows the contract."""
+    served = {(route.method, shape(route.path)) for route in routes()}
+    filtered = {key for key, answers in FILTERED_OPERATIONS.items() if answers(key[1])}
+    unserved = sorted(
+        f"{operation.operation_id} ({operation.method} {operation.path})"
+        for key, operation in operations().items()
+        if key not in served and key not in filtered and operation.release not in ("next", "later")
+    )
+    assert unserved == []
 
 
 def test_no_operation_is_served_twice() -> None:
