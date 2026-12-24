@@ -109,3 +109,13 @@ Pending the Security engineer's review.
 - The console's board, claims map, item, run and trace get a time control (R51.7); while it shows the past it says
   "As of Dec 20, 17:00 (journal position 1,204,330)" and offers no action.
 - Long data migrations that change tracked rows run in batches under 30 seconds, each journaled.
+- A past-moment run read (getRun with `as_of`) answers the run and its steps as they stood, but the details beside
+  each step are read as they are now: its last checkpoint, and for a step its playbook defines, its needs, the marks
+  of its results and its results. Checkpoints are insert-only rows (no history table); a step's checkpoints as of a
+  moment are listed by `listStepCheckpoints` with `as_of`, which keeps those recorded by that position. Only whether
+  the run's pinned playbook version was withdrawn is read as of the moment.
+
+## Changelog
+
+- **2026-12-24:** a past-moment getRun reads its steps' details, the last checkpoint included, as they are now; the
+  step's checkpoint list is the read for a past moment.

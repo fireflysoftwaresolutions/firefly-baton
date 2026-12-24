@@ -6100,7 +6100,8 @@
      "type": "array",
      "items": {
       "$ref": "#/$defs/Claim"
-     }
+     },
+     "description": "The claims the handoff carries, then those a revocation (a lost device or a revoked token) released while it was pending, each in its state as Claim, each group in id order; only claims of projects the reader may see. An accept, a decline, a withdrawal and an expiry act on the carried ones only; the released ones stay named so the receiver's Inbox row counts them among all the handoff carried (D356, D901, AC-391)"
     },
     "items": {
      "type": "array",

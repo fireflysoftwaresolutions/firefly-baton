@@ -2117,7 +2117,7 @@ CREATE INDEX handoffs_project_id_ix ON handoffs (org_id, project_id, id);
 CREATE TABLE handoff_items (
   org_id     uuid NOT NULL,
   handoff_id uuid NOT NULL,
-  kind       text NOT NULL CHECK (kind IN ('claim', 'item', 'run')),
+  kind       text NOT NULL CHECK (kind IN ('claim', 'item', 'run', 'released_claim')),
   ref_id     uuid NOT NULL,
   PRIMARY KEY (org_id, handoff_id, kind, ref_id),
   FOREIGN KEY (org_id, handoff_id) REFERENCES handoffs (org_id, id)
@@ -3885,6 +3885,17 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a handoff keeps the claims a revocation released
+
+- **Changed:** `handoff_items.kind` takes `released_claim` beside `claim`, `item` and `run`: a claim that a revoked
+  device or token released while the handoff was pending (ADR 0052, D356). It no longer travels with the handoff (an
+  accept, a decline, a withdrawal and an expiry act on the `claim` rows only), but getHandoff still names it, after
+  the carried claims and in its state, so the receiver's Inbox row counts it among all the handoff carried (AC-391,
+  D901). Revision 0082, expand only: the wider check replaces the old one, added `NOT VALID` and validated after the
+  revision's commit (`baton_ddl.ValidatedLater`), after taking the table's `ACCESS EXCLUSIVE` lock with `NOWAIT`,
+  retried every 50 ms for at most 30 seconds. `handoff_items_history` has no check of its own, so it takes the kind as
+  it is.
 
 ### 2026-12-24: a work item lock's last renewal
 
