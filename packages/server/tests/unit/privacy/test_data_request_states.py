@@ -220,6 +220,18 @@ def test_an_export_ends_failed_at_its_fifth_failed_try_and_is_no_longer_open() -
         asked(RequestKind.ERASURE).fail_try()
 
 
+def test_an_export_whose_fifth_try_died_during_its_read_ends_failed_at_the_next_take() -> None:
+    """The replica that took the fifth try died before it failed it: the lease lapses, and the next take ends it."""
+    export = asked(RequestKind.EXPORT)
+    failed_tries(export, 4)
+    lease_end = export.take_export(NOW)
+    assert isinstance(lease_end, dt.datetime)
+    ended = export.take_export(lease_end)
+    assert not isinstance(ended, dt.datetime)
+    assert (ended.type, ended.payload) == ("data_request.failed", {"kind": "export", "member": ANA})
+    assert (export.state, export.attempts) == (RequestState.FAILED, 5)
+
+
 def test_a_take_counts_the_try_and_holds_the_export_past_the_snapshots_limit() -> None:
     export = asked(RequestKind.EXPORT)
 
