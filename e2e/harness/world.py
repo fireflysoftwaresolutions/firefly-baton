@@ -52,6 +52,13 @@ DOCUMENT_PROJECTS: dict[str, tuple[str, str]] = {
 }
 
 
+# The server lets a console session make a privileged write (a team, the organization's settings, a project's policy)
+# only within 15 minutes of its sign-in (C-BE-08), and the suite's people stay signed in for all of a suite that runs
+# longer. A sign-in older than this is made again, in a new browser, as a person does when the console asks them to,
+# so a scenario always starts with at least 5 minutes of the window left.
+SIGN_IN_AGAIN_AFTER_SECONDS = 10 * 60
+
+
 @dataclass
 class Member:
     key: str
@@ -61,6 +68,12 @@ class Member:
 
     @property
     def api(self) -> Api:
+        """The REST API as this person in the console, signed in again first when the sign-in is getting old.
+
+        The earlier browser stays open: a scenario may still hold an ``Api`` of it, whose session goes on working
+        for everything but the privileged writes."""
+        if not self.console.signed_in_within(SIGN_IN_AGAIN_AFTER_SECONDS):
+            self.console = Console(self.console.server_url, self.person).sign_in()
         return self.console.api
 
     @property

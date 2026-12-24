@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import Literal, Self
 from urllib.parse import urljoin
@@ -50,6 +51,11 @@ class Console:
     person: Person
     client: httpx.Client = field(default_factory=own_browser)
     csrf: str | None = None
+    signed_in_at: float | None = None  # time.monotonic() when the sign-in ended
+
+    def signed_in_within(self, seconds: float) -> bool:
+        """Whether this console signed in less than ``seconds`` ago."""
+        return self.signed_in_at is not None and time.monotonic() - self.signed_in_at < seconds
 
     def sign_in(self) -> Self:
         start = self.client.get(f"{self.server_url}/auth/login")
@@ -69,6 +75,7 @@ class Console:
         self.csrf = next((names[name] for name in CSRF_COOKIES if name in names), None)
         if self.csrf is None:
             raise AssertionError(f"the callback set no CSRF cookie; cookies: {sorted(names)}")
+        self.signed_in_at = time.monotonic()
         return self
 
     @property
