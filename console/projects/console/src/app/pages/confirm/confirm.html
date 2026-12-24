@@ -72,7 +72,7 @@
               }
               <p class="confirm-summary">{{ view.summary }}</p>
               <p class="if-not-you">
-                <span>If you did not run this command, someone else or an agent used <span class="device">{{ device() }}</span>: revoke it in Devices.</span>
+                <span>If you did not run this command, someone else or an agent used <span class="device">{{ device() }}</span>: revoke it in My agents.</span>
                 <a class="btn" routerLink="/my-agents">Open My agents</a>
               </p>
             </div>
@@ -83,7 +83,7 @@
               <p>You approved it at {{ decided() }}, and your terminal used the approval once@if (used(); as used) {, at {{ used }}}.</p>
               <p class="confirm-summary">{{ view.summary }}</p>
               <p class="if-not-you">
-                <span>If that was not you, revoke <span class="device">{{ device() }}</span> in Devices.</span>
+                <span>If that was not you, revoke <span class="device">{{ device() }}</span> in My agents.</span>
                 <a class="btn" routerLink="/my-agents">Open My agents</a>
               </p>
             </div>

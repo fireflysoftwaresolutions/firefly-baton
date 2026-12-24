@@ -99,7 +99,7 @@ describe('ConfirmPage', () => {
     expect(posts.map((one) => [one.request.url, one.request.body])).toEqual([[`/v1/auth/confirmations/${ID}:decline`, null]]);
     expect(visibleText(element.querySelector('h1'))).toBe('Change declined');
     expect(visibleText(element.querySelector('h1 + p'))).toBe('Nothing changed, and your terminal stops waiting.');
-    expect(visibleText(element.querySelector('.if-not-you'))).toBe('If you did not run this command, someone else or an agent used lea-mbp: revoke it in Devices. Open My agents');
+    expect(visibleText(element.querySelector('.if-not-you'))).toBe('If you did not run this command, someone else or an agent used lea-mbp: revoke it in My agents. Open My agents');
     expect(element.querySelector('a[href="/my-agents"]')).not.toBeNull();
   });
 
@@ -116,6 +116,11 @@ describe('ConfirmPage', () => {
     expect(visibleText(element.querySelector('h1 + p'))).toBe(line);
     expect(button(element, 'Approve')).toBeUndefined();
     expect(button(element, 'Decline')).toBeUndefined();
+  });
+
+  it('says where to revoke the device when a used approval was not the reader’s', async () => {
+    const {element} = await render(ID, (request) => request.flush(view({state: 'used', decided_at: '2026-12-21T09:41:35Z'})));
+    expect(visibleText(element.querySelector('.if-not-you'))).toBe('If that was not you, revoke lea-mbp in My agents. Open My agents');
   });
 
   it('says when other requests wait for the reader too, so each is approved on its own', async () => {
