@@ -335,22 +335,24 @@ def test_baton_unreachable_fails_open_warns_once_and_buffers(
     assert all(record.server_session == SESSION for record in buffered)
 
 
+FAIL_CLOSED = {
+    "version": 1,
+    "enforcement": "enforce",
+    "fail": "closed",
+    "auto_claim": True,
+    "kinds_needing_claims": ["path"],
+    "exempt_paths": ["uv.lock"],
+    "shared_paths": [],
+    "path_case": "insensitive",
+    "fail_closed_contact": "ops@acme.example",
+    "cache_ttl_seconds": 300,
+}
+
+
 def test_fail_closed_denies_offline_with_the_contact(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
-    policy = {
-        "version": 1,
-        "enforcement": "enforce",
-        "fail": "closed",
-        "auto_claim": True,
-        "kinds_needing_claims": ["path"],
-        "exempt_paths": ["uv.lock"],
-        "shared_paths": [],
-        "path_case": "insensitive",
-        "fail_closed_contact": "ops@acme.example",
-        "cache_ttl_seconds": 300,
-    }
-    server.routes[("POST", "/v1/sessions")] = Reply(201, _started(_answer(policy=policy)))
+    server.routes[("POST", "/v1/sessions")] = Reply(201, _started(_answer(policy=FAIL_CLOSED)))
     _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", repository), signed_in)
     server.stop()
 
@@ -652,6 +654,52 @@ def test_a_restart_the_server_could_not_answer_keeps_the_session_and_the_next_ed
         f"POST /v1/sessions/{SESSION}/events",
     ]
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+EXPIRED = Reply(401, {"type": PROBLEMS + "token-expired", "status": 401})
+
+
+@pytest.mark.parametrize("credential", ["BATON_TOKEN", "device token"])
+def test_an_expired_baton_token_or_device_token_is_a_refusal_never_a_restart_or_an_outage(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], credential: str
+) -> None:
+    """Starting the session again renews only a stored session token: it would send an expired BATON_TOKEN or
+    device token again as it is. Their 401 token-expired allows the edit as a refusal, buffers nothing for a replay
+    that cannot succeed, and a fail-closed project does not deny it as if baton were unreachable."""
+    started = _started(_answer(policy=FAIL_CLOSED))
+    environment = signed_in
+    if credential == "BATON_TOKEN":
+        environment = {**signed_in, "BATON_TOKEN": "btn_svc_ci", "BATON_URL": server.origin}
+    else:
+        started["session_token"] = None  # not stored: the device token stands in for the session's own
+    server.routes[("POST", "/v1/sessions")] = Reply(201, started)
+    _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", repository), environment)
+    server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = EXPIRED
+    server.routes[("POST", "/v1/sessions")] = EXPIRED
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), environment)
+
+    assert server.paths()[1:] == [f"POST /v1/sessions/{SESSION}/events"]
+    assert out == {}
+    assert OutageBuffer(Path(signed_in["BATON_DATA_DIR"]), "org_1").pending(now=NOW) == []
+
+
+def test_a_restart_the_server_refuses_is_a_refusal_never_an_outage(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """The stored session token expired and the device token that starts the session again is refused too (revoked
+    with its device): a 4xx answer to the start is the server's refusal, so the edit is allowed, nothing is
+    buffered, and a fail-closed project does not deny it."""
+    server.routes[("POST", "/v1/sessions")] = Reply(201, _started(_answer(policy=FAIL_CLOSED)))
+    _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", repository), signed_in)
+    _expiring_session_routes(server)
+    server.routes[("POST", "/v1/sessions")] = Reply(401, {"type": PROBLEMS + "token-revoked", "status": 401})
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in)
+
+    assert server.paths()[-2:] == [f"POST /v1/sessions/{SESSION}/events", "POST /v1/sessions"]
+    assert out == {}
+    assert OutageBuffer(Path(signed_in["BATON_DATA_DIR"]), "org_1").pending(now=NOW) == []
 
 
 @pytest.mark.parametrize("slug", ["token-revoked", "unauthorized"])

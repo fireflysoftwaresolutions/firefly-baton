@@ -283,12 +283,13 @@ class HookRun:
         session = cache.session
         if session is None:
             return self._offline(cache, event, origin)
-        token = self._session_token(selection, origin, session)
+        stored = self._stored_token(selection, origin, session)
+        token = stored or self._standing_token(selection, origin)
         if not token:
             return self._render(event, "allow", "")
         path = f"/v1/sessions/{session}/events"
         response = self._deliver(cache, origin, "POST", path, token, event, EVENT_BUDGET)
-        if response is not None and _session_over(cache, session, response):
+        if response is not None and _session_over(cache, session, response, renewable=stored is not None):
             response = self._restart_and_resend(cache, event, selection)
         if response is None:
             return self._offline(cache, event, origin)
@@ -331,6 +332,8 @@ class HookRun:
         )
         start = self._numbered(cache, start, None)
         response = self._deliver(cache, origin, "POST", "/v1/sessions", token, start, EVENT_BUDGET)
+        if response is not None and 400 <= response.status < 500:
+            return response  # the server refused the start (a revoked or expired device token): a refusal, no outage
         started = response.json() if response is not None else None
         if response is None or response.status not in (200, 201) or not isinstance(started, dict):
             return None
@@ -516,11 +519,17 @@ class HookRun:
 
     def _session_token(self, selection: Selection, origin: str, session: str) -> str | None:
         """The session's own token; the device token when the session token is not stored (C-BE-12)."""
+        return self._stored_token(selection, origin, session) or self._standing_token(selection, origin)
+
+    def _stored_token(self, selection: Selection, origin: str, session: str) -> str | None:
+        """The session token stored at the session's start; None under ``BATON_TOKEN``, which is sent for all."""
         if selection.environment_token:
-            return selection.environment_token
-        return read_secret(session_item(origin, session), self.environment) or read_secret(
-            device_item(origin), self.environment
-        )
+            return None
+        return read_secret(session_item(origin, session), self.environment)
+
+    def _standing_token(self, selection: Selection, origin: str) -> str | None:
+        """What stands in for a session token: ``BATON_TOKEN``, or the device token (C-BE-12)."""
+        return selection.environment_token or read_secret(device_item(origin), self.environment)
 
     def _store_session_token(self, origin: str, session: str, secret: str) -> None:
         from baton_cli.credentials import CredentialStore, CredentialStoreError
@@ -607,18 +616,19 @@ def problem_slug(response: Response) -> str:
     return kind.rsplit("/", 1)[-1] if isinstance(kind, str) else ""
 
 
-def _session_over(cache: SessionCache, session: str, response: Response) -> bool:
+def _session_over(cache: SessionCache, session: str, response: Response, *, renewable: bool) -> bool:
     """Whether an answer means the session starts again (ADR 0037 decision 3): 409 ``session-ended`` (the ended
     session's own token), 404 (the device token standing in names a session no longer live), 401 ``token-expired``
-    (a session token past its 12 hours, which macOS and Windows keep; the start resumes a live session), or 401
-    ``token-revoked`` for a session this device already saw end. Any other 401 is a revoked or lost credential."""
+    of a stored session token (``renewable``: past its 12 hours, which macOS and Windows keep; the start resumes a
+    live session), or 401 ``token-revoked`` for a session this device already saw end. Any other 401 is a revoked,
+    lost or expired credential, which a start would send again as it is: an expired ``BATON_TOKEN`` or device token."""
     if response.status == 404:
         return True
     slug = problem_slug(response)
     if response.status == 409:
         return slug == "session-ended"
     if response.status == 401 and slug == "token-expired":
-        return True
+        return renewable
     if response.status == 401 and slug == "token-revoked":
         return cache.data.get("ended") is True or cache.data.get("server_ended") == session
     return False
