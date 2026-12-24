@@ -130,6 +130,11 @@ class GitProject:
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return self._org.source_id
 
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        return None
+
 
 @dataclasses.dataclass(frozen=True)
 class Ben:
