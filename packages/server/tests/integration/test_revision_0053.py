@@ -4,7 +4,8 @@
 pending sign-in that kept a broker request.
 
 1. Every trust check accepts ``device_watch`` (the kernel's thirteen trust levels, one rule for every table that
-   records a trust), and ``session_notices`` accepts every notice kind of the domain, ``conflict_observed`` too.
+   records a trust), and ``session_notices`` accepts every notice kind the domain named then, ``conflict_observed``
+   too (later revisions add kinds; revision 0076 tests the domain's kinds of today).
 2. ``sign_in_notices_sent`` keeps one mark per kind, member, provider and day under the tenant policy: the runtime
    adds and deletes marks but never changes one, and deleting a provider deletes its marks.
 3. ``console_pending_sign_ins`` loses ``broker_request`` and keeps its rows; a later ``alembic upgrade`` does not ask
@@ -36,7 +37,6 @@ import pytest
 from pyfly.context import ApplicationContext
 
 from baton_server.execution.adapters.persistence.execution import SqlClientEvents
-from baton_server.execution.domain.work import NOTICE_KINDS
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.conftest import (
@@ -50,6 +50,11 @@ from packages.server.tests.integration.test_history_query_plans import captured,
 from packages.server.tests.integration.units import in_unit, slice_of
 
 BEFORE = "0052"
+NOTICE_KINDS = (
+    "granted_from_queue", "claim_lost", "broken", "lease_warning", "max_hold_warning", "handoff", "request", "decision",
+    "lesson", "conflict_after_outage", "policy_changed", "message", "conflict_observed",
+)  # fmt: skip
+"""The domain's notice kinds when revision 0053 was written."""
 
 TRUST_CHECKS = {
     ("approvals", "approvals_approver_trust_ck"),
@@ -175,7 +180,7 @@ async def test_every_trust_check_lists_the_kernels_trust_levels_and_is_valid(upg
     assert partitions_left == 0  # every monthly partition of the journal validated too
 
 
-async def test_a_session_takes_a_notice_of_every_kind_the_domain_names(upgraded: Upgraded) -> None:
+async def test_a_session_takes_a_notice_of_every_kind_the_domain_named_then(upgraded: Upgraded) -> None:
     org = upgraded.org
     async with upgraded.database.transaction("baton_app", org.id) as connection:
         for kind in NOTICE_KINDS:
