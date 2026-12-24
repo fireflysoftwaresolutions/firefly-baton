@@ -1919,6 +1919,7 @@ class WorkService:
         if document is not None:
             await self._d.search.upsert(principal.org_id, document)
         await self._record(principal, item, events)
+        await self._renew(principal, item)
         await self._notify_watchers(principal, item, f"New comment on {item.human_id}")
         return await self._comment_view(principal.org_id, comment, item.human_id)
 
