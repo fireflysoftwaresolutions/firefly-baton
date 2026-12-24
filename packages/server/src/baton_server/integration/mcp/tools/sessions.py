@@ -22,15 +22,12 @@ from pyfly.container import component
 from baton_server.execution.application.commands import (
     EndSession,
     GetBriefing,
-    GetSession,
     PostStatusBlock,
-    ResolveSession,
     StartActivity,
-    TouchSession,
     TransitionActivity,
 )
 from baton_server.execution.domain.sessions import EndReason
-from baton_server.integration.hooks.commands import StartSession
+from baton_server.integration.hooks.commands import ResumeSession, StartSession
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
@@ -38,6 +35,7 @@ from baton_server.integration.mcp.text import BRIEFING_LIMIT, Lines, name, quote
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
 from baton_server.portfolio.application.commands import ListBindings
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.commands import Answer
 from baton_server.shared.web.representation import typeid
 
@@ -71,6 +69,13 @@ def host_of(client: str | None) -> str:
     if chat is not None:
         return chat
     return next((host for needle, host in CODING_CLIENTS if needle in known), "other")
+
+
+def only_project(principal: Principal) -> uuid.UUID | None:
+    """The one project a token is limited to (a delegation that names one), where a session that names no project,
+    repository or place opens; None for a token limited to several projects or to none."""
+    projects = principal.project_ids
+    return next(iter(projects)) if projects is not None and len(projects) == 1 else None
 
 
 def opened_text(opened: Mapping[str, Any], hook_text: str | None) -> str:
@@ -111,14 +116,8 @@ class SessionTools(ToolSet):
     async def open(self, call: ToolCall) -> ToolAnswer:
         resumed = call.id("resume", "ses")
         if resumed is not None:
-            session_id = await self._kit.ask(ResolveSession(call.principal, resumed))
-            await self._kit.run(call, TouchSession(call.principal, session_id), lambda body: Answer(body))
-            opened = {
-                "session": await self._kit.ask(GetSession(call.principal, session_id)),
-                "briefing": await self._kit.ask(GetBriefing(call.principal, session_id)),
-                "resumed": True,
-                "lost_claims": [],
-            }
+            answer = await self._kit.send(call, ResumeSession(call.principal, resumed))
+            opened = {"session": answer["session"], "briefing": answer["briefing"], "resumed": True, "lost_claims": []}
             return ToolAnswer(opened, opened_text(opened, None), position_meta())
         repo = call.mapping("repo")
         body: dict[str, Any] = {"host_kind": f"mcp:{host_of(call.client)}", "hooks": "none"}
@@ -128,10 +127,12 @@ class SessionTools(ToolSet):
             body["agent_label"] = call.text("agent_label")
         if repo:
             body["repo"] = dict(repo)
+        place = call.mapping("place")
         project = await project_id(self._kit, call)
+        if project is None and not repo and not place:
+            project = only_project(call.principal)
         if project is not None:
             body["project"] = typeid("prj", project)
-        place = call.mapping("place")
         if place:
             body["place"] = dict(place)
         elif project is not None and not repo:

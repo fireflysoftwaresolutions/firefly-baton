@@ -312,5 +312,22 @@ async def test_a_start_marks_and_journals_the_lesson_its_briefing_shows_and_a_re
     assert (read.status_code, shown(read.json())) == (200, [])
 
 
+async def test_baton_session_resume_marks_and_journals_the_lesson_its_briefing_shows_as_a_start_does(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """A resume through baton_session treats the recall as a REST start that resumes does (D628): its briefing
+    shows the lesson once and journals it with surface ``briefing``, so the session's next briefing hides it."""
+    token = await issue(organization)
+    session = (await hook_start(application, token, organization))["session"]["id"]
+    lesson = await stack_lesson(application, baton, organization)
+    async with connected(application.url, token, MODERN) as client:
+        resumed = await client.call_tool("baton_session", {"resume": session})
+        later = await client.call_tool("baton_briefing", {"session": session})
+    assert body(resumed)["resumed"] is True
+    assert shown(body(resumed)["briefing"]) == [lesson]
+    assert await recalls(baton, organization) == [(str(decode_session(session)), "briefing")]
+    assert shown(body(later)) == []
+
+
 def decode_session(handle: str) -> uuid.UUID:
     return decode(handle, "ses")

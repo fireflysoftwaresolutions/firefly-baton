@@ -70,6 +70,15 @@ class ReplaySession(Command[Body]):
     batch: Mapping[str, Any]
 
 
+@dataclass(frozen=True)
+class ResumeSession(Command[Body]):
+    """``baton_session``'s resume (contracts/mcp.md): the named live session the caller acts in, renewed as a call of
+    it, with its ``Session`` and ``Briefing``."""
+
+    principal: Principal
+    session_id: uuid.UUID
+
+
 def token_body(secret: TokenSecret) -> Body:
     """The contract's ``TokenSecret``: the plain token, shown once, and its ``Token``."""
     token = secret.token
@@ -153,6 +162,33 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
             "briefing": briefing,
             "resumed": started.resumed,
             "lost_claims": [],
+        }
+
+
+@command_handler
+@service
+class ResumeSessionHandler(CommandHandler[ResumeSession, Body]):
+    """A resume marks and journals the lessons its briefing shows, as a REST start that resumes a live session does
+    (D628), in the unit that renews the session; a session the caller does not act in, or one that ended, answers
+    404 like an unknown id."""
+
+    def __init__(
+        self, sessions: SessionService, views: Representations, knowledge: KnowledgeGateway, clock: DatabaseClock
+    ) -> None:
+        super().__init__()
+        self._sessions = sessions
+        self._views = views
+        self._knowledge = knowledge
+        self._clock = clock
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ResumeSession) -> Body:
+        principal = command.principal
+        session = await self._sessions.heartbeat(principal, command.session_id, activity=True)
+        briefing = await self._knowledge.briefing_body(principal, session.id, recall=True)
+        return {
+            "session": await self._views.session(principal.org_id, session, await self._clock.now()),
+            "briefing": dict(briefing),
         }
 
 

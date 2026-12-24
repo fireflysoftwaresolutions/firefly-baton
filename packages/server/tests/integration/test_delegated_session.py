@@ -330,3 +330,19 @@ async def test_a_delegated_token_cannot_recall_lessons_for_its_members_laptop_se
     assert own.status_code == 200, own.text
     assert [entry["lesson"] for entry in own.json()["lessons"]] == [lesson.human_id]
     assert await recalled_entries(baton, organization) == [(str(laptop), "rest")]
+
+
+async def test_a_delegated_token_whose_delegation_names_one_project_opens_its_session_there(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """A delegation limited to one project needs no project argument: baton_session opens the session in that
+    project, in the project's first bound source."""
+    token = await delegated_token(application, baton, organization)
+    async with connected(application.url, token, MODERN) as client:
+        opened = await client.call_tool("baton_session", {})
+    assert not opened.is_error, text_of(opened)
+    session = (opened.structured_content or {})["session"]
+    assert session["project"]["id"] == encode("prj", organization.project_id)
+    assert session["place"]["source"]["id"] == encode("src", organization.source_id)
