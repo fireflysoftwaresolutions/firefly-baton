@@ -10,8 +10,9 @@ when a revocation releases claims a pending handoff carried ships with this revi
    handoff carried ("All 7 claims released; the work and the context stay"). ``handoff_items_history`` has no check of
    its own (history tables copy the columns, never the checks), so it takes the new kind as it is.
 
-The check is replaced by the wider one ``NOT VALID``, then validated in a second statement: every stored row already
-holds one of the three kinds, so the validation cannot fail. The revision first locks ``handoff_items`` in
+The check is replaced by the wider one, added ``NOT VALID`` and validated after the commit (``VALIDATIONS``), so the
+revision scans no row while it holds its lock; every stored row holds one of the three kinds already, so the
+validation passes. The revision first locks ``handoff_items`` in
 ``ACCESS EXCLUSIVE`` mode with ``NOWAIT``, retried every 50 ms for at most 30 seconds: while a transaction of the
 running version writes a handoff, the revision waits without a queued lock request, so reads and writes of handoffs
 go on meanwhile. Row-level security, the policies and the grants of ``handoff_items`` stay as they are.
@@ -24,12 +25,14 @@ Revises: 0081
 Create Date: 2026-12-24
 """
 
-from baton_ddl import execute, forward_only
+from baton_ddl import ValidatedLater, execute, forward_only
 
 revision = "0082"
 down_revision = "0081"
 branch_labels = None
 depends_on = None
+
+LATER = ValidatedLater()
 
 LOCKS = r"""
 -- The lock first, with NOWAIT; a busy table releases what the attempt took (the savepoint).
@@ -54,12 +57,11 @@ $locks$;
 SET LOCAL lock_timeout = '5s';
 """
 
-RELEASED_CLAIMS = r"""
-ALTER TABLE baton.handoff_items DROP CONSTRAINT handoff_items_kind_check;
-ALTER TABLE baton.handoff_items ADD CONSTRAINT handoff_items_kind_check
-  CHECK (kind IN ('claim', 'item', 'run', 'released_claim')) NOT VALID;
-ALTER TABLE baton.handoff_items VALIDATE CONSTRAINT handoff_items_kind_check;
-"""
+RELEASED_CLAIMS = "ALTER TABLE baton.handoff_items DROP CONSTRAINT handoff_items_kind_check;\n" + LATER.check(
+    "handoff_items", "handoff_items_kind_check", "kind IN ('claim', 'item', 'run', 'released_claim')"
+)
+
+VALIDATIONS = tuple(LATER.validations)
 
 
 def upgrade() -> None:
