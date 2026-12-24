@@ -368,6 +368,7 @@ process step, named in the gap, not by a test.
 | AC-79 | R17.5 | `packages/server/tests/mcp/test_viewers.py::test_a_viewers_agent_is_refused_a_claim_with_403` | mcp | proved | |
 | AC-80 | R33.6 | `packages/server/tests/unit/ledger/test_ledger_services.py::test_neither_the_producers_other_agent_session_nor_the_producer_approves_and_another_member_does` | unit | proved | |
 | AC-86 | R21.1 | `packages/server/tests/web/test_portfolio.py::test_the_registry_reads_back_devkits_fields_and_journals_each_change_with_its_reason` | web | proved | |
+| AC-87 | R21.5 | `packages/server/tests/unit/coordination/test_archived_project_named.py::test_a_claim_on_a_path_of_archived_legacy_is_refused_with_legacy_is_archived` | unit | proved | |
 | AC-89 | R23.3, R23.2 | `packages/server/tests/web/test_work.py::test_a_move_to_later_needs_a_reason_and_its_changelog_line_names_the_version_time_chain_and_reason` | web | proved | |
 | AC-93 | R24.2, R24.3 | `packages/server/tests/unit/coordination/test_lock_renewal.py::test_a_branch_lock_whose_only_session_left_the_branch_expires_eight_hours_after_its_last_renewal`, `packages/server/tests/unit/work/test_work_services.py::test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry` | unit | proved | |
 | AC-95 | R24.6 | `packages/server/tests/unit/work/test_work_services.py::test_reconcile_lists_four_stale_items_and_applying_it_fixes_the_lockless_and_the_merged_one_only` | unit | proved | |

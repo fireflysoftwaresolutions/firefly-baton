@@ -86,7 +86,7 @@ AC-81	open	[e2e] The end-to-end suite runs in CI
 AC-84	open	A standup respects the reader's time zone
 AC-85	named	Parallel sessions are not counted twice
 AC-86	named	The project registry holds devkit's fields
-AC-87	open	An archived project accepts no claims
+AC-87	named	An archived project accepts no claims
 AC-88	named	Only members change an initiative
 AC-89	named	A change of scope needs a reason
 AC-90	named	Done checks the done-when criteria

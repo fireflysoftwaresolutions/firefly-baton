@@ -225,6 +225,13 @@ def root_claim_refusal(source_kind: str, project_name: str | None) -> str:
     )
 
 
+def archived_refusal(project_name: str | None) -> str:
+    """``archived-project``'s detail: an archived project is read-only and accepts no claims (R21.5), and the
+    refusal names it."""
+    project = sanitize_inline(project_name, 80) if project_name else "The project"
+    return f"{project} is archived: it accepts no claims."
+
+
 @dataclass(frozen=True, slots=True)
 class Acceptance:
     """What an accept did to the carried claims (claims.md P10 step 5)."""
@@ -778,7 +785,7 @@ class ClaimService:
             if project is None:
                 project = await self._projects.project(principal.org_id, claim.project_id)
                 if project is not None and project.archived:
-                    raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
+                    raise Forbidden(archived_refusal(project.name), slug=ProblemType.ARCHIVED_PROJECT)
         wait_time = spec.wait_time or DEFAULT_WAIT
         if spec.wait and not MIN_WAIT <= wait_time <= MAX_WAIT:
             raise ValidationFailed("wait_time is 1 minute to 8 hours.", errors=[("/wait_minutes", "out of range")])
@@ -871,7 +878,9 @@ class ClaimService:
             home = await self._projects.document_home(principal.org_id, project.project_id, uri=project.base_uri)
             claim.doc_uri = home.uri_key if home is not None else normalize_document_uri(project.base_uri)
         if project.archived:
-            raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
+            named = await self._projects.project(principal.org_id, project.project_id)
+            name = named.name if named is not None else None
+            raise Forbidden(archived_refusal(name), slug=ProblemType.ARCHIVED_PROJECT)
         if policy.enforcement is Enforcement.ENFORCE and any(p.pattern.root_like for p in patterns):
             role = await self._projects.role_of(principal, project.project_id)
             if role is not ProjectRole.MAINTAINER and principal.org_role is not OrgRole.ADMIN:
