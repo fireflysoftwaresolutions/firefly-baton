@@ -161,9 +161,9 @@ positional arguments:
     import       bring work from another tool into baton
     ci           checks for continuous integration, such as the pull request check of the baton
                  GitHub Action
-    watch        record the edits in folders that are not git, such as a synced SharePoint,
-                 OneDrive or Google Drive folder, and warn you when a file you save is someone
-                 else's claim; it never blocks or changes a file
+    watch        record the edits in shared folders, such as a synced SharePoint, OneDrive or
+                 Google Drive folder, and warn you when a file you save is someone else's claim;
+                 it never blocks or changes a file
 
 options:
   -h, --help     show this help message and exit
@@ -4524,7 +4524,7 @@ options:
 ```text
 usage: baton watch [-h] [--json] [--debug] [--no-browser] <action> ...
 
-record the edits in folders that are not git, such as a synced SharePoint, OneDrive or Google Drive folder, and warn you when a file you save is someone else's claim; it never blocks or changes a file
+record the edits in shared folders, such as a synced SharePoint, OneDrive or Google Drive folder, and warn you when a file you save is someone else's claim; it never blocks or changes a file
 
 positional arguments:
   <action>

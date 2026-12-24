@@ -50,7 +50,7 @@ there that is not a regular file (a named pipe, a device) is left alone with a w
 def register(top: Commands) -> None:
     watch = top.group(
         "watch",
-        "record the edits in folders that are not git, such as a synced SharePoint, OneDrive or Google Drive folder, "
+        "record the edits in shared folders, such as a synced SharePoint, OneDrive or Google Drive folder, "
         "and warn you when a file you save is someone else's claim; it never blocks or changes a file",
         examples=(
             'baton watch add "Marketing share" ~/OneDrive/Marketing --project acme/market-study',

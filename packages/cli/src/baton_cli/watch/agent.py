@@ -154,7 +154,7 @@ def _systemd_quote(text: str) -> str:
 def _unit(command: list[str], environment: Mapping[str, str]) -> str:
     lines = [
         "[Unit]",
-        "Description=baton watch: records the edits in your folders that are not git",
+        "Description=baton watch: records the edits in your shared folders",
         "",
         "[Service]",
         "ExecStart=" + " ".join(_systemd_quote(part) for part in command),
@@ -179,7 +179,7 @@ def _task(command: list[str], environment: Mapping[str, str]) -> bytes:
     xml = f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>baton watch: records the edits in your folders that are not git</Description>
+    <Description>baton watch: records the edits in your shared folders</Description>
   </RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{escape(user)}</UserId></LogonTrigger></Triggers>
   <Principals>
