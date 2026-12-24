@@ -45,6 +45,22 @@ docker compose -f deploy/compose/compose.yaml up --detach --wait
 Then follow [Getting started](docs/getting-started.md): it prepares the database, starts the server at
 `http://127.0.0.1:8000`, and fills it with a demo team so you can try everything below.
 
+To put the `baton` command and its agent hooks on a teammate's computer, paste one command. It installs the newest
+release from baton's GitHub release and checks every file by its hash; baton is on no package index. On macOS or
+Linux:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
+```
+
+On Windows 11, in PowerShell:
+
+```powershell
+irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
+```
+
+The same command upgrades it; [Install the clients](docs/how-to/install-the-clients.md) has the rest.
+
 ## Quick start
 
 The steps use the demo organization Acme from [Getting started](docs/getting-started.md), where Ana Ruiz does
@@ -108,6 +124,7 @@ unreachable, agents keep working and their events replay later.
 | [Your first project](docs/tutorials/first-research-brief.md) | Write a research brief with a Claude agent and a ChatGPT agent, from plan to history |
 | [Connect Claude](docs/connect-claude.md) | Use baton from claude.ai, Claude Desktop, Cowork, and Claude Code |
 | [Connect ChatGPT](docs/connect-chatgpt.md) | Use baton from ChatGPT and Codex |
+| [Install the clients](docs/how-to/install-the-clients.md) | Put the `baton` command and its hooks on macOS, Windows, or Linux, and upgrade or remove it |
 | [Work together](docs/work-together.md) | Plan who does what, take and distribute work, claim parts, hand work over |
 | [Console](docs/console.md) | Find the console module and the page for a task |
 | [Command reference](docs/cli.md) | Look up a `baton` command, its options, and its exit codes |

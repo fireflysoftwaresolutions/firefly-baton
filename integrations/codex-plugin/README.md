@@ -20,8 +20,9 @@ its entry alone, and the CLI knows the address you signed in to.
 
 ## Install
 
-Before you begin, install the `baton` command and sign this device in: `uv tool install ./packages/cli` from a
-checkout, then `baton login --url https://<your baton>`.
+Before you begin, install the `baton` command with the release's install script
+([Install the clients](../../docs/how-to/install-the-clients.md)), then sign this device in with
+`baton login --url https://<your baton>`.
 
 1. Add the baton marketplace and install the plugin. From a checkout of this repository:
 

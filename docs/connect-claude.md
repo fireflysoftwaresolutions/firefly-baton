@@ -63,14 +63,19 @@ A connector token never carries admin rights, and works only while Claude connec
 Claude Code gets baton in two parts: hooks that start a baton session, brief Claude, and check each edit against live
 claims before it happens; and the MCP server, for everything else Claude does in baton.
 
-1. Install the `baton` command from a checkout of this repository, so Claude Code can run it:
+1. Install the `baton` command, so Claude Code can run it. On macOS or Linux:
 
    ```bash
-   uv tool install ./packages/cli
+   curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
    ```
 
-   It installs the SDK and protocol packages with it. After you pull a newer checkout, run it again with
-   `--reinstall`: a plain repeat rebuilds only the CLI.
+   On Windows 11, in PowerShell:
+
+   ```powershell
+   irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
+   ```
+
+   The same command upgrades it later; [Install the clients](how-to/install-the-clients.md) has the details.
 
 2. Sign this device in, and approve the code in the console:
 

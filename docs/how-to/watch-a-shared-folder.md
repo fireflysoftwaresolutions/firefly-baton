@@ -6,8 +6,8 @@ someone else's claim. The `baton watch` companion records and warns; it never bl
 
 ## Before you begin
 
-- The `baton` command with its `watch` extra: install `"firefly-baton-cli[watch]"` in place of `firefly-baton-cli`,
-  as [Getting started](../getting-started.md#install-the-baton-command-on-your-teams-machines) shows.
+- The `baton` command, which includes `baton watch` in every install: see
+  [Install the clients](install-the-clients.md).
 - A signed-in device: `baton login --url https://<your baton>`.
 - A folder source of your project for the shared folder. A maintainer adds it under **Project settings**, then
   **Sources**, or with `baton source bind --kind folder`. `baton source ls --project <key>` lists the project's
@@ -79,7 +79,7 @@ baton watch uninstall
 | --- | --- |
 | On Linux, `baton doctor` says a folder is watched by a sweep every 5 minutes because its directories need more of the free inotify watches | Changes are still recorded, by the sweep. An administrator raises the limit with `sysctl fs.inotify.max_user_watches=524288`, kept in `/etc/sysctl.d/` |
 | A folder on a network share (SMB, NFS, and the like) is watched by the sweep | Expected: network shares are always swept every 5 minutes |
-| The watcher stopped and does not start again | Another `baton watch` already runs on this device, or the `watch` extra is missing. Stop the other one or install the extra, then run `baton watch install` again |
+| The watcher stopped and does not start again | Another `baton watch` already runs on this device, or the command was installed without the watcher. Stop the other one, or install the command again with the [install script](install-the-clients.md), then run `baton watch install` again |
 | A drive or a share is away | Nothing is recorded for that folder until it is back. If you replaced the folder for good, run `baton watch remove`, then `baton watch add` |
 
 The watcher's log is `watch/agent.log` in baton's data folder on macOS and Windows; on Linux,

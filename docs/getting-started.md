@@ -224,37 +224,29 @@ from Claude Code, or read [Work together](work-together.md) to plan, take, and h
 ## Install the baton command on your team's machines
 
 In this tutorial, `uv run baton` runs the command from your clone. Your teammates install a released `baton` on its
-own, on macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later:
-
-| System | Install |
-| --- | --- |
-| macOS | The pipx or uv command below (baton has no Homebrew tap yet) |
-| Windows 11 | In PowerShell, install uv with `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"`, then run the uv command below |
-| Linux | The pipx command below, or the uv command |
-
-Each release publishes `firefly-baton-cli-requirements.txt`, which pins every package the CLI installs to the
-version the release was tested with. pipx checks every file against its hashes; uv takes only its versions:
+own, on macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later, with one command that brings its own
+Python. On macOS or Linux, in a terminal:
 
 ```bash
-pipx upgrade-shared
-pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
-uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
 ```
 
-Then sign in to your server:
+On Windows 11, in PowerShell:
+
+```powershell
+irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
+```
+
+The script installs the newest release from baton's GitHub release and checks every file by its hash; baton is on
+no package index. Every install holds the whole command, `baton import devkit` and `baton watch` included. Then
+sign in to your server:
 
 ```bash
 baton login --url https://baton.example.org
 ```
 
-uv brings its own Python. To move to the next release, run the same command again with `--force` after `install`;
-`uv tool upgrade` keeps the version the file pinned. To import a devkit handoff repository, install
-`"firefly-baton-cli[devkit]"` instead. To watch a shared folder, such as a synced SharePoint, OneDrive or
-Google Drive folder, install `"firefly-baton-cli[watch]"` (both extras: `"firefly-baton-cli[devkit,watch]"`). If the
-shell then says `baton: command not found`
-(PowerShell: `baton is not recognized`), run `uv tool update-shell` and open a new terminal. These commands install
-baton's releases from PyPI: until baton's first release, use `uv run baton` in a clone, as
-in this tutorial.
+To move to the next release, run the same install command again. [Install the clients](how-to/install-the-clients.md)
+says what the script checks, where it puts the command, and how to remove it.
 
 ## Stop and clean up
 
@@ -289,8 +281,7 @@ rm ~/.local/state/baton-demo/passwords.json
 | The seed stops with `404 Not Found` for `http://localhost:8080/admin/realms/operator/users`. | Keycloak has no `operator` realm, because Docker could not read the realm files: on Colima, the clone is outside your home folder. In that clone, run `docker compose -f deploy/compose/compose.yaml down --volumes`. Then clone the repository again inside your home folder, and start from step 1. |
 | `tools/compose_database.py` stops with a message. | The [local stack's guide](../deploy/compose/README.md#database) says what each message means and what to do. |
 | Ctrl+C takes up to 30 seconds to stop the server. | A request was still in progress: the server gives it up to 30 seconds to finish, then stops. To stop it at once, press Ctrl+C again (or Ctrl+Break again on Windows): the log says `a forced stop closes the open connections`, the server stops within 2 seconds, and that request gets no answer. |
-| A teammate's shell says `baton: command not found` after `uv tool install`. | Run `uv tool update-shell` (`pipx ensurepath` after pipx), then open a new terminal: the tool folder joins the `PATH` there. |
-| `baton` fails on Windows with the Microsoft Store Python. | Install it with uv, which brings its own Python: the Store Python keeps its files in another folder than the one baton reads. |
+| A teammate's shell says `baton: command not found` after the install script. | Open a new terminal: the script added the command's folder, `~/.local/bin` (on Windows, `%USERPROFILE%\.local\bin`), to the shell's profile or the user `Path`, which a new terminal reads. |
 
 ## See also
 

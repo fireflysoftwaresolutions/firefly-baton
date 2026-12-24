@@ -14,71 +14,33 @@ background, and buffers events while the server cannot be reached, so baton neve
 
 ## Install
 
-`baton` runs on macOS 14 or later, Windows 11, and Linux with glibc 2.31 or later. Install it as a tool with pipx or
-[uv](https://docs.astral.sh/uv/getting-started/installation/), which give it an environment of its own. baton has no
-Homebrew tap yet.
-
-Each release publishes `firefly-baton-cli-requirements.txt` on its GitHub release: every package the CLI installs,
-at the version the release was tested with, and the SHA-256 of each of its files. Install with that file, so your
-computer never gets a newer `httpx`, `keyring`, or `platformdirs` than the release was tested with. The commands
-are the same in a terminal on macOS and Linux and in PowerShell on Windows 11.
-
-With pipx, which checks every file against the release's hashes and stops at one that differs:
+`baton` runs on x86_64 and arm64 computers with macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later. It
+is on no package index. Each release's install script brings its own uv and Python, and installs the command from
+the files of baton's GitHub release, each checked by its SHA-256. On macOS or Linux, in a terminal:
 
 ```bash
-pipx upgrade-shared
-pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
 ```
 
-The first command updates pipx's own copy of pip. Without it, pipx 1.6 and later update that copy during the
-install, with the requirements file, whose hashes stop it before the CLI installs. pipx before 1.6 has no
-`upgrade-shared` command and needs only the second line.
+On Windows 11, in PowerShell:
 
-With uv, which takes the release's versions from the file but does not check its hashes:
-
-```bash
-uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+```powershell
+irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
 ```
 
-`latest/download` is the newest release. For another one, write its tag instead, such as
-`releases/download/v26.12.0/firefly-baton-cli-requirements.txt`: the file pins the CLI's own version too, so the
-command installs exactly that release.
+Every install holds the whole command, the devkit importer behind `baton import devkit` and the folder watcher
+behind `baton watch` included. Run the same command again to upgrade to the newest release; the hooks that
+`baton hooks install` writes keep working, because they run `baton` by a path that every upgrade keeps. For a given
+release, replace `releases/latest/download/` in the address with `releases/download/` and the release's tag, as in
+`releases/download/v26.12.0/install.sh`.
 
-uv brings its own Python 3.11 or later; pipx needs one from python.org or your system. The Microsoft Store Python
-keeps its files in another folder than the one baton reads, so baton does not work with it. Then check that the
-command runs:
+Never install baton by name with pip, pipx, or `uv tool install`: whoever registers its names on an index would get
+their package installed in its place. A `baton` that you installed with `uv tool` or pipx stops the install script
+with the command that removes it.
 
-```bash
-baton --help
-```
-
-`baton import devkit` needs the `devkit` extra, and `baton watch` the `watch` extra: write
-`"firefly-baton-cli[devkit]"`, `"firefly-baton-cli[watch]"`, or `"firefly-baton-cli[devkit,watch]"` in place of
-`firefly-baton-cli`. The requirements file covers both.
-
-| To | pipx | uv |
-| --- | --- | --- |
-| Upgrade | `pipx upgrade-shared`, then the install command with `--force` after `install` | The install command with `--force` after `install` |
-| Remove | `pipx uninstall firefly-baton-cli` | `uv tool uninstall firefly-baton-cli` |
-
-The install command reads the newest release's file, so running it again with `--force` moves to that release;
-`uv tool upgrade` keeps the version the file pinned. The hooks that `baton hooks install` writes keep working after
-an upgrade: they run the installed `baton` by a path that each of these upgrades keeps.
-
-To check the requirements file before you install with it, download it with the release's `SHA256SUMS`, which the
-release workflow signs, and check both (replace `v26.12.0` with the release; on macOS, `shasum -a 256` in place of
-`sha256sum`):
-
-```bash
-gh release download v26.12.0 --repo fireflysoftwaresolutions/firefly-baton \
-  --pattern firefly-baton-cli-requirements.txt --pattern 'SHA256SUMS*'
-sha256sum --check --ignore-missing SHA256SUMS
-cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
-  --certificate-identity https://github.com/fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml@refs/tags/v26.12.0 \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-```
-
-Then give the downloaded file's path to `-c` or `--constraints` in place of the address.
+[Install the clients](https://github.com/fireflysoftwaresolutions/firefly-baton/blob/main/docs/how-to/install-the-clients.md)
+says what the script checks, how to check the script before you run it, where it puts the command, its settings, and
+how to remove the command.
 
 ## Sign in
 
@@ -194,7 +156,7 @@ identity maps, asks before it writes (`--yes` skips the question), and reports w
 skipped. `--dry-run` asks the server what it would do and writes nothing; running it again imports only what
 changed. `--map ana@ana-mbp=me:ana-mbp` names the member (`me`, an email or an `mbr_` id) and, after the colon, the
 device; an identity you do not map becomes a placeholder member that an administrator can merge later. It needs the devkit
-importer, the CLI's optional `devkit` part: `uv tool install 'firefly-baton-cli[devkit]'`. When the server fails part
+importer, which every install of the command holds. When the server fails part
 way, the command exits 5 and says how many batches it sent; run the same command again and it resumes the same import.
 
 | devkit | baton |
@@ -263,7 +225,7 @@ which the MCP configurations call, prints a session token, never the device toke
 
 | Symptom | What to do |
 | --- | --- |
-| `baton: command not found`, or in PowerShell `baton is not recognized` | The tool folder is not on your `PATH` yet: run `uv tool update-shell` (or `pipx ensurepath`), then open a new terminal. |
+| `baton: command not found`, or in PowerShell `baton is not recognized` | Open a new terminal: the install script added the command's folder, `~/.local/bin` (on Windows, `%USERPROFILE%\.local\bin`), to your shell's profile or your user `Path`. With `BATON_NO_MODIFY_PATH=1`, add that folder to your `PATH` yourself. |
 | `not signed in` | `baton login --url https://<your server>` |
 | `is not a server you logged in to` | `BATON_URL` names another server: sign in to it with `baton login --url …`, or unset `BATON_URL`. |
 | The hooks do not run | `baton doctor`: it reports missing, turned off (`disableAllHooks`), or moved hooks; run `baton hooks install` again. In Codex, trust the hooks with `/hooks`. |
@@ -273,7 +235,7 @@ which the MCP configurations call, prints a session token, never the device toke
 | `this needs an admin token` | Team membership and organization surfaces need one: `baton login --admin` (it lasts one hour), then repeat the command. |
 | `only a person may change this` | You ran it inside an agent session: open the console page it names, or run the command it prints in your own terminal. |
 | `no run you can see holds stp_…` | Name the step's run: `--run <run_ id>`, or write the step as `run_…/stp_…`. |
-| `needs the devkit importer` | `uv tool install 'firefly-baton-cli[devkit]'`, then run `baton import devkit` again. |
+| `needs the devkit importer` | This `baton` was not installed with the install script, which always includes the importer: install it with the script ([Install](#install)), then run `baton import devkit` again. |
 | `name the source with --source` | The project has more than one source and baton cannot tell which one the paths belong to: add `--source` with the `src_` id or the address `baton source ls` prints. |
 | `does not serve GET /v1/…` | The server is older than this CLI, or that part of baton is not built yet: ask your baton administrator which version runs. |
 | `the server failed on this request (500, request req-…)` | Run the command again; an import resumes where it stopped. If it fails again, give your baton administrator the request id. |

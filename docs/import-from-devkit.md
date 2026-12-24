@@ -25,10 +25,11 @@ imported text become `[redacted:<rule>]` before anything leaves your machine.
 
 ## Before you begin
 
-- Install the `baton` command with the importer, its optional `devkit` part, from a checkout of this repository:
+- Install the `baton` command as [Install the clients](how-to/install-the-clients.md) shows; every install includes
+  the importer. On macOS or Linux:
 
   ```bash
-  uv tool install './packages/cli[devkit]'
+  curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
   ```
 
 - Sign in with `baton login --url https://<your baton>`. You import your own data as a member; an admin imports the

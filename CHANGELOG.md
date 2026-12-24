@@ -135,12 +135,13 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   every configuration key and MCP tool, generated from the code and the
   contract, and for problem types, exit codes, and limits; and operator's guides to deploy, verify the image,
   upgrade, back up and restore, monitor, rotate keys, and release.
-- **Signed releases.** Install the `baton` command with pipx or uv on macOS, Windows, and Linux, or Homebrew on
-  macOS, pinned by the release's `firefly-baton-cli-requirements.txt`, whose hashes pipx checks; the CLI, the SDK,
-  the protocol, and the devkit importer come from PyPI with an attestation for every file. The server comes as the
-  image `ghcr.io/fireflysoftwaresolutions/firefly-baton-server`, signed with cosign and with its SBOM. The Claude
-  Code and Codex plugins, the skill, the ChatGPT app, and the cloud setups are files of each GitHub release, with
-  signed checksums.
+- **Signed releases.** Install the `baton` command with one paste command on macOS, Windows 11, and Linux: the
+  release's `install.sh` or `install.ps1` installs it from the files of the GitHub release, never from a package
+  index, and checks every file by its hash; run it again to upgrade. Programs name the SDK's wheel on the release by
+  its address and hash. The server comes as the image `ghcr.io/fireflysoftwaresolutions/firefly-baton-server`,
+  signed with cosign and with its SBOM. Every release file, the Claude Code and Codex plugins, the skill, the
+  ChatGPT app, and the cloud setups included, has a build provenance attestation and is listed in the signed
+  checksums.
 
 ### Security
 

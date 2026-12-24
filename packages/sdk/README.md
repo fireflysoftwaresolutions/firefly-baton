@@ -17,13 +17,42 @@ contract, and the client handles idempotency keys, retries, timeouts, and error 
 
 ## Install
 
-Add it to your project with uv, or with pip in a virtual environment; name an extra for a host SDK helper:
+The SDK is on no package index: a program depends on the SDK's wheel on baton's GitHub release, by its address and
+its SHA-256. Find both wheels' hashes in the release's `SHA256SUMS` (replace `v26.12.0` with the release you use):
 
 ```bash
-uv add firefly-baton-sdk
-uv add "firefly-baton-sdk[claude-agent-sdk]"
-pip install "firefly-baton-sdk[openai-agents]"
+gh release download v26.12.0 --repo fireflysoftwaresolutions/firefly-baton --pattern SHA256SUMS --output - | grep -E 'firefly_baton_(sdk|protocol)-.*\.whl'
 ```
+
+Name the SDK's wheel in your `pyproject.toml`, with its hash after `#sha256=`, and an extra for a host SDK helper
+before the `@`:
+
+```toml
+[project]
+dependencies = [
+    "firefly-baton-sdk[claude-agent-sdk] @ https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.12.0/firefly_baton_sdk-26.12.0-py3-none-any.whl#sha256=<64 hex>",
+]
+```
+
+The SDK's wheel names `firefly-baton-protocol` the same way, by its wheel on the same release and its SHA-256, so no
+installer asks an index for either name. `uv lock` records the SHA-256 of both wheels, and `uv sync --locked` stops
+at a file whose hash differs.
+
+With pip, list both wheels in your requirements file, each by its address with its hash:
+
+```text
+firefly-baton-sdk @ https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.12.0/firefly_baton_sdk-26.12.0-py3-none-any.whl --hash=sha256:<64 hex>
+firefly-baton-protocol @ https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.12.0/firefly_baton_protocol-26.12.0-py3-none-any.whl --hash=sha256:<64 hex>
+```
+
+Then install with `pip install --require-hashes -r requirements.txt`. In that mode, pip needs every other package of
+the file pinned with its hash too.
+
+To upgrade, change the version in both places of each address, the tag and the filename, and the hash, then lock
+again. Never add the SDK by name (`uv add firefly-baton-sdk`, `pip install firefly-baton-sdk`): whoever registers
+baton's names on an index would get their package installed in its place. A git address of the repository with
+`#subdirectory=packages/sdk` is no supported source either: it builds from source and asks an index for the
+protocol.
 
 The SDK and the `baton` command come from the same release; the command's own install is in
 [its README](https://github.com/fireflysoftwaresolutions/firefly-baton/blob/main/packages/cli/README.md#install).

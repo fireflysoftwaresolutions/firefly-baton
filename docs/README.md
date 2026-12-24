@@ -17,7 +17,7 @@ the idea you need below.
 - [Connect Claude](connect-claude.md): claude.ai, Claude Desktop, Cowork, the mobile apps, and Claude Code.
 - [Connect ChatGPT and Codex](connect-chatgpt.md): ChatGPT, and Codex with its hooks and MCP server.
 - [Install the clients](how-to/install-the-clients.md): the `baton` command and the hooks on macOS, Windows, and
-  Linux.
+  Linux, from the GitHub release with one command; the upgrade and the removal.
 
 ### Work together
 
@@ -74,7 +74,8 @@ the idea you need below.
 - [Rotate keys and tokens](operations/rotate-keys-and-tokens.md): tokens, the key ring, client secrets, and database
   passwords.
 - [Runbooks](operations/runbooks/README.md): one per failure, with detection, impact, steps, and verification.
-- [Release a version](operations/release.md): for maintainers, from the release branch to PyPI and the registry.
+- [Release a version](operations/release.md): for maintainers, from the release branch to the GitHub release and
+  the container registry.
 
 ### Work on baton's code
 

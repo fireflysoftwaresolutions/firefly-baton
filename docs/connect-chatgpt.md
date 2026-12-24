@@ -41,14 +41,19 @@ someone holds, such as releasing a claim or handing work over, so hosts confirm 
 
 ## Connect Codex
 
-1. Install the `baton` command from a checkout of this repository, so Codex can run it:
+1. Install the `baton` command, so Codex can run it. On macOS or Linux:
 
    ```bash
-   uv tool install ./packages/cli
+   curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
    ```
 
-   It installs the SDK and protocol packages with it. After you pull a newer checkout, run it again with
-   `--reinstall`: a plain repeat rebuilds only the CLI.
+   On Windows 11, in PowerShell:
+
+   ```powershell
+   irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
+   ```
+
+   The same command upgrades it later; [Install the clients](how-to/install-the-clients.md) has the details.
 
 2. Sign this device in, and approve the code in the console:
 

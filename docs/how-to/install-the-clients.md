@@ -1,43 +1,46 @@
 # Install the clients on macOS, Windows, and Linux
 
 This guide gets the `baton` command, and with it the hooks for Claude Code, Codex, and git, onto a computer, so that
-you and your agents on that computer work with baton. Chat apps need nothing installed: see
-[Connect Claude](../connect-claude.md) and [Connect ChatGPT](../connect-chatgpt.md).
+you and your agents on that computer work with baton. It also shows how to upgrade the command, where it lives, and
+how to remove it. Chat apps need nothing installed: see [Connect Claude](../connect-claude.md) and
+[Connect ChatGPT](../connect-chatgpt.md).
+
+baton is on no package index. Each release's install script installs the command from the files of baton's GitHub
+release and checks every file by its SHA-256 hash.
 
 ## Before you begin
 
 - Your organization's baton address, such as `https://baton.example.org`, and an account you can sign in to the
   console with.
-- macOS, Windows 11, or Linux, and [uv](https://docs.astral.sh/uv/getting-started/installation/) or pipx.
+- An x86_64 or arm64 computer with macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later.
+- Access to `github.com`, `release-assets.githubusercontent.com`, `pypi.org`, and `files.pythonhosted.org`, or to
+  your organization's PyPI mirror instead of the last two (see [Settings](#settings)).
+
+You need no Python and no uv of your own: the script brings both.
 
 ## 1. Install the command
 
-Install it with the release's requirements file, which pins every package the CLI installs to the version the
-release was tested with and lists the SHA-256 of each file. With pipx, which checks every file against those hashes
-and stops at one that differs:
+On macOS or Linux, in a terminal:
 
 ```bash
-pipx upgrade-shared
-pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt" firefly-baton-cli
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
 ```
 
-The first command updates pipx's own copy of pip. Without it, pipx 1.6 and later update that copy during the
-install, with the requirements file, whose hashes stop it before the CLI installs. pipx before 1.6 has no
-`upgrade-shared` command and needs only the second line.
+On Windows 11, in PowerShell:
 
-With uv, which takes the versions from the file but does not check its hashes:
-
-```bash
-uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
+```powershell
+irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
 ```
 
-The commands are the same on macOS, and in PowerShell on Windows 11: baton has no Homebrew tap yet. The `devkit` and
-`watch` extras, an older release, how to check
-the requirements file, and how to upgrade or remove the command are in
-[the CLI's install guide](../../packages/cli/README.md#install).
+The script installs the newest release and ends by printing its version, the path of the `baton` command, and
+`baton doctor` as the next command to run. When the command's folder was not on your `PATH`, the script adds it to
+your shell's profile (on Windows, to your user `Path`): open a new terminal before you run `baton`.
 
-The CLI, the SDK, and the protocol package come from PyPI, each file with an attestation of the release that built
-it.
+Every install holds the whole command, the devkit importer behind `baton import devkit` and the folder watcher
+behind `baton watch` included.
+
+To install a given release instead of the newest one, replace `releases/latest/download/` in the address with
+`releases/download/` and the release's tag, as in `releases/download/v26.12.0/install.sh`.
 
 ## 2. Sign the computer in
 
@@ -71,6 +74,126 @@ fix:
 baton doctor
 ```
 
+## Upgrade to the next release
+
+Run the install command of step 1 again. The script installs the new release beside the one you have, checks that
+it runs, and only then switches the `baton` command to it. When the newest release is already installed, it says so
+and changes nothing.
+
+The hooks keep working through an upgrade: they run `baton` by a path that every upgrade keeps, so no hook
+changes. `baton doctor` names how the command was installed and prints the upgrade command for that way.
+
+## What the install script checks
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/diagrams/client-install-chain-dark.svg">
+  <img src="../images/diagrams/client-install-chain-light.svg" alt="The paste command fetches the release's install script, which checks the pinned uv and the release's requirements file by SHA-256, then installs baton's four wheels from the release and third-party wheels from PyPI, every file by hash; no index is asked for baton's names." width="100%">
+</picture>
+
+Each release writes its own `install.sh` and `install.ps1`, with that release's version and the hashes it checks
+written into them:
+
+- **uv 0.13.7**, the installer it runs, which it downloads from uv's own GitHub release and checks against its
+  SHA-256. It never runs another uv.
+- **The release's requirements file**, `firefly-baton-cli-requirements.txt`, which lists every package the command
+  installs with its version and its hashes. The script checks the file against its SHA-256.
+- **Every package, by hash.** uv installs only what the file lists, only as wheels, and stops at a file whose hash
+  differs. baton's four packages come from the release by their address; the other packages come from PyPI.
+- **No setting of yours changes that.** For its own calls, the script drops every `UV_*` and `PIP_*` variable and
+  reads no uv configuration file, so nothing can turn off the hashes or point uv at another index.
+- **A failed install changes nothing.** The new release runs before the script switches to it; when it fails, the
+  script removes it and keeps the one you had. A download cut short runs nothing: the script starts its work only
+  on its last line.
+
+To check the script before you run it, download it from the release and verify that baton's release workflow built
+it. Replace `v26.12.0` with the release you install:
+
+```bash
+gh release download v26.12.0 --repo fireflysoftwaresolutions/firefly-baton --pattern install.sh
+gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton
+sh install.sh
+```
+
+In PowerShell, download `install.ps1` the same way, verify it, then run it with
+`Get-Content -Raw .\install.ps1 | iex`. To check every file of the release against its signed `SHA256SUMS`, see
+[Verify the release files](../operations/install-the-server-image.md#3-verify-the-release-files).
+
+## Where the command lives
+
+| | macOS, Linux | Windows |
+| --- | --- | --- |
+| The installation | `~/.local/share/firefly-baton` (in `$XDG_DATA_HOME` when you set it) | `%LOCALAPPDATA%\firefly-baton` |
+| The `baton` command | `~/.local/bin/baton`, a link into the installation | `%USERPROFILE%\.local\bin\baton.exe`, a copy |
+
+The installation holds the current and the previous release under `cli/`, the `cli/current` link, uv, and the
+Python 3.13 it installs with. Your sign-ins, the session cache, and the outage buffer stay in the command's own data
+folder and your credential store, which no upgrade or removal touches
+([Where it keeps things](../../packages/cli/README.md#where-it-keeps-things)).
+
+## Settings
+
+All settings are optional environment variables, which the script reads when it runs:
+
+| Variable | Effect |
+| --- | --- |
+| `BATON_INSTALL_DIR` | Installs to this folder instead of the default |
+| `BATON_BIN_DIR` | Writes the `baton` command to this folder instead of the default |
+| `BATON_NO_MODIFY_PATH=1` | Never changes your shell's profile or your user `Path` |
+| `BATON_PYPI_MIRROR` | An `https://` address of your organization's PyPI mirror, for the packages that are not baton's; every file is still checked by its hash, and baton's own files still come from the release |
+
+On macOS and Linux, write the variable before `sh`:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | BATON_NO_MODIFY_PATH=1 sh
+```
+
+In PowerShell, set it for the session first, and remove it after:
+
+```powershell
+$env:BATON_NO_MODIFY_PATH = '1'; irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex; Remove-Item Env:BATON_NO_MODIFY_PATH
+```
+
+## Remove the command
+
+Run the install command with `BATON_ACTION=uninstall`. It removes baton's hooks first, then the installation and
+the `baton` command:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | BATON_ACTION=uninstall sh
+```
+
+```powershell
+$env:BATON_ACTION = 'uninstall'; irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex; Remove-Item Env:BATON_ACTION
+```
+
+Your sign-ins stay in the credential store. To revoke this computer's device token as well, run `baton logout`
+before you remove the command.
+
+## Replace an earlier install
+
+A `baton` that you installed with `uv tool` or pipx stops the script before it changes anything: it prints the
+command that removes that one, such as `uv tool uninstall firefly-baton-cli` or `pipx uninstall firefly-baton-cli`.
+Run it, then run the install command again.
+
+Never install baton by name from a package index, with pip, pipx, or `uv tool install`. baton is not on any index,
+so whoever registers its names there would get their package installed in its place. `baton doctor` reports a
+command that did not come from a release, with the command that removes it.
+
+## If the install stops
+
+| Exit code | What it means | What to do |
+| --- | --- | --- |
+| 1 | A download failed | Allow the host the message names, then run the command again |
+| 2 | A setting has a wrong value | Correct the variable the message names; `BATON_PYPI_MIRROR` must start with `https://` |
+| 3 | The computer's system or processor is not one the release serves | Use an x86_64 or arm64 computer with macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later |
+| 4 | The hash of uv or of the requirements file differs; nothing changed | Run the command again; when it fails the same way, do not work around it, and tell your baton administrator |
+| 5 | The install, or its check, failed; the release you had is kept | Read the error the script printed before it stopped, then run the command again |
+| 6 | The command's folder holds a `baton` that the script did not write | Run the removal command it prints, then the install command ([Replace an earlier install](#replace-an-earlier-install)) |
+
+baton has no Homebrew tap yet. Cloud agent environments run the same install script from their setup scripts:
+see the [Claude Code cloud](../../integrations/claude-code-cloud/README.md) and
+[Codex cloud](../../integrations/codex-cloud/README.md) guides.
+
 ## Next steps
 
 - Connect Claude Code's or Codex's MCP server: [Connect Claude](../connect-claude.md#connect-claude-code),
@@ -80,4 +203,5 @@ baton doctor
 ## See also
 
 [Getting started](../getting-started.md) · [CLI package](../../packages/cli/README.md) ·
-[Sessions, devices, and hosts](../concepts/sessions-devices-and-hosts.md)
+[Sessions, devices, and hosts](../concepts/sessions-devices-and-hosts.md) ·
+[How baton ships (ADR 0054)](../adr/0054-clients-ship-from-the-github-release-never-an-index.md)
