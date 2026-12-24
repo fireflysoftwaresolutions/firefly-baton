@@ -596,6 +596,7 @@ def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transitio
         "mark": "input_changed",
         "because": encode("res", uuid.UUID(int=9)),
         "since": "2026-12-20T09:00:00Z",
+        "result": {"id": encode("res", uuid.UUID(int=10)), "kind": "analysis", "title": "distributor-margins.ipynb"},
     }
     web.progress.marks[interviews] = [mark]
     board = answer(web.client.get(f"/v1/board?project={project}&by=person", headers=bearer("ana")), "getBoard", 200)

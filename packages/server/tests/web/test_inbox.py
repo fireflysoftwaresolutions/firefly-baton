@@ -448,6 +448,7 @@ async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:
         "mark": "source_changed",
         "because": encode("cit", uuid.UUID(int=3)),
         "since": "2026-12-21T10:00:00.000000Z",
+        "result": {"id": encode("res", uuid.UUID(int=4)), "kind": "finding", "title": "EU card fees"},
     }
     web.marks.found[STEP] = [source_changed]
     (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened

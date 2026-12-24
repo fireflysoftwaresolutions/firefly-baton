@@ -329,6 +329,7 @@ class Approvals(LedgerGateway):
                 "at": "2026-12-21T10:00:00.000000Z",
             },
             "self_approved_single_member": False,
+            "approver_wrote": None,
             "created_at": "2026-12-21T10:00:00.000000Z",
         }
         self.answered.setdefault(step_id, []).append(body)
