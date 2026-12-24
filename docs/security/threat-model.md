@@ -16,7 +16,10 @@ corrected after the red team's sign-in probes of 2026-12-23 (E4, E20, the invita
 binds every callback to the browser that started it, D502), and refreshed on 2026-12-24 for
 [ADR 0054](../adr/0054-clients-ship-from-the-github-release-never-an-index.md): the clients ship from the GitHub
 release and never from a package index (EP-22, EP-33, TB9, E19, E22, TM-17, TM-34, TM-36, the
-[distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)).
+[distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)), and in the
+[final security round](#final-security-round-reviewed-2026-12-24) of 2026-12-24 (EP-34, EP-35, EP-36, A12, A13, E1,
+E4, E16, TM-34, TM-37: the restore's re-applied erasures and revocations and their lists, the operator's admin
+command, the console's style trial and its report endpoint, the repository settings of C-CI-11).
 
 ## Contents
 
@@ -1011,6 +1014,55 @@ release included. Findings, sent to the Release engineer:
 | Low | `baton doctor` reads the `direct_url.json` of `firefly-baton-cli` only; a protocol, SDK or importer installed by name beside a release CLI is not reported | Report each of the four installed in the CLI's environment (C-DX-24) | DevEx engineer |
 | Info | The comments in `packages/cli/pyproject.toml` (lines 38 and 41) still say `uv tool install 'firefly-baton-cli[devkit]'`, an index install, and ship in the sdist | Name the paste command, which installs both extras | DevEx engineer |
 
+### Final security round (reviewed 2026-12-24)
+
+The last review before the one push, on `feat/platform-foundation` with every crew member's changes: the 59 commits
+since the round of f8e96fc1 that touch authentication, authorization, sessions, tokens, connectors, restore and
+revocations, input handling, the hooks, secrets and the install scripts, and the SRE's restore fixes, 8c758046
+(`baton-server revocations reapply`) included. `reassignStep` and `updateImport` had no server code yet; their
+review is a step of its own after their build steps.
+
+Reviewed (a finding below names the commit it concerns):
+
+- Restore and the operator: c0387601 (`baton-server admins add`, server host only, at most one active admin,
+  journaled as `system` with the reason), 30064fd7 (a held member deactivated again before the erasure waits),
+  8c758046 (each listed revocation in a unit of its own as `system`, never raising a role, never touching the only
+  active admin; `--all-tokens` with no later journal). 72 unit tests and 8 PostgreSQL 17 tests pass.
+- Past reads: 0f33ff01, ffe6ed25, 03c0c6b7, 4e6981fe, 43c5eee4, f172ac1f, 1573de44 and 78adf518. Each reads one
+  `REPEATABLE READ READ ONLY` unit; the history tables have row-level security enabled and forced (migration 0027),
+  so the tenant policy holds for past rows as for current ones; who may see a record is decided now, and a past row
+  maps through the projection a current one uses.
+- Authorization: 4f8ba5c2 and ea833dcc (a plan's default judged with the caller's own resolved rights, only for the
+  move that was authorized), b36a3884 (a project-limited token lists only its member's own runs in no project, as
+  getRun answers), 28a89a3c and 0f9a19ca (the direct session refused at `/mcp` only for the caller's own device,
+  with no oracle for another member's), b585e817, 0ad64d6b and 632b3e49 (a trace walk stops at a plan or initiative
+  the reader may not see, so nothing past it shows).
+- Hooks and the CLI: 9b0c1da8, ffd29ba7, a577cb3e, 150416dc, 8641e29e (the device token stands in only for its
+  device's own sessions, C-BE-12; a refused token is never retried), ecc55e25 (the `current` link used only while
+  it resolves to the same file), 49f332ed, 1dd6762b, 0d1f1da8 (an origin's host stored in its IDNA form, the four
+  deviation characters and a hexadecimal last label refused), 2719ddc3.
+- The console: 28defb01 and a8e44724 (the report-only style trial and `POST /v1/csp-reports`, EP-35, C-BE-38).
+- Connectors and steps: 53397566 and 10a0f7b3 (names from a fixed map, a typed name as before), 630d4802 (at most
+  100 distinct parts per step).
+- CI: 020a7427, f1e4e61c, c702a3a5; zizmor finds nothing. The repository settings of C-CI-11 (D797), read back with
+  `gh api`: the rulesets 30420432, 30420433 and 30420436, the `release` and `homebrew` environments and immutable
+  releases match the control, except that self-review is allowed (D800, accepted residual) and
+  `HOMEBREW_TAP_TOKEN` is not set yet.
+
+Findings, sent through the tech lead:
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | `deploy/postgres/revocations.sql` lines 39 to 41 and `RevocationKind` in `identity/application/revocation_reapply.py` leave out `identity_provider.disabled`, `identity_provider.removed`, `identity_link.revoked` and `domain.removed`. An admin disables an organization's identity provider after it is compromised, or revokes a person's link to a provider subject someone took over; the database is restored to a moment before; the provider or the link is back, and the attacker's subject signs in as the member, while the runbook says every revocation is re-applied | Line kinds `provider`, `identity_link` and `domain`, applied as `system`, never enabling or adding; tests for re-applied, already and absent; with `--all-tokens` the runbook tells each organization's admins to check their sign-in settings and identity links before writes open | SRE |
+| 2 | Low | Team removals and lowered team roles (`team.member_removed`, `team.role_changed`) are not re-applied, so a member removed from a team after the restored moment reads its projects again | A line kind of the same command, with the project grants of B-iidz9k438ckt | The portfolio owner, with B-iidz9k438ckt |
+| 3 | Low | `service_account.disabled` is not re-applied: the account is active again after a restore. Its tokens revoked at the disabling are re-applied as token lines, so it acts again only once an admin issues a token | A line kind `service_account` | SRE |
+| 4 | Low | `baton-server admins add` (c0387601) tells no one: the organization's remaining admin learns of the new admin only from the journal | An inbox notice to every active admin, as the no-successor notice does | SRE |
+| 5 | Low | `deactivate_after_restore` with no successor publishes no `MemberDeactivated`, so it sets no connector watermark; the watermark lines and `--all-tokens` cover it only when the operator runs step 6 | Set the member's connector watermarks to now in that path too | SRE |
+| 6 | Low | The repository's `default_workflow_permissions` is `write`, and `sha_pinning_required` is off, while every workflow sets its own `permissions` and pins every action to a full SHA | Set the default to `read` and turn SHA pinning on, so a future workflow without a block or with a tag reference is refused by GitHub, not only by zizmor | Release engineer; applied (D797) and read back: `"default_workflow_permissions":"read"`, `"sha_pinning_required":true` |
+| 7 | Info | `session_notices.payload.summary` of `conflict_observed` and `broken` stores names and reasons, against the ids-only rule an erasure relies on (the Software architect's side finding) | Store ids and render names at delivery, as `claim_overlap` does | Compliance reviewer, through the tech lead |
+| 8 | Low | The required `ci passed` check comes from GitHub Actions (integration 15368), but a pull request runs its own copy of `ci.yml`: one that edits the workflow can make `ci passed` green without the other jobs, and with 0 approvals required only the person who merges sees it. Only the two administrators can merge, and a first-time contributor's fork pull request waits for an approval before its workflows run (`approval_policy` `first_time_contributors`) | Accepted while one maintainer releases (as D800). When a second maintainer joins: 1 approval, a CODEOWNERS entry for `.github/**` and `require_code_owner_review`, or a ruleset `workflows` rule that runs the check from `main` | Release engineer |
+| 9 | Low | The runbook writes `erasures.jsonl` and `revocations.jsonl` with `psql … > file`, so each takes the shell's umask, often readable by every local account on the server host (A12, A13) | Write each list under `umask 077` in steps 5.1 and 6.1 of `docs/operations/runbooks/restore.md` | SRE |
+
 ### Cross-tenant access
 
 v1 runs one organization per deployment (D24), so cross-tenant risk is low today; the schema is multi-tenant ready
@@ -1494,3 +1546,18 @@ again after 1f291b90:
 | `dev ci audit` after 1f291b90 | actionlint 0, zizmor 0; critical 0, high 0, medium 0, low 11, info 3 (sharding, coverage, runner labels) | Nothing of security weight |
 | Probe of the reference check | before 143ba0c7, `firefly_baton_protocol==<V>`, `Firefly-Baton-Protocol==<V>` and `firefly.baton.protocol==<V>` passed `release_dists.py check`; after it, those and `firefly.baton.protocol >= <V>` and `FIREFLY_BATON_PROTOCOL @ <another URL>` are refused | Fixed |
 | `dev sec scan` after 020a7427 | secrets, dependencies, Semgrep (no findings, no errors), Trivy and zizmor all clean | Clean |
+
+Run again on 2026-12-24 for the [final security round](#final-security-round-reviewed-2026-12-24), on the working
+tree with every crew member's changes:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan --history`, secrets (gitleaks, the whole history) | none found | clean |
+| `dev sec scan`, secrets (gitleaks) | none found (24 in git-ignored files skipped) | clean |
+| `dev sec scan`, dependencies (osv-scanner) | no known vulnerabilities | clean; no dependency added |
+| `dev sec scan`, code (Semgrep `p/default`) | the first run: 1 warning, `insufficient-ec-key-size` in `e2e/harness/connector_oauth.py` (uncommitted); the second run: no findings | False positive: the harness makes the broker's P-256 key (ES256, ADR 0053); its lane put the suppression with the full rule id and the reason on the line above |
+| `dev sec scan`, filesystem and IaC (Trivy) | the first run failed (exit 1, an invalid report) while other lanes wrote files; `trivy fs --config trivy.yaml` with its stderr kept passed (one LOW, DS-0026, no `HEALTHCHECK` in `deploy/observability/prometheus/Dockerfile`); the second run: no HIGH or CRITICAL findings | An operational failure, not a finding; the second run is complete |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
+| GitHub repository settings (`gh api`) | public; rulesets 30420432, 30420433, 30420436 active; `release` and `homebrew` with the owner as reviewer, `v*` tags only, `prevent_self_review` false; immutable releases on; 0 secrets; `default_workflow_permissions` `write`; `sha_pinning_required` false | C-CI-11 applied (TM-34), self-review accepted (D800); finding 6 |
+| Tests of the reviewed work | unit `test_revocation_reapply.py`, `test_admin_after_restore.py`, `test_erasure_reapply.py`, `test_csp_reports.py`: 72 passed; PostgreSQL 17 `test_revocations_reapply_after_restore.py` and `test_last_admin_after_restore.py`: 8 passed | clean |
+| `dev sec scan`, run alone at the end of the round | gitleaks, osv-scanner, Trivy and zizmor clean; Semgrep 1 warning, `detect-non-literal-regexp` at `console/e2e/inbox.spec.ts` line 63 (an uncommitted test: `new RegExp(`${href}$`)` from a row's link) | Not exploitable (the link is the app's own), but `?` and `.` in it are pattern syntax, so the assertion can pass on a wrong URL: a fix, never a suppression, sent to the test's lane through the tech lead (compare the URL's path and query with the link instead) |
