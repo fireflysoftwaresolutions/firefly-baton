@@ -43,6 +43,8 @@ def base_environment() -> dict[str, str]:
 class ServerSettings:
     database_url: str
     port: int = field(default_factory=processes.free_port)
+    # The actuator's own port: the server's default (9090) would be shared by every suite running on the machine.
+    management_port: int = field(default_factory=processes.free_port)
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = None
@@ -64,6 +66,7 @@ class ServerSettings:
                 "PYFLY_DATA_RELATIONAL_URL": self.database_url,
                 "PYFLY_SERVER_HOST": "127.0.0.1",
                 "PYFLY_SERVER_PORT": str(self.port),
+                "PYFLY_MANAGEMENT_SERVER_PORT": str(self.management_port),
                 "PYFLY_BATON_PUBLIC_URL": self.public_url,
                 "PYFLY_BATON_TRUSTED_PROXIES": self.trusted_proxies,
             }

@@ -275,7 +275,7 @@ class BrokerDeployment:
 
 def _broker_key() -> str:
     """A P-256 private key in unpadded base64url PKCS#8 DER, as ``baton.broker.signing-keys`` takes it."""
-    # The broker's signing keys are P-256 by contract (ES256).
+    # The broker's signing keys are P-256 by contract (ES256, ADR 0053).
     # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     der = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()

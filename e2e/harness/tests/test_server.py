@@ -65,6 +65,16 @@ def test_the_settings_reach_the_server_under_pyflys_names(monkeypatch: pytest.Mo
     assert environment["PYFLY_BATON_PUBLIC_URL"] == f"http://127.0.0.1:{environment['PYFLY_SERVER_PORT']}"
 
 
+def test_each_server_answers_health_on_a_free_management_port_of_its_own() -> None:
+    """The server's default management port is 9090; two suites side by side would both bind it, so each server the
+    harness starts takes a free port for its health checks, as it does for its public port."""
+    first, second = settings().environment(), settings().environment()
+    ports = {first["PYFLY_MANAGEMENT_SERVER_PORT"], second["PYFLY_MANAGEMENT_SERVER_PORT"]}
+    assert len(ports) == 2
+    assert "9090" not in ports
+    assert first["PYFLY_MANAGEMENT_SERVER_PORT"] != first["PYFLY_SERVER_PORT"]
+
+
 def test_a_checkpoint_directory_reaches_the_server_as_its_sink(tmp_path: Path) -> None:
     sink = tmp_path / "checkpoints"
     configured = ServerSettings(database_url="postgresql+asyncpg://baton_app@127.0.0.1:1/baton", checkpoint_sink=sink)
