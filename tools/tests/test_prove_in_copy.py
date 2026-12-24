@@ -694,9 +694,11 @@ def test_a_test_that_fails_and_then_errs_at_teardown_counts_as_failed(
 
 
 def _commit(tree: Path) -> None:
-    """Make ``tree`` a git repository whose HEAD holds its files as they are now."""
+    """Make ``tree`` a git repository whose HEAD holds its files as they are now. With no automatic maintenance: a
+    commit starts it in a background process that holds ``.git/objects/maintenance.lock`` for a moment after the
+    commit returns, and a snapshot of the tree that sees the lock differs from one taken after it is gone."""
     git = ["git", "-C", str(tree), "-c", "user.name=Prover", "-c", "user.email=prover@example.invalid"]
-    git += ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    git += ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "committed"], check=True)
