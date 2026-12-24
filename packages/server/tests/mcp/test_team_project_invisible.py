@@ -1,0 +1,79 @@
+"""A project whose visibility is team is invisible to everyone outside its owning team (R2.9, R1.5), in the whole
+served application on PostgreSQL: it is not in their project list."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.mcp.conftest import Running, add_member
+from packages.server.tests.mcp.support import http
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+
+async def ledger_of_its_team(baton: Any, organization: Organization) -> tuple[uuid.UUID, uuid.UUID]:
+    """The Ledger team and its project Ledger, visibility team, bound to a repository of its own."""
+    team, project, source = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO teams (org_id, id, name) VALUES ($1, $2, 'Ledger')", organization.id, team
+        )
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'git', $3, $3)",
+            organization.id,
+            source,
+            f"github.com/{organization.slug}/ledger",
+        )
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id, visibility) "
+            "VALUES ($1, $2, $3, 'Ledger', $4, 'team')",
+            organization.id,
+            project,
+            f"{organization.slug}/ledger",
+            team,
+        )
+        await connection.execute(
+            "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+            "VALUES ($1, $2, $3, $4, '', '(,)')",
+            organization.id,
+            uuid.uuid4(),
+            project,
+            source,
+        )
+    return team, project
+
+
+async def test_ben_outside_the_ledger_team_does_not_list_ledger_and_lia_of_the_team_does(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """AC-137 (in part: asking who holds a path in Ledger answers 200, the path not coordinated, not 404): Ledger
+    is owned by the Ledger team with visibility team, and Ben is in no Ledger team and has no grant; Ben lists
+    projects and Ledger is not in his list, while Lia of the Ledger team lists it."""
+    team, _ = await ledger_of_its_team(baton, organization)
+    ben = await add_member(baton, organization, "Ben")
+    lia = await add_member(baton, organization, "Lia")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO team_members (org_id, team_id, member_id, role) VALUES ($1, $2, $3, 'member')",
+            organization.id,
+            team,
+            lia.member_id,
+        )
+
+    async def keys(token: str) -> set[str]:
+        async with http(token) as rest:
+            listed = await rest.get(f"{application.url}/v1/projects")
+        assert listed.status_code == 200, listed.text
+        return {project["key"] for project in listed.json()["items"]}
+
+    ben_keys = await keys(await issue(organization, member=ben))
+    lia_keys = await keys(await issue(organization, member=lia))
+
+    assert f"{organization.slug}/repo" in ben_keys
+    assert f"{organization.slug}/ledger" not in ben_keys
+    assert f"{organization.slug}/ledger" in lia_keys

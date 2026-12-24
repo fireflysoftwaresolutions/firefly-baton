@@ -110,7 +110,7 @@ AC-107	open	A run with a waiting decision cannot end
 AC-108	named	An auto decision is taken at once and marked
 AC-109	open	A new run shows its calibration
 AC-110	named	Reopening a step flags its dependents
-AC-111	open	The briefing is ordered and short
+AC-111	named	The briefing is ordered and short
 AC-112	open	A lesson is recalled by its anchor, at most once an hour
 AC-113	named	A repeat increments occurrences
 AC-114	open	Report and overview
@@ -134,13 +134,13 @@ AC-132	open	A team assignment waits in every member's inbox until taken
 AC-133	named	An unanswered request expires
 AC-134	named	A guided decision is answered only by its person
 AC-135	open	One inbox across projects
-AC-136	open	Agents read the delivery policy
+AC-136	named	Agents read the delivery policy
 AC-137	open	A team-visibility project is invisible outside the team
 AC-138	open	A grant gives a member outside the team a project role
 AC-139	open	A new organization works with no setup, and a project has one owning team
 AC-140	named	[e2e] Agents learn of others' claims in their next hook or tool answer
 AC-141	named	[e2e] Both MCP versions are served
-AC-142	open	Every tool is titled and annotated
+AC-142	named	Every tool is titled and annotated
 AC-143	open	One skill reaches every host that loads skills
 AC-144	named	[e2e] Enforcement holds when a host hook fails
 AC-145	open	The host is read from the payload
