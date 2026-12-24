@@ -668,10 +668,9 @@ class Projects:
     async def project_names(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, ProjectName]:
-        """The one project is named Payments; the ``named`` ones by their own names."""
-        known = dict(self.named)
-        if self.project is not None:
-            known[self.project.project_id] = ProjectName(self.project.key, "Payments")
+        """The one project is named Payments unless ``named`` names it; the ``named`` ones by their own names."""
+        known = {self.project.project_id: ProjectName(self.project.key, "Payments")} if self.project is not None else {}
+        known.update(self.named)
         return {project_id: known[project_id] for project_id in project_ids if project_id in known}
 
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
