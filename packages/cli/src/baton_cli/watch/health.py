@@ -12,6 +12,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from baton_cli.installation import INSTALL_AGAIN
 from baton_cli.watch import agent, folders
 from baton_cli.watch.limits import PERSIST, SUPPORTED_DIRECTORIES, SYSCTL, Mode, decide
 
@@ -37,7 +38,8 @@ def checks(
             (
                 "fail",
                 "watch",
-                f"{names} mapped, but the watch extra is missing: uv tool install 'firefly-baton-cli[watch]'",
+                f"{names} mapped, but baton watch's watchfiles is missing, which every install of the release "
+                f"includes: {INSTALL_AGAIN}",
             )
         )
     elif agent.installed(platform, environment) is None:

@@ -22,6 +22,10 @@ from baton_cli.watch.runner import ALREADY_RUNNING
 from baton_cli.watch.wire import WatchBuffer
 
 SOURCE = "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+PASTE = (
+    "curl --proto '=https' --tlsv1.2 -fsSL "
+    "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh"
+)
 
 
 @pytest.fixture
@@ -146,7 +150,7 @@ def test_run_without_the_watch_extra_says_how_to_install_it(baton: Baton, monkey
     code, _, err = baton("watch", "run")
 
     assert code == 2
-    assert "uv tool install 'firefly-baton-cli[watch]'" in err
+    assert f"which every install of the release includes: install baton again with {PASTE}" in err
 
 
 def test_the_agent_without_the_watch_extra_ends_as_done_so_the_system_does_not_restart_it(
@@ -158,7 +162,7 @@ def test_the_agent_without_the_watch_extra_ends_as_done_so_the_system_does_not_r
     code, _, err = baton("watch", "run", "--agent")
 
     assert code == 0
-    assert "uv tool install 'firefly-baton-cli[watch]'" in err
+    assert f"which every install of the release includes: install baton again with {PASTE}" in err
 
 
 def test_the_agent_ends_as_done_when_a_watcher_already_runs(baton: Baton) -> None:

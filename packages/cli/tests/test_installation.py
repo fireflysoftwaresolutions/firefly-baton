@@ -99,3 +99,22 @@ def test_a_file_that_is_not_one_of_this_release_s_fails(url: str) -> None:
 
     assert state == "fail"
     assert detail.startswith(f"baton was installed from {url}, which is no file of baton's GitHub release:")
+
+
+def test_no_cli_text_suggests_an_install_by_name_from_an_index() -> None:
+    """``uv tool install``, pipx and pip ask an index for baton's names, where anyone can publish them (ADR 0054)."""
+    import re
+
+    import baton_cli
+
+    pattern = re.compile(r"\b(?:uv tool install|pipx install|pip install)\b")
+    sources = sorted(Path(baton_cli.__file__).parent.rglob("*.py"))
+    found = [
+        f"{path.name}:{number}"
+        for path in sources
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if pattern.search(line)
+    ]
+
+    assert sources
+    assert found == []

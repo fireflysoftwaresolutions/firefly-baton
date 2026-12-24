@@ -42,12 +42,12 @@ from baton_cli.context import (
     Context,
     server_failure,
 )
+from baton_cli.installation import INSTALL_AGAIN
 from baton_cli.registry import Commands
 from baton_sdk import BatonProblemError
 
 INSTALL_HINT = (
-    "baton import devkit needs the devkit importer, an optional part of the CLI: install it with "
-    "uv tool install 'firefly-baton-cli[devkit]' (or pip install 'firefly-baton-cli[devkit]')"
+    f"baton import devkit needs the devkit importer, which every install of the release includes: {INSTALL_AGAIN}"
 )
 
 

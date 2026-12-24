@@ -246,8 +246,11 @@ def test_without_the_importer_installed_the_command_says_how_to_install_it(
 
     assert code == 2
     assert err == (
-        "baton: baton import devkit needs the devkit importer, an optional part of the CLI: install it with "
-        "uv tool install 'firefly-baton-cli[devkit]' (or pip install 'firefly-baton-cli[devkit]')\n"
+        "baton: baton import devkit needs the devkit importer, which every install of the release includes: "
+        "install baton again with curl --proto '=https' --tlsv1.2 -fsSL "
+        "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh "
+        "(Windows PowerShell: irm "
+        "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex)\n"
     )
 
 

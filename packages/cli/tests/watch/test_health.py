@@ -62,3 +62,24 @@ def test_doctor_says_a_mapped_folder_is_watched_only_while_baton_watch_run_runs(
     state, detail = _doctor(sandbox, tmp_path)["watch"]
 
     assert (state, "baton watch install" in detail) == ("warn", True)
+
+
+def test_a_mapped_folder_without_watchfiles_fails_with_the_paste_command(
+    sandbox: dict[str, str], tmp_path: Path
+) -> None:
+    """Every install of the release includes what baton watch needs: installing baton again brings it back."""
+    data = Path(sandbox["BATON_DATA_DIR"])
+    _map(data, tmp_path / "Marketing")
+
+    found = checks(data, sandbox, platform="linux", has_watchfiles=lambda: False)
+
+    assert [(state, detail) for state, name, detail in found if name == "watch"] == [
+        (
+            "fail",
+            "Marketing share mapped, but baton watch's watchfiles is missing, which every install of the release "
+            "includes: install baton again with curl --proto '=https' --tlsv1.2 -fsSL "
+            "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh "
+            "(Windows PowerShell: irm "
+            "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex)",
+        )
+    ]

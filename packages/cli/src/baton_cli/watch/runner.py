@@ -10,7 +10,7 @@ starts over when ``baton watch add`` or ``remove`` changed the folders. With no 
 
 Without a console (``pythonw.exe``, which the Windows agent starts) the process has no stdout or stderr: its output
 goes to ``watch/agent.log`` in the data folder, the log the macOS agent writes too. The agent (``--agent``) ends as
-done when it cannot watch until something changes (another watcher runs, the extra is missing), so the system does
+done when it cannot watch until something changes (another watcher runs, watchfiles is missing), so the system does
 not start it again every 30 seconds.
 """
 
@@ -26,6 +26,7 @@ from typing import Any, TextIO
 
 from baton_cli.context import DONE, CommandError, Context
 from baton_cli.hook.files import FileLock, ensure_private_dir, read_json, write_json
+from baton_cli.installation import INSTALL_AGAIN
 from baton_cli.watch import folders as mapping
 from baton_cli.watch.agent import AGENT_LOG
 from baton_cli.watch.evidence import Evidence
@@ -36,8 +37,8 @@ from baton_cli.watch.observe import Observer
 from baton_cli.watch.wire import STATUS_FILE, Sender
 
 WATCH_EXTRA = (
-    "baton watch needs its extra, which adds watchfiles: uv tool install 'firefly-baton-cli[watch]' (or pipx install "
-    "'firefly-baton-cli[watch]'), then run the command again"
+    f"baton watch needs watchfiles, which every install of the release includes: {INSTALL_AGAIN}, then run the "
+    "command again"
 )
 ALREADY_RUNNING = "baton watch already runs on this device: baton watch status shows it"
 TICK_SECONDS = 1.0

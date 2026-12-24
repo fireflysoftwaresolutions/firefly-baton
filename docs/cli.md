@@ -4636,8 +4636,9 @@ watch in the foreground until Ctrl-C; the agent baton watch install registers ru
 The agent's output is in watch/agent.log in baton's data folder on macOS and on Windows, where it runs
 without a console; on Linux, journalctl --user -u baton-watch shows it. The agent stops, and the system
 does not start it again, when it cannot watch until you act: another baton watch already runs on this
-device (baton watch status shows it), or the watch extra is missing. Stop the other one or install the
-extra, then run baton watch install, which starts the agent again; it also starts at your next sign-in.
+device (baton watch status shows it), or its watchfiles is missing. Stop the other one or install baton
+again with the install script, then run baton watch install, which starts the agent again; it also starts
+at your next sign-in.
 
 Links are never followed: symbolic links, Windows junctions and WSL links. What a link leads to is not
 recorded, and a file or folder that a link takes the place of is recorded as deleted.
