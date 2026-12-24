@@ -384,6 +384,10 @@ class Execution(Protocol):
         """The kind of work of each step that has one."""
         ...
 
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """The run of each of these steps that exists, in one read (``Result.run``)."""
+        ...
+
     async def planned(
         self,
         principal: Principal,

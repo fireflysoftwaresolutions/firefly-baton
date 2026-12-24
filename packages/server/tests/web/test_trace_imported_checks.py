@@ -13,7 +13,7 @@ from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.access import LedgerAccess
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.findings import FindingService
-from baton_server.ledger.application.ports import ImportedChecks
+from baton_server.ledger.application.ports import Execution, ImportedChecks
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
 from baton_server.portfolio.application.api import PortfolioApi
@@ -64,6 +64,7 @@ async def served(imported: ImportedChecks | None) -> AsyncIterator[Web]:
         references.person(member, name)
     overrides = {
         ResultService: harness.service,
+        Execution: harness.execution,
         TraceService: trace_of(harness, imported),
         AccountingService: harness.accounting,
         FindingService: harness.finding_service,

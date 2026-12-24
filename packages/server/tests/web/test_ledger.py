@@ -33,6 +33,7 @@ from baton_server.ledger.application.handlers import (
     RejectResultHandler,
     WalkTraceHandler,
 )
+from baton_server.ledger.application.ports import Execution
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -46,8 +47,10 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     BEN,
     BENS_SESSION,
     CARA,
+    OTHER_SHA,
     OUTSIDER,
     SHA,
+    STEP,
     Harness,
     principal,
 )
@@ -101,6 +104,7 @@ async def web() -> AsyncIterator[Web]:
         references.person(member, name)
     overrides = {
         ResultService: harness.service,
+        Execution: harness.execution,
         TraceService: harness.trace,
         AccountingService: harness.accounting,
         FindingService: harness.finding_service,
@@ -130,6 +134,25 @@ def test_a_commit_result_answers_201_observed_with_its_producers_attribution(web
     assert created["attribution"]["trust"] == "git_hook"
     assert created["attribution"]["session"]["id"] == encode("ses", ANAS_SESSION)
     assert created["unattributed"] is False
+
+
+def test_a_result_of_a_run_step_names_its_run_and_a_result_of_no_step_names_none(web: Web) -> None:
+    """``Result.run``: the run of the step a result names, in getResult and in a page alike; null without a step."""
+    run = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e9000000aa")
+    web.harness.execution.runs[run] = frozenset({STEP})
+    stepped = answer(record(web, step=encode("stp", STEP)), "recordResult", 201)
+    plain = answer(
+        record(web, details={"repository": encode("src", web.harness.repository), "sha": OTHER_SHA}),
+        "recordResult",
+        201,
+    )
+    read = answer(web.client.get(f"/v1/results/{stepped['id']}", headers=bearer("ana")), "getResult", 200)
+    listed = answer(web.client.get("/v1/results", headers=bearer("ana")), "listResults", 200)
+    assert (stepped.get("run"), read.get("run")) == (encode("run", run), encode("run", run))
+    assert {found["id"]: found.get("run", "absent") for found in listed["items"]} == {
+        stepped["id"]: encode("run", run),
+        plain["id"]: None,
+    }
 
 
 def test_the_same_key_replays_the_first_result(web: Web) -> None:

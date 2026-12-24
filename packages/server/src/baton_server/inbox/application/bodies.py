@@ -16,7 +16,14 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import decode, encode
-from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, RequestSubjects, StepMarks
+from baton_server.inbox.application.ports import (
+    Directory,
+    PersonLoad,
+    RequesterLoads,
+    RequestSubjects,
+    StepMarks,
+    StepRuns,
+)
 from baton_server.inbox.application.services import REASON_LIMIT, InboxItemView, RequestView
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import TEXT_LIMIT, DeciderBasis, Request, TakeFor
@@ -52,12 +59,25 @@ class InboxBodies:
         loads: RequesterLoads | None = None,
         marks: StepMarks | None = None,
         subjects: RequestSubjects | None = None,
+        runs: StepRuns | None = None,
     ) -> None:
+        """``runs`` names each step approval request's run (``Request.run``); a page of such requests needs it."""
         self._references = references
         self._directory = directory
         self._loads = loads
         self._marks = marks
         self._subjects = subjects
+        self._runs = runs
+
+    async def _step_runs(self, org_id: uuid.UUID, requests: Sequence[Request]) -> dict[uuid.UUID, uuid.UUID]:
+        """Each step approval request's run, in one read for the page: request id to run id."""
+        steps = {request.id: step for request in requests if (step := _approved_step(request)) is not None}
+        if not steps:
+            return {}
+        if self._runs is None:
+            raise RuntimeError("the inbox was built without the runs of run steps")
+        runs = await self._runs.step_runs(org_id, set(steps.values()))
+        return {request_id: runs[step] for request_id, step in steps.items() if step in runs}
 
     async def request(self, view: RequestView, reader: Principal | None = None) -> Body:
         return (await self.requests(view.request.org_id, [view], reader))[0]
@@ -80,6 +100,7 @@ class InboxBodies:
             agents=[r.to.agent_id for r in requests if r.to.agent_id is not None],
         )
         teams = await self._directory.team_names(org_id, {r.to.team_id for r in requests if r.to.team_id})
+        runs = await self._step_runs(org_id, requests)
         bodies: list[Body] = []
         for request in requests:
             team = request.to.team_id
@@ -89,6 +110,7 @@ class InboxBodies:
                     "kind": request.kind.value,
                     "project": _id("prj", request.project_id),
                     "subject": request.subject_ref,
+                    "run": _id("run", runs.get(request.id)),
                     "from": book.attribution(request.sender, request.created_at),
                     "to": {
                         "member": book.member(request.to.member_id),
@@ -182,6 +204,11 @@ class InboxBodies:
 REQUEST = "request"
 REQUEST_PREFIX = "req_"
 STEP_SUBJECT = "step:"
+
+
+def _approved_step(request: Request) -> uuid.UUID | None:
+    """The run step a step approval request is about; None for every other request."""
+    return _step_of(request.subject_ref) if request.is_step_approval else None
 
 
 def _step_of(subject: str | None) -> uuid.UUID | None:

@@ -160,6 +160,9 @@ class ExecutionGateway(Execution):
     async def kinds_of_work(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return await self._execution.get().kinds_of_work(org_id, step_ids)
 
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return await self._execution.get().step_runs(org_id, step_ids)
+
     async def planned(
         self,
         principal: Principal,

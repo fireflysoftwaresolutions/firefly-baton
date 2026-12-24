@@ -1,6 +1,7 @@
 """The inbox's ports bound to the contexts that answer them: identity answers ``Directory`` as it is, the ledger
 records a run step's approval (``StepLedger``) and answers the marks of steps (``StepMarks``), looked up when first
-used because the ledger reads the inbox's neighbours, and the work context counts a requester's load with identity's
+used because the ledger reads the inbox's neighbours, the execution context answers each step's run (``StepRuns``),
+looked up when first used because it builds on the inbox, and the work context counts a requester's load with identity's
 capacity (``RequesterLoads``), looked up when first used because the work context builds on the inbox.
 ``StepApprovalFacts`` is answered by the execution context's playbook runs, which bind it."""
 
@@ -12,8 +13,16 @@ from typing import Any
 
 from pyfly.container import Provider, bean, component, configuration
 
+from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
-from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, StepLedger, StepMarks
+from baton_server.inbox.application.ports import (
+    Directory,
+    PersonLoad,
+    RequesterLoads,
+    StepLedger,
+    StepMarks,
+    StepRuns,
+)
 from baton_server.ledger.application.api import EvidenceKind, LedgerApi, Verdict
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.api import WorkApi
@@ -56,6 +65,18 @@ class LedgerStepMarks(StepMarks):
         self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
     ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
         return await self._ledger.get().steps_marks(org_id, steps)
+
+
+@component
+class ExecutionStepRuns(StepRuns):
+    """Each step's run from the execution context, looked up when first used because the execution context builds on
+    the inbox."""
+
+    def __init__(self, execution: Provider[ExecutionApi]) -> None:
+        self._execution = execution
+
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return await self._execution.get().step_runs(org_id, step_ids)
 
 
 @component

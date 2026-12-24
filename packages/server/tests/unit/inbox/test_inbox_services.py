@@ -168,7 +168,8 @@ class Harness:
         self.references = FakeReferences()
         for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
             self.references.person(member, name)
-        self.api = InboxApi(self.service, self.steps, self.takes, InboxBodies(self.references, self.directory))
+        self.bodies = InboxBodies(self.references, self.directory, runs=self.facts)
+        self.api = InboxApi(self.service, self.steps, self.takes, self.bodies)
         self.project = uuid.UUID(int=0)
 
     async def setup(self, visibility: str = "organization") -> None:

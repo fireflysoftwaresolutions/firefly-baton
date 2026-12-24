@@ -255,6 +255,10 @@ class StepFacts:
     async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
         return self.steps.get(step_id)
 
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """The runs of the steps the test set facts for: the inbox's ``StepRuns``."""
+        return {step: self.steps[step].run_id for step in step_ids if step in self.steps}
+
 
 class StepLedger:
     """The ledger's step approvals: a producer of the step answers 409 self-approval, as ``LedgerApi`` does."""

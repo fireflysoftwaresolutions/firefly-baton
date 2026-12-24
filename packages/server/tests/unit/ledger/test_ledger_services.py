@@ -220,7 +220,7 @@ class Harness:
             self.intervals,
             self.graph,
             self.clock,
-            LedgerBodies(FakeReferences()),
+            LedgerBodies(FakeReferences(), self.execution),
             approvals=self.approvals,
             references=FakeReferences(),
         )
@@ -770,7 +770,7 @@ async def test_each_session_event_extends_its_interval_or_starts_the_next(harnes
 
 
 async def test_a_command_handler_runs_its_service_in_one_unit_that_a_refusal_rolls_back(harness: Harness) -> None:
-    bodies = LedgerBodies(FakeReferences())
+    bodies = LedgerBodies(FakeReferences(), harness.execution)
     record = RecordResultHandler(harness.service, bodies)
     command = RecordResult(
         principal(ANA, session=ANAS_SESSION, trust=TrustLevel.GIT_HOOK),

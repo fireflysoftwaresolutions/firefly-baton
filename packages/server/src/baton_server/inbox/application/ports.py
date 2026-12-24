@@ -82,6 +82,15 @@ class RequestSubjects(Protocol):
         ...
 
 
+class StepRuns(Protocol):
+    """The run of each run step, from the execution context: a step approval request names its step's run
+    (``Request.run``)."""
+
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """The run of each of these steps that exists, in one read; unknown steps are absent."""
+        ...
+
+
 class StepMarks(Protocol):
     """``Step.marks`` of run steps, as the ledger computes them when read (R37.9, R44.4, R44.5)."""
 

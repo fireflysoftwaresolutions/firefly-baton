@@ -26,7 +26,14 @@ from baton_server.inbox.application.handlers import (
     WithdrawRequestHandler,
 )
 from baton_server.inbox.application.ports import Directory as DirectoryPort
-from baton_server.inbox.application.ports import PersonLoad, RequesterLoads, RequestSubject, RequestSubjects, StepMarks
+from baton_server.inbox.application.ports import (
+    PersonLoad,
+    RequesterLoads,
+    RequestSubject,
+    RequestSubjects,
+    StepMarks,
+    StepRuns,
+)
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
@@ -35,8 +42,17 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.references import References
 from baton_server.shared.web.as_of import StateReads
-from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, TEAM, Harness
-from packages.server.tests.unit.inbox.test_step_approvals import STEP, state
+from packages.server.tests.unit.inbox.test_inbox_services import (
+    ANA,
+    BEN,
+    BENS_AGENT,
+    CARL,
+    ORG,
+    TEAM,
+    Harness,
+    principal,
+)
+from packages.server.tests.unit.inbox.test_step_approvals import RUN, STEP, SUBJECT, state
 from packages.server.tests.unit.work.fakes import MemoryPositions
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
@@ -113,6 +129,18 @@ class FakeStepMarks(StepMarks):
         return {step: self.found.get(step, []) for step in steps}
 
 
+class FakeStepRuns(StepRuns):
+    """The execution context's run of each step, with each batch the inbox asked for."""
+
+    def __init__(self) -> None:
+        self.found: dict[uuid.UUID, uuid.UUID] = {}
+        self.asked: list[set[uuid.UUID]] = []
+
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        self.asked.append(set(step_ids))
+        return {step: self.found[step] for step in step_ids if step in self.found}
+
+
 class HarnessSubjects(RequestSubjects):
     """The subjects of the harness's stored requests, as the SQL repository reads them in one query."""
 
@@ -137,6 +165,7 @@ class Web:
     references: FakeReferences
     loads: FakeLoads
     marks: FakeStepMarks
+    runs: FakeStepRuns
 
 
 @pytest.fixture
@@ -149,9 +178,11 @@ async def web() -> AsyncIterator[Web]:
     references.agents[BENS_AGENT] = "claude-code"
     loads = FakeLoads()
     marks = FakeStepMarks()
+    runs = FakeStepRuns()
     overrides = {
         RequesterLoads: loads,
         StepMarks: marks,
+        StepRuns: runs,
         RequestSubjects: HarnessSubjects(harness),
         InboxService: harness.service,
         StepApprovalService: harness.steps,
@@ -161,7 +192,7 @@ async def web() -> AsyncIterator[Web]:
         StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
-        yield Web(client, harness, references, loads, marks)
+        yield Web(client, harness, references, loads, marks, runs)
 
 
 def ask(web: Web, who: str = "ana", key: str | None = None, **body: object) -> TestResponse:
@@ -352,6 +383,35 @@ async def test_a_step_approval_request_is_approved_from_the_console_and_refused_
         None,
     )
     assert approved["from"]["trust"] == "system"
+
+
+async def test_a_step_approval_request_names_its_steps_run_and_another_request_names_none(web: Web) -> None:
+    """``Request.run``: the run of a step approval request's step, in getRequest and in a page alike, read once per
+    page; null for every other request, a take request for the same step included."""
+    web.harness.facts.steps[STEP] = state(web.harness)
+    web.harness.ledger.producers[STEP] = {BEN}
+    web.runs.found[STEP] = RUN
+    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    question = answer(ask(web, who="ben", to_member=encode("mbr", ANA)), "createRequest", 201)
+    take = await web.harness.api.open_take(
+        principal(BEN),
+        unit=SUBJECT,
+        title="Review and approve",
+        project_id=web.harness.project,
+        decider=Decider(ANA, DeciderBasis.PLAN_OWNER),
+        take_for=TakeFor.PERSON,
+        note="I read the sources",
+    )
+    path = f"/v1/requests/{encode('req', request_id)}"
+    read = answer(web.client.get(path, headers=bearer("ana")), "getRequest", 200)
+    listed = answer(web.client.get("/v1/requests?direction=received", headers=bearer("ana")), "listRequests", 200)
+    assert (read.get("run"), question.get("run", "absent")) == (encode("run", RUN), None)
+    assert {found["id"]: found.get("run", "absent") for found in listed["items"]} == {
+        encode("req", request_id): encode("run", RUN),
+        question["id"]: None,
+        encode("req", take.id): None,
+    }
+    assert web.runs.asked == [{STEP}, {STEP}]
 
 
 async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:

@@ -15,6 +15,7 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.ledger.application.ports import Execution
 from baton_server.ledger.application.views import (
     ApprovalView,
     CheckView,
@@ -183,15 +184,23 @@ def _authors(views: Iterable[ResultView]) -> list[uuid.UUID]:
 
 @service
 class LedgerBodies:
-    def __init__(self, references: References) -> None:
+    def __init__(self, references: References, execution: Execution) -> None:
+        """``execution`` answers the run of each result's step (``Result.run``), once per answer."""
         self._references = references
+        self._execution = execution
+
+    async def _runs(self, org_id: uuid.UUID, views: Iterable[ResultView]) -> Mapping[uuid.UUID, uuid.UUID]:
+        steps = {view.result.step_id for view in views if view.result.step_id is not None}
+        return await self._execution.step_runs(org_id, steps) if steps else {}
 
     async def results(self, org_id: uuid.UUID, views: Sequence[ResultView]) -> list[Body]:
         book = await self._references.book(org_id, attributions=_attributions(views), members=_authors(views))
-        return [self._result(view, book) for view in views]
+        runs = await self._runs(org_id, views)
+        return [self._result(view, book, runs) for view in views]
 
-    def _result(self, view: ResultView, book: ReferenceBook) -> Body:
+    def _result(self, view: ResultView, book: ReferenceBook, runs: Mapping[uuid.UUID, uuid.UUID]) -> Body:
         result = view.result
+        run = runs.get(result.step_id) if result.step_id is not None else None
         return {
             "id": encode("res", result.id),
             "kind": result.kind.value,
@@ -202,6 +211,7 @@ class LedgerBodies:
             "project": _id("prj", result.project_id),
             "activity": _id("act", result.activity_id),
             "step": _id("stp", result.step_id),
+            "run": _id("run", run),
             "item": view.item_human_id,
             "attribution": book.attribution(result.producer, result.recorded_at)
             if result.producer is not None
@@ -225,13 +235,14 @@ class LedgerBodies:
             attributions=_attributions([v.result for v in views]),
             members=[*_authors([v.result for v in views]), *(a for a in authors if a)],
         )
+        runs = await self._runs(org_id, [v.result for v in views])
         bodies: list[Body] = []
         for view in views:
             finding = view.finding
             statement = _authored(finding.statement, book, STATEMENT_LIMIT)
             bodies.append(
                 {
-                    "result": self._result(view.result, book),
+                    "result": self._result(view.result, book, runs),
                     "statement": statement or {"text": "", "author": None},
                     "confidence": finding.confidence.value if finding.confidence is not None else None,
                     "topic": finding.topic,

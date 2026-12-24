@@ -422,6 +422,9 @@ class FakeExecution:
     async def kinds_of_work(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {s: self.kinds[s] for s in step_ids if s in self.kinds}
 
+    async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return {step: run for run, steps in self.runs.items() for step in steps if step in step_ids}
+
     async def planned(
         self,
         principal: Principal,

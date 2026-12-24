@@ -11,7 +11,6 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.inbox.application.bodies import InboxBodies
 from baton_server.inbox.application.commands import AnswerRequest
 from baton_server.inbox.application.handlers import AnswerRequestHandler
 from baton_server.inbox.application.ports import StepApprovalState
@@ -217,9 +216,7 @@ async def test_an_answer_from_the_approvers_chat_session_records_that_session_on
     """The answering session reaches the ledger, which records it as the approval's ``approver_session_id`` (the MCP
     tool knows the session from its ``session`` argument; the token names none at ``/mcp``)."""
     asked = await opened(harness)
-    handler = AnswerRequestHandler(
-        harness.service, harness.steps, harness.takes, InboxBodies(harness.references, harness.directory)
-    )
+    handler = AnswerRequestHandler(harness.service, harness.steps, harness.takes, harness.bodies)
     command = AnswerRequest(
         chat(ANA, agent=BENS_AGENT),
         asked.id,
