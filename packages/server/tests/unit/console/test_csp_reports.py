@@ -20,7 +20,7 @@ from baton_server.configuration import BatonProperties
 from baton_server.integration.console import reports
 from baton_server.integration.console.reports import CspReportFilter
 
-SECRET_PAGE = "https://baton.example/p/acme/payroll?token=s3cr3t"
+SECRET_PAGE = "https://baton.example/p/acme/payroll?token=s3cr3t"  # noqa: S105 - a page address a log must never show
 REPORT = {
     "csp-report": {
         "document-uri": SECRET_PAGE,
@@ -103,7 +103,9 @@ async def test_a_report_is_taken_and_only_its_reduced_fields_are_logged(logged: 
         )
     ]
     written = json.dumps(logged.lines)
-    assert "s3cr3t" not in written and "salary" not in written and "original" not in written
+    assert "s3cr3t" not in written
+    assert "salary" not in written
+    assert "original" not in written
     assert counted.taken == [("style-src-attr", "report")]
 
 
