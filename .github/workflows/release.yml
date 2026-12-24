@@ -134,7 +134,7 @@ jobs:
           --exclude __pycache__ --project-root packages/server/migrations/versions packages/server/migrations/versions
 
   python:
-    name: Python distributions (build, check, install)
+    name: Python distributions, requirements file and install scripts (build, check)
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') # with the verify job's gate, the release stays out of `dev ci --run`
     runs-on: ubuntu-latest
