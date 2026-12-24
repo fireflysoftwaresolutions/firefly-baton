@@ -30,6 +30,7 @@ from baton_server.execution.application.ports import (
     ProjectName,
     ProjectResolver,
     RunItems,
+    RunWork,
     SessionProject,
     SourceRef,
     TakeGateway,
@@ -454,6 +455,25 @@ class WorkRunItems(RunItems):
 
     async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
         return await self._work.get().run_items(principal, item_ids) if item_ids else {}
+
+
+@component
+class WorkRunWork(RunWork):
+    """The item a playbook start creates and the plan it joins, through work (``WorkApi``). Lazy: work reads
+    execution."""
+
+    def __init__(self, work: Provider[WorkApi]) -> None:
+        self._work = work
+
+    async def create_item(
+        self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None
+    ) -> uuid.UUID:
+        return await self._work.get().create_run_item(
+            principal, project_id=project_id, item_type=item_type, title=title, plan=plan
+        )
+
+    async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:
+        return await self._work.get().admit_run(principal, plan, project_id)
 
 
 @component

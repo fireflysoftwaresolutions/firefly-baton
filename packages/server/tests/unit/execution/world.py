@@ -194,6 +194,7 @@ class World:
             self.inbox,
             journal,
             self.clock,
+            run_work=self.items,
             checkpoints=Checkpoints(self.state),
             step_runs=Runs(self.state),
         )

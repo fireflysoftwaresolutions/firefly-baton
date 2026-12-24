@@ -161,6 +161,45 @@ async def test_a_session_starts_one_live_run() -> None:
     await refused(ProblemType.TRANSITION_NOT_ALLOWED, started(world, principal=principal))
 
 
+async def test_a_start_with_a_title_creates_the_item_the_run_serves_from_the_playbooks_item_type() -> None:
+    world = World()
+    _, run = await started(world, title="EU heat pumps")
+    (created,) = world.items.created
+    assert created == ("research", "EU heat pumps", PROJECT.project_id, None)
+    assert run.item_id == world.items.by_human[world.items.created_ids[0]]
+    assert run.goal.text == "EU heat pumps"
+    (entry,) = journal(world, "run.started")
+    assert entry["item"] == str(run.item_id)
+
+
+async def test_a_start_in_a_plan_joins_the_plan_and_a_new_item_joins_it_too() -> None:
+    world = World()
+    plan = world.items.plan("P-ii8hy6i0cnzb")
+    _, run = await started(world, plan="P-ii8hy6i0cnzb")
+    assert (run.plan_id, run.item_id, world.items.created) == (plan, None, [])
+    (entry,) = journal(world, "run.started")
+    assert entry["plan"] == str(plan)
+    _, titled = await started(
+        world, principal=await session_of(world, "host-2"), title="EU heat pumps", plan="P-ii8hy6i0cnzb"
+    )
+    assert titled.plan_id == plan
+    assert world.items.created == [("research", "EU heat pumps", PROJECT.project_id, "P-ii8hy6i0cnzb")]
+
+
+async def test_a_start_refuses_a_plan_beside_an_existing_item_and_a_title_without_an_item_type() -> None:
+    world = World()
+    world.items.plan("P-ii8hy6i0cnzb")
+    world.items.add("RS-ihu5cyodam75", PROJECT.project_id)
+    for name, changes, pointer in (
+        ("market-research", {"item": "RS-ihu5cyodam75", "plan": "P-ii8hy6i0cnzb"}, "/plan"),
+        ("single-step", {"title": "Answer the auditor's letter"}, "/title"),
+    ):
+        with pytest.raises(ValidationFailed) as invalid:
+            await started(world, name, **changes)
+        assert [error["pointer"] for error in invalid.value.extensions["errors"]] == [pointer]
+    assert (world.items.created, journal(world, "run.started")) == ([], [])
+
+
 async def test_a_step_starts_once_its_entry_criteria_hold() -> None:
     world = World()
     principal, run = await started(world)

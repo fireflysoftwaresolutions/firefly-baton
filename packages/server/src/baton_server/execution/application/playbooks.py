@@ -30,6 +30,7 @@ from baton_server.execution.application.ports import (
     PlaybookRegistry,
     ProjectResolver,
     RunRepository,
+    RunWork,
     SessionStepRuns,
     SessionStepStops,
 )
@@ -118,10 +119,12 @@ class PlaybookRuns:
         inbox: InboxGateway,
         journal: Journal,
         clock: DatabaseClock,
+        run_work: RunWork,
         checkpoints: CheckpointRepository | None = None,
         step_runs: SessionStepRuns | None = None,
     ) -> None:
         self._step_runs = step_runs
+        self._run_work = run_work
         self._runs = runs
         self._sessions = sessions
         self._run_rows = run_rows
@@ -158,7 +161,9 @@ class PlaybookRuns:
         at most one live run per session, every step routed (R45.2). From a session of another project than the
         run's, 409 ``run-in-another-project`` once the caller proved it sees the project, before anything is stored:
         no step of that run could start from its own session (D646). The console's sign-in session works in no
-        project, so the console starts a run in any project it contributes to (D654)."""
+        project, so the console starts a run in any project it contributes to (D654). Without ``item``, ``title``
+        creates the item the run serves from the playbook's item type, and ``plan`` starts the run, and that new
+        item, in the plan; a run of an existing item takes no ``plan``."""
         session_id = start.session_id or principal.session_id
         if session_id is None:
             raise ValidationFailed(
@@ -175,18 +180,20 @@ class PlaybookRuns:
                 "This session already has a live run; end or carry it first.",
                 extensions={"allowed_transitions": ["end", "carry"]},
             )
-        if start.plan is not None:
+        if start.plan is not None and start.item is not None:
             raise ValidationFailed(
-                "A playbook run joins a plan through the plan's work; start it without plan.",
-                errors=[("/plan", "not taken at the start")],
-            )
-        if start.title is not None and start.item is None:
-            raise ValidationFailed(
-                "Create the work item first and name it in item.", errors=[("/title", "the item is not created here")]
+                "A run of an existing item starts without plan; add the item to the plan instead.",
+                errors=[("/plan", "for a run without an item")],
             )
         procedure = await self._registry.to_start(
             principal.org_id, namespace=start.namespace, name=start.name, version=start.version
         )
+        new_item_type = procedure.item_type if start.item is None and start.title is not None else None
+        if start.item is None and start.title is not None and new_item_type is None:
+            raise ValidationFailed(
+                "This playbook serves any kind of item: create the item first and name it in item.",
+                errors=[("/title", "the playbook names no item type")],
+            )
         for key in start.assignments:
             if procedure.step(key) is None:
                 raise ValidationFailed(
@@ -194,6 +201,9 @@ class PlaybookRuns:
                 )
         item_id = await self._item_id(principal, start.item)
         inputs = await self._inputs(principal, procedure, start.inputs)
+        plan_id = (
+            await self._run_work.admit_run(principal, start.plan, start.project_id) if start.plan is not None else None
+        )
         steps = procedure.plan(skip=start.skip)
         now = await self._clock.now()
         goal = await self._journal.store_text(
@@ -220,6 +230,10 @@ class PlaybookRuns:
         calibration = await self._runs.calibration(
             principal, project_id=start.project_id, kind_of_work=procedure.name or None, estimate=None
         )
+        if new_item_type is not None and start.title is not None:
+            item_id = await self._run_work.create_item(
+                principal, project_id=start.project_id, item_type=new_item_type, title=start.title, plan=start.plan
+            )
         run, events = ProgressRun.start(
             org_id=principal.org_id,
             run_id=draft.id,
@@ -233,7 +247,12 @@ class PlaybookRuns:
             steps=steps,
             calibration_ratio=calibration.median_ratio,
             playbook=PinnedProcedure(
-                procedure.ref, procedure.digest, item_id=item_id, inputs=inputs, unassigned_steps=tuple(unassigned)
+                procedure.ref,
+                procedure.digest,
+                item_id=item_id,
+                plan_id=plan_id,
+                inputs=inputs,
+                unassigned_steps=tuple(unassigned),
             ),
         )
         events += await self._skip_at_start(principal, run, start)

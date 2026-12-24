@@ -135,6 +135,20 @@ async def test_only_the_owner_a_maintainer_or_an_admin_changes_a_plans_work_and_
     assert [unit.item.item.human_id for unit in added.units.items if unit.item] == [item]
 
 
+async def test_a_new_run_joins_a_plan_of_its_own_project_by_the_owner_a_maintainer_or_an_admin(plans: Plans) -> None:
+    plan = await plans.plan(by=ANA)
+    stored = await plans.harness.plans.get_by_human_id(ORG, plan)
+    assert stored is not None
+    project = plans.harness.project
+    assert await plans.work.admit_run(principal(ANA), plan, project) == stored.id
+    with pytest.raises(Forbidden):
+        await plans.work.admit_run(principal(BEN), plan, project)
+    for ref, scope in ((plan, uuid.UUID(int=7)), ("P-ii8hy6i0cnzb", project)):
+        with pytest.raises(ValidationFailed) as refused:
+            await plans.work.admit_run(principal(ANA), ref, scope)
+        assert refused.value.extensions["errors"] == [{"pointer": "/plan", "message": "unknown plan"}]
+
+
 async def test_settings_have_their_own_version_and_keep_the_body_and_its_approval(plans: Plans) -> None:
     plan_ref = await plans.plan(by=ANA)
     before = (await plans.service.plan(principal(ANA), plan_ref)).plan

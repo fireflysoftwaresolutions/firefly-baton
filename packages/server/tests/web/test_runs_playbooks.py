@@ -81,6 +81,15 @@ def test_a_playbook_starts_as_a_run_pinned_to_its_version(client: PyFlyTestClien
     assert run["unassigned_steps"] == ["plan-sources", "collect", "screen", "extract", "fact-check", "synthesize"]
 
 
+def test_a_start_with_a_title_and_a_plan_serves_a_new_item_in_that_plan(client: PyFlyTestClient, world: Slice) -> None:
+    world.items.plan("P-ii8hy6i0cnzb")
+    body = {"title": "EU heat pumps", "plan": "P-ii8hy6i0cnzb"}
+    run = answer(start(client, session_of(client), **body), "startPlaybookRun", 201)
+    assert run["goal"]["text"] == "EU heat pumps"
+    assert run["item"] == world.items.created_ids[0]
+    assert world.items.created == [("research", "EU heat pumps", PROJECT, "P-ii8hy6i0cnzb")]
+
+
 def test_a_start_answers_the_contracts_problems(client: PyFlyTestClient) -> None:
     session = session_of(client)
     unknown = client.post(

@@ -8,6 +8,7 @@ question) is the requester's own and needs a maintainer's approval to close.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -17,7 +18,7 @@ from baton_protocol.ids import encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import HOSTILE, MODERN, connected, http, problem, text_of
-from packages.server.tests.mcp.test_who_does_what import join_team
+from packages.server.tests.mcp.test_who_does_what import join_team, new_plan
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -203,6 +204,40 @@ async def test_another_persons_agent_neither_checkpoints_resumes_nor_reassigns_t
 
 def step_of(run: dict[str, Any], key: str) -> dict[str, Any]:
     return next(step for step in run["steps"] if step["definition_key"] == key)
+
+
+async def test_a_start_with_a_title_in_a_plan_creates_the_study_in_the_plan_and_its_steps_follow_it(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The CLI's own example: ``baton playbook start market-research --title … --plan P-…`` (startPlaybookRun)."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    plan = await new_plan(application, token, organization, "EU phone study")
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        async with http(token) as rest:
+            started = await rest.post(
+                f"{application.url}/v1/playbooks/baton/market-research:start",
+                json={
+                    "project": encode("prj", organization.project_id),
+                    "session": session,
+                    "title": "EU refurbished phones",
+                    "plan": plan,
+                    "inputs": {"question": QUESTION},
+                },
+                headers={"Idempotency-Key": uuid.uuid4().hex},
+            )
+        work = body(await client.call_tool("baton_plan_work", {"plan": plan}))
+    assert started.status_code == 201, started.text
+    run = started.json()
+    assert run["item"] is not None
+    units = [(unit["kind"], unit["title"]) for unit in work["units"]]
+    assert units[:3] == [
+        ("item", "EU refurbished phones"),
+        ("step", "Frame the question"),
+        ("step", "Plan the sources"),
+    ]
+    assert len(units) == 1 + len(run["steps"])
 
 
 async def test_a_free_step_of_a_market_study_is_taken_for_the_person_through_baton_take(

@@ -997,6 +997,28 @@ class Items:
         self.by_human: dict[str, uuid.UUID] = {}
         self.projects: dict[uuid.UUID, uuid.UUID | None] = {}
         self.served: dict[uuid.UUID, RunItem] = {}
+        self.plans: dict[str, uuid.UUID] = {}
+        self.created: list[tuple[str, str, uuid.UUID, str | None]] = []
+        """Each item a playbook start created: its type, title, project and plan (``RunWork.create_item``)."""
+        self.created_ids: list[str] = []
+
+    def plan(self, human_id: str) -> uuid.UUID:
+        """A plan new runs may join (``RunWork.admit_run``); any other plan is unknown."""
+        self.plans[human_id] = uuid.uuid5(uuid.NAMESPACE_URL, f"plan:{human_id}")
+        return self.plans[human_id]
+
+    async def create_item(
+        self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None
+    ) -> uuid.UUID:
+        human_id = f"RS-ihu5cyodam{len(self.created):02d}"
+        self.created.append((item_type, title, project_id, plan))
+        self.created_ids.append(human_id)
+        return self.add(human_id, project_id)
+
+    async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:
+        if plan not in self.plans:
+            raise ValidationFailed("No such plan in this project.", errors=[("/plan", "unknown plan")])
+        return self.plans[plan]
 
     async def run_items(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunItem]:
         return {item_id: self.served[item_id] for item_id in item_ids if item_id in self.served}

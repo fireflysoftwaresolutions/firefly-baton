@@ -369,6 +369,18 @@ class PlanWorkService:
             )
         return await self.work(principal, ref, limit=None, cursor=None)
 
+    async def admit_run(self, principal: Principal, ref: str, project_id: uuid.UUID) -> uuid.UUID:
+        """The plan a new run of ``project_id`` starts in (``startPlaybookRun``'s ``plan``), by id: its owner, a
+        maintainer or an admin adds the run, as ``addPlanWork`` adds work. A plan of another scope answers as an
+        unknown one, 422 at ``/plan``, so the start tells nothing about plans outside the run's project; the rights
+        come before the plan's kind and state. The run's own ``run.started`` entry records the plan."""
+        plan = await self._d.plans.get_by_human_id(principal.org_id, ref)
+        if plan is None or project_id not in await self._projects_of(principal, plan):
+            raise ValidationFailed("No such plan in this project.", errors=[("/plan", "unknown plan")])
+        await self._require_manager(principal, plan, how=f"baton playbook start … --plan {plan.human_id}")
+        plan.require_work()
+        return plan.id
+
     async def remove_work(
         self, principal: Principal, ref: str, *, items: Sequence[str], runs: Sequence[uuid.UUID], reason: str | None
     ) -> PlanWorkView:

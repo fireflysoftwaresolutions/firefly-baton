@@ -27,6 +27,7 @@ from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.board import BoardFilters, BoardService
 from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.load import run_items, seen_by
+from baton_server.work.application.plan_work import PlanWorkService
 from baton_server.work.application.plans import ImportedPlan, PlanService
 from baton_server.work.application.ports import (
     ItemCounts,
@@ -40,7 +41,7 @@ from baton_server.work.application.ports import (
     WorkItemRepository,
     WorkLoad,
 )
-from baton_server.work.application.services import WorkService
+from baton_server.work.application.services import NewItem, WorkService
 from baton_server.work.application.views import ItemView
 from baton_server.work.domain.ids import new_human_id
 from baton_server.work.domain.imports import ImportedChange
@@ -181,6 +182,7 @@ class WorkApi:
         load: WorkLoad | None = None,
         board: BoardService | None = None,
         titles: ItemTitles | None = None,
+        plan_work: PlanWorkService | None = None,
     ) -> None:
         self.service = service
         self.plans = plans
@@ -192,6 +194,7 @@ class WorkApi:
         self._load = load
         self._board = board
         self._titles = titles
+        self._plan_work = plan_work
 
     # -- titles of items other records name (the live board's pending handoffs) ------------------------------------
 
@@ -279,6 +282,24 @@ class WorkApi:
         """The contract's ``WorkUnit`` bodies of these items, in their order, as the reader sees them."""
         roles = dict(await self._portfolio.roles(principal))
         return await self._bodies.units(principal.org_id, await self.service.views(principal, items, roles))
+
+    # -- the work of a playbook start (startPlaybookRun), in the start's unit -----------------------------------------
+
+    async def create_run_item(
+        self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None
+    ) -> uuid.UUID:
+        """The item a new playbook run serves, made as ``createItem`` makes an item of ``item_type`` titled
+        ``title`` in the project, in ``plan`` when given: its id."""
+        view = await self.service.create_item(
+            principal, NewItem(type=item_type, title=title, project_id=project_id, plan=plan)
+        )
+        return view.item.id
+
+    async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:
+        """The id of the plan ``plan`` (``P-…``) a new run of the project starts in (``PlanWorkService.admit_run``)."""
+        if self._plan_work is None:
+            raise RuntimeError("work was built without its plans' work")
+        return await self._plan_work.admit_run(principal, plan, project_id)
 
     # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
 

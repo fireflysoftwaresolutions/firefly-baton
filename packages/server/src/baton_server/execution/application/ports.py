@@ -697,6 +697,24 @@ class ItemDirectory(Protocol):
         ...
 
 
+class RunWork(Protocol):
+    """The work a playbook start creates and joins, in the start's unit (``WorkApi``): the item the run serves and
+    the plan it starts in."""
+
+    async def create_item(
+        self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None
+    ) -> uuid.UUID:
+        """A new item of ``item_type`` titled ``title`` in the project, in ``plan`` when given, made as
+        ``createItem`` makes one: its id."""
+        ...
+
+    async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:
+        """The id of the plan ``plan`` (``P-…``) a new run of the project starts in: its owner, a maintainer or an
+        admin adds it (an agent only to its own person's plan, 403 ``person-required``); 422 at ``/plan`` for a plan
+        that is unknown or of another scope, holds no work or was superseded."""
+        ...
+
+
 class RunItems(Protocol):
     """The items runs serve as a step's ``WorkUnit`` names them, for those the reader may see (``WorkApi.run_items``,
     R57.15, D580)."""
