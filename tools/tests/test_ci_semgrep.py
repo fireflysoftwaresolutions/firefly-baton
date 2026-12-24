@@ -62,4 +62,8 @@ def test_the_reviewed_revisions_scan_leaves_out_only_the_two_reviewed_sql_rules(
     assert _values(arguments, "--config") == ["p/default"]
     assert _values(arguments, "--project-root") == ["packages/server/migrations/versions"]
     assert set(_values(arguments, "--exclude-rule")) == REVIEWED_SQL_RULES
+    assert _values(arguments, "--jobs") == ["1"]
+    assert _values(arguments, "--timeout") == ["0"]
+    assert _values(arguments, "--exclude") == ["__pycache__"]
+    assert arguments[-1] == "packages/server/migrations/versions", "the step scans every reviewed revision"
     assert "--error" in arguments
