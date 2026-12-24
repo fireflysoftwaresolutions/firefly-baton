@@ -19,6 +19,11 @@ to reads. It takes the settings from, in order:
    id ``RequestContext.current().get("baton.request_id")``.
 
 A unit with neither sets nothing, so every tenant table reads zero rows.
+
+A boundary inside an open unit joins it without a ``BEGIN``, so it runs under the settings the unit began with,
+whatever is bound by then. The customizer keeps those settings on the unit (:class:`UnitSettings`, a synchronization
+pyfly registers on it), and :func:`refuse_crossing` makes ``bind_transaction_settings`` refuse settings for another
+organization or caller while a unit is open: commands do not nest across organizations.
 """
 
 from __future__ import annotations
@@ -30,11 +35,20 @@ from typing import Any
 
 from pyfly.container import component
 from pyfly.context.request_context import RequestContext
+from pyfly.data.transaction import (
+    IllegalTransactionStateError,
+    TransactionSynchronizationAdapter,
+    current_unit_of_work,
+)
 from pyfly.security import SecurityContextHolder
 from sqlalchemy import text
 
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.transactions import TransactionSettings, current_transaction_settings
+from baton_server.shared.kernel.transactions import (
+    TransactionSettings,
+    check_bindings_with,
+    current_transaction_settings,
+)
 
 ORG_ATTRIBUTE = "baton.org_id"
 MEMBER_ATTRIBUTE = "baton.member_id"
@@ -88,14 +102,41 @@ def unit_settings() -> TransactionSettings | None:
     return current_transaction_settings() or request_settings()
 
 
+class UnitSettings(TransactionSynchronizationAdapter):
+    """The settings a unit set right after ``BEGIN``, kept among the unit's synchronizations; it runs no callback."""
+
+    def __init__(self, settings: TransactionSettings) -> None:
+        self.settings = settings
+
+
+def refuse_crossing(settings: TransactionSettings) -> None:
+    """Refuse to bind ``settings`` while the calling task's open unit runs for another organization or caller.
+
+    A unit that began with no settings counts as none; the same organization and caller with another request id
+    may be bound (the unit keeps its own request id)."""
+    unit = current_unit_of_work()
+    if unit is None or unit.completed:
+        return
+    began = next((sync.settings for sync in unit.synchronizations if isinstance(sync, UnitSettings)), None)
+    if began is None or (began.org_id, began.member_id) != (settings.org_id, settings.member_id):
+        raise IllegalTransactionStateError(
+            "A unit of work for another organization or caller is open: commands do not nest across them"
+        )
+
+
+check_bindings_with(refuse_crossing)
+
+
 @component
 class TransactionSettingsCustomizer:
-    """Sets the unit's transaction settings right after ``BEGIN`` on a PostgreSQL datasource."""
+    """Sets the unit's transaction settings right after ``BEGIN`` on a PostgreSQL datasource, and keeps them on the
+    unit."""
 
-    async def after_begin(self, connection: Any, datasource: Any) -> None:
+    async def after_begin(self, connection: Any, datasource: Any) -> UnitSettings | None:
         settings = unit_settings()
         if settings is None:
-            return
+            return None
         if datasource.capabilities.dialect != "postgresql":
             raise RuntimeError("baton's transaction settings need PostgreSQL")
         await connection.execute(SET_SETTINGS, {**setting_values(settings), "txn": str(uuid7())})
+        return UnitSettings(settings)

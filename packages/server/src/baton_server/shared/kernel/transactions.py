@@ -49,12 +49,25 @@ class TransactionSettings:
 
 _bound: ContextVar[TransactionSettings | None] = ContextVar("baton_transaction_settings", default=None)
 
+_binding_checks: list[Callable[[TransactionSettings], None]] = []
+
+
+def check_bindings_with(check: Callable[[TransactionSettings], None]) -> None:
+    """Have ``check`` judge the settings of every later :func:`bind_transaction_settings` before they are bound; it
+    raises to refuse them. The persistence layer registers the one that refuses settings for another organization
+    or caller while a unit of work is open: a boundary inside that unit joins it and keeps the unit's settings."""
+    if check not in _binding_checks:
+        _binding_checks.append(check)
+
 
 @contextlib.contextmanager
 def bind_transaction_settings(settings: TransactionSettings) -> Iterator[None]:
     """Bind ``settings`` to the calling task (and the tasks it starts) for the block: every unit pyfly opens inside
     sets them after ``BEGIN``. For work with no authenticated request (jobs, the sweeper, the resolver calls that
-    authenticate a caller); an authenticated request's units take the caller from its security context."""
+    authenticate a caller); an authenticated request's units take the caller from its security context. Inside an
+    open unit only the unit's own organization and caller may be bound (commands do not nest across them)."""
+    for check in _binding_checks:
+        check(settings)
     token = _bound.set(settings)
     try:
         yield

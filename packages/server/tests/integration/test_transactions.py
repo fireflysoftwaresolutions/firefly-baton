@@ -36,7 +36,6 @@ from baton_server.shared.persistence.retryable import (
 )
 from baton_server.shared.persistence.statements import unit_session
 from baton_server.shared.persistence.synchronization import before_commit
-from baton_server.shared.persistence.unit_of_work import PostgresUnitOfWork
 from packages.server.tests.integration.units import in_unit, slice_of
 
 
@@ -331,16 +330,52 @@ async def test_a_nested_boundary_joins_the_open_unit(data: Any, organization: An
     assert mine == inner
 
 
+class AcrossOrganizations:
+    """A command whose work binds another organization's settings inside its own open unit."""
+
+    def __init__(self, other: TransactionSettings) -> None:
+        self._other = other
+
+    @transactional
+    async def inner(self) -> tuple[str, str, str]:
+        return await current_settings()
+
+    @retry_transient
+    @transactional
+    async def outer(self) -> tuple[str, str, str]:
+        with bind_transaction_settings(self._other):
+            return await self.inner()
+
+
 async def test_a_nested_run_for_another_organization_is_refused(
     data: Any, organization: Any, other_organization: Any
 ) -> None:
-    unit_of_work = PostgresUnitOfWork()
+    command = AcrossOrganizations(settings_for(other_organization))
+    with (
+        bind_transaction_settings(settings_for(organization)),
+        pytest.raises(IllegalTransactionStateError, match="another organization"),
+    ):
+        await command.outer()
 
-    async def outer() -> None:
-        await unit_of_work.run(settings_for(other_organization), current_settings)
 
-    with pytest.raises(IllegalTransactionStateError, match="another organization"):
-        await unit_of_work.run(settings_for(organization), outer)
+async def test_a_request_unit_refuses_another_organization_bound_inside_it(
+    data: Any, organization: Any, other_organization: Any
+) -> None:
+    attributes = {"baton.org_id": str(organization.id), "baton.member_id": str(organization.member_id)}
+    with request_of(attributes, "req-1"):
+        async with TransactionTemplate().transaction():
+            with (
+                pytest.raises(IllegalTransactionStateError, match="another organization"),
+                bind_transaction_settings(settings_for(other_organization)),
+            ):
+                pass
+
+
+async def test_a_nested_run_for_the_same_caller_joins_the_open_unit(data: Any, organization: Any) -> None:
+    command = AcrossOrganizations(settings_for(organization, "req-2"))
+    with bind_transaction_settings(settings_for(organization)):
+        seen = await command.outer()
+    assert seen == (str(organization.id), str(organization.member_id), "req-1")
 
 
 async def test_a_read_only_unit_refuses_writes_without_retrying(
