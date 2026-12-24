@@ -558,6 +558,7 @@ the dist-release step.
 | T | A setting redirects where the script downloads baton's files from, to a test server or an attacker's host | No such setting: the base URL and uv's are written into the script by the generator, `--url-base` of `tools/release_installers.py` takes `https://` or a loopback `http://` for a test only, and the release must ship the scripts written for the tag's `https` base with the committed `uv.json` (C-CI-13) | Release engineer | built (2af21e92): `release_installers.py --check` refuses a script for another base or another uv, and the `python` job of `release.yml` runs it, never with `--url-base` or `--uv-manifest` (1f291b90) (AB-84) |
 | E | `BATON_INSTALL_DIR` or `BATON_BIN_DIR` holds shell syntax (`"`, `$`, a backtick, a backslash, a newline) that the script writes into the line it adds to `~/.zshrc`, `~/.bashrc` or `~/.profile`, so it runs at every new shell | Refuse those characters in both settings with exit 2 (`;` too in the Windows `Path` entry) before anything is written (C-CI-13) | Release engineer | fixed (2af21e92): `install.sh` refuses `"`, `$`, a backtick, a backslash and a line break in both, `install.ps1` a semicolon, a double quote, a backtick and a line break; `test_a_setting_with_a_wrong_value_stops_it_with_exit_2` |
 | T, D | An upgrade leaves a half-installed CLI under the hooks, or writes over a `baton` that `uv tool` or pipx installed | Each version installs into its own folder `<root>/cli/<V>/`, and `current` switches to it (a rename, or a junction on Windows) only after its Python reports `<V>` and `baton --help` runs; a failure removes the new folder and keeps the current install (exit 5); a `baton` in `<bin>` the script did not write stops it before any change to `<bin>`, with the command that removes it (exit 6) | Release engineer | designed |
+| T, D | `BATON_INSTALL_DIR` names a folder that already holds other files, such as the home folder: the marker the script writes there makes the folder baton's, so a later `BATON_ACTION=uninstall` removes that folder's own `cli`, `uv` and `python` | The uninstall removes nothing from a folder that holds neither `cli/current` nor `.baton-install` (e696a0b2); the install stops with exit 2 and writes nothing when the root is a folder that is not empty and holds neither (ff50646a). The check follows a symbolic link or junction to the folder it names and counts hidden entries and dangling links; a root that is a file or a dangling link gets no write either (`cannot write`, exit 2) (C-CI-13) | Release engineer | fixed (ff50646a), reviewed by the Security engineer: `test_install_into_a_folder_with_other_files_stops_with_exit_2_and_writes_nothing` (the person's own `cli`, `uv` and `python`; one hidden file), `test_install_into_an_empty_folder_installs`, `test_running_the_command_again_after_a_failed_first_install_installs`, 5 of 5 mutants caught; open (Low, accepted): see [the review](#install-root-guard-reviewed-2026-12-24) |
 | S | A squatter's package is installed by name (E19) | The paste command is the only documented install; the script refuses a foreign `baton`; `baton doctor` fails a baton CLI whose `direct_url.json` names no file of the release (C-DX-24) | DevEx | built: `baton_cli.installation` (a16865ad); open (Low): doctor checks the CLI's own `direct_url.json` only, not the protocol, SDK and importer installed beside it |
 | S, T | A cloud environment runs a moved or another tag's script, or the repository's own setup copy | The release's zips carry setup scripts stamped with the tag and the SHA-256 of that tag's `install.sh`; `BATON_REF` must be a release tag (`vYY.MM.PATCH`), and another tag than the stamped one needs its own `BATON_INSTALL_SHA256`; the copies under `integrations/` carry no hash and refuse to run without one (C-DX-23) | DevEx, Release engineer | built (dfebeac9): both setups, the stamp in `tools/build_integrations.py` and the hash in the two cloud zips only (`tools/release_bundle.py --installer-sha256`); AB-85 |
 | T | uv's managed CPython 3.13 is replaced on its way from python-build-standalone | uv checks the archive against the checksums built into uv 0.13.7, whose own archive the script checked | Security engineer | accepted: not verified at the pinned version (secondary sources, ADR 0054); the release's install check on three systems runs it |
@@ -1160,6 +1161,49 @@ Also reviewed: the scope skip in `HandoffsApi.acknowledge_shown` (58a87e69, with
 the scope and the receiver (`_receiving`), and the ids come from the caller's own pending list, which these commits
 do not change. 44 tests (unit `test_handoff_service.py`, PostgreSQL 17 `test_briefing_acknowledges_handoffs.py`), 2 of
 2 mutants caught (the skip, the receiver check). No finding.
+
+### Install root guard (reviewed 2026-12-24)
+
+The Release engineer's fix of the Security engineer's install-folder finding, ff50646a (`fix(install): refuse a
+shared folder as the install root`), on `feat/platform-foundation`: `packaging/installers/install.sh.in` lines 102 to
+111 and `install.ps1.in` lines 146 to 151, with the uninstall check of e696a0b2 beside them. Element E22, entry point
+EP-33.
+
+**Approved.** Both scripts stop with exit 2 and write nothing when `BATON_INSTALL_DIR` is a folder that is not empty
+and holds neither `cli/current` nor `.baton-install`; a new folder, an empty one and baton's own install as before.
+The check runs before the launcher check, the downloads and the first write, so a refusal leaves both `<root>` and
+`<bin>` as they were.
+
+The POSIX script was rendered from `HEAD` and run against 15 roots on macOS (the downloads pointed at a closed port,
+so a root the guard takes ends at exit 1 with nothing written):
+
+| Root | Result |
+| --- | --- |
+| A symbolic link to a folder with a file | refused, exit 2: `[ -d ]` follows the link and the globs list the target |
+| A symbolic link to an empty folder | taken: the install goes into the target |
+| A regular file; a dangling symbolic link | taken by the guard; nothing is written: `mkdir -p` under either fails, so the script stops with exit 2 (`cannot write`) before the marker |
+| Only a `.baton-install` someone else wrote | taken: nothing else is in the folder, so an uninstall removes only what baton wrote |
+| A `.baton-install` that is a folder | refused: `-f` (`-PathType Leaf` on Windows) needs a file |
+| `cli/current` that is a folder, not a link | refused (Windows: `Get-LinkLeaf` answers no target) |
+| A dangling link, an entry named `..keep`, an entry named `*` | refused: `-L` counts the dangling link, `..?*` the dotted name, `-e` the literal `*` |
+| A folder that does not exist | taken, as before |
+
+`install.ps1` was read, not run (no PowerShell on this Mac); the `installers` job runs the same tests on Windows.
+`Test-Path -PathType Container` follows a junction as `[ -d ]` follows a link, `Get-ChildItem -Force` lists hidden and
+system entries, and a folder it cannot list throws under `$ErrorActionPreference = 'Stop'` before any write.
+
+`tools/prove_in_copy.py --from-head` over five tests of `tools/tests/test_release_installers.py` (baseline 6 passed)
+caught 5 of 5 mutants of `install.sh.in`: the guard removed (`if false`), the marker clause dropped (caught by
+`test_running_the_command_again_after_a_failed_first_install_installs`), the `cli/current` clause dropped (caught by
+`test_an_upgrade_keeps_the_current_install_until_the_new_one_runs`), the hidden-entry globs dropped (caught by the
+"one hidden file" case) and `-e` dropped from the entry test.
+
+Findings:
+
+| Severity | Finding | Decision | Owner |
+| --- | --- | --- | --- |
+| Low | The marker vouches for a folder by its presence alone: a `.baton-install`, or a symbolic link of that name to any file, in a folder that also holds other files makes it baton's, and so does any symbolic link at `cli/current` on macOS and Linux; the uninstall then removes that folder's `cli`, `uv` and `python` | Accepted: only someone who can already write that folder can put either there, and no release ever wrote a marker into a shared folder (the repository has no tag yet), so no machine holds one from the bug | Security engineer |
+| Low | On macOS and Linux a folder the person can write and enter but not list (mode `0300`) reads as empty, so the install takes it and writes the marker | Accepted: the person must set that mode on their own folder. A `[ -r "$root" ]` check with exit 2 would close it, in a later change of the Release engineer's if wanted; `install.ps1` already stops on the listing error | Release engineer |
 
 ### Cross-tenant access
 
