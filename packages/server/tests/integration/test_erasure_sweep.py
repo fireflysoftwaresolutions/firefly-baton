@@ -298,6 +298,39 @@ async def test_the_sweep_erases_the_texts_others_wrote_on_entries_about_her_and_
     assert swept.texts == 4
 
 
+async def test_a_reason_an_entry_about_her_shares_with_an_entry_about_ben_keeps_its_body(
+    baton: Any, context: Any, organization: Any
+) -> None:
+    """One write removes Ana and Ben from the team with one reason, and one read of both histories gives one reason:
+    each text is stored once and referenced by an entry about her and one about Ben, so it is Ben's record too and
+    stays with its author, as a team fan-out's notice reason does (D719); a reason only her entry carries in the same
+    write goes."""
+    ana, ben = organization.member_id, await add_ben(baton, organization)
+    team = organization.team_id
+    shared = await written_by(baton, organization, ben, "The interviews team closed at the end of the study")
+    audit = await written_by(baton, organization, ben, "Reading both histories for the payroll audit")
+    hers = await written_by(baton, organization, ben, "Ana only reads the survey board while on leave")
+    drafts = [
+        EntryDraft("team.member_removed", "team", team, {"member": str(ana)}, (shared,)),
+        EntryDraft("team.member_removed", "team", team, {"member": str(ben)}, (shared,)),
+        EntryDraft("access.member_history_read", "member", ana, {"operation": "journal"}, (audit,)),
+        EntryDraft("access.member_history_read", "member", ben, {"operation": "journal"}, (audit,)),
+        EntryDraft("team.role_changed", "team", team, {"member": str(ana), "role": "viewer"}, (hers,)),
+    ]
+    await recorded(organization, ChainRef.organization(organization.id), drafts, ben)
+
+    sweep = context.get_bean(SqlErasureSweep)
+    swept = await in_unit(settings(organization), lambda: sweep.sweep(organization.id, ana, "former member 4"))
+
+    after = await texts_after(baton, organization, [shared, audit, hers])
+    assert {body: state[:2] for body, state in after.items()} == {
+        shared.text: (shared.text, False),
+        audit.text: (audit.text, False),
+        hers.text: (None, True),
+    }
+    assert swept.texts == 1
+
+
 async def test_a_history_read_reason_about_her_loses_body_and_salt_and_the_entry_and_chain_stay(
     baton: Any, context: Any, organization: Any, tmp_path: Path
 ) -> None:

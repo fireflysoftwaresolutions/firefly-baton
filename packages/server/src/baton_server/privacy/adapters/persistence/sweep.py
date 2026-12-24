@@ -14,8 +14,9 @@ and erasure"), in the erasure's unit:
   confirmation whose path names her, a change another member confirmed to her record, which names her by name (a
   summary also names the members its body sets, which the row does not keep: those go with the row a day after it
   expires). Each loses its body and salt (``erased_at`` set, the commitment kept, so the entries and their chain still
-  verify), found on ``texts_pkey`` by the records' ids. Reasons on shared work, and a team fan-out's one reason, stay with their authors, as the
-  processing notice says.
+  verify), found on ``texts_pkey`` by the records' ids. Reasons on shared work, a team fan-out's one reason, and a
+  reason one write gave an entry about her and an entry about someone else stay with their authors, as the processing
+  notice says.
 
 Search documents, idempotency rows and imports keep no history, so nothing else holds their old values; a grant's
 earlier versions are read from ``project_grants_history``.
@@ -73,12 +74,25 @@ OTHERS_TEXTS: Final = (
     "AND e.type IN ('project.grant_set', 'project.grant_removed') AND (e.payload ->> 'member') = :member_text "
     # every text of the entries about her that the export hands her (D715, D719): whose subject is her member record
     # (an unlinked identity, a read of her history), on journal_entries_subject_ix, and whose payload names her (a
-    # team removal, a role change), through baton_member_payload_entries on its index
+    # team removal, a role change), through baton_member_payload_entries on its index; unless the write that recorded
+    # the entry gave the same text to an entry about someone else (one reason for Ana's and Ben's removal): a write's
+    # entries share its time, so they are probed per text on journal_entries_time_ix, in the one partition of that time
     "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.journal_entries e "
-    "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) WHERE e.org_id = :org_id "
-    "AND e.subject_type = 'member' AND e.subject_id = :member_text "
+    "CROSS JOIN LATERAL jsonb_array_elements(e.text_refs) AS x (ref) "
+    "LEFT JOIN LATERAL (SELECT true AS shared FROM baton.journal_entries o WHERE o.org_id = :org_id "
+    "AND o.recorded_at = e.recorded_at "
+    "AND o.text_refs @> jsonb_build_array(jsonb_build_object('text_id', x.ref ->> 'text_id')) "
+    "AND NOT ((o.subject_type = 'member' AND o.subject_id = :member_text) "
+    "OR coalesce(o.payload ->> 'member' = :member_text, false)) LIMIT 1) s ON true "
+    "WHERE e.org_id = :org_id AND e.subject_type = 'member' AND e.subject_id = :member_text AND s.shared IS NULL "
     "UNION ALL SELECT (x.ref ->> 'text_id')::uuid FROM baton.baton_member_payload_entries(:member_id) p "
     "CROSS JOIN LATERAL jsonb_array_elements(p.text_refs) AS x (ref) "
+    "LEFT JOIN LATERAL (SELECT true AS shared FROM baton.journal_entries o WHERE o.org_id = :org_id "
+    "AND o.recorded_at = p.recorded_at "
+    "AND o.text_refs @> jsonb_build_array(jsonb_build_object('text_id', x.ref ->> 'text_id')) "
+    "AND NOT ((o.subject_type = 'member' AND o.subject_id = :member_text) "
+    "OR coalesce(o.payload ->> 'member' = :member_text, false)) LIMIT 1) s ON true "
+    "WHERE s.shared IS NULL "
     # the summaries of the person confirmations whose path names her (another member's change to her record): each
     # summary names her by her name; the confirmations of a day and a few minutes, on the organization's range
     "UNION ALL SELECT c.summary_text_id FROM baton.person_confirmations c WHERE c.org_id = :org_id "
