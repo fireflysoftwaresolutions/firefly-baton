@@ -113,8 +113,9 @@ test.describe('Who does what', () => {
     expect(holders.filter((one) => !one.onItsLine || one.cut)).toEqual([]);
   });
 
-  test('ends Give to… at the Responsible cell’s edge on every row of a phone, centered under More', async ({page, world, isMobile}) => {
-    test.skip(!isMobile, 'At 1440 px Give to… follows the name in a wide cell.');
+  test('ends Give to… at the Responsible cell’s edge on every row of a phone, centered under More', async ({page, world}) => {
+    // A phone's width, in either project: at 1440 px Give to… follows the name in a wide cell.
+    await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
     await signIn(page, LAUNCH);
     await expect(page.locator('.units .row-item').first()).toBeVisible();

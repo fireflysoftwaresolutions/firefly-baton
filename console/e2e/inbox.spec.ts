@@ -219,8 +219,9 @@ test.describe('Inbox', () => {
     await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 
-  test('puts the sheet’s chips under its title on a phone, so the title keeps the width it needs', async ({page, world, isMobile}) => {
-    test.skip(!isMobile, 'At 1440 px the chips sit beside the title.');
+  test('puts the sheet’s chips under its title on a phone, so the title keeps the width it needs', async ({page, world}) => {
+    // A phone's width, in either project: at 1440 px the chips sit beside the title.
+    await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
