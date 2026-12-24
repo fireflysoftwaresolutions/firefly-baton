@@ -154,6 +154,13 @@ class Background:
         self._log_file.close()
         return self.process.returncode
 
+    def kill(self, *, grace: float = 10.0) -> int | None:
+        """Kill the tree at once, with no stop request first: the process dies as a crash takes it, mid-request."""
+        _kill_tree(self.process, graceful=False)
+        self.process.wait(timeout=grace)
+        self._log_file.close()
+        return self.process.returncode
+
     def __enter__(self) -> Self:
         return self
 

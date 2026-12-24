@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import signal
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -52,6 +54,22 @@ def test_a_server_that_crashes_is_a_failure_not_a_missing_slice(tmp_path: Path) 
     server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", crash])
     with pytest.raises(RuntimeError, match="exited with 3"):
         server.start(timeout=20)
+
+
+# The stand-in, deaf to the stop request: a replica that a kill takes down as a crash does, with no shutdown at all.
+DEAF_STAND_IN = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + STAND_IN
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX signal ends the process tree")
+def test_a_killed_server_dies_at_once_without_its_shutdown(tmp_path: Path) -> None:
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", DEAF_STAND_IN])
+    server.start(timeout=20)
+    started = time.monotonic()
+    code = server.kill()
+    assert time.monotonic() - started < 5.0  # no grace period: the stop request alone would wait 10 s
+    assert code == -signal.SIGKILL
+    assert not server.ready()
+    assert server.stop() is None  # nothing left to stop
 
 
 def test_the_settings_reach_the_server_under_pyflys_names(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -133,6 +133,15 @@ class BatonServer:
         self._process = None
         return code
 
+    def kill(self) -> int | None:
+        """Kill the process at once, as a crashed replica dies: no shutdown, its open transactions left to the
+        database to roll back."""
+        if self._process is None:
+            return None
+        code = self._process.kill()
+        self._process = None
+        return code
+
     def output(self) -> str:
         return self._process.output() if self._process is not None else self.log.read_text(encoding="utf-8")
 
