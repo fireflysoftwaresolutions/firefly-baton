@@ -30,7 +30,7 @@ from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Member, Running, add_member
-from packages.server.tests.mcp.support import HOSTILE, http
+from packages.server.tests.mcp.support import HOSTILE, connected, http
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -673,3 +673,39 @@ async def test_a_former_member_gets_the_401_and_no_name_on_rest_and_at_mcp(
         assert "Lea Park" not in json.dumps(body)
         assert "contact" not in body
         assert "organization" not in body
+
+
+async def test_a_service_token_acting_for_nobody_opens_no_session_at_mcp(
+    application: Running, organization: Organization, baton: Any
+) -> None:
+    """AC-455 (D614): baton_session at /mcp with a service account's own token is refused 403 with the words the
+    criterion names, and no session is stored."""
+    await acme(baton, organization, surfaces_on=True)
+    account = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO service_accounts (org_id, id, name, created_by) VALUES ($1, $2, 'Reporting', $3)",
+            organization.id,
+            account,
+            organization.member_id,
+        )
+    service = await token(
+        application,
+        organization,
+        TokenKind.SERVICE,
+        frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK}),
+        subject_service_account_id=account,
+    )
+    async with baton.transaction("baton_readonly", organization.id, journaled=False) as connection:
+        before = await connection.fetchval("SELECT count(*) FROM baton.sessions WHERE org_id = $1", organization.id)
+
+    async with connected(application.url, service, "2026-07-28") as client:
+        opened = await client.call_tool("baton_session", {"project": encode("prj", organization.project_id)})
+
+    refusal = (opened.structured_content or {}).get("problem", {})
+    assert opened.is_error
+    assert (refusal.get("status"), refusal.get("type")) == (403, "https://baton.firefly.dev/problems/forbidden")
+    assert refusal["detail"] == "A baton session belongs to a person: a service token acting for nobody opens none."
+    async with baton.transaction("baton_readonly", organization.id, journaled=False) as connection:
+        after = await connection.fetchval("SELECT count(*) FROM baton.sessions WHERE org_id = $1", organization.id)
+    assert after == before
