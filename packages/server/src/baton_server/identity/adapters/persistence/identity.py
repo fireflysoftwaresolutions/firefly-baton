@@ -21,7 +21,21 @@ from pyfly.container import repository
 from pyfly.data import Mapper
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import insert_if_absent, upsert
-from sqlalchemy import Select, Table, and_, column, delete, func, insert, or_, select, table, text, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    Table,
+    and_,
+    column,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    table,
+    text,
+    update,
+)
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from baton_server.identity.adapters.persistence.models import (
@@ -103,6 +117,7 @@ from baton_server.identity.domain.tokens import (
     TokenReuseDetected,
     TokenRevokedMeanwhile,
 )
+from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.errors import Unavailable
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
@@ -450,19 +465,30 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
         return {row.team_id: int(row.leads) for row in rows}
 
     async def members_of_teams(
-        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID], *, moment: Moment | None = None
     ) -> dict[uuid.UUID, list[TeamMembership]]:
-        """Each team's memberships by member id, in one read on the primary key; unknown teams and teams without
-        members are absent."""
+        """Each team's memberships by member id, in one read on the primary key, now or as of ``moment`` (the
+        memberships and their history valid then); unknown teams and teams without members are absent."""
         wanted = sorted(set(team_ids))
         if not wanted:
             return {}
+        if moment is not None:
+            rows: Sequence[TeamMemberModel] = await AsOfReader(self._require_session()).models(
+                TeamMemberModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.team_id.in_(wanted)),
+                order_by=lambda c: [c.team_id, c.member_id],
+            )
+        else:
+            rows = list(
+                await self._require_session().scalars(
+                    select(TeamMemberModel)
+                    .where(TeamMemberModel.org_id == org_id, TeamMemberModel.team_id.in_(wanted))
+                    .order_by(TeamMemberModel.team_id, TeamMemberModel.member_id)
+                )
+            )
         found: dict[uuid.UUID, list[TeamMembership]] = {}
-        for row in await self._require_session().scalars(
-            select(TeamMemberModel)
-            .where(TeamMemberModel.org_id == org_id, TeamMemberModel.team_id.in_(wanted))
-            .order_by(TeamMemberModel.team_id, TeamMemberModel.member_id)
-        ):
+        for row in rows:
             found.setdefault(row.team_id, []).append(_membership(row))
         return found
 
@@ -1015,6 +1041,25 @@ def _holding(org_id: uuid.UUID, owner: uuid.UUID | None, host_kind: str, device_
     )
 
 
+def _an_agent() -> ColumnElement[bool]:
+    """Not a person's direct record (host kind ``direct``, her console sign-in or her CLI outside an agent): the
+    record stays for each session's attribution, but it is the person herself, so no list of agents answers it
+    (D726). Reads by id and by key (``get``, ``get_many``, ``find``) still find it."""
+    return AgentModel.host_kind != DIRECT_HOST
+
+
+def _listed_agents(org_id: uuid.UUID, member_id: uuid.UUID | None) -> Specification[Any]:
+    """The organization's agents, or one member's, that ``listAgents`` answers."""
+
+    def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+        criteria = [root.org_id == org_id, _an_agent()]
+        if member_id is not None:
+            criteria.append(root.member_id == member_id)
+        return statement.where(*criteria)
+
+    return Specification(apply)
+
+
 @repository
 class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentRepository):
     """``agents`` with the surfaces its member declares, and ``agent_capabilities`` (R46.1): an agent is read with its
@@ -1155,8 +1200,8 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
     async def ids_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, list[uuid.UUID]]:
-        """Each member's agent ids, by id, in one read (the agent key leads with the agent's member);
-        members without an agent are absent."""
+        """Each member's agent ids, by id, in one read (the agent key leads with the agent's member), never the
+        member's direct record (``_an_agent``); members without an agent are absent."""
         wanted = sorted(set(member_ids))
         if not wanted:
             return {}
@@ -1167,6 +1212,7 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 AgentModel.org_id == org_id,
                 func.coalesce(AgentModel.member_id, AgentModel.service_account_id).in_(wanted),
                 AgentModel.member_id.in_(wanted),
+                _an_agent(),
             )
             .order_by(AgentModel.member_id, AgentModel.id)
         ):
@@ -1175,11 +1221,12 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         return found
 
     async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
-        """Oldest first (``listAgents``)."""
+        """Oldest first (``listAgents``), never a person's direct record (``_an_agent``), so its pages and cursors
+        skip it."""
         order = sort("created_at", descending=False)
         after = position(page, AgentModel, org_id=org_id, sort_property="created_at")
         window = await self.scroll(
-            order, after, size=page.limit, spec=bound(_org_scoped(org_id, member_id=member_id), after, order)
+            order, after, size=page.limit, spec=bound(_listed_agents(org_id, member_id), after, order)
         )
         agents = {agent.id: agent for agent in await self._agents(org_id, list(window.items))}
         return page_of(window, lambda row: agents[row.id], sort_property="created_at")

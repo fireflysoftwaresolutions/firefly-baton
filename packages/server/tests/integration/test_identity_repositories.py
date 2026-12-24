@@ -868,6 +868,32 @@ async def test_the_agents_of_several_members_are_read_in_one_query_by_id(identit
     assert await in_unit(settings(organization), lambda: agents.ids_of_members(organization.id, [])) == {}
 
 
+async def test_a_persons_direct_record_is_none_of_her_agents_but_is_still_found_by_id(
+    identity: Any, organization: Any
+) -> None:
+    """Bea's console sign-in record (host kind direct, on no device) is Bea herself (D726): neither her agents by
+    member nor any page of the organization's agents names it, while her sessions' attribution still reads it."""
+    agents, members = SqlAgents(), SqlMembers()
+    bea = Member(organization.id, uuid.uuid4(), MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Bea", T0)
+    codex = Agent(organization.id, uuid.UUID(int=7, version=4), "codex", "desk", T0, member_id=bea.id)
+    direct = Agent(organization.id, uuid.UUID(int=8, version=4), "direct", "", T0, member_id=bea.id)
+
+    async def add() -> None:
+        await members.add(bea)
+        await agents.add(codex)
+        await agents.add(direct)
+
+    await in_unit(settings(organization), add)
+    found = await in_unit(settings(organization), lambda: agents.ids_of_members(organization.id, [bea.id]))
+    hers = await in_unit(
+        settings(organization), lambda: agents.list(organization.id, PageRequest(limit=1), member_id=bea.id)
+    )
+    by_id = await in_unit(settings(organization), lambda: agents.get_many(organization.id, [direct.id]))
+    assert found == {bea.id: [codex.id]}
+    assert ([agent.id for agent in hers.items], hers.next_cursor) == ([codex.id], None)
+    assert list(by_id) == [direct.id]
+
+
 async def test_the_memberships_of_several_teams_are_read_in_one_query_by_member(
     identity: Any, organization: Any
 ) -> None:

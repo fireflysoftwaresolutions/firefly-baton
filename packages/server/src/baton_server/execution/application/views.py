@@ -47,7 +47,7 @@ from baton_server.execution.domain.work import (
 )
 from baton_server.identity.application.api import Agent, Device, MemberSummary
 from baton_server.journal.application.api import AsOf
-from baton_server.shared.kernel.assignment import Holder
+from baton_server.shared.kernel.assignment import DIRECT_HOST, Holder
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
@@ -314,7 +314,9 @@ class Representations:
         return {lane_id: {"id": encode("lan", lane_id), "label": lane.label} for lane_id, lane in found.items()}
 
     async def presence(self, principal: Principal, sessions: Sequence[Session], now: dt.datetime) -> dict[str, Any]:
-        """``Presence``: per device, its member, its live sessions and the member's work item locks (R27.2)."""
+        """``Presence``: per device, its member, its live sessions and the member's work item locks (R27.2). A direct
+        session (the person herself in the console or in a terminal) is listed only while it holds a claim or a lock,
+        as the same read counts them, and a device left with no session and no lock is left out (D726)."""
         bodies = await self.sessions(principal.org_id, sessions, now)
         members = sorted({s.member_id for s in sessions if s.member_id is not None})
         locks = await self._coordination.member_locks(principal, members)
@@ -326,12 +328,16 @@ class Representations:
         for device_id, indexes in devices.items():
             member_ids = {sessions[i].member_id for i in indexes}
             member_id = next(iter(member_ids)) if len(member_ids) == 1 else None
+            listed = [bodies[i] for i in indexes if _present(sessions[i], bodies[i])]
+            held = [dict(lock) for lock in locks.get(member_id, ())] if member_id is not None else []
+            if not listed and not held:
+                continue
             entries.append(
                 {
                     "device": names.device(device_id),
                     "member": names.member(member_id),
-                    "sessions": [bodies[i] for i in indexes],
-                    "locks": [dict(lock) for lock in locks.get(member_id, ())] if member_id is not None else [],
+                    "sessions": listed,
+                    "locks": held,
                 }
             )
         entries.sort(key=lambda entry: (str(entry["device"]["name"]), str(entry["device"]["id"])))
@@ -600,6 +606,12 @@ def status_body(block: StatusBlock, names: Names) -> dict[str, Any]:
         "text": names.text(block.text),
         "posted_at": format_time(block.posted_at),
     }
+
+
+def _present(session: Session, body: Mapping[str, Any]) -> bool:
+    """Whether getPresence lists the session: a direct session, the person herself, only while it holds a claim or a
+    lock (D726)."""
+    return session.host_kind != DIRECT_HOST or bool(body["claims_held"])
 
 
 def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.datetime) -> dict[str, Any]:

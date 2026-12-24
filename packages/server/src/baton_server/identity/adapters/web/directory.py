@@ -178,7 +178,10 @@ class TeamController:
         page, at = await self._reads.read(
             principal, parse_as_of(as_of), lambda moment: ask(self._queries, ListTeams(principal, request, moment))
         )
-        return JSONResponse(page_body(page, team_body), headers=at.headers())
+        everyone = [membership.member_id for view in page.items for membership in view.members]
+        known = await self._identity.references(principal.org_id, members=list(dict.fromkeys(everyone)))
+        members = dict(known.members)
+        return JSONResponse(page_body(page, lambda view: team_view_body(view, members)), headers=at.headers())
 
     @post_mapping("")
     @pre_authorize(ADMIN)

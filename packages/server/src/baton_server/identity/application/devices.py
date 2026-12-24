@@ -27,7 +27,7 @@ from baton_server.identity.domain.events import DeviceRevoked
 from baton_server.identity.domain.organization import require_reason
 from baton_server.identity.domain.tokens import RevocationReason
 from baton_server.journal.application.api import Journal
-from baton_server.shared.kernel.assignment import Channel, channel_of
+from baton_server.shared.kernel.assignment import DIRECT_HOST, Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired
 from baton_server.shared.kernel.events import EntryDraft, TextField
@@ -164,9 +164,15 @@ class DeviceService:
     ) -> Agent:
         """The agent's member, from the console or the device CLI; a session or connector token changes only the
         agent it calls as (ADR 0043), and never its capacity, which only its person sets (403 ``person-required``,
-        F11); an agent of a service account is changed by nobody here."""
+        F11); an agent of a service account is changed by nobody here, and a person's direct record, which is the
+        person herself, answers 404 as an unknown id does (D726)."""
         agent = await self._agents.get(principal.org_id, agent_id)
-        if agent is None or agent.member_id is None or agent.member_id != principal.member_id:
+        if (
+            agent is None
+            or agent.host_kind == DIRECT_HOST
+            or agent.member_id is None
+            or agent.member_id != principal.member_id
+        ):
             raise NotFound("agent")
         if capacity is not None and channel_of(principal) is Channel.AGENT:
             raise PersonRequired(

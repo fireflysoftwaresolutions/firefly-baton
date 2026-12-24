@@ -90,7 +90,7 @@ from baton_server.identity.domain.events import (
 from baton_server.inbox.domain.events import StepApprovalAnswered
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.events import ProjectAccessChanged
-from baton_server.shared.kernel.assignment import Assignment, Holder, HolderKind
+from baton_server.shared.kernel.assignment import DIRECT_HOST, Assignment, Holder, HolderKind
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
@@ -1079,7 +1079,8 @@ class ExecutionApi:
     ) -> list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]]:
         """Live sessions of the projects (``reportWho``): each body, the run step it runs as the deprecated words
         (``n. name``) and as its ``RunStepRef`` (:meth:`run_steps_of_sessions`, both null for a session that runs
-        none, the run's owner included, D587), and its id."""
+        none, the run's owner included, D587), and its id. A direct session (the person herself in a terminal or the
+        console) is someone working only while it holds a claim or runs a step, as this read finds them (D726)."""
         wanted = set(project_ids)
         found = [
             session
@@ -1093,6 +1094,8 @@ class ExecutionApi:
         rows: list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]] = []
         for session, body in zip(found, bodies, strict=True):
             ref = run_steps.get(session.id)
+            if session.host_kind == DIRECT_HOST and ref is None and not body["claims_held"]:
+                continue
             rows.append((body, f"{ref['number']}. {ref['name']}" if ref is not None else None, ref, session.id))
         return rows
 

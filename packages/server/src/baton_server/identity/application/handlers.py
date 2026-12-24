@@ -145,7 +145,7 @@ from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.joining import email_domain
 from baton_server.identity.domain.organization import Member, Organization
 from baton_server.identity.domain.providers import ProviderSettings, RefusalReason
-from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
+from baton_server.identity.domain.teams import Invitation, TeamMembership
 from baton_server.identity.domain.tokens import Token
 from baton_server.journal.application.api import TextView
 from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, Unauthorized, ValidationFailed
@@ -256,13 +256,13 @@ class UpdateOrganizationHandler(CommandHandler[UpdateOrganization, Organization]
 
 @query_handler
 @service
-class ListTeamsHandler(QueryHandler[ListTeams, Page[Team]]):
+class ListTeamsHandler(QueryHandler[ListTeams, Page[TeamView]]):
     def __init__(self, teams: TeamService) -> None:
         super().__init__()
         self._teams = teams
 
     @transactional(read_only=True)
-    async def do_handle(self, query: ListTeams) -> Page[Team]:
+    async def do_handle(self, query: ListTeams) -> Page[TeamView]:
         return await self._teams.list(query.principal, query.page, moment=query.moment)
 
 

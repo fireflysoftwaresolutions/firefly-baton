@@ -149,6 +149,26 @@ async def test_a_viewer_of_the_project_is_never_named_accountable_or_responsible
         assert error.extensions["errors"][0]["message"] == "may not work here"
 
 
+async def test_a_persons_direct_record_is_never_a_steps_responsible_nor_consulted() -> None:
+    """Ben's console sign-in record is Ben himself, not an agent (D726): the run's own session names Ben instead."""
+    world = World()
+    owner, run_id, step_id = await run_of(world)
+    signed_in = await world.console(BEN)
+    assert signed_in.session_id is not None
+    direct = world.state.sessions[signed_in.session_id].agent_id
+    for change, pointer in (
+        (RoleChange(responsible=AssigneeSpec(agent_id=direct)), "/responsible/agent"),
+        (RoleChange(consulted_add=(AssigneeSpec(agent_id=direct),)), "/consulted_add/0/agent"),
+    ):
+        error = await refused(
+            ProblemType.VALIDATION, world.runs.assign_step(owner, run_id, step_id, change, base_version=None)
+        )
+        assert error.detail == "That is the person, not an agent: name the member."
+        assert error.extensions["errors"] == [{"pointer": pointer, "message": "the person, not an agent"}]
+    assert kinds(world, "step.assigned") == []
+    assert kinds(world, "step.roles_changed") == []
+
+
 async def test_a_step_keeps_one_accountable_person() -> None:
     world = World()
     owner, run_id, step_id = await run_of(world)

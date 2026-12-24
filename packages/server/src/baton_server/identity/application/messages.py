@@ -37,7 +37,7 @@ from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import LoginStart
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization, SurfaceContact
-from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
+from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import Token, TokenKind
 from baton_server.journal.application.api import AsOf, TextView
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -84,7 +84,7 @@ class UpdateOrganization(Command[Organization]):
 
 
 @dataclass(frozen=True)
-class ListTeams(Query[Page[Team]]):
+class ListTeams(Query[Page[TeamView]]):
     principal: Principal
     page: PageRequest
     moment: AsOf | None = None

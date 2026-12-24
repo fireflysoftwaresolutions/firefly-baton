@@ -20,6 +20,7 @@ from pyfly.container import service
 from baton_protocol.ids import encode
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.assignment import (
+    DIRECT_HOST,
     UNCHANGED,
     Actor,
     Assignment,
@@ -302,6 +303,7 @@ class ItemAssignments:
                 person_ref=member_ref(person, summary.display_name, summary) if person and summary else None,
                 open_units=open_units,
                 capacity=capacity,
+                direct=holder.kind is HolderKind.AGENT and agent is not None and agent.host_kind == DIRECT_HOST,
             )
         return candidates
 

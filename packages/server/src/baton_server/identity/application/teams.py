@@ -141,8 +141,14 @@ class TeamService:
         moving = [project for project in projects if project not in kept]
         return await self._handover.work_to_hand_over(principal.org_id, [member_id], moving)
 
-    async def list(self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None) -> Page[Team]:
-        return await self._teams.list(principal.org_id, page, moment=moment)
+    async def list(self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None) -> Page[TeamView]:
+        """listTeams: a page of teams by name, each with every membership (D726), the page's memberships read at
+        once from the same snapshot, so as of ``moment`` they are the memberships of that moment; a team with none
+        carries an empty list."""
+        teams = await self._teams.list(principal.org_id, page, moment=moment)
+        wanted = [team.id for team in teams.items]
+        found = await self._teams.members_of_teams(principal.org_id, wanted, moment=moment) if wanted else {}
+        return Page([TeamView(team, tuple(found.get(team.id, ()))) for team in teams.items], teams.next_cursor)
 
     async def get(self, principal: Principal, team_id: uuid.UUID, *, moment: AsOf | None = None) -> TeamView:
         team = await self._teams.get(principal.org_id, team_id, moment=moment)

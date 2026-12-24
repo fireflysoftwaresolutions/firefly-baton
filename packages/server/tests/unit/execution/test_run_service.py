@@ -12,6 +12,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.runs import StepChanges
+from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.work import RunMode, RunState, Step, StepState
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PreconditionRequired, StaleVersion
 from baton_server.shared.kernel.pagination import PageRequest
@@ -340,6 +341,34 @@ async def test_knowledge_reads_live_rows_with_the_running_step_and_each_projects
     latest = await world.api.latest_status(principal, [PROJECT.project_id])
     assert latest[PROJECT.project_id]["text"]["text"] == "- **Done:** design"
     assert await world.api.live_session_count(principal.org_id, PROJECT.project_id) == 1
+
+
+async def test_a_direct_session_is_someone_working_while_it_runs_a_step_and_not_while_it_holds_nothing() -> None:
+    """The person herself in a terminal (host kind direct, D726): Ana's direct session that runs the survey step is
+    a live row of reportWho; Ben's, which runs none and holds no claim, is not."""
+    world = World()
+    terminal = SessionStartRequest(host_kind="direct", remote="github.com/acme/payments", hooks_state="none")
+    ana = (await world.sessions.start(device_principal(), terminal)).session
+    ben = (await world.sessions.start(device_principal(BEN, uuid.uuid4()), terminal)).session
+    principal = session_principal(ana.id)
+    survey = Step(uuid.uuid4(), 0, "survey", assignee_member_id=ANA)
+    run = await world.runs.start_run(
+        principal,
+        goal="field the churn survey",
+        mode=RunMode.AUTO,
+        kind_of_work="research",
+        estimate_minutes=30,
+        project_id=None,
+        session_id=None,
+        steps=(survey,),
+    )
+    step_id = (await world.runs.run(principal, run.id)).steps[0].id
+    await world.runs.transition_step(principal, run.id, step_id, "start")
+
+    rows = await world.api.live_session_rows(principal, [PROJECT.project_id])
+
+    assert (ana.project_id, ben.project_id) == (PROJECT.project_id, PROJECT.project_id)
+    assert [(session_id, step) for _, step, _, session_id in rows] == [(ana.id, "1. survey")]
 
 
 async def test_the_owners_idle_session_names_no_step_of_its_run_that_another_session_runs() -> None:

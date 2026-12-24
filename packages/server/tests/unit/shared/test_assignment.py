@@ -594,6 +594,36 @@ def test_the_accountable_is_one_person(holder: Holder) -> None:
     assert error.detail == "The accountable is one person."
 
 
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        (Change(responsible=agent(ANA_AGENT, ANA, direct=True)), "/responsible/agent"),
+        (Change(consulted_add=(person(BEN), agent(ANA_AGENT, ANA, direct=True))), "/consulted_add/1/agent"),
+        (Change(informed_add=(agent(ANA_AGENT, ANA, direct=True),)), "/informed_add/0/agent"),
+    ],
+    ids=["responsible", "consulted", "informed"],
+)
+def test_a_persons_direct_record_holds_no_role_and_the_refusal_names_its_agent_field(
+    change: Change, pointer: str
+) -> None:
+    """Her console sign-in's or her CLI's direct record is the person herself, not an agent: an admin who may change
+    every role still names the member."""
+    error = refused(ProblemType.VALIDATION, lambda: decide(as_person(CARLA, org_admin=True), item(None), change))
+    assert error.detail == "That is the person, not an agent: name the member."
+    assert error.extensions["errors"] == [{"pointer": pointer, "message": "the person, not an agent"}]
+
+
+def test_a_direct_session_that_takes_work_for_its_record_is_refused_and_takes_it_for_the_person() -> None:
+    actor = as_agent(ANA, ANA_AGENT)
+    unit = item(None, takeable=True)
+    error = refused(
+        ProblemType.VALIDATION,
+        lambda: decide(actor, unit, Change(responsible=agent(ANA_AGENT, ANA, direct=True), via=Via.TAKE)),
+    )
+    assert error.detail == "That is the person, not an agent: name the member."
+    assert decide(actor, unit, Change(responsible=person(ANA), via=Via.TAKE)).responsible == Holder.person(ANA)
+
+
 def test_a_lane_is_responsible_only_for_a_step() -> None:
     lane = Candidate(Holder.lane(LANE, agent=ANA_AGENT, person=ANA))
     refused(

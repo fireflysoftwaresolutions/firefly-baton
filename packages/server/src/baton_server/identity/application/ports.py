@@ -123,9 +123,10 @@ class TeamRepository(Protocol):
     async def remove_member(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> bool: ...
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]: ...
     async def members_of_teams(
-        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, list[TeamMembership]]:
-        """Each team's memberships by member id, in one read; unknown teams and teams without members are absent."""
+        """Each team's memberships by member id, in one read, now or as of ``moment``; unknown teams and teams
+        without members are absent."""
         ...
 
     async def members(
@@ -312,13 +313,16 @@ class AgentRepository(Protocol):
         ...
 
     async def save(self, agent: Agent, based_on: int) -> None: ...
-    async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
-    ) -> Page[Agent]: ...
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
+        """The organization's agents, or one member's, oldest first; never a person's direct record (host kind
+        ``direct``), which is the person herself (D726), so its pages and cursors skip it."""
+        ...
+
     async def ids_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, list[uuid.UUID]]:
-        """Each member's agent ids, by id, in one read; members with none are absent."""
+        """Each member's agent ids, by id, in one read, never the member's direct record; members with none are
+        absent."""
         ...
 
 

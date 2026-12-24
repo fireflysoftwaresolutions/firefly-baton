@@ -721,12 +721,15 @@ class MemberSummary(Protocol):
 
 
 class AgentFacts(Protocol):
-    """What the assignment rule reads of an agent (identity's ``Agent``): its person, capabilities and capacity."""
+    """What the assignment rule reads of an agent (identity's ``Agent``): its person, host kind (``direct`` is the
+    person's own record, never a holder), capabilities and capacity."""
 
     @property
     def id(self) -> uuid.UUID: ...
     @property
     def member_id(self) -> uuid.UUID | None: ...
+    @property
+    def host_kind(self) -> str: ...
     @property
     def capabilities(self) -> tuple[str, ...]: ...
     @property

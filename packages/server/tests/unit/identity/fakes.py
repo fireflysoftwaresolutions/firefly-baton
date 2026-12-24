@@ -28,6 +28,7 @@ from baton_server.identity.domain.organization import Member, MemberKind, Member
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 
 
@@ -667,8 +668,9 @@ class Teams:
         return [m for m in self.state.memberships.values() if m.team_id == team_id]
 
     async def members_of_teams(
-        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, list[TeamMembership]]:
+        _seen(self.state, moment)
         found: dict[uuid.UUID, list[TeamMembership]] = {}
         for membership in sorted(self.state.memberships.values(), key=lambda m: m.member_id):
             if membership.team_id in team_ids:
@@ -829,7 +831,7 @@ class Agents:
     ) -> dict[uuid.UUID, list[uuid.UUID]]:
         found: dict[uuid.UUID, list[uuid.UUID]] = {}
         for agent in sorted(self.state.agents.values(), key=lambda a: a.id):
-            if agent.member_id is not None and agent.member_id in member_ids:
+            if agent.member_id is not None and agent.member_id in member_ids and agent.host_kind != DIRECT_HOST:
                 found.setdefault(agent.member_id, []).append(agent.id)
         return found
 
@@ -866,7 +868,9 @@ class Agents:
         self.state.agents[agent.id] = agent
 
     async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
-        return Page([a for a in self.state.agents.values() if member_id is None or a.member_id == member_id], None)
+        """Never a person's direct record, as the port says."""
+        listed = [a for a in self.state.agents.values() if a.host_kind != DIRECT_HOST]
+        return Page([a for a in listed if member_id is None or a.member_id == member_id], None)
 
 
 class Watermarks:

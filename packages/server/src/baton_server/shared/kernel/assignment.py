@@ -57,6 +57,12 @@ REASON_MAXIMUM: Final = 500
 CONSULTED_LIMIT: Final = 20
 INFORMED_LIMIT: Final = 50
 
+DIRECT_HOST: Final = "direct"
+"""The host kind of a person's direct record: her console sign-in and her CLI outside an agent (ADR 0017 decision
+4). The record keeps every session's attribution, but it is the person herself, not an agent: no agent list answers
+it and no role takes it as a holder (D726)."""
+PERSON_NOT_AGENT: Final = "That is the person, not an agent: name the member."
+
 # Tokens a person holds: the console session, the device CLI outside an agent session, the one-hour admin token.
 _PERSON_TOKEN_KINDS: Final = frozenset({"device", "admin"})
 # The OAuth grant of a chat connector at /mcp (claude.ai, Claude Desktop, ChatGPT): the only credential whose
@@ -162,6 +168,8 @@ class Candidate:
     with the acting person (a responsible's delegation). ``person_ref``: the person's ``MemberRef`` body, for the
     422 ``person`` member and the warning's name. ``open_units`` and ``capacity``: the responsible's open work before
     the change and their capacity (the lower of an agent's and its person's, H4); ``None`` gives no warning.
+    ``direct``: the agent is the person's direct record (host kind ``direct``, her console sign-in or her CLI outside
+    an agent), which is the person herself and never holds a role (D726).
     """
 
     holder: Holder
@@ -171,6 +179,7 @@ class Candidate:
     person_ref: Mapping[str, Any] | None = None
     open_units: int | None = None
     capacity: int | None = None
+    direct: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -537,6 +546,21 @@ def _require_shape(unit: Unit, change: Change) -> None:
     for pointer, candidates in (("/consulted_add", change.consulted_add), ("/informed_add", change.informed_add)):
         if any(candidate.holder.kind is HolderKind.LANE for candidate in candidates):
             raise ValidationFailed("Lanes are never consulted or informed.", errors=[(pointer, "no lanes")])
+    _refuse_direct(change)
+
+
+def _refuse_direct(change: Change) -> None:
+    """A person's direct record holds no role on any path, a take included: 422 on its agent field, which names the
+    member to write instead (D726)."""
+    named: list[tuple[str, Candidate]] = []
+    for pointer, candidate in (("/responsible", change.responsible), ("/accountable", change.accountable)):
+        if isinstance(candidate, Candidate):
+            named.append((pointer, candidate))
+    for pointer, candidates in (("/consulted_add", change.consulted_add), ("/informed_add", change.informed_add)):
+        named.extend((f"{pointer}/{index}", candidate) for index, candidate in enumerate(candidates))
+    for pointer, candidate in named:
+        if candidate.direct:
+            raise ValidationFailed(PERSON_NOT_AGENT, errors=[(f"{pointer}/agent", "the person, not an agent")])
 
 
 # Rights
@@ -802,7 +826,9 @@ def _text(value: uuid.UUID | None) -> str | None:
 
 __all__ = [
     "CONSULTED_LIMIT",
+    "DIRECT_HOST",
     "INFORMED_LIMIT",
+    "PERSON_NOT_AGENT",
     "REASON_MAXIMUM",
     "REASON_MINIMUM",
     "UNCHANGED",

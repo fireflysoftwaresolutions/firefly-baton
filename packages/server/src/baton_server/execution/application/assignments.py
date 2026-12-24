@@ -27,6 +27,7 @@ from baton_server.execution.application.views import session_ref
 from baton_server.execution.domain.work import ProgressRun, Step, StepState
 from baton_server.identity.application.api import MemberStatus
 from baton_server.shared.kernel.assignment import (
+    DIRECT_HOST,
     UNCHANGED,
     Actor,
     Assignment,
@@ -268,6 +269,7 @@ class StepAssignments:
                     if person is not None and summary is not None
                     else None
                 ),
+                direct=holder.kind is HolderKind.AGENT and agent is not None and agent.host_kind == DIRECT_HOST,
             )
         return candidates
 
