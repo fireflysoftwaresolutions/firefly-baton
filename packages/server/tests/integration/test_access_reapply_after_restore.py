@@ -18,6 +18,8 @@ from the restored moment on, and the command applies them to the restored backup
 - Dee's raised grant and Data role stay as the backup holds them (nothing is raised), and she becomes a viewer of Core,
   her work handed to Cy; Cy becomes a member of Core;
 - Eve is the only lead of Docs in the backup: she stays, ``last lead``, Ana is told, and the line does not block;
+- Fay's Survey grant is removed after the backup, her work to Hal, whom the backup holds deactivated though his
+  contributor grant there stays: her grant goes, nothing of hers moves to a person who cannot sign in, and Ana is told;
 - the project and the team created after the backup are ``absent``;
 - a second run finds every change applied already, and tells Ana nothing again while her notices are open.
 """
@@ -51,6 +53,8 @@ class People:
     eve: uuid.UUID
     gil: uuid.UUID
     kim: uuid.UUID
+    fay: uuid.UUID
+    hal: uuid.UUID
     docs: uuid.UUID
     data: uuid.UUID
     survey: uuid.UUID
@@ -82,9 +86,11 @@ async def add_team(connection: Any, org: Any, name: str, members: dict[uuid.UUID
 
 async def before_the_backup(source: Any, org: Any) -> People:
     async with source.transaction("baton_app", org.id) as connection:
-        bob, cy, dee, eve, gil, kim = [
-            await add_person(connection, org, name, "active") for name in ("Bob", "Cy", "Dee", "Eve", "Gil", "Kim")
+        bob, cy, dee, eve, gil, kim, fay = [
+            await add_person(connection, org, name, "active")
+            for name in ("Bob", "Cy", "Dee", "Eve", "Gil", "Kim", "Fay")
         ]
+        hal = await add_person(connection, org, "Hal", "deactivated")
         core = ((org.member_id, "lead"), (cy, "lead"), (bob, "member"), (dee, "member"), (kim, "member"))
         for member_id, role in core:
             await connection.execute(
@@ -106,7 +112,8 @@ async def before_the_backup(source: Any, org: Any) -> People:
             f"{org.slug}/survey",
             data,
         )
-        for member_id, role in ((bob, "contributor"), (cy, "maintainer"), (dee, "contributor")):
+        granted = ((bob, "contributor"), (cy, "maintainer"), (dee, "contributor"), (fay, "contributor"))
+        for member_id, role in (*granted, (hal, "contributor")):
             await connection.execute(
                 "INSERT INTO baton.project_grants (org_id, project_id, member_id, role, granted_by) "
                 "VALUES ($1, $2, $3, $4, $5)",
@@ -117,7 +124,7 @@ async def before_the_backup(source: Any, org: Any) -> People:
                 gil,
             )
     later = {name: uuid.uuid4() for name in ("project", "team", "member", "ivy")}
-    return People(bob, cy, dee, eve, gil, kim, docs, data, survey, later)
+    return People(bob, cy, dee, eve, gil, kim, fay, hal, docs, data, survey, later)
 
 
 async def handed(connection: Any, org: Any, member: uuid.UUID, receiver: uuid.UUID) -> str:
@@ -142,6 +149,9 @@ async def after_the_backup(source: Any, org: Any, people: People) -> None:
         work = await handed(connection, org, cy, org.member_id)
         lowered = {"member": str(cy), "role": "viewer", "previous_role": "maintainer", "handoff": work}
         await journal(connection, org, "project.grant_set", "project", people.survey, lowered)
+        work = await handed(connection, org, people.fay, people.hal)
+        removed = {"member": str(people.fay), "role": None, "previous_role": "contributor", "handoff": work}
+        await journal(connection, org, "project.grant_removed", "project", people.survey, removed)
         raised = {"member": str(dee), "role": "maintainer", "previous_role": "contributor"}
         await journal(connection, org, "project.grant_set", "project", people.survey, raised)
         await journal(connection, org, "team.role_changed", "team", people.data, {"member": str(dee), "role": "member"})
@@ -207,6 +217,7 @@ def test_each_grant_and_team_change_the_backup_holds_is_applied_again_and_never_
         line("grant", people.survey, people.bob): "revoked again",
         line("grant", people.survey, people.cy): "revoked again with no successor",
         line("grant", people.survey, people.dee): "already revoked",
+        line("grant", people.survey, people.fay): "revoked again with no successor",
         line("grant", later["project"], people.bob): "absent",
         line("membership", org.team_id, people.bob): "revoked again",
         line("membership", org.team_id, people.dee): "revoked again",
@@ -282,7 +293,7 @@ def test_the_restored_database_holds_the_lowered_rights_the_handoffs_and_the_not
 
     found = backup.run(state())
 
-    assert found["grants"] == {people.cy: "viewer", people.dee: "contributor"}
+    assert found["grants"] == {people.cy: "viewer", people.dee: "contributor", people.hal: "contributor"}
     assert found["core"] == {org.member_id: "lead", people.cy: "member", people.dee: "viewer"}
     assert found["docs"] == {people.eve: "lead"}
     assert found["data"] == {people.gil: "lead", people.dee: "viewer"}
@@ -290,7 +301,7 @@ def test_the_restored_database_holds_the_lowered_rights_the_handoffs_and_the_not
         [(str(people.bob), str(people.gil)), (str(people.bob), str(org.member_id)), (str(people.dee), str(people.cy))]
     )
     only_lead = (org.member_id, "team", encode("team", people.docs))
-    nobody = [(org.member_id, "member", encode("mbr", member)) for member in (people.cy, people.kim)]
+    nobody = [(org.member_id, "member", encode("mbr", member)) for member in (people.cy, people.kim, people.fay)]
     assert found["told"] == sorted([*nobody, only_lead]), (
         "each notice once: a second run tells no admin again of the only lead while their first notice is open"
     )
