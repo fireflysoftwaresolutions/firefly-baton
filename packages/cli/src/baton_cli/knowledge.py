@@ -20,8 +20,21 @@ from baton_cli.registry import Commands
 # Handoffs ----------------------------------------------------------------------------------------------------
 
 
+def _claims(handoff: Any) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], render.items(handoff, "claims"))
+
+
+def _carried(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The claims a handoff still carries: those a revocation released before an answer stay named in state
+    released with their old token (D356), but they go nowhere."""
+    return [claim for claim in claims if claim.get("state") != "released"]
+
+
 def _handoff_row(handoff: Any) -> list[object]:
     receiver = render.fields(handoff, "receiver")
+    claims = _claims(handoff)
+    carried = len(_carried(claims))
+    released = f", {len(claims) - carried} released" if carried < len(claims) else ""
     return [
         handoff["id"],
         handoff["state"],
@@ -30,7 +43,7 @@ def _handoff_row(handoff: Any) -> list[object]:
         render.holder(receiver)
         if any(receiver.get(key) for key in ("member", "team", "agent"))
         else str(receiver.get("kind") or "-").replace("_", " "),
-        f"{len(render.items(handoff, 'claims'))} claims, {len(render.items(handoff, 'items'))} items",
+        f"{carried} claims{released}, {len(render.items(handoff, 'items'))} items",
     ]
 
 
@@ -54,7 +67,7 @@ def handoff_show(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         handoff = client.get_handoff(options.handoff, access_reason=options.access_reason, as_of=options.as_of)
     situation = cast(dict[str, Any], handoff.get("context") or {})
-    claims = [[c["id"], c["mode"], c["resource_key"]] for c in handoff.get("claims") or []]
+    claims = [[c["id"], c["mode"], c["resource_key"], c.get("state") or "-"] for c in _claims(handoff)]
     text = render.lines(
         render.table([_handoff_row(handoff)]),
         f"current state: {render.dig(situation, 'current_state', 'text') or render.dig(situation, 'current_state')}"
@@ -87,9 +100,8 @@ def _remember_accepted(context: Context, claims: list[Any], session: str) -> int
 
 def _accepted_text(context: Context, handoff: Any, *, named: str | None) -> str:
     """Where the carried claims went: the session baton chose or the one named, and those parked for later. A claim
-    a revocation released before the accept is named in state released with its old token (D356): it went nowhere,
-    so it is neither counted nor kept."""
-    claims = [claim for claim in handoff.get("claims") or [] if claim.get("state") != "released"]
+    a revocation released before the accept went nowhere, so it is neither counted nor kept."""
+    claims = _carried(_claims(handoff))
     parked = [claim for claim in claims if claim.get("lease_class") == "parked"]
     session = handoff.get("accepting_session") or named
     moved = [claim for claim in claims if claim not in parked]

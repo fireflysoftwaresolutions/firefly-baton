@@ -121,6 +121,17 @@ def test_a_renewal_lists_the_compatible_claims_of_others_as_a_grant_does() -> No
     assert (decision.outcome, decision.existing, decision.listed) == (Outcome.RENEWED, mine, (theirs,))
 
 
+def test_a_covered_request_lists_the_compatible_claims_of_others_as_a_grant_does() -> None:
+    """R5.8: Ana's intent claim on the docs covers her intent request on the guide, and the answer still shows her
+    Ben's intent claim on that guide."""
+    mine = path_claim(ANA, "docs/**", mode=Mode.INTENT)
+    theirs = path_claim(BEN, "docs/guide.md", mode=Mode.INTENT)
+    decision = decide_request(
+        request(ANA, "docs/guide.md", mode=Mode.INTENT), [mine, theirs], now=START, policy=POLICY, wait=False
+    )
+    assert (decision.outcome, decision.existing, decision.listed) == (Outcome.COVERED, mine, (theirs,))
+
+
 def test_compatible_holders_are_listed() -> None:
     theirs = path_claim(BEN, "docs/**", mode=Mode.INTENT)
     decision = decide_request(request(ANA, "docs/a.md"), [theirs], now=START, policy=POLICY, wait=False)

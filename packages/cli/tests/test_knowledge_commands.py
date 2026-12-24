@@ -4,8 +4,9 @@ against the contract-checked server."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from baton_cli_testing import golden
@@ -74,10 +75,61 @@ def test_an_accept_keeps_no_claim_a_revocation_released_from_the_handoff(baton: 
 
     assert code == 0
     assert out == f"Accepted {HANDOFF}: 1 claims with new tokens in {SESSION}.\n"
-    held = SessionCache.open(baton.data, "claude-code", "host-session-1").data["held"]
+    held = cast(list[dict[str, Any]], SessionCache.open(baton.data, "claude-code", "host-session-1").data["held"])
     assert [entry["claim"] for entry in held] == [CLAIM]
     stored = json.loads((baton.data / "claims.json").read_text(encoding="utf-8"))
     assert list(stored) == [CLAIM]
+
+
+def released_claims(count: int) -> list[dict[str, Any]]:
+    return [
+        {**carried_claim(), "id": f"clm_01jfb0q4z6x8n2m4k6h8g0f2e{number}", "state": "released"}
+        for number in range(count)
+    ]
+
+
+def test_the_handoff_list_counts_released_claims_apart_from_those_it_carries(baton: Baton, api: ApiServer) -> None:
+    """A pending handoff whose claims a revocation released carries none of them: the row counts them apart, as the
+    console's Inbox and the MCP texts do."""
+    handoffs = [
+        {
+            "id": HANDOFF,
+            "state": "proposed",
+            "receiver": {"kind": "member", "member": ANA},
+            "claims": released_claims(7),
+        },
+        {
+            "id": "hof_01jfb0q4z6x8n2m4k6h8g0f2d5",
+            "state": "proposed",
+            "receiver": {"kind": "member", "member": ANA},
+            "claims": [{**carried_claim(), "state": "granted"}, *released_claims(1)],
+            "items": ["T-01jfb0q4z6x8"],
+        },
+    ]
+    api.answer("listHandoffs", {"items": handoffs, "next_cursor": None})
+
+    code, out, _ = baton("handoff", "ls")
+
+    assert code == 0
+    assert [re.split(r" {2,}", line)[-1] for line in out.splitlines()] == [
+        "0 claims, 7 released, 0 items",
+        "1 claims, 1 released, 1 items",
+    ]
+
+
+def test_a_handoff_shows_each_claim_in_its_state(baton: Baton, api: ApiServer) -> None:
+    """The claims a revocation released stay named in the handoff; the claim table says which ones they are."""
+    released = {**carried_claim(), "id": "clm_01jfb0q4z6x8n2m4k6h8g0f2d5", "resource_key": "chapters/3/**"}
+    claims = [{**carried_claim(), "state": "granted"}, {**released, "state": "released"}]
+    api.answer("getHandoff", {"id": HANDOFF, "state": "proposed", "receiver": {"kind": "member"}, "claims": claims})
+
+    code, out, _ = baton("handoff", "show", HANDOFF)
+
+    assert code == 0
+    assert [re.split(r" {2,}", line) for line in out.splitlines()[1:]] == [
+        [CLAIM, "exclusive", "chapters/2/**", "granted"],
+        ["clm_01jfb0q4z6x8n2m4k6h8g0f2d5", "exclusive", "chapters/3/**", "released"],
+    ]
 
 
 def test_accepting_with_park_sends_no_session(baton: Baton, api: ApiServer) -> None:

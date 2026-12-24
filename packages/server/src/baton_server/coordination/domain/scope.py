@@ -89,7 +89,7 @@ def decide_request(
             return RequestDecision(Outcome.RENEWED, existing=claim, listed=listed)
     for claim in mine:
         if claim.mode.strength >= request.mode.strength and claim.covers_claim(request):
-            return RequestDecision(Outcome.COVERED, existing=claim)
+            return RequestDecision(Outcome.COVERED, existing=claim, listed=listed)
     if request.mode is Mode.EXCLUSIVE:
         for claim in mine:
             if claim.mode is Mode.SHARED and claim.same_resource(request) and upgrade_allowed(claim, granted, waiting):
