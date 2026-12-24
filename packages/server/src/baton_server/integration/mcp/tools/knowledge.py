@@ -47,6 +47,9 @@ def recalled_lines(recalled: Mapping[str, Any]) -> list[str]:
     ]
     if recalled.get("prevention"):
         lines.append(f"  Prevention: {quoted(recalled['prevention'], 400)}")
+    elif recalled.get("prevention_kind"):  # an imported lesson prevented by a kind, with no text of its own (D223)
+        reference = f", {name(recalled['prevention_ref'], 200)}" if recalled.get("prevention_ref") else ""
+        lines.append(f"  Prevention: {name(recalled['prevention_kind'])}{reference}")
     return lines
 
 

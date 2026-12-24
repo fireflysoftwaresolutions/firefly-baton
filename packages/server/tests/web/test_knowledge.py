@@ -2,6 +2,7 @@
 contracts/openapi.yaml, versioned changes with If-Match, and the lesson rules (D47 confirmation in the console,
 recall once per session) as the contract's problems."""
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +13,7 @@ from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
 from baton_server.identity.application.api import TeamRoster
+from baton_server.integration.mcp.tools.knowledge import recalled_lines
 from baton_server.journal.application.api import Journal
 from baton_server.knowledge.adapters.web.controller import LessonController
 from baton_server.knowledge.adapters.web.reports import ReportController
@@ -39,6 +41,7 @@ from baton_server.knowledge.application.lessons import LessonService
 from baton_server.knowledge.application.ports import LessonRepository
 from baton_server.knowledge.application.report_bodies import ReportBodies
 from baton_server.knowledge.application.reports import ReportService
+from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.references import References
@@ -51,10 +54,12 @@ from packages.server.tests.unit.knowledge.test_knowledge_services import (
     BEN,
     BEN_SESSION,
     CARL,
+    ORG,
     TEAM,
     Harness,
     principal,
 )
+from packages.server.tests.unit.knowledge.test_lessons import imported
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
 BEANS = (
@@ -208,6 +213,45 @@ def test_recall_shows_a_matching_lesson_once_per_session(web: Web) -> None:
     assert (recalled["lesson"], recalled["anchor_kind"], recalled["anchor"]) == (created["id"], "file", "migrations/**")
     again = answer(web.client.post("/v1/lessons:recall", headers=bearer("ana"), json=ask), "recallLessons", 200)
     assert again["lessons"] == []
+
+
+async def test_a_recalled_lesson_prevented_by_a_test_answers_no_text_and_names_the_test(web: Web) -> None:
+    """An imported devkit lesson whose prevention is a test, with no text of its own (D223, D228): its recall answers
+    prevention null with the kind and the reference, and the agent's text names them as the reference's inline
+    words."""
+    lesson, _ = Lesson.import_new(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        human_id="L-iabc00mmmmmm",
+        scope_kind="project",
+        project_id=web.harness.project,
+        initiative_id=None,
+        state=imported(
+            title="Refunds round half even",
+            status="prevented",
+            prevention_kind="test",
+            prevention_ref="tests/test_refunds.py",
+            anchors=LessonAnchors.of(files=["refunds/**"]),
+        ),
+        prevention=None,
+        happened=None,
+        cause=None,
+        fix=None,
+        detection=None,
+        recorded_by=ANA,
+        now=web.harness.clock.current,
+    )
+    await web.harness.lessons_repo.add(lesson)
+    ask = {"session": encode("ses", ANA_SESSION), "paths": ["refunds/partial.py"]}
+    recall = answer(web.client.post("/v1/lessons:recall", headers=bearer("ana"), json=ask), "recallLessons", 200)
+    (recalled,) = recall["lessons"]
+    assert (recalled["lesson"], recalled["prevention"], recalled["prevention_kind"], recalled["prevention_ref"]) == (
+        "L-iabc00mmmmmm",
+        None,
+        "test",
+        "tests/test_refunds.py",
+    )
+    assert recalled_lines(recalled)[1:] == ["  Prevention: test, tests/test_refunds.py"]
 
 
 def test_an_unknown_lesson_is_404_and_a_body_outside_the_contract_is_422(web: Web) -> None:

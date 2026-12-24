@@ -123,6 +123,8 @@ class KnowledgeBodies:
                     "lesson": lesson.human_id,
                     "title": lesson.title,
                     "prevention": _authored(lesson.prevention, book, lesson.author_label),
+                    "prevention_kind": lesson.prevention_kind,
+                    "prevention_ref": lesson.prevention_ref,
                     "anchor_kind": item.anchor_kind,
                     "anchor": item.anchor,
                     "recorded_trust": lesson.recorded_trust.value,
