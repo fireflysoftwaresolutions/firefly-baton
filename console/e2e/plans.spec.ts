@@ -93,6 +93,17 @@ test.describe('Who does what', () => {
     await expect(page).toHaveURL(/\/inbox$/);
   });
 
+  test('shows each Responsible person and agent whole, with Give to… beside them', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, LAUNCH);
+    await expect(page.locator('.units .row-item').first()).toBeVisible();
+    // Ben Okafor · Claude Cowork and Lea Park · Claude Cowork fit their cell, as the Work list shows them.
+    const cut = await page.locator('.units [data-label="Responsible"] .holder .trunc').evaluateAll((names) =>
+      names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent?.trim()),
+    );
+    expect(cut).toEqual([]);
+  });
+
   test('Lea gives nobody’s step and someone’s work to another with the board’s Give to…', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, LAUNCH);

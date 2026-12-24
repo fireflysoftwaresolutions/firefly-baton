@@ -30,7 +30,9 @@
 /* The work's names get the most room; Responsible keeps a person with their agent on one line ("Lea Park · Claude
    Cowork"); the state chips fit 6.5rem; Accountable keeps its caption whole. Each row is its own grid, so every track
    but the fr ones is fixed: the columns line up from row to row. */
-.units{--cols:minmax(0,1fr) 6.5rem minmax(0,1.06fr) 5.5rem var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+/* Responsible holds a person and an agent with Give to… beside them, so it gets the room Accountable's one name does
+   not need (the Work list's and My work's template). */
+.units{--cols:minmax(0,1fr) 6.5rem minmax(17rem,1.4fr) minmax(7rem,.7fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
 /* Nobody, Ana asks to take and Answer in your inbox share one column: past its width the link wraps to its own line
    instead of being clipped under the row's link, so it stays whole and takes its own click. The values wrap as one
    group, so on a phone they keep to the right of the column's caption. */
@@ -40,6 +42,8 @@
 .units .holder{display:flex;flex:1 0 100%;flex-wrap:nowrap;align-items:center;gap:var(--space-2);min-width:0}
 .units .holder > :not(.trunc){flex:none}
 .units .holder > .trunc{flex:0 1 auto;min-width:0}
+/* A phone's cell is narrower than a person and an agent with Give to… beside them: Give to… goes under the name. */
+@media (max-width:759px){.units .holder{flex-wrap:wrap}}
 /* Between Needs you and the work, the space between regions (DESIGN.md, Spacing). */
 .region + .plan-grid{margin-top:var(--space-8)}
 /* While a unit's sheet is open the work takes the people card's room; the card comes back when the sheet closes. */
