@@ -219,6 +219,42 @@ describe('InboxDetail', () => {
     expect(fixture.componentInstance.answered()).toBe('Let go. Fee elasticity notes is back in Ready for anyone to start.');
   });
 
+  it('gives Renew and Let it go a key each: Renew again repeats its own key, and Let it go after it never reuses it', async () => {
+    const sent: {url: string; key: string | null}[] = [];
+    const {fixture} = await render(handoff([]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: lockItem});
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    // baton does not answer the renewals, so the reader tries again, then lets the lock go instead.
+    const serve = async () => {
+      for (let round = 0; round < 8; round++) {
+        for (const request of http().match(() => true) as TestRequest[]) {
+          const url = request.request.url;
+          if (request.request.method === 'POST') sent.push({url, key: request.request.headers.get('Idempotency-Key')});
+          if (url === '/v1/items/T-ihu5d1elast1' && request.request.method === 'GET') request.flush(lockedWork);
+          else if (url === '/v1/items/T-ihu5d1elast1/lock:renew') request.flush({type: 'https://baton.dev/problems/unavailable', title: 'Unavailable', status: 503}, {status: 503, statusText: 'Service Unavailable'});
+          else if (url === '/v1/items/T-ihu5d1elast1/transitions') request.flush({...lockedWork, state: 'ready', lock: null});
+          else if (url === '/v1/inbox/inb_lock:done') request.flush({...lockItem, done_at: '2026-12-21T09:42:05Z'});
+          else request.flush({items: [], next_cursor: null});
+        }
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    await serve();
+    button(element, 'Renew')!.click();
+    await serve();
+    button(element, 'Renew')!.click();
+    await serve();
+    button(element, 'Let it go')!.click();
+    await serve();
+    const renewals = sent.filter((one) => one.url.endsWith('/lock:renew')).map((one) => one.key);
+    const release = sent.find((one) => one.url.endsWith('/transitions'))!.key;
+    expect(renewals.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(renewals).size).toBe(1);
+    expect(release).not.toBe(renewals[0]);
+  });
+
   it('shows a team assignment as the board card shows its item, never its id alone, and takes it by its title', async () => {
     const posts: {url: string; body: unknown}[] = [];
     const {fixture} = await render(handoff([]), []);

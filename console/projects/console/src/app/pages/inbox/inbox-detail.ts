@@ -138,6 +138,9 @@ export class InboxDetail {
   protected readonly answerText = signal('');
   protected readonly carriedElsewhere = signal<string | null>(null);
   private actionKey = newIdempotencyKey();
+  /** Renew and Let it go each keep their own key: trying one again repeats it, and the other is never taken for it. */
+  private renewKey = newIdempotencyKey();
+  private letGoKey = newIdempotencyKey();
   private acknowledged = new Set<string>();
 
   protected readonly readerId = computed(() => this.reader.me()?.member.id ?? null);
@@ -365,6 +368,8 @@ export class InboxDetail {
       if (this.focusPending) afterNextRender(() => this.flushFocus(), {injector: this.injector});
       if (!quiet) {
         this.actionKey = newIdempotencyKey();
+        this.renewKey = newIdempotencyKey();
+        this.letGoKey = newIdempotencyKey();
         if (loaded.kind === 'handoff') this.target.set(this.targets().preselected);
         if (loaded.kind === 'decision') this.chosenOption.set(loaded.decision.recommended);
         if (loaded.kind === 'approval') this.evidence.set(new Set((loaded.result.checks ?? []).map((check) => check.id)));
@@ -894,7 +899,7 @@ export class InboxDetail {
     let until: string | null = null;
     await this.act(
       async () => {
-        const renewed = await firstValueFrom(this.api.post('/v1/items/{itemId}/lock:renew', {path: {itemId: loaded.work.id}, idempotencyKey: this.actionKey}));
+        const renewed = await firstValueFrom(this.api.post('/v1/items/{itemId}/lock:renew', {path: {itemId: loaded.work.id}, idempotencyKey: this.renewKey}));
         until = renewed.lock?.lease_end.at ?? null;
       },
       () => `Renewed. ${loaded.work.title} stays yours${until ? ` until ${this.time(until)}` : ''}.`,
@@ -908,7 +913,7 @@ export class InboxDetail {
     if (loaded?.kind !== 'lock') return;
     await this.act(
       async () => {
-        await firstValueFrom(this.api.post('/v1/items/{itemId}/transitions', {path: {itemId: loaded.work.id}, body: {event: 'release'}, idempotencyKey: this.actionKey}));
+        await firstValueFrom(this.api.post('/v1/items/{itemId}/transitions', {path: {itemId: loaded.work.id}, body: {event: 'release'}, idempotencyKey: this.letGoKey}));
         await firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:done', {path: {inboxItemId: loaded.item.id}, idempotencyKey: newIdempotencyKey()})).catch(() => undefined);
       },
       `Let go. ${loaded.work.title} is back in Ready for anyone to start.`,
