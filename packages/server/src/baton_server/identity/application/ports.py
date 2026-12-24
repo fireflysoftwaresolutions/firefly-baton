@@ -309,7 +309,7 @@ class AgentRepository(Protocol):
 
     async def add(self, agent: Agent) -> Agent:
         """Insert and answer the stored agent: ``agent``, or the one a concurrent first session stored for the same
-        member, host kind and device (until the split by device, D559, also the same label)."""
+        owner, host kind and device (``agents_owner_device_uq``, D559), whatever its label."""
         ...
 
     async def save(self, agent: Agent, based_on: int) -> None: ...

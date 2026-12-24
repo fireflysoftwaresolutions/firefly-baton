@@ -106,7 +106,7 @@ def console_principal(
 
 def admin_token_principal(member: uuid.UUID, device: uuid.UUID, role: OrgRole = OrgRole.ADMIN) -> Principal:
     """An admin token as ``authenticate_bearer`` reads it: the member it was issued to after a step-up and the device
-    it was issued on (``device_login``), kind ``admin``, no session and no service account."""
+    it was issued on (``device_login``), kind ``admin``, its own token id, no session and no service account."""
     return Principal(
         org_id=ORG,
         kind=PrincipalKind.MEMBER,
@@ -115,6 +115,7 @@ def admin_token_principal(member: uuid.UUID, device: uuid.UUID, role: OrgRole = 
         surface=SURFACE_OF_KIND[TokenKind.ADMIN],
         member_id=member,
         device_id=device,
+        token_id=uuid.uuid5(uuid.NAMESPACE_URL, f"admin-token:{member}:{device}"),
         token_kind=TokenKind.ADMIN.value,
         org_role=role,
         step_up_until=START + dt.timedelta(minutes=15),
