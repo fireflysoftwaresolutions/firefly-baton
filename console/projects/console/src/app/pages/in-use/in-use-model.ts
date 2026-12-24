@@ -491,20 +491,21 @@ function waits(claims: readonly Claim[]): string[] {
     .map((claim) => `${firstName(claim.holder.member?.display_name ?? 'Someone')} waits for ${resourceWords(claim.resource, claim.source).label}`);
 }
 
-/** "Cara’s claim on src/fees/caps/** lapses at 10:43" for each stuck claim, the first to lapse first. */
+/** "Cara’s claim lapses at 10:43" for each stuck claim, the first to lapse first: the tree's row names its part (D931). */
 function stuck(claims: readonly Claim[], now: Date, zone: string): string[] {
   return claims
     .filter(isStuck)
     .sort((a, b) => a.lease_end!.at.localeCompare(b.lease_end!.at) || a.id.localeCompare(b.id))
-    .map((claim) => `${possessive(firstName(claim.holder.member?.display_name ?? 'Someone'))} claim on ${resourceWords(claim.resource, claim.source).label} lapses at ${absoluteTime(new Date(claim.lease_end!.at), now, zone)}`);
+    .map((claim) => `${possessive(firstName(claim.holder.member?.display_name ?? 'Someone'))} claim lapses at ${absoluteTime(new Date(claim.lease_end!.at), now, zone)}`);
 }
 
 /**
- * In use's context line puts what needs the reader first (D669, D695): now (with `lapse`, never at a past moment) the
- * stuck claim that lapses first, then the first wait, then the count, "Cara’s claim on src/fees/caps/** lapses at
- * 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources", so the page head's two-line clamp cuts only
- * the count, which the tab's badge already gives. A claimed resource counts once, with all its holders; waiting
- * requests are not in use yet. Parked claims say whose next session adopts them.
+ * In use's context line puts what needs the reader first (D669, D695, D928): now (with `lapse`, never at a past
+ * moment) the stuck claim that lapses first, by its holder and its time, then the first wait, "Cara’s claim lapses at
+ * 10:43; Ben waits for 3 Fees by country". The count, which the tab's badge gives, shows only when the line names
+ * neither, "6 things in use in 4 sources; nobody waits", so the lapse time stays whole beside an open sheet. A claimed
+ * resource counts once, with all its holders; waiting requests are not in use yet. Parked claims say whose next
+ * session adopts them.
  */
 export function mapAnswer(claims: readonly Claim[], cards: readonly SourceCard[], sources: readonly Source[], project: string, lapse: {readonly now: Date; readonly zone: string} | null = null): string {
   const byResource = new Map<string, Claim>();
@@ -523,9 +524,9 @@ export function mapAnswer(claims: readonly Claim[], cards: readonly SourceCard[]
   const waiting = waits(claims.filter((claim) => claim.state === 'granted' || claim.state === 'waiting'));
   const lapsing = lapse ? stuck(listed, lapse.now, lapse.zone) : [];
   const first = lapsing.length ? [`${lapsing[0]}${lapsing.length > 1 ? `, and ${lapsing.length - 1} more ${lapsing.length === 2 ? 'lapses' : 'lapse'}` : ''}`] : [];
-  if (!waiting.length) return [...first, head, 'nobody waits', ...parkedLine].join('; ');
   const more = waiting.length > 1 ? `, and ${waiting.length - 1} more ${waiting.length === 2 ? 'waits' : 'wait'}` : '';
-  return [...first, `${waiting[0]}${more}`, head, ...parkedLine].join('; ');
+  const needs = [...first, ...(waiting.length ? [`${waiting[0]}${more}`] : [])];
+  return [...(needs.length ? needs : [head, 'nobody waits']), ...parkedLine].join('; ');
 }
 
 /**

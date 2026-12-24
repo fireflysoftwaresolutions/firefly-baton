@@ -111,7 +111,7 @@ describe('InUsePage', () => {
   // AC-465 (in part: above the fold at 1440 px, whole at 390 px): the page answers who holds and who waits
   it('answers with the claimed parts in their sources, who waits for what, and the claim that lapses', async () => {
     const {element} = await open();
-    expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources');
+    expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country');
   });
 
   it('names a locked work item by its title, its id as a tag, under Work items and activities', async () => {
@@ -227,7 +227,7 @@ describe('InUsePage', () => {
 
   it('at a past moment, lists only the waits of that moment, and says when nobody waited', async () => {
     const then = await open({query: {show: 'attention'}, asOf: '2026-12-21T09:05:00Z'});
-    expect(visibleText(then.element.querySelector('.answer'))).toBe('At 10:05: Ben waits for 3 Fees by country; 6 things in use in 4 sources');
+    expect(visibleText(then.element.querySelector('.answer'))).toBe('At 10:05: Ben waits for 3 Fees by country');
     expect(then.cards().map((card) => visibleText(card.querySelector('h2')))).toEqual(['Pricing']);
     expect(visibleText(then.element.querySelector('nav[aria-label=Show] [aria-current=page]'))).toBe('Needs attention 1');
     TestBed.resetTestingModule();

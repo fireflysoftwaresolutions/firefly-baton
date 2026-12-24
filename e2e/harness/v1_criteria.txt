@@ -459,7 +459,7 @@ AC-461	named	An imported audit record belongs to its chain's member
 AC-462	open	A replay's outage start is never more than 7 days old
 AC-463	named	A data export that keeps failing ends failed, and the member is told
 AC-464	named	My agents never hides an agent
-AC-465	open	In use names a stale holder first, now only
+AC-465	named	In use names a stale holder first, now only
 AC-466	named	One claim reads in the same words on every surface
 AC-467	open	My work shows who does the work whole at 1440 px
 AC-468	named	Needs attention lists the waits and the stale holders

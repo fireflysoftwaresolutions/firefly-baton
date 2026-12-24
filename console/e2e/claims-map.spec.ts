@@ -61,22 +61,32 @@ async function moveTo(page: Page, key: string, wanted: (control: Control) => boo
 test.describe('Live, In use', () => {
   test.skip(realServer, 'The In use flows run on the fixture world until the server seeds the same moment.');
 
-  // AC-465 (in part: above the fold at 1440 px, whole at 390 px): who holds which part and who waits, one card per source
-  test('answers who holds which part and who waits for it, one card per source', async ({page, world, consoleErrors}) => {
+  // AC-465: who holds which part and who waits, one card per source; the line whole above the fold, on two lines on a phone
+  test('answers who holds which part and who waits for it, one card per source', async ({page, world, isMobile, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
     await expect(page.getByRole('heading', {level: 1, name: 'Live'})).toBeVisible();
     await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link', {name: /^In use/})).toHaveAttribute('aria-current', 'page');
-    // What needs the lead comes first (D695): Cara's session stopped sending heartbeats, so her claim is named before
-    // the wait and the count, and before the lead scrolls to acme/fee-engine.
-    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/fees/caps/** lapses at 10:43, and 1 more lapses; Ben waits for 3 Fees by country; 8 things in use in 4 sources');
+    // What needs the lead comes first (D695, D928): Cara's session stopped sending heartbeats, so her claim is named
+    // by her and its time before the wait, with no path and no count, before the lead scrolls to acme/fee-engine.
+    const answer = page.locator('.answer');
+    await expect(answer).toHaveText('Cara’s claim lapses at 10:43, and 1 more lapses; Ben waits for 3 Fees by country');
+    // Whole and above the fold: one line at 1440 px, two on a phone, the head's clamp cutting nothing.
+    const fit = await answer.evaluate((line) => ({
+      cut: line.scrollHeight > line.clientHeight + 1,
+      lines: Math.round(line.getBoundingClientRect().height / parseFloat(getComputedStyle(line).lineHeight)),
+      bottom: line.getBoundingClientRect().bottom,
+    }));
+    expect(fit.cut).toBe(false);
+    expect(fit.lines).toBe(isMobile ? 2 : 1);
+    expect(fit.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
     const cards = page.locator('section.card.src');
     await expect(cards.locator('h2')).toHaveText(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'Pricing share', 'acme/fee-engine']);
     await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; edits in other apps are not stopped');
     const pricing = page.getByRole('tree', {name: 'Pricing'});
     // Flat rows, file › part; screen readers hear the part, then its file.
     const fees = pricing.getByRole('treeitem', {name: 'EU fee report.docx › 3 Fees by country, section'});
-    await expect(fees.locator('.name .trunc')).toHaveText('EU fee report.docx › 3 Fees by country');
+    await expect(fees.locator('.name > .trunc')).toHaveText('EU fee report.docx › 3 Fees by country');
     await expect(fees).not.toHaveAttribute('aria-expanded', /.*/);
     await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
     await expect(fees).toHaveAccessibleDescription(/^section of EU fee report\.docx: exclusive, advisory, Lea Park, until 11:41; Ben Okafor waits, 1st/);
@@ -181,7 +191,7 @@ test.describe('Live, In use', () => {
   test('breaks a claim, naming what the waiter asked for and what leaves the handoff', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/payments/live/in-use?node=src_payments:src/api&claim=clm_ana_api');
-    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/ledger/rounding.py lapses at 10:43; Ben waits for src/api/users.py; 7 things in use in acme/payments');
+    await expect(page.locator('.answer')).toHaveText('Cara’s claim lapses at 10:43; Ben waits for src/api/users.py');
     const sheet = page.getByRole('dialog', {name: 'src/api/**'});
     await expect(sheet).toContainText('In Ana’s handoff to you, sent at 10:00.');
     await sheet.getByRole('button', {name: 'Break claim…'}).click();

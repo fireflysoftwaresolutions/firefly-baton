@@ -257,33 +257,48 @@ describe('claims map model', () => {
   });
 
   it('answers with the claimed parts and their sources, a shared resource once, and who waits for what', () => {
-    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch')).toBe('Ben waits for 3 Fees by country; 6 things in use in 4 sources');
+    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch')).toBe('Ben waits for 3 Fees by country');
     const repo = [cardOf(source('src_payments', 'git', 'github.com/acme/payments', 'github.com/acme/payments'))];
     const repoSources = [source('src_payments', 'git', 'github.com/acme/payments', 'github.com/acme/payments')];
-    expect(mapAnswer(payments, repo, repoSources, 'Payments')).toBe('Ben waits for src/api/users.py; 3 things in use in acme/payments');
+    expect(mapAnswer(payments, repo, repoSources, 'Payments')).toBe('Ben waits for src/api/users.py');
     expect(mapAnswer([benShared, leaShared], repo, repoSources, 'Payments')).toBe('1 thing in use in acme/payments; nobody waits');
     expect(mapAnswer([], repo, repoSources, 'Payments')).toBe('Nothing is in use in Payments right now');
   });
 
   // AC-465 (in part: above the fold at 1440 px, whole at 390 px): the claims map leads with the claim that lapses first
-  it('puts what needs the reader first: the claim that lapses first, then the first wait, then the count, now only (D695)', () => {
-    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe(
-      'Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources',
-    );
+  it('puts what needs the reader first: the stale holder that lapses first, without its path, then the first wait, and no count, now only (D928)', () => {
+    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country');
     // A claim a handoff carries follows the handoff, not the heartbeats; a past moment shows no lapse.
     const carried = launch.map((one) => (one.id === caraCaps.id ? {...one, carried_by: 'hof_caps'} : one));
-    expect(mapAnswer(carried, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Ben waits for 3 Fees by country; 6 things in use in 4 sources');
-    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch', null)).toBe('Ben waits for 3 Fees by country; 6 things in use in 4 sources');
+    expect(mapAnswer(carried, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Ben waits for 3 Fees by country');
+    expect(mapAnswer(launch, sources.map(cardOf), sources, 'EU fee launch', null)).toBe('Ben waits for 3 Fees by country');
   });
 
-  it('names the first stuck claim and how many more lapse, and says nobody waits after the count', () => {
+  // AC-372 (in part: the tab's badge, In use 6, is read on the page at the fixture's moment, not in this world)
+  it('counts each part held once and never a wait, and names the wait instead of the count while someone waits (D928)', () => {
+    const web = source('src_web', 'git', 'github.com/acme/web', 'github.com/acme/web', {provider: 'git'});
+    const study = [pricing, benchmarks, analytics, web];
+    const pricingReport = 'https://acme.sharepoint.com/sites/pricing/EU pricing report.docx';
+    const sizing = (country: string) => ({kind: 'doc_part' as const, document: 'EU pricing report', uri: pricingReport, part: {scheme: 'heading' as const, path: ['Market sizing', country], label: `Market sizing/${country}`}, branches: '**'});
+    const france = claim({id: 'clm_fr', holder: holder(lea), resource: sizing('France'), resource_key: 'k:fr', queue_length: 0});
+    const germany = claim({id: 'clm_de', holder: holder(lea), resource: sizing('Germany'), resource_key: 'k:de', queue_length: 1});
+    const caraWaits = claim({id: 'clm_cara_de', state: 'waiting', queue_position: 1, queue_length: 0, lease_end: null, granted_at: null, holder: holder({id: 'mbr_cara', display_name: 'Cara Lind'}), resource: sizing('Germany'), resource_key: 'k:de'});
+    const topic = {kind: 'named' as const, named: 'topic:interchange-caps', branches: '**'};
+    const anaShares = claim({id: 'clm_t_ana', mode: 'shared', holder: holder(ana), resource: topic, resource_key: 'k:t', queue_length: 0});
+    const benShares = claim({id: 'clm_t_ben', mode: 'shared', holder: holder(ben), resource: topic, resource_key: 'k:t', queue_length: 0});
+    const webPage = claim({id: 'clm_page', holder: holder(ben), resource: {kind: 'path', patterns: ['src/pricing/page.tsx'], branches: '**', source: 'github.com/acme/web'}, resource_key: 'k:page', queue_length: 0});
+    const held = [france, germany, anaQuestion, anaShares, benShares, benOrders, webPage];
+    expect(mapAnswer([...held, caraWaits], study.map(cardOf), study, 'Market study EU', {now, zone})).toBe('Cara waits for Market sizing/Germany');
+    // Cara's wait ends with no grant: the count comes back, each part once whatever its number of holders.
+    expect(mapAnswer(held, study.map(cardOf), study, 'Market study EU', {now, zone})).toBe('6 things in use in 4 sources; nobody waits');
+  });
+
+  it('names the first stuck claim by its holder and how many more lapse, and no count', () => {
     const stale = (id: string, minutes: number) =>
       claim({...caraCaps, id, resource: {...caraCaps.resource, patterns: [`src/fees/${id}/**`]}, resource_key: `k:${id}`, lease_end: {at: new Date(now.getTime() + minutes * 60_000).toISOString(), seconds_remaining: minutes * 60}});
     const calm = [leaMarket, benOrders, caraCaps, stale('nl', 5), stale('de', 9)];
-    expect(mapAnswer(calm, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Cara’s claim on src/fees/caps/** lapses at 10:43, and 2 more lapse; 5 things in use in 3 sources; nobody waits');
-    expect(mapAnswer([leaMarket, caraCaps, stale('nl', 5)], sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe(
-      'Cara’s claim on src/fees/caps/** lapses at 10:43, and 1 more lapses; 3 things in use in 2 sources; nobody waits',
-    );
+    expect(mapAnswer(calm, sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Cara’s claim lapses at 10:43, and 2 more lapse');
+    expect(mapAnswer([leaMarket, caraCaps, stale('nl', 5)], sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe('Cara’s claim lapses at 10:43, and 1 more lapses');
   });
 
   it('names a claim on a whole watched folder by the folder, in its part and in who waits for it', () => {
@@ -292,17 +307,18 @@ describe('claims map model', () => {
     const anaDrafts = claim({id: 'clm_drafts', resource: whole, source: folder, resource_key: 'k:drafts', queue_length: 1});
     const benAsks = claim({id: 'clm_drafts_ben', state: 'waiting', queue_position: 1, queue_length: 0, lease_end: null, holder: holder(ben), resource: whole, source: folder, resource_key: 'k:drafts'});
     expect(partsFromClaims('other:paths', [anaDrafts])).toMatchObject([{name: 'the whole folder', icon: 'folder-sync', phrase: 'in the folder Pricing share'}]);
-    expect(mapAnswer([anaDrafts, benAsks], [cardOf(share)], [share], 'EU fee launch')).toBe('Ben waits for the whole folder; 1 thing in use in Pricing share');
+    expect(mapAnswer([anaDrafts, benAsks], [cardOf(share)], [share], 'EU fee launch')).toBe('Ben waits for the whole folder');
+    expect(mapAnswer([anaDrafts], [cardOf(share)], [share], 'EU fee launch')).toBe('1 thing in use in Pricing share; nobody waits');
   });
 
-  it('says which claims are parked for whose next session after the stuck claim, the first wait and the count', () => {
+  it('says which claims are parked for whose next session after the stuck claim and the first wait, or after the count', () => {
     const parked = (id: string, key: string) => claim({id, lease_class: 'parked', holder: holder(lea, {session: null}), resource: path([`docs/${key}.md`]), resource_key: key, queue_length: 0});
     const repoSources = [source('src_payments', 'git', 'github.com/acme/payments', 'github.com/acme/payments')];
     expect(mapAnswer([parked('p1', 'k1'), parked('p2', 'k2'), anaApi, benUsers], repoSources.map(cardOf), repoSources, 'Payments')).toBe(
-      'Ben waits for src/api/users.py; 3 things in use in acme/payments; 2 are parked for Lea Park until their next session',
+      'Ben waits for src/api/users.py; 2 are parked for Lea Park until their next session',
     );
     expect(mapAnswer([...launch, parked('p1', 'k1')], sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe(
-      'Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 7 things in use in 5 sources; 1 is parked for Lea Park until their next session',
+      'Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country; 1 is parked for Lea Park until their next session',
     );
     expect(mapAnswer([parked('p1', 'k1')], repoSources.map(cardOf), repoSources, 'Payments')).toBe('1 thing in use in acme/payments; nobody waits; 1 is parked for Lea Park until their next session');
   });
