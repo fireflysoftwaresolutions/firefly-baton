@@ -12,7 +12,7 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.confirmations import confirmed
-from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, StaleVersion
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, StaleVersion
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.plans import PlanDeps, PlanService
@@ -246,6 +246,29 @@ async def test_superseding_needs_write_on_the_successor_too(harness: Harness) ->
         )
     assert refused.value.extensions["role"] == "viewer"
     assert (await harness.service.plan(principal(CARL), old)).plan.state is PlanState.DRAFT
+
+
+async def test_an_archived_superseded_plans_project_answers_409_before_the_successors_role(harness: Harness) -> None:
+    """The superseded plan's rights come first, its role and then its project's archive (409): Carl maintains the
+    archived project and only views the successor's, and he hears that the project is archived, not his role."""
+    old = await harness.spec()
+    web = await harness.portfolio.register_project(
+        principal(ANA), ProjectRegistration(key="acme/web", name="Web", team_id=TEAM)
+    )
+    viewed = await harness.service.create_plan(
+        principal(BEN), kind="spec", title="Checkout copy", body=SPEC, project_id=web.project.id, reason="first draft"
+    )
+    await harness.portfolio.put_grant(
+        principal(ANA), harness.project, CARL, role="maintainer", reason="Carl leads the invoice export"
+    )
+    await harness.portfolio.archive_project(principal(ANA), harness.project, reason="The invoice export shipped")
+
+    with pytest.raises(Conflict) as refused:
+        await harness.service.supersede_plan(
+            principal(CARL), old, by=viewed.plan.human_id, reason="replaced by the checkout copy"
+        )
+
+    assert refused.value.slug is ProblemType.ARCHIVED_PROJECT
 
 
 async def test_a_body_hash_from_devkit_that_differs_is_recorded_as_drift(harness: Harness) -> None:

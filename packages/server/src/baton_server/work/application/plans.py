@@ -630,10 +630,12 @@ class PlanService:
 
     async def require_supersede(self, principal: Principal, plan: Plan, successor: Plan) -> None:
         """``supersedePlan``'s rights: a maintainer of the superseded plan's project or initiative, and write (a
-        contributor or above) on the successor's, which takes its work (D494): 404 for a plan the caller may not see,
-        403 below either role, a viewer of the successor included, and 409 ``archived-project`` when either plan's
-        project is archived, since both are written. Whether each plan exists for the caller is decided before any
-        right on either, so a successor it may not see answers as an unknown one whatever its rights (R1.5)."""
+        contributor or above) on the successor's, which takes its work (D494). The answers come in the order
+        ``role_on`` applies them: 404 for either plan the caller may not see, decided before any right, so a
+        successor it may not see answers as an unknown one whatever its rights (R1.5); then the superseded plan's,
+        403 below maintainer and then 409 ``archived-project`` when its project is archived; then the successor's,
+        403 below contributor (a viewer included) and then 409 when its project is archived. So a caller who
+        maintains an archived plan's project hears 409 even when it may not write the successor."""
         await self.require_visible(principal, plan)
         await self.require_visible(principal, successor)
         await self.role_on(principal, plan, needed=ProjectRole.MAINTAINER, scope=Scope.PLANS)
