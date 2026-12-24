@@ -20,6 +20,9 @@ _HOST_KIND = re.compile(
     r"^(claude-code|codex|claude-agent-sdk|openai-agents-sdk|direct|unknown|mcp:[A-Za-z0-9._:-]{1,120})$"
 )
 CONNECTOR_HOSTS = ("claude-ai", "claude-desktop", "chatgpt", "claude-code", "codex", "vscode", "other")
+CONNECTOR_APPS = {"claude-ai": "Claude", "claude-desktop": "Claude", "chatgpt": "ChatGPT"}
+"""A connector device's name by its host: the app people connected, in its product spelling (D780); any other host
+is a "Chat connector"."""
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_AGENT_TAGS = 20
 
@@ -104,7 +107,8 @@ class Device(AggregateRoot[uuid.UUID]):
         client_id: str | None = None,
         name: str | None = None,
     ) -> tuple[Device, list[EntryDraft]]:
-        """A connector device: an OAuth client's (``client_id`` set) or a console header token's (none, D45)."""
+        """A connector device: an OAuth client's (``client_id`` set) or a console header token's (none, D45), named
+        by the app people connected (``CONNECTOR_APPS``) unless the person typed a name."""
         if host not in CONNECTOR_HOSTS:
             host = "other"
         auth = ConnectorAuth.OAUTH if client_id is not None else ConnectorAuth.HEADER_TOKEN
@@ -112,7 +116,7 @@ class Device(AggregateRoot[uuid.UUID]):
             org_id=org_id,
             id=device_id,
             kind=DeviceKind.CONNECTOR,
-            name=_device_name(name) if name is not None else f"{host} connector",
+            name=_device_name(name) if name is not None else CONNECTOR_APPS.get(host, "Chat connector"),
             created_at=now,
             member_id=member_id,
             platform="connector",
