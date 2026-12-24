@@ -78,6 +78,7 @@ from baton_server.execution.application.ports import (
     PlanRuns,
     RunningSteps,
     RunRepository,
+    RunsSeen,
     SessionFilter,
     SessionLogRepository,
     SessionRepository,
@@ -1259,6 +1260,24 @@ def _playbook_digest(run: ProgressRun) -> Any:
     )
 
 
+def runs_seen(run: Any, seen: RunsSeen) -> Any:
+    """The runs ``seen``'s reader may see, as ``sees_run`` decides it for one run (D525, D592): of a visible project;
+    in no project, the reader's own and those with an open step whose responsible person is the reader, themselves
+    or beside one of their agents or lanes (R54.1, ``run_steps_assignee_ix``)."""
+    sides: list[Any] = []
+    if seen.projects:
+        sides.append(run.project_id.in_(sorted(seen.projects)))
+    if seen.member_id is not None:
+        responsible = exists().where(
+            RunStepModel.org_id == run.org_id,
+            RunStepModel.run_id == run.id,
+            RunStepModel.state.in_([literal_column(f"'{state}'") for state in _OPEN_STEP_STATES]),
+            RunStepModel.assignee_member_id == seen.member_id,
+        )
+        sides.append(and_(run.project_id.is_(None), or_(run.owner_member_id == seen.member_id, responsible)))
+    return or_(*sides) if sides else literal_column("false")
+
+
 @repository
 class SqlRuns(
     Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]],
@@ -1881,9 +1900,11 @@ class SqlRuns(
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
+        seen: RunsSeen | None = None,
     ) -> Page[ProgressRun]:
         """Newest first by ``(started_at, id)``; ``member_id`` and ``owner_member_id`` both name the owner;
-        ``item_id`` the runs that serve that item (``progress_runs_item_ix``)."""
+        ``item_id`` the runs that serve that item (``progress_runs_item_ix``); ``seen`` only the runs that reader
+        may see, in the query, so a page of runs the reader may not see never hides a later one."""
         order = sort("started_at")
         after = position(page, ProgressRunModel, org_id=org_id, sort_property="started_at")
 
@@ -1899,6 +1920,8 @@ class SqlRuns(
                 criteria.append(root.project_id == project_id)
             if states:
                 criteria.append(root.state.in_(list(states)))
+            if seen is not None and not seen.every:
+                criteria.append(runs_seen(root, seen))
             return statement.where(*criteria)
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))

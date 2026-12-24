@@ -25,6 +25,7 @@ from baton_server.execution.application.ports import (
     MessageRepository,
     ProjectResolver,
     RunRepository,
+    RunsSeen,
     samples_of,
 )
 from baton_server.execution.application.procedures import Procedures
@@ -1004,6 +1005,7 @@ class RunService:
             states=(state,) if state else None,
             owner_member_id=owner_member_id,
             item_id=item_id,
+            seen=runs_seen_by(principal, visible),
         )
         kept = [run for run in found.items if sees_run(principal, run, visible)]
         if item_id is not None and not kept:
@@ -1224,6 +1226,17 @@ class RunService:
 def in_runs_session(principal: Principal, run: ProgressRun) -> bool:
     """Whether the caller acts in the run's session: never for a run whose session the journal's retention removed."""
     return principal.session_id is not None and principal.session_id == run.session_id
+
+
+def runs_seen_by(principal: Principal, visible: frozenset[uuid.UUID]) -> RunsSeen:
+    """``sees_run``'s rule for a list to read in its query: admins and auditors every run; the projects the caller
+    reads (``visible``, as far as its token reaches); in no project, the member's runs and their open steps' runs,
+    except through a token limited to some projects."""
+    if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+        return RunsSeen(every=True)
+    projects = frozenset(project for project in visible if principal.can_see_project(project))
+    member = principal.member_id if principal.project_ids is None else None
+    return RunsSeen(projects=projects, member_id=member)
 
 
 def _assignee(holder: Holder | None) -> AssigneeSpec | None:

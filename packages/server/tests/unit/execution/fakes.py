@@ -17,6 +17,7 @@ from baton_server.coordination.application.api import LockCause
 from baton_server.execution.application.ports import (
     PlanTakeFacts,
     ProjectName,
+    RunsSeen,
     SessionFilter,
     SessionProject,
     SourceRef,
@@ -413,6 +414,7 @@ class Runs:
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
         item_id: uuid.UUID | None = None,
+        seen: RunsSeen | None = None,
     ) -> Page[ProgressRun]:
         found = [
             r
@@ -423,6 +425,7 @@ class Runs:
             and (project_id is None or r.project_id == project_id)
             and (states is None or r.state.value in states)
             and (item_id is None or r.item_id == item_id)
+            and (seen is None or _seen(r, seen))
         ]
         return _page(found, page)
 
@@ -445,6 +448,22 @@ class Runs:
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
     ) -> list[tuple[int, float, uuid.UUID]]:
         return self.state.calibration_rows[:limit]
+
+
+def _seen(run: ProgressRun, seen: RunsSeen) -> bool:
+    """``RunsSeen`` as the query reads it, before the page is cut."""
+    if seen.every or run.project_id in seen.projects:
+        return True
+    member = seen.member_id
+    open_states = ("pending", "running", "blocked", "unverified")
+    return (
+        run.project_id is None
+        and member is not None
+        and (
+            run.owner_member_id == member
+            or any(step.state.value in open_states and step.assignee_member_id == member for step in run.steps)
+        )
+    )
 
 
 class Decisions:

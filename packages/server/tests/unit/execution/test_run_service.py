@@ -13,13 +13,15 @@ from baton_protocol.ids import encode
 from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionStartRequest
-from baton_server.execution.domain.work import RunMode, RunState, Step, StepState
+from baton_server.execution.domain.work import ProgressRun, RunMode, RunState, Step, StepState
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PreconditionRequired, StaleVersion
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal
 from packages.server.tests.unit.execution.world import (
     ANA,
     BEN,
+    ORG,
     PROJECT,
     World,
     device_principal,
@@ -87,6 +89,35 @@ async def test_a_runs_owner_removed_from_its_project_loses_the_run_and_admins_an
     for role in (OrgRole.ADMIN, OrgRole.AUDITOR):
         reader = dataclasses.replace(device_principal(BEN, uuid.uuid4()), org_role=role)
         assert (await world.runs.run(reader, run_id)).id == run_id
+
+
+async def test_a_page_of_runs_holds_only_runs_its_reader_sees_so_hidden_ones_never_hide_hers() -> None:
+    """listRuns reads ``sees_run``'s rule in the query: Ben, who no longer reads the project, finds his own run in no
+    project on the first page, behind a page of the project's runs."""
+    world = World()
+    for host in ("host-1", "host-2"):
+        session = (await world.start(host)).session
+        await world.runs.start_run(
+            session_principal(session.id),
+            goal="ship refunds",
+            mode=RunMode.AUTO,
+            kind_of_work=None,
+            estimate_minutes=None,
+            project_id=None,
+            session_id=None,
+            steps=(),
+        )
+    goal = TextField("goal", "Interview five distributors")
+    own, _ = ProgressRun.start(
+        org_id=ORG, run_id=uuid.uuid4(), session_id=uuid.uuid4(), owner_member_id=BEN, goal=goal, now=START
+    )
+    world.state.runs[own.id] = own
+    world.projects.outsiders.add(BEN)
+    reader = device_principal(BEN, uuid.uuid4())
+    page = await world.runs.list_runs(
+        reader, PageRequest(limit=2), project_id=None, session_id=None, state=None, owner_member_id=None
+    )
+    assert [run.id for run in page.items] == [own.id]
 
 
 async def test_updating_a_step_needs_the_version_read() -> None:
