@@ -552,11 +552,9 @@ DELIVERABLE_ITEM = "DL-ihu5cyodam51"
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000ca71")
 
 
-async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_an_approval_by_each() -> None:
-    """A data analysis for a deliverable: its playbook's last step asks the requester, the deliverable's template a
-    maintainer (D848). Each role is a need of its own, and an approval counts toward the roles its member holds."""
-    world = World()
-    world.projects.maintainers.add(BEN)
+async def deliverable_review(world: World) -> tuple[Principal, ProgressRun, Any]:
+    """A data analysis Ana started for a deliverable, done but its last step, which waits for its approvals: its
+    playbook asks the requester, the deliverable's template a maintainer (D848)."""
     world.items.add(DELIVERABLE_ITEM, PROJECT.project_id, template="baton:item-type/deliverable@1")
     inputs = {"question": QUESTION, "success_criterion": "Churn of merchants who pay the fee, by size"}
     principal, run = await started(world, "data-analysis", item=DELIVERABLE_ITEM, inputs=inputs)
@@ -564,24 +562,51 @@ async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_
         step.state, step.outcome = StepState.DONE, "done"
     approve = await close(world, principal, run, "approve", text="The report is final")
     assert approve.awaiting_approvals
+    return principal, run, approve
+
+
+async def approved_by(world: World, run: ProgressRun, step: Any, member: uuid.UUID) -> tuple[int, ...]:
+    """``member`` approves the step through ``approveStep``; answers how many approvals each role still misses."""
+    await world.runs.approve_step(
+        device_principal(member), run.id, step.id, evidence=(), reason=None, covers_version=None, session_id=None
+    )
+    state = await world.playbooks.approval_state(ORG, step.id)
+    assert state is not None
+    return tuple(need.missing for need in state.roles)
+
+
+async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_an_approval_by_each() -> None:
+    """Each role is a need of its own (D848)."""
+    world = World()
+    world.projects.maintainers.add(BEN)
+    principal, run, approve = await deliverable_review(world)
     needs = (await world.playbooks.step_details(principal, run, [approve]))[approve.id].needs
     assert [need for need in needs if need["type"] == "approval"] == [
         {"type": "approval", "detail": "1 approval by requester"},
         {"type": "approval", "detail": "1 approval by maintainer"},
     ]
 
-    async def approved_by(member: uuid.UUID) -> tuple[int, ...]:
-        await world.runs.approve_step(
-            device_principal(member), run.id, approve.id, evidence=(), reason=None, covers_version=None, session_id=None
-        )
-        state = await world.playbooks.approval_state(ORG, approve.id)
-        assert state is not None
-        return tuple(need.missing for need in state.roles)
-
-    assert await approved_by(CARL) == (1, 1)  # a contributor holds neither role
-    assert await approved_by(BEN) == (1, 0)
+    assert await approved_by(world, run, approve, CARL) == (1, 1)  # a contributor holds neither role
+    assert await approved_by(world, run, approve, BEN) == (1, 0)
     assert (await world.runs.run(principal, run.id)).step(approve.id).awaiting_approvals
-    assert await approved_by(ANA) == (0, 0)
+    assert await approved_by(world, run, approve, ANA) == (0, 0)
+    closed = (await world.runs.run(principal, run.id)).step(approve.id)
+    assert (closed.state, closed.outcome) == (StepState.DONE, "approved")
+
+
+async def test_an_owner_who_maintains_the_project_meets_one_role_so_a_second_person_approves() -> None:
+    """An approval meets one role only (D859). Ana started the run and maintains the project: her approval counts
+    toward the requester, so the step still waits for a maintainer's, and Ben's closes it."""
+    world = World()
+    world.projects.maintainers.update({ANA, BEN})
+    principal, run, approve = await deliverable_review(world)
+
+    assert await approved_by(world, run, approve, ANA) == (0, 1)
+    assert (await world.runs.run(principal, run.id)).step(approve.id).awaiting_approvals
+    waiting = await world.playbooks.approval_state(ORG, approve.id)
+    assert waiting is not None
+    assert waiting.given_by == {ANA}  # the inbox no longer counts her among who may give the maintainer's
+    assert await approved_by(world, run, approve, BEN) == (0, 0)
     closed = (await world.runs.run(principal, run.id)).step(approve.id)
     assert (closed.state, closed.outcome) == (StepState.DONE, "approved")
 

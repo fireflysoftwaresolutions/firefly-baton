@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -299,6 +299,8 @@ class StepApprovalState:
     kind_of_work: str | None
     requires_checks: bool
     running: bool
+    given_by: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
+    """The members whose approvals count now: each meets one role (D859), so none of them may give another (D861)."""
 
     @property
     def approvals_needed(self) -> int:
@@ -309,13 +311,6 @@ class StepApprovalState:
     def missing_roles(self) -> tuple[str, ...]:
         """The roles whose approvals the step still needs."""
         return tuple(need.role for need in self.roles if need.missing > 0)
-
-    def approved_by(self, holds: Collection[str]) -> StepApprovalState:
-        """The state once a member who holds the roles ``holds`` approved: one approval fewer of each (D856)."""
-        roles = tuple(
-            RoleApprovals(need.role, max(0, need.missing - 1)) if need.role in holds else need for need in self.roles
-        )
-        return replace(self, roles=roles)
 
 
 class StepApprovalFacts(Protocol):

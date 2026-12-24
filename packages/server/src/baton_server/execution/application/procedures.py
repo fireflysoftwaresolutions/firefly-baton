@@ -33,6 +33,7 @@ from baton_server.execution.domain.procedures import (
     StepDefinition,
     StepFacts,
     TemplateRequirements,
+    approvals_counted,
 )
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.ledger.application.api import EvidenceApproval
@@ -141,12 +142,12 @@ class Procedures:
         kinds: frozenset[str] = frozenset()
         if principal is not None and step.session_id is not None and any(c.type == NO_OPEN_CLAIMS for c in criteria):
             kinds = await self._coordination.claim_kinds_of_session(principal, step.session_id)
+        approvers = approvals_given(evidence.approvals, step.started_at)
         return StepFacts(
             results=tuple(ResultFact(r.id, r.kind, r.state) for r in evidence.results),
             checks=tuple(CheckFact(c.id, c.kind, c.result_id, c.passed, c.independent) for c in evidence.checks),
-            approvals=await self._approvals_by_role(
-                run, definition, approvals_given(evidence.approvals, step.started_at)
-            ),
+            approvals=await self._approvals_by_role(run, definition, approvers),
+            approvers=approvers,
             open_claim_kinds=kinds,
             uncited_findings=evidence.uncited_findings,
             earlier=tuple(earlier),
@@ -155,10 +156,10 @@ class Procedures:
     async def _approvals_by_role(
         self, run: ProgressRun, definition: StepDefinition, approvers: frozenset[uuid.UUID]
     ) -> tuple[tuple[str, int], ...]:
-        """For each role the step's approvals name, how many of ``approvers`` hold it now: the run's starter for
-        ``requester``, else the members with at least that project role on the run's project, as the inbox asks
-        them (D848, D856)."""
-        counted: list[tuple[str, int]] = []
+        """For each role the step's approvals name, how many of ``approvers`` count toward it, each toward one role
+        it holds now (D859): the run's starter holds ``requester``, the members with at least a project role on the
+        run's project hold that role, as the inbox asks them (D848)."""
+        held: dict[uuid.UUID, set[str]] = {member: set() for member in approvers}
         for approval in definition.approvals:
             if not approvers:
                 holders: frozenset[uuid.UUID] = frozenset()
@@ -170,5 +171,6 @@ class Procedures:
                 holders = await self._projects.members_with_role(
                     run.org_id, run.project_id, ProjectRole(approval.role), among=approvers
                 )
-            counted.append((approval.role, len(holders)))
-        return tuple(counted)
+            for member in holders:
+                held[member].add(approval.role)
+        return approvals_counted(definition.approvals, held)

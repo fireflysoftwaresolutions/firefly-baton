@@ -103,8 +103,10 @@ class StepApprovalService:
         self._ledger = ledger
 
     async def holders(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
-        """Who holds each role whose approvals the step still needs (D848): the role's holders on the run's project,
-        or the run's starter for ``requester`` (an approval step's own assignee included, D127)."""
+        """Who may still give each role whose approvals the step still needs (D848): the role's holders on the run's
+        project, or the run's starter for ``requester`` (an approval step's own assignee included, D127), but never
+        a member whose approval counts already: it meets one role only (D859, D861). The starter's own approval
+        always meets ``requester`` while it lacks one, so only a project role can still be held by such a member."""
         found: dict[str, frozenset[uuid.UUID]] = {}
         for role in state.missing_roles:
             if role == REQUESTER:
@@ -113,7 +115,8 @@ class StepApprovalService:
             elif state.project_id is None:
                 found[role] = frozenset()
             else:
-                found[role] = await self._d.portfolio.members_with_role(org_id, state.project_id, ProjectRole(role))
+                holding = await self._d.portfolio.members_with_role(org_id, state.project_id, ProjectRole(role))
+                found[role] = holding - state.given_by
         return found
 
     async def eligible(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
@@ -312,8 +315,9 @@ class StepApprovalService:
         await self._d.requests.save(request, based_on=stored)
         await self._inbox.record_request(request, events, attribution)
         await self._inbox.close_copies(request, now)
-        left = state.approved_by(holds)
-        if not approve or left.approvals_needed == 0:
+        # What the step still needs once the ledger holds this approval, which meets one role only (D859).
+        left = await self._facts.get().step_approval(org_id, step_id) if approve else None
+        if left is None or left.approvals_needed == 0:
             reason = STEP_APPROVED if approve else STEP_LEFT_RUNNING
             await self.withdraw_requests(org_id, step_id, reason, keep=request.id)
         else:

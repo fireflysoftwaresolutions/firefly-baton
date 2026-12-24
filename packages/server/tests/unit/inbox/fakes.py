@@ -252,6 +252,13 @@ class StepFacts:
 
     def __init__(self) -> None:
         self.steps: dict[uuid.UUID, StepApprovalState] = {}
+        self.after: dict[uuid.UUID, StepApprovalState] = {}
+        """The facts of a step once the ledger records an approval of it, as a test sets them."""
+
+    def recorded(self, step_id: uuid.UUID) -> None:
+        """The ledger recorded an approval of the step: its facts are what the test gave for after it."""
+        if step_id in self.after:
+            self.steps[step_id] = self.after.pop(step_id)
 
     async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
         return self.steps.get(step_id)
@@ -265,8 +272,9 @@ class StepLedger:
     """The ledger's step approvals: a producer of the step answers 409 self-approval, and a reader who cannot see the
     run's project gets no approver inputs, as ``LedgerApi`` does."""
 
-    def __init__(self, portfolio: PortfolioApi) -> None:
+    def __init__(self, portfolio: PortfolioApi, facts: StepFacts | None = None) -> None:
         self._portfolio = portfolio
+        self._facts = facts
         self.producers: dict[uuid.UUID, set[uuid.UUID]] = {}
         self.approvals: list[dict[str, Any]] = []
         self.inputs: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
@@ -288,6 +296,8 @@ class StepLedger:
             raise Conflict(ProblemType.SELF_APPROVAL, "You produced this step's results.")
         approval_id = uuid.UUID(int=len(self.approvals) + 1)
         self.approvals.append({"by": principal.member_id, **recorded})
+        if self._facts is not None:
+            self._facts.recorded(recorded["step_id"])
         return {"id": encode("apr", approval_id)}
 
     async def step_producers(

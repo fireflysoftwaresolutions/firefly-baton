@@ -13,8 +13,10 @@ import pytest
 from baton_server.execution.domain.procedures import (
     CheckFact,
     Procedure,
+    RequiredApproval,
     ResultFact,
     StepFacts,
+    approvals_counted,
     entry_needs,
     exit_needs,
     first_criterion,
@@ -195,6 +197,27 @@ def test_closing_needs_the_required_results_approvals_and_the_criteria_a_person_
         {"type": "approval", "detail": "1 approval by maintainer"}
     ]
     assert exit_needs(run, frame, StepFacts(approvals=(("maintainer", 1),)), attested=True) == []
+
+
+def test_an_approval_meets_one_role_the_most_exclusive_its_member_holds() -> None:
+    """D859: the run's owner, who maintains the project, meets the requester; the other maintainer the maintainer's;
+    the contributor's approval stays open until a third member gives it, whatever order they approved in."""
+    owner, lead, writer = (uuid.UUID(int=n) for n in (3, 1, 2))
+    required = (RequiredApproval(1, "contributor"), RequiredApproval(1, "maintainer"), RequiredApproval(1, "requester"))
+    held: dict[uuid.UUID, frozenset[str]] = {
+        owner: frozenset({"requester", "maintainer", "contributor"}),
+        lead: frozenset({"maintainer", "contributor"}),
+    }
+    assert approvals_counted(required, {owner: held[owner]}) == (
+        ("contributor", 0),
+        ("maintainer", 0),
+        ("requester", 1),
+    )
+    assert approvals_counted(required, held) == (("contributor", 0), ("maintainer", 1), ("requester", 1))
+    held[writer] = frozenset({"contributor"})
+    assert approvals_counted(required, held) == (("contributor", 1), ("maintainer", 1), ("requester", 1))
+    two_leads = {lead: held[lead], owner: frozenset({"maintainer", "contributor"})}  # the second one meets the other
+    assert approvals_counted(required[:2], two_leads) == (("contributor", 1), ("maintainer", 1))
 
 
 def test_a_step_cannot_close_while_its_session_holds_claims_of_the_kinds_it_names() -> None:

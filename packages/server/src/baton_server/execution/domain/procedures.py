@@ -352,12 +352,13 @@ class StepFacts(ValueObject):
     """The stored data a step's criteria are decided from: its live results and the checks on them, the approvals
     given since it last started, the resource kinds of the claims its session still holds and how many of its
     findings lack a citation whose latest fact check passed; ``earlier`` holds other steps' results by key.
-    ``approvals``: for each role the step's approvals name, how many of the members who approved hold it (D848);
-    one approval counts toward every role its member holds (D856)."""
+    ``approvals``: for each role the step's approvals name, how many of the members who approved count toward it
+    (D848), each toward one role only (``approvals_counted``, D859); ``approvers``: those members."""
 
     results: tuple[ResultFact, ...] = ()
     checks: tuple[CheckFact, ...] = ()
     approvals: tuple[tuple[str, int], ...] = ()
+    approvers: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     open_claim_kinds: frozenset[str] = field(default_factory=frozenset[str])
     uncited_findings: int = 0
     earlier: tuple[tuple[str, tuple[ResultFact, ...]], ...] = ()
@@ -510,6 +511,28 @@ def without_approvers(needs: Sequence[Need], roles: Collection[str]) -> list[Nee
         else need
         for need in needs
     ]
+
+
+MOST_EXCLUSIVE_FIRST: Final = (REQUESTER, "maintainer", "contributor", "viewer")
+"""The roles an approval can meet, the fewest holders first: the run's starter alone holds ``requester``, and a
+project role's holders hold every role after it."""
+
+
+def approvals_counted(
+    required: Sequence[RequiredApproval], held: Mapping[uuid.UUID, Collection[str]]
+) -> tuple[tuple[str, int], ...]:
+    """For each role ``required`` names, in its order, how many of the approvers (``held``: the roles each holds)
+    count toward it. An approval meets one role only (D859): each, in id order, counts toward the most exclusive role
+    it holds that still lacks approvals. Since the roles nest, that counts as many approvals as can count and leaves
+    open the roles more members can still give."""
+    room = {approval.role: approval.count for approval in required}
+    rank = {role: place for place, role in enumerate(MOST_EXCLUSIVE_FIRST)}
+    met = dict.fromkeys(room, 0)
+    for member in sorted(held, key=str):
+        open_roles = [role for role in held[member] if met.get(role, 0) < room.get(role, 0)]
+        if open_roles:
+            met[min(open_roles, key=lambda role: (rank.get(role, len(rank)), role))] += 1
+    return tuple((approval.role, met[approval.role]) for approval in required)
 
 
 def approvals_missing(definition: StepDefinition, facts: StepFacts) -> tuple[tuple[str, int], ...]:

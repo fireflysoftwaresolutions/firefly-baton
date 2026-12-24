@@ -732,6 +732,7 @@ class PlaybookRuns:
             kind_of_work=step.kind_of_work or run.kind_of_work,
             requires_checks=bool(definition.checks),
             running=step.awaiting_approvals and run.live,
+            given_by=facts.approvers,
         )
 
     async def reopen_approvals_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
