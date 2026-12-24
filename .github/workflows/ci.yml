@@ -249,7 +249,8 @@ jobs:
     name: integration suite (PostgreSQL 17)
     needs: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 1.5 times the suite's measured 54 minutes (1229 tests on PostgreSQL 17), rounded up to 5 minutes.
+    timeout-minutes: 85
     permissions:
       contents: read
     steps:
