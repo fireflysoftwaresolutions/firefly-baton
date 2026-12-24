@@ -418,7 +418,7 @@ AC-420	named	A viewer's My work lists nothing of the project they view
 AC-421	named	A step of a run with no item shows the run's goal
 AC-422	named	Market research collects and extracts only after the optional steps its run takes
 AC-423	named	A maintainer ends a run, and the run records who did
-AC-424	open	A trace edge across projects belongs to the project of the work it points to
+AC-424	named	A trace edge across projects belongs to the project of the work it points to
 AC-425	open	A revocation and a handoff proposed at the same instant never leave a claim held
 AC-426	named	A session born offline is checked from its own start in every replay call
 AC-427	named	An approval keeps the inputs the approver wrote as they were (D862)
@@ -434,7 +434,7 @@ AC-436	named	The same host on two devices is two agents, and a new label keeps t
 AC-437	named	A session of another project cannot start this project's step
 AC-438	named	A session of another project cannot close this project's step
 AC-439	named	A run is carried only into a session of its own project
-AC-440	open	An approver answers a step approval from a session of any project
+AC-440	named	An approver answers a step approval from a session of any project
 AC-441	named	By default the refusal names nobody
 AC-442	named	The setting admins names the active admins by display name
 AC-443	open	The setting text names the admins' contact text
@@ -498,7 +498,7 @@ AC-500	named	The briefing lists the decisions of the last 7 days
 AC-501	open	A view comes in four forms
 AC-502	named	devkit states map to baton's
 AC-503	named	An import stores a secret it finds redacted
-AC-504	open	The trace is walked one hop or up to 5 hops, paged
+AC-504	named	The trace is walked one hop or up to 5 hops, paged
 AC-505	named	An accepted handoff's context shows for 7 days or until dismissed
 AC-506	named	A handoff cannot carry another's claim or one already carried
 AC-507	open	Estimates meet actuals per step, run, item and kind of work
