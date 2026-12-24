@@ -170,6 +170,8 @@ export class DevicesPage {
     bannerWhom(this.organization()?.surface_contact ?? {setting: 'nobody', text: null}, this.orgName(), firstAdmins(this.admins())),
   );
   protected readonly mcpUrl = computed(() => this.session.meta()?.auth.mcp_resource ?? `${location.origin}/mcp`);
+  /** This server's address, which baton login asks of a computer that has not signed in to it yet. */
+  protected readonly serverUrl = computed(() => this.mcpUrl().replace(/\/mcp\/?$/, ''));
   /** The full tool set's address (D209): the same server, with every tool listed in a chat. */
   protected readonly mcpAllUrl = computed(() => `${this.mcpUrl().replace(/\/+$/, '')}/all`);
   protected readonly active = computed(() =>

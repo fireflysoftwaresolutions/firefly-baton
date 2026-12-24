@@ -1,3 +1,4 @@
+import {ApplicationRef} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {page} from 'vitest/browser';
 import type {Agent, Device, Member, Organization} from 'baton-ui';
@@ -135,14 +136,15 @@ describe('DevicesPage', () => {
   it('answers Stay when the reader closes the leave question with Escape, so the route stays put', async () => {
     const element = await render('admin', true, [mbp], undefined, 'everyone');
     (element.querySelector('input[name="whom-to-ask"]:not(:checked)') as HTMLInputElement).click();
-    await new Promise((resolve) => setTimeout(resolve));
+    await TestBed.inject(ApplicationRef).whenStable();
     const leaving = page$.confirmLeave();
     expect(leaving).toBeInstanceOf(Promise);
     const dialog = [...element.querySelectorAll('dialog')].find((one) => one.getAttribute('aria-labelledby') === 'leave-title')!;
     expect(dialog.open).toBe(true);
     dialog.dispatchEvent(new Event('cancel', {cancelable: true}));
     dialog.close();
-    await expect(Promise.race([leaving, new Promise((resolve) => setTimeout(() => resolve('unanswered'), 200))])).resolves.toBe(false);
+    // A guard left without its answer never resolves, and the test times out.
+    await expect(leaving).resolves.toBe(false);
   });
 
   it('offers an admin Whom to ask under the organization’s device list, and says in its place when the surfaces could not load', async () => {
@@ -191,13 +193,14 @@ describe('DevicesPage', () => {
     await expectNoAxeViolations(element);
   });
 
-  it('opens Connect an agent on its computer steps, with baton login to copy', async () => {
+  it('opens Connect an agent on its computer steps, with baton login and this server’s address to copy', async () => {
     const element = await render('member', true, [], 'computer');
     const sheet = element.querySelector('bt-sheet')!;
     expect(sheet.querySelector('dialog')!.open).toBe(true);
     expect(visibleText(sheet.querySelector('h2'))).toBe('Connect an agent');
     expect(sheet.querySelector<HTMLInputElement>('input[value="computer"]')?.checked).toBe(true);
-    expect([...sheet.querySelectorAll('bt-command code')].map((code) => visibleText(code))).toEqual(['baton login']);
+    // A new computer knows no server: the command names this one, the address the console runs on.
+    expect([...sheet.querySelectorAll('bt-command code')].map((code) => visibleText(code))).toEqual([`baton login --url ${location.origin}`]);
     expect(visibleText(sheet)).toContain('Open the link it prints, check that the code matches, and approve the computer.');
   });
 

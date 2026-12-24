@@ -207,7 +207,7 @@
     <section aria-labelledby="on-computer-t">
       <h3 id="on-computer-t">Connect an agent on a computer</h3>
       <ol class="steps-ol">
-        <li>On that computer, run this in a terminal:<bt-command command="baton login" /></li>
+        <li>On that computer, run this in a terminal:<bt-command [command]="'baton login --url ' + serverUrl()" /></li>
         <li>Open the link it prints, check that the code matches, and approve the computer.</li>
         <li>Start your agent there. It shows on this page and in Live within a minute.</li>
       </ol>

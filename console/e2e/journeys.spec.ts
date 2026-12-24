@@ -83,6 +83,7 @@ test.describe('Journeys', () => {
     const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole('radio', {name: /^On a computer/})).toBeChecked();
-    await expect(sheet.locator('bt-command code')).toHaveText('baton login');
+    // The command names this server, which a new computer does not know yet.
+    await expect(sheet.locator('bt-command code')).toHaveText(`baton login --url ${new URL(page.url()).origin}`);
   });
 });
