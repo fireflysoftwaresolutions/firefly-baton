@@ -9,7 +9,11 @@ import datetime as dt
 from pyfly.data.transaction.registry import TransactionManagerRegistry, bind_registry
 
 from baton_server.coordination.application.commands import BlockingClaims
-from baton_server.coordination.application.handlers import BlockingClaimsHandler
+from baton_server.coordination.application.handlers import (
+    GRANTED_PER_SCOPE,
+    GRANTED_READ_LIMIT,
+    BlockingClaimsHandler,
+)
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import Claim, ClaimState, Mode
 from packages.server.tests.unit.coordination.builders import START, path_claim, session
@@ -70,3 +74,39 @@ async def test_a_shared_waiter_is_not_blocked_by_a_shared_claim_it_overlaps() ->
         world.store.rows[claim.id] = claim
 
     assert [claim.id for claim in await blocking(world, waiting)] == [exclusive.id]
+
+
+def unrelated(count: int) -> list[Claim]:
+    """Granted claims of the scope, one second apart, on paths no waiting claim of these tests names."""
+    return [granted(path_claim(session("ben"), f"notes/{n}.md"), at=n) for n in range(count)]
+
+
+async def test_a_blocker_granted_after_the_first_page_of_its_scope_is_found() -> None:
+    world = World()
+    waiting = path_claim(session("ana"), "chapters/01.md", state=ClaimState.WAITING)
+    blocker = granted(path_claim(session("cai"), "chapters/**"), at=900)
+    for claim in (waiting, *unrelated(250), blocker):
+        world.store.rows[claim.id] = claim
+
+    assert [claim.id for claim in await blocking(world, waiting)] == [blocker.id]
+
+
+async def test_a_waiting_claim_nothing_blocks_reads_a_bounded_number_of_granted_claims() -> None:
+    world = World()
+    waiting = path_claim(session("ana"), "chapters/01.md", state=ClaimState.WAITING)
+    for claim in (waiting, *unrelated(GRANTED_READ_LIMIT + 300)):
+        world.store.rows[claim.id] = claim
+
+    assert await blocking(world, waiting) == []
+    assert world.store.granted_read == GRANTED_READ_LIMIT
+
+
+async def test_reading_stops_once_every_waiting_claim_of_the_scope_has_a_blocker() -> None:
+    world = World()
+    waiting = path_claim(session("ana"), "chapters/01.md", state=ClaimState.WAITING)
+    blocker = granted(path_claim(session("cai"), "chapters/**"), at=-1)
+    for claim in (waiting, blocker, *unrelated(600)):
+        world.store.rows[claim.id] = claim
+
+    assert [claim.id for claim in await blocking(world, waiting)] == [blocker.id]
+    assert world.store.granted_read == GRANTED_PER_SCOPE

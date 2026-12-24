@@ -145,6 +145,37 @@ async def test_a_scopes_claims_are_read_without_its_lock_and_only_for_that_scope
     assert held == 0
 
 
+async def test_the_granted_claims_of_a_scope_page_by_grant_time_then_id(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    """Claims granted in one transaction share their grant time, so the id orders them and a page goes on after
+    the last one's time and id."""
+    session_id = await session_in(baton, organization)
+    made = sorted(uuid.uuid4() for _ in range(3))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for n, claim_id in enumerate(made):
+            await connection.execute(
+                "INSERT INTO claims (org_id, id, kind, scope, scope_key, lease_class, holder_session_id, "
+                "holder_member_id, mode, state, named_key, created_via, fencing_token, granted_at, hold_until) "
+                "VALUES ($1, $2, 'named', 'named:pages', "
+                "hashtextextended('baton:claim-scope:' || $1::uuid::text || ':named:pages', 0), 'session', $3, $4, "
+                "'shared', 'granted', $5, 'cli', nextval('baton.fencing_token_seq'), now(), now() + interval '1 hour')",
+                organization.id,
+                claim_id,
+                session_id,
+                organization.member_id,
+                f"lock:pages-{n}",
+            )
+
+    async def page(after: Any) -> list[Any]:
+        return await claims.granted_in_scope(organization.id, "named:pages", limit=2, after=after)
+
+    first = await in_unit(settings(organization), lambda: page(None))
+    rest = await in_unit(settings(organization), lambda: page((first[-1].granted_at, first[-1].id)))
+    assert [claim.id for claim in first] == made[:2]
+    assert [claim.id for claim in rest] == made[2:]
+
+
 async def test_claims_ending_in_a_window_are_the_granted_holds_in_it_earliest_first(
     baton: Any, coordination: Any, organization: Any
 ) -> None:

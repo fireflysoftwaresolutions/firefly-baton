@@ -167,9 +167,12 @@ class ClaimReader(Protocol):
         those sources with one of its prefixes, and every waiter that is not a plain path claim."""
         ...
 
-    async def granted_in_scope(self, org_id: uuid.UUID, scope: str, *, limit: int) -> list[Claim]:
-        """The granted claims of ``scope``, whatever their kind or source, oldest grant first (then id), at most
-        ``limit``, in one read: what can block a waiting claim of that scope."""
+    async def granted_in_scope(
+        self, org_id: uuid.UUID, scope: str, *, limit: int, after: tuple[dt.datetime, uuid.UUID] | None = None
+    ) -> list[Claim]:
+        """The granted claims of ``scope``, whatever their kind or source, oldest grant first (then id), after the
+        claim ``after`` names (its grant time and id), at most ``limit``, in one read: what can block a waiting claim
+        of that scope."""
         ...
 
     async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:

@@ -32,6 +32,8 @@ class MemoryClaims:
     def __init__(self, clock: FixedClock, policy: CoordinationPolicy | None = None) -> None:
         self.clock = clock
         self.session_projects: dict[uuid.UUID, uuid.UUID] = {}
+        self.granted_read = 0
+        """How many granted claims ``granted_in_scope`` answered in all."""
         self.rows: dict[uuid.UUID, Claim] = {}
         self.lease_ends: dict[uuid.UUID, dt.datetime] = {}
         self.ended_sessions: set[uuid.UUID] = set()
@@ -344,9 +346,14 @@ class MemoryClaims:
             key=lambda c: (c.queued_at, c.id),
         )
 
-    async def granted_in_scope(self, org_id: uuid.UUID, scope: str, *, limit: int) -> list[Claim]:
+    async def granted_in_scope(
+        self, org_id: uuid.UUID, scope: str, *, limit: int, after: tuple[dt.datetime, uuid.UUID] | None = None
+    ) -> list[Claim]:
         found = [c for c in self.rows.values() if c.scope == scope and c.state is ClaimState.GRANTED]
-        return sorted(found, key=lambda c: (c.granted_at or c.requested_at, c.id))[:limit]
+        ordered = sorted(found, key=lambda c: (c.granted_at or c.requested_at, c.id))
+        page = [c for c in ordered if after is None or (c.granted_at or c.requested_at, c.id) > after][:limit]
+        self.granted_read += len(page)
+        return page
 
     async def waiting_in_scopes(
         self, org_id: uuid.UUID, scopes: Sequence[str], *, near: Mapping[uuid.UUID, Collection[str]] | None = None

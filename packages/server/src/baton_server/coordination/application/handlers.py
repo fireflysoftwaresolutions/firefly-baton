@@ -8,6 +8,7 @@ sends it on, and answers the views of ``ClaimViews``.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from dataclasses import replace
 
@@ -369,6 +370,8 @@ class WaitingBehindHandler(QueryHandler[WaitingBehind, dict[uuid.UUID, list[Clai
 
 GRANTED_PER_SCOPE = 200
 """The granted claims ``BlockingClaims`` reads per scope: the status tool's answers name far fewer."""
+GRANTED_READ_LIMIT = 2000
+"""The most granted claims one ``BlockingClaims`` reads, over every scope its waiting claims are in."""
 
 
 @query_handler
@@ -381,12 +384,25 @@ class BlockingClaimsHandler(QueryHandler[BlockingClaims, dict[uuid.UUID, list[Cl
 
     @transactional(read_only=True)
     async def do_handle(self, query: BlockingClaims) -> dict[uuid.UUID, list[ClaimView]]:
-        """One bounded read of the granted claims of each scope the waiting claims are in."""
+        """The granted claims of each scope the waiting claims are in, page by page in grant order, until each
+        waiting claim of the scope has a blocker or the scope ends; ``GRANTED_READ_LIMIT`` claims in all."""
         waiting = [claim for claim in query.claims if claim.state is ClaimState.WAITING]
-        granted: list[Claim] = []
+        kept: list[Claim] = []
+        budget = GRANTED_READ_LIMIT
         for scope in sorted({claim.scope for claim in waiting}):
-            granted += await self._reader.granted_in_scope(query.principal.org_id, scope, limit=GRANTED_PER_SCOPE)
-        kept = readable(granted, await self._views.readable_projects(query.principal, granted))
+            unblocked = [claim for claim in waiting if claim.scope == scope]
+            after: tuple[dt.datetime, uuid.UUID] | None = None
+            while unblocked and budget > 0:
+                limit = min(GRANTED_PER_SCOPE, budget)
+                page = await self._reader.granted_in_scope(query.principal.org_id, scope, limit=limit, after=after)
+                budget -= len(page)
+                found = readable(page, await self._views.readable_projects(query.principal, page))
+                kept += found
+                unblocked = [c for c in unblocked if not any(o.id != c.id and c.conflicts_with(o) for o in found)]
+                if len(page) < limit:
+                    break
+                last = page[-1]
+                after = (last.granted_at or last.requested_at, last.id)
         blocked: dict[uuid.UUID, list[Claim]] = {}
         for claim in waiting:
             found = [o for o in kept if o.scope == claim.scope and o.id != claim.id and claim.conflicts_with(o)]
