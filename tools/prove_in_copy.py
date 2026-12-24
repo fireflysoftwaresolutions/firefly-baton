@@ -11,6 +11,11 @@ needs no git. It builds a copy in the repository's own layout, one top-level ent
 - linked: every other top-level entry (``docs/``, ``console/``, ``README.md`` …). Tests must only read them: a test
   that writes through a link writes the real tree.
 
+With ``--from-head`` the copy is instead the tree of the ``HEAD`` commit (``git archive``), whole, and each change
+starts from ``HEAD``'s version of its file: what a reviewer proves is what is committed, never the uncommitted edits
+other lanes make in the same tree (D819). Without it, a mutant of a file that differs from ``HEAD`` warns, naming
+``--from-head``; a lane keeps the working tree to prove the tests it has not committed yet.
+
 It runs the selected tests in the copy with ``uv run --frozen pytest``, which gives the copy its own environment, and
 the copy's ``packages/*/src`` first on ``PYTHONPATH``; then again once per change:
 
@@ -20,8 +25,9 @@ the copy's ``packages/*/src`` first on ``PYTHONPATH``; then again once per chang
 
 The selected tests must all pass unchanged, or it stops with "baseline fails": a test that fails anyway makes every
 change look caught, and a skipped one never runs, so it stops for a skip too. A change is caught when at least one
-selected test fails on an assertion or an exception in its body; an error in collection, setup or teardown never
-reached the test, so it is no failure (lesson L-iib8pb33usti).
+selected test fails on an assertion or an exception in its body; an error in collection or setup never reached the
+test, so it is no failure (lesson L-iib8pb33usti), and a test whose body failed counts as failed whatever its teardown
+did after it (lesson L-iie1uigs29w6).
 A failure on a ``SyntaxError`` or an ``ImportError`` (``ModuleNotFoundError`` too) is "caught by an import only": the
 test never reached the behavior, so it counts as survived. A ``.py`` change that does not compile is refused before
 anything runs, and a run that takes longer than ``--timeout`` is stopped and counts as an error, never as caught.
@@ -31,7 +37,7 @@ unless ``--keep``.
 
 Usage: uv run python tools/prove_in_copy.py --test <file or node id> [--test …]
            [--without FILE] [--baseline FILE=SAVED|HEAD] [--mutant FILE:LINE:OLD=>NEW] [--package NAME]
-           [--workdir DIR] [--keep] [--timeout SECONDS] [--pytest COMMAND] [--root DIR]
+           [--from-head] [--workdir DIR] [--keep] [--timeout SECONDS] [--pytest COMMAND] [--root DIR]
 
 Paths are the repository's (``packages/cli/src/…``), or the package's (``src/…``, ``tests/…``) with ``--package`` or
 when only one package holds them. Pass ``--workdir`` your lane's scratch folder; without it the copy goes to the
@@ -52,13 +58,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import traceback
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import IO, Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTEST = "uv run --frozen pytest"
@@ -175,6 +182,11 @@ def _parser() -> argparse.ArgumentParser:
         "--mutant", action="append", default=[], metavar="FILE:LINE:OLD=>NEW", help="OLD on line LINE becomes NEW"
     )
     parser.add_argument("--package", help="the package that package-relative paths are in, such as cli or server")
+    parser.add_argument(
+        "--from-head",
+        action="store_true",
+        help="build the copy from the HEAD commit, not the working tree, and change HEAD's version of each file",
+    )
     parser.add_argument("--workdir", help="where the copy goes: your lane's scratch folder")
     parser.add_argument("--keep", action="store_true", help="keep the copy at the end")
     parser.add_argument(
@@ -202,10 +214,12 @@ def _prove(options: argparse.Namespace) -> int:
         raise ProveError(f"no package {options.package}: there are {', '.join(packages)}")
     find = _Finder(root, packages, options.package)
     tests = [find.test(given) for given in options.test]
+    if options.from_head and not _has_head(root):
+        raise ProveError(f"--from-head needs a git checkout with a commit: {root} has none")
     changes = [
         *(_without(find.file(given)) for given in options.without),
         *(_baseline(root, find, given) for given in options.baseline),
-        *(_mutant(root, find, given) for given in options.mutant),
+        *(_mutant(root, find, given, from_head=options.from_head) for given in options.mutant),
     ]
     if not changes:
         raise ProveError("give at least one change: --without, --baseline or --mutant")
@@ -214,7 +228,10 @@ def _prove(options: argparse.Namespace) -> int:
     session = Path(tempfile.mkdtemp(prefix="prove-", dir=workdir))
     copy = session / "tree"
     try:
-        _build(root, copy, {_top(test.split("::")[0]) for test in tests} | {_top(c.path) for c in changes})
+        if options.from_head:
+            _build_from_head(root, copy)
+        else:
+            _build(root, copy, {_top(test.split("::")[0]) for test in tests} | {_top(c.path) for c in changes})
         runner = _Runner(shlex.split(options.pytest), copy, session, packages, tests, options.timeout)
         print(f"prove_in_copy: {len(tests)} test target(s), {len(changes)} change(s), the copy in {copy}")
         return _verdict(runner, changes, copy)
@@ -369,29 +386,59 @@ def _baseline(root: Path, find: _Finder, given: str) -> Change:
         raise ProveError(f"--baseline {given}: write FILE=SAVED, or FILE=HEAD for git's version")
     path = find.file(name)
     if saved == "HEAD":
-        shown = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, check=False)
-        if shown.returncode != 0:
+        committed = _committed(root, path)
+        if committed is None:
             raise ProveError(f"{path} is not in HEAD: save its before-copy and pass --baseline {path}=<that file>")
-        return _compiled(Change(f"baseline {path}=HEAD", path, shown.stdout))
+        return _compiled(Change(f"baseline {path}=HEAD", path, committed))
     before = Path(saved).expanduser()
     if not before.is_file():
         raise ProveError(f"--baseline {given}: {saved} is no file")
     return _compiled(Change(f"baseline {path}={saved}", path, before.read_bytes()))
 
 
-def _mutant(root: Path, find: _Finder, given: str) -> Change:
+def _mutant(root: Path, find: _Finder, given: str, *, from_head: bool = False) -> Change:
     name, _, rest = given.partition(":")
     number, _, edit = rest.partition(":")
     old, arrow, new = edit.partition("=>")
     if not number.isdigit() or int(number) < 1 or not arrow or not old:
         raise ProveError(f"--mutant {given}: write FILE:LINE:OLD=>NEW, with OLD on line LINE")
     path = find.file(name)
-    lines = (root / path).read_bytes().decode("utf-8").splitlines(keepends=True)
+    committed = _committed(root, path)
+    if from_head:
+        if committed is None:
+            raise ProveError(f"{path} is not in HEAD: commit it, or prove it without --from-head")
+        text = committed
+    else:
+        text = (root / path).read_bytes()
+        if committed != text and _has_head(root):
+            print(
+                f"warning: {path} differs from HEAD, so the copy runs the working tree's version, uncommitted "
+                "changes included; to prove what is committed, run again with --from-head (D819)"
+            )
+    lines = text.decode("utf-8").splitlines(keepends=True)
     index = int(number) - 1
     if index >= len(lines) or lines[index].count(old) != 1:
         raise ProveError(f"line {number} of {path} does not hold {old!r} once")
     lines[index] = lines[index].replace(old, new)
     return _compiled(Change(f"mutant {path}:{number} {old} => {new}", path, "".join(lines).encode("utf-8")))
+
+
+def _has_head(root: Path) -> bool:
+    """Whether ``root`` is a git checkout with a commit."""
+    return _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is not None
+
+
+def _committed(root: Path, path: str) -> bytes | None:
+    """``path`` as the HEAD commit holds it, or None when it holds none (or ``root`` is no git checkout)."""
+    return _git(root, "show", f"HEAD:{path}")
+
+
+def _git(root: Path, *arguments: str) -> bytes | None:
+    try:
+        shown = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, check=False)
+    except FileNotFoundError:  # no git on this system
+        return None
+    return shown.stdout if shown.returncode == 0 else None
 
 
 def _compiled(change: Change) -> Change:
@@ -434,6 +481,24 @@ def _build(root: Path, copy: Path, named: set[str]) -> None:
             _copy(entry, target)
             copied.append(target)
     for target in copied:  # once every entry is there: a relative link resolves through the copy's own links
+        _links_out(copy, target)
+
+
+def _build_from_head(root: Path, copy: Path) -> None:
+    """``copy`` as the HEAD commit's whole tree, read from ``git archive`` as it streams: nothing of the working tree,
+    linked or copied. A link of the tree that leads out of the copy is refused (:func:`_links_out`)."""
+    copy.mkdir()
+    archive = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE)
+    stream = cast(IO[bytes], archive.stdout)  # stdout=PIPE gives one
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as tree:
+            tree.extractall(copy, filter="tar")
+    finally:
+        stream.close()
+        made = archive.wait()
+    if made != 0:
+        raise ProveError(f"git archive HEAD failed in {root} (exit {made})")
+    for target in sorted(copy.iterdir()):
         _links_out(copy, target)
 
 
@@ -535,7 +600,8 @@ def _stop(process: subprocess.Popen[str]) -> None:
 
 
 def _results(report: Path) -> list[Result]:
-    """Each test's outcome, worst first: an error in collection, setup or teardown is an error, never a failure."""
+    """Each test's outcome, worst first: an error in collection, setup or teardown is an error, never a failure; but
+    a test whose body failed is failed, whatever its teardown did after it."""
     found: dict[str, Result] = {}
     if not report.exists():
         return []
@@ -545,6 +611,8 @@ def _results(report: Path) -> list[Result]:
         if when != "call" and outcome == "failed":
             outcome = "error"
         known = found.get(nodeid)
+        if known is not None and known.outcome == "failed":  # only its call reports a failure: the teardown is later
+            continue
         if known is None or RANK[outcome] > RANK[known.outcome]:
             found[nodeid] = Result(nodeid, outcome, line, bool(record.get("import", False)))
     return list(found.values())

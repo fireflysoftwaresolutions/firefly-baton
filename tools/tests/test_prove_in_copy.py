@@ -521,3 +521,121 @@ def test_a_mutant_whose_old_text_is_not_on_its_line_is_refused_before_anything_r
     assert code == 2
     assert f"prove_in_copy: line 4 of {PRICES_FILE} does not hold 'sum(items)' once" in out
     assert "baseline" not in out
+
+
+TEARDOWN_TEST = """\
+import pytest
+
+from demo import prices
+
+
+@pytest.fixture
+def totals():
+    seen = []
+    yield seen
+    if seen != [5]:
+        raise AssertionError("the fixture saw another total")
+
+
+def test_total_adds_the_items(totals):
+    totals.append(prices.total([2, 3]))
+    assert totals == [5]
+"""
+
+
+def test_a_test_that_fails_and_then_errs_at_teardown_counts_as_failed(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its body failed on the change, so the change is caught, whatever the fixture's teardown did after it."""
+    (tree / TESTS_FILE).write_text(TEARDOWN_TEST, encoding="utf-8")
+
+    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert f"mutant {PRICES_FILE}:5 sum(items) => 0: caught, 1 of 1 failed" in lines
+    assert f"  failed   {TOTAL}  assert [0] == [5]" in lines
+
+
+def _commit(tree: Path) -> None:
+    """Make ``tree`` a git repository whose HEAD holds its files as they are now."""
+    git = ["git", "-C", str(tree), "-c", "user.name=Prover", "-c", "user.email=prover@example.invalid"]
+    git += ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "committed"], check=True)
+
+
+def test_from_head_proves_the_committed_tree_whatever_the_working_tree_holds(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Another lane's uncommitted edits fail the test and shift the lines: the copy and the mutant are HEAD's."""
+    _commit(tree)
+    (tree / PRICES_FILE).write_text("# a draft\n" + PRICES, encoding="utf-8")
+    (tree / TESTS_FILE).write_text(TESTS.replace("== 5", "== 6"), encoding="utf-8")
+    before = _snapshot(tree)
+
+    code = _prove(tree, "--from-head", "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert "baseline: 1 passed" in lines
+    assert f"mutant {PRICES_FILE}:5 sum(items) => 0: caught, 1 of 1 failed" in lines
+    assert _snapshot(tree) == before
+
+
+def test_a_mutant_of_a_file_that_differs_from_head_warns_and_names_from_head(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(tree)
+    (tree / PRICES_FILE).write_text(PRICES + "\n# a draft\n", encoding="utf-8")
+
+    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert (
+        f"warning: {PRICES_FILE} differs from HEAD, so the copy runs the working tree's version, uncommitted changes "
+        "included; to prove what is committed, run again with --from-head (D819)"
+    ) in lines
+
+
+def test_a_mutant_of_a_file_as_committed_gives_no_warning(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _commit(tree)
+
+    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    assert code == 0
+    assert "warning:" not in capsys.readouterr().out
+
+
+def test_from_head_outside_a_git_checkout_is_refused(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = _prove(tree, "--from-head", "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert f"prove_in_copy: --from-head needs a git checkout with a commit: {tree} has none" in out
+    assert "baseline" not in out
+
+
+def test_a_tree_that_is_no_git_checkout_gives_no_warning(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = _prove(tree, "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    assert code == 0
+    assert "warning:" not in capsys.readouterr().out
+
+
+def test_from_head_refuses_a_committed_link_that_leads_out_of_the_copy(
+    tree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not the copy's\n", encoding="utf-8")
+    (tree / "packages/demo/src/demo/outside.txt").symlink_to(outside)
+    _commit(tree)
+
+    code = _prove(tree, "--from-head", "--test", TOTAL, "--mutant", f"{PRICES_FILE}:5:sum(items)=>0")
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert f"packages/demo/src/demo/outside.txt links out of the copy, to {outside.resolve()}" in out
+    assert "baseline" not in out

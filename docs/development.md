@@ -29,6 +29,11 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
    package's own (`src/…`, `tests/…`) with `--package server`, or when only one package holds them. Each pytest
    run stops after `--timeout` seconds, 600 by default.
 
+   To prove what is committed, add `--from-head`: the copy is then the tree of the `HEAD` commit, and each change
+   starts from `HEAD`'s version of its file, so `LINE` counts in that version. Other lanes' uncommitted edits in the
+   same tree never reach the copy. Reviewers use it; a lane proving tests it has not committed yet runs without it.
+   Without `--from-head`, a `--mutant` of a file that differs from `HEAD` prints a warning that says so.
+
 3. Read the report. Each change gets one verdict, and the rows under it show each test with the first line of its
    assertion or exception:
 
@@ -69,8 +74,9 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
   tree's code, not the copy's: keep the default for those tests.
 - **The tests must pass unchanged first.** A test that fails anyway would make every change look caught, and a
   skipped test never runs, so a skip stops the run too.
-- **Only a failure on the behavior counts.** An error in collection, setup or teardown never reached the test's
-  assertion, and a failure on an import never reached the behavior. A `.py` change that does not compile is refused
+- **Only a failure on the behavior counts.** An error in collection or setup never reached the test's assertion,
+  and a failure on an import never reached the behavior. A test whose body failed counts as failed, even when its
+  teardown then failed too, as a fixture that checks what the test left does. A `.py` change that does not compile is refused
   before anything runs, because it fails every import.
 
 ### When it reports a problem
@@ -88,7 +94,9 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
 | `nothing proven, the tool failed: …` | The error names what broke, such as a `--pytest` command that cannot start. Fix it and run again; exit 2 means nothing was proven. |
 | `line N of FILE does not hold 'OLD' once` | Check the line number, and give enough of the line for `OLD` to be found there once. |
 | `cannot find PATH in packages …: name one with --package` | The path is in more than one package: add `--package`. |
-| `PATH is not in HEAD` | Git has no version of that file: save its before-copy and pass `--baseline FILE=<that file>`. |
+| `PATH is not in HEAD` | Git has no version of that file: save its before-copy and pass `--baseline FILE=<that file>`. With `--from-head`, commit the file first, or prove it without `--from-head`. |
+| `warning: PATH differs from HEAD, …` | The mutated file has uncommitted changes, yours or another lane's, and the copy runs them. To prove what is committed, run again with `--from-head`. |
+| `--from-head needs a git checkout with a commit` | The root is no git checkout, or it has no commit yet: run without `--from-head`. |
 
 ## Run two end-to-end suites side by side
 
