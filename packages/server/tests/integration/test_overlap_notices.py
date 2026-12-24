@@ -68,6 +68,27 @@ async def project(baton: Any, org: Any) -> uuid.UUID:
     return found
 
 
+async def second_source(baton: Any, org: Any) -> uuid.UUID:
+    """Another source of the organization, bound to the first project too, so a session there is in the project."""
+    found = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'git', $3, $3)",
+            org.id,
+            found,
+            f"github.com/{org.slug}/notes-{secrets.token_hex(3)}",
+        )
+        await connection.execute(
+            "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+            "VALUES ($1, $2, $3, $4, '', '(,)')",
+            org.id,
+            uuid.uuid4(),
+            org.project_id,
+            found,
+        )
+    return found
+
+
 def live(org: Any, member_id: uuid.UUID, **changes: Any) -> Session:
     session = Session(
         org_id=org.id,
@@ -157,7 +178,7 @@ async def test_a_session_on_a_branch_the_claim_does_not_cover_gets_none_and_one_
     assert [len(taken[session.id]) for session in (on_main, covered, no_branch)] == [0, 1, 1]
 
 
-async def test_an_ended_session_and_a_session_on_another_source_get_none(
+async def test_an_ended_session_and_a_session_on_another_source_of_the_project_get_none(
     execution: ApplicationContext, baton: Any, organization: Any
 ) -> None:
     ben = await member(baton, organization, "Ben")
@@ -168,6 +189,6 @@ async def test_an_ended_session_and_a_session_on_another_source_get_none(
         ended_at=T0 + dt.timedelta(minutes=1),
         end_reason=EndReason.HOST_END,
     )
-    elsewhere = live(organization, organization.member_id, source_id=None)
+    elsewhere = live(organization, organization.member_id, source_id=await second_source(baton, organization))
     taken = await told(organization, grant(organization, ben), ended, elsewhere)
     assert taken == {ended.id: [], elsewhere.id: []}

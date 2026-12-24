@@ -10,6 +10,8 @@ from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import ResourceKind
 from baton_server.coordination.domain.events import ClaimGranted
 from baton_server.coordination.domain.scope import Outcome
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World
 
@@ -62,6 +64,31 @@ async def test_a_work_item_lock_and_a_named_resource_have_no_source_and_raise_no
     named = ClaimSpec(kind=ResourceKind.NAMED, named_kind="deliverable", named_name="q4-report", project_id=PROJECT)
     resource = await world.service.request(BEN, named)
     assert (item.outcome, resource.outcome) == (Outcome.GRANT, Outcome.GRANT)
+    assert granted(world) == []
+
+
+async def test_a_service_accounts_claim_on_a_source_raises_no_fact() -> None:
+    """A claim held in a service account's own session has no member: it is no member's claim to tell of, and a
+    fact naming no holder would reach every member's session on the place."""
+    world = watching()
+    account = uuid.uuid5(uuid.NAMESPACE_URL, "service-account:ci")
+    ci = Principal(
+        org_id=ORG,
+        kind=PrincipalKind.SERVICE_ACCOUNT,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+        trust=TrustLevel.SERVICE,
+        surface=Surface.API_TOKENS,
+        service_account_id=account,
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, "session:ci"),
+        org_role=OrgRole.MEMBER,
+    )
+    spec = ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("build/**",))
+    result = await world.service.request(ci, spec)
+    assert (result.outcome, result.claim.holder.member_id, result.claim.holder.service_account_id) == (
+        Outcome.GRANT,
+        None,
+        account,
+    )
     assert granted(world) == []
 
 
