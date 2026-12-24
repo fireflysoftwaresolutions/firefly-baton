@@ -295,6 +295,19 @@ def test_a_retired_lesson_is_never_recalled() -> None:
     assert match_lesson(known, RecallQuery(paths=("a.py",))) is None
 
 
+def test_five_equally_matching_lessons_recall_the_same_three_in_the_same_order_whatever_order_they_are_read_in() -> (
+    None
+):
+    """AC-251 (R50.2, R50.7): ties end on the lesson's id, so every replica recalls the same lessons in one order."""
+    tied = [lesson(files=["**"]) for _ in range(5)]
+    matches = [m for m in (match_lesson(x, RecallQuery(paths=("a.py",))) for x in tied) if m]
+
+    first = [m.lesson.id for m in rank(matches)[:3]]
+    second = [m.lesson.id for m in rank(list(reversed(matches)))[:3]]
+
+    assert first == second == sorted(x.id for x in tied)[:3]
+
+
 def test_recall_ranks_severity_then_occurrences_then_recency() -> None:
     low, high, frequent = lesson(files=["**"]), lesson(files=["**"]), lesson(files=["**"])
     low.severity = low.severity.__class__("low")

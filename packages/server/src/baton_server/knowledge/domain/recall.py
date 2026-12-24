@@ -87,8 +87,14 @@ def match_lesson(lesson: Lesson, query: RecallQuery) -> RecallMatch | None:
 
 
 def rank(matches: Sequence[RecallMatch]) -> list[RecallMatch]:
-    """Most severe first, then the most repeated, then the most recently seen."""
+    """Most severe first, then the most repeated, then the most recently seen, then by id, so equal matches come back
+    in one order on every replica whatever order they were read in (R50.2)."""
     return sorted(
         matches,
-        key=lambda m: (_SEVERITY_RANK[m.lesson.severity], -m.lesson.occurrences, -m.lesson.last_seen.toordinal()),
+        key=lambda m: (
+            _SEVERITY_RANK[m.lesson.severity],
+            -m.lesson.occurrences,
+            -m.lesson.last_seen.toordinal(),
+            m.lesson.id,
+        ),
     )
