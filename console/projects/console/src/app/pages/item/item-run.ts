@@ -245,7 +245,10 @@ export class ItemRun {
         if (item) void this.loadProcedure(item);
         return;
       }
-      const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId: chosen}, query: {as_of}, headers: minPosition(min_position)}));
+      const read = await firstValueFrom(this.api.getWithHeaders('/v1/runs/{runId}', {path: {runId: chosen}, query: {as_of}, headers: minPosition(min_position)}));
+      const run = read.body;
+      // At a past moment the time control's banner names the moment this run was read at, with its journal position.
+      if (generation === this.generation) this.time.answeredWith(read.asOf, read.position);
       const projectId = item?.project?.id ?? run.project ?? null;
       const [results, inbox, playbooks, withdrawn] = await Promise.all([
         this.resultsOf(item, run, as_of, min_position),

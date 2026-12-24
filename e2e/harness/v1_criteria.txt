@@ -261,7 +261,7 @@ AC-261	named	A console sign-in never gets claims by default
 AC-262	named	Connect Claude works for a member on any individual plan
 AC-263	named	The lesson reach counts only who may see the project
 AC-264	named	The Run view shows a run and changes nothing
-AC-265	open	The Run view has the time control
+AC-265	named	The Run view has the time control
 AC-266	open	The packages need no managed settings
 AC-267	open	Codex cloud works with the member's connector token
 AC-268	named	An agent without the skill is told to check before it edits

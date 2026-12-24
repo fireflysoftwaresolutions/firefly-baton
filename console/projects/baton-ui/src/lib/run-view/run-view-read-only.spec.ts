@@ -79,7 +79,7 @@ describe('RunView, read-only', () => {
     expect([owner, person, other].map((view) => view.controls())).toEqual([[], [], []]);
   });
 
-  it('shows the run as it was at a past moment, with no command to copy until the reader is back to now (AC-265 (in part: the journal position))', async () => {
+  it('shows the run as it was at a past moment, with no command to copy until the reader is back to now (AC-265)', async () => {
     // As of 10:05, Fact check was running: the past answer's state, and nobody copies a command for it then.
     const running = (): Run => ({...u8(), steps: u8().steps.map((one) => (one.number === 6 ? {...one, state: 'running' as const, last_checkpoint: null, started_at: '2026-12-21T09:05:00Z'} : one)) as Run['steps']});
     const fixture = TestBed.createComponent(Host);
