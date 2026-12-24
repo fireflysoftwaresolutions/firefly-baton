@@ -184,6 +184,7 @@ const LOOKUPS: Record<string, Lookup> = {
   },
   inb_handoff: {list: '/v1/inbox', name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   inb_study: {list: '/v1/inbox', name: 'Lea Park’s handoff of the study in Ben’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/fee-pricing'},
+  inb_approval: {list: '/v1/inbox', name: 'Ben’s request that Lea approve commit 7e8f9a0', match: (item) => item['kind'] === 'approval' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   inb_eu_take: {list: '/v1/inbox', name: 'Ana’s request to take Source review for FR fees', match: (item) => item['kind'] === 'request' && item['summary'] === 'Asked to take Source review for FR fees'},
 };
 

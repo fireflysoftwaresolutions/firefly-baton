@@ -599,6 +599,14 @@ REQUESTS: tuple[RequestSeed, ...] = (
     ),
 )
 
+# world.ts ``results`` and ``inb_approval``: Ben's Codex commits the JPY fix with two passed checks, and Ben asks Lea
+# to approve the commit.
+COMMIT_SESSION = "ses-ben-fees"
+COMMIT_SHA = "7e8f9a0c1d2e3f40516273849506a7b8c9d0e1f2"
+COMMIT_BRANCH = "fix/jpy"
+COMMIT_CHECKS = ("uv run pytest", "ruff check")
+COMMIT_ASK = "Could you approve commit 7e8f9a0 on fix/jpy? Both checks passed."
+
 RETRIEVED_AT = "2026-12-21T09:20:00Z"
 CORPUS: tuple[tuple[str, str], ...] = (
     ("ECB card fee survey 2026", "https://www.ecb.europa.eu/pub/card-fees-2026.html"),
@@ -809,6 +817,7 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
     _claims(world, step)
     _handoff(world, step)
     _requests(world, step)
+    _commit_approval(world, step)
     _study(world, step)
     return world
 
@@ -1874,6 +1883,91 @@ def _requests(world: DemoWorld, step: Step) -> None:
             step("refused", f"createRequest from {seed.sender}", refusal(answer))
             continue
         step("created", what)
+
+
+def _commit_approval(world: DemoWorld, step: Step) -> None:
+    """Commit 7e8f9a0 of Payments, recorded by Ben's Codex session with its two passed checks, and Ben's request that
+    Lea approve it."""
+    project = world.projects[PAYMENTS]
+    ben = world.api("ben")
+    session_seed = SESSION_BY_KEY[COMMIT_SESSION]
+
+    def codex() -> Api:
+        if COMMIT_SESSION not in world.session_tokens:
+            _start_session(world, session_seed)
+        return Api(world.server_url, token=world.session_tokens[COMMIT_SESSION])
+
+    result = next(
+        (
+            one
+            for one in every(ben, "listResults", project=project, kind="commit")
+            if (one.get("details") or {}).get("sha") == COMMIT_SHA
+        ),
+        None,
+    )
+    if result is None:
+        answer = codex().call(
+            "recordResult",
+            body={
+                "kind": "commit",
+                "project": project,
+                "session": world.sessions[COMMIT_SESSION],
+                "details": {
+                    "repository": world.sources[session_seed.source],
+                    "sha": COMMIT_SHA,
+                    "branch": COMMIT_BRANCH,
+                },
+            },
+            idempotency_key=idempotency("result", "commit", COMMIT_SHA),
+        )
+        if answer.status != 201:
+            step("refused", "recordResult commit 7e8f9a0", refusal(answer))
+            return
+        result = answer.json()
+        step("created", "commit 7e8f9a0")
+    else:
+        step("exists", "commit 7e8f9a0")
+    checked = {str(check.get("command")) for check in result.get("checks") or []}
+    for command in COMMIT_CHECKS:
+        if command in checked:
+            step("exists", f"check {command} of commit 7e8f9a0")
+            continue
+        check = codex().call(
+            "recordCheck",
+            path={"resultId": result["id"]},
+            body={
+                "kind": "tests",
+                "command": command,
+                "outcome": "passed",
+                "output_sha256": hashlib.sha256(command.encode()).hexdigest(),
+            },
+            idempotency_key=idempotency("check", COMMIT_SHA, command),
+        )
+        if check.status != 201:
+            step("refused", f"recordCheck {command}", refusal(check))
+            return
+        step("created", f"check {command} of commit 7e8f9a0")
+
+    subject = f"result:{result['id']}"
+    if any(one.get("subject") == subject for one in every(ben, "listRequests", direction="sent")):
+        step("exists", "approval request for commit 7e8f9a0")
+        return
+    answer = ben.call(
+        "createRequest",
+        body={
+            "kind": "approval",
+            "to_member": world.members["lea"],
+            "project": project,
+            "subject": subject,
+            "text": COMMIT_ASK,
+            "due_hours": 24,
+        },
+        idempotency_key=idempotency("request", "ben", COMMIT_ASK),
+    )
+    if answer.status != 201:
+        step("refused", "createRequest approval of commit 7e8f9a0", refusal(answer))
+        return
+    step("created", "approval request for commit 7e8f9a0")
 
 
 def _study(world: DemoWorld, step: Step) -> None:

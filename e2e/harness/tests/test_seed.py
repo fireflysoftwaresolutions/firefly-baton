@@ -255,6 +255,32 @@ def test_cara_asks_lea_to_hand_over_her_claim_on_the_ledger_export(seeded: Seede
     ]
 
 
+def test_ben_asks_lea_to_approve_his_commit_7e8f9a0_with_its_two_passed_checks(seeded: Seeded) -> None:
+    world = seeded.world
+    lea = world.api("lea")
+    asks = [one for one in every(lea, "listRequests", direction="received") if one["kind"] == "approval"]
+    assert [(one["from"]["member"]["id"], one["state"], one["project"]) for one in asks] == [
+        (world.members["ben"], "open", world.projects["acme/payments"])
+    ], world.report.refused
+    kind, result_id = str(asks[0]["subject"]).split(":", 1)
+    assert kind == "result"
+    result = lea.call("getResult", path={"resultId": result_id}).expect(200).json()
+    details = result["details"]
+    assert (result["kind"], details["sha"][:7], details["branch"], result["source"], result["state"]) == (
+        "commit",
+        "7e8f9a0",
+        "fix/jpy",
+        "observed",
+        "passed",
+    )
+    # The server keeps a command's program and subcommands only; both commands are those whole.
+    assert sorted((check["command"], check["outcome"]) for check in result["checks"]) == [
+        ("ruff check", "passed"),
+        ("uv run pytest", "passed"),
+    ]
+    assert [entry["kind"] for entry in every(lea, "listInbox") if entry["kind"] == "approval"] == ["approval"]
+
+
 def test_the_board_holds_the_launch_items_in_every_state_with_limits(seeded: Seeded) -> None:
     world = seeded.world
     _needs(world, "createItem")

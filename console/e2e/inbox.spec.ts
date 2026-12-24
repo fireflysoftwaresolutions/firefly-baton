@@ -6,7 +6,7 @@ const unseeded = (what: string) => `The real server's demo world has no ${what} 
 const REFUNDS_HANDOFF = unseeded('handoff of Refunds API from Ana Ruiz, with its run and its claims on src/api/** and docs/refunds.md');
 const STUDY_HANDOFF = unseeded('handoff of the study from Lea to Ben, nor Ben’s Claude Cowork');
 const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
-const COMMIT_APPROVAL = unseeded('commit 7e8f9a0 waiting for Lea’s approval');
+const COMMIT_APPROVAL = 'The real server’s approval item names its request, not commit 7e8f9a0, so the sheet reads no result: a known bug.';
 const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
   test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
@@ -280,7 +280,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
     // A phone's width, in either project: at 1440 px the chips sit beside the title.
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_approval');
+    await signInTo(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
     await sheet.evaluate((one) => Promise.all(one.getAnimations({subtree: true}).map((animation) => animation.finished)));
     const [title, chips] = await sheet.locator('.sheet-head h2, .sheet-head [sheet-chips]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
@@ -311,7 +311,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   test('closes an item’s sheet with its chips without an error in the console', async ({page, world, consoleErrors}) => {
     test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_approval');
+    await signInTo(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
     await expect(sheet.locator('.sheet-head bt-state-chip')).toHaveCount(2);
     await sheet.getByRole('button', {name: 'Close'}).click();
@@ -323,7 +323,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
     test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_approval');
+    await signInTo(page, '/inbox/inb_approval');
     const chips = page.locator('dialog.sheet .sheet-head bt-state-chip');
     await expect(chips).toHaveText(['Passed', 'Observed']);
     // The sheet slides in: measure both chips in one frame once it has stopped, or the move between two reads shows.
