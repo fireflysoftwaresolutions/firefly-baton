@@ -2,22 +2,20 @@
 // availability (reportTeam). Loads count open work against capacity, never time.
 import type {Team, TeamView} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule} from '../server.ts';
-import {members, teams, type Person} from '../world.ts';
+import {members, teams, type Person, type World} from '../world.ts';
+import {AGENTS} from '../worlds/plan-work.ts';
 
 const LOADS: Partial<Record<Person, [number, number]>> = {ana: [4, 5], ben: [3, 5], cara: [2, 4], lea: [4, 5], raj: [1, 5], tom: [0, 5]};
-const AGENTS: Partial<Record<Person, {label: string; host: string; live?: string}[]>> = {
-  lea: [{label: 'Claude Cowork', host: 'claude', live: 'ses_lea_cowork'}],
-  ana: [
-    {label: 'Claude', host: 'claude', live: 'ses_ana_claude'},
-    {label: 'Claude Code', host: 'claude_code', live: 'ses_ana_drafts'},
-  ],
-  ben: [{label: 'Codex', host: 'codex', live: 'ses_ben_volumes'}],
-  cara: [{label: 'Claude Code', host: 'claude_code', live: 'ses_cara_caps'}],
-  raj: [{label: 'Claude Code', host: 'claude_code'}],
-};
 const personOf = (id: string) => (Object.keys(members) as Person[]).find((one) => members[one].id === id)!;
 
-function viewOf(team: Team): TeamView {
+/**
+ * A team's view (reportTeam): each member with only their agents that ran a session in the team's projects (R46.9,
+ * D530), and an agent's live sessions there; so Payments lists Lea 2, Ana 3, Ben 2 and Tom none, and Ledger lists none
+ * for Cara, whose Claude Code worked only in Payments' projects.
+ */
+function viewOf(team: Team, world: World): TeamView {
+  const projects = new Set(world.projects.filter((project) => project.team?.id === team.id).map((project) => project.id));
+  const here = world.sessions.filter((session) => session.project && projects.has(session.project.id));
   return {
     team: {id: team.id, name: team.name},
     rows: (team.members ?? []).map(({member, role}) => {
@@ -27,9 +25,11 @@ function viewOf(team: Team): TeamView {
         member,
         role,
         capabilities: members[person].capabilities ?? [],
-        agents: (AGENTS[person] ?? []).map((agent, index) => ({
-          agent: {id: `agt_${person}_${index}`, member, host_kind: agent.host, label: agent.label, version: 1},
-          live_sessions: agent.live ? [{id: agent.live, host_kind: agent.host, started_at: '2026-12-21T09:00:00Z', state: 'active' as const}] : [],
+        agents: AGENTS.filter((agent) => agent.member.id === member.id && here.some((session) => session.agent.id === agent.id)).map((agent) => ({
+          agent,
+          live_sessions: here
+            .filter((session) => session.agent.id === agent.id && (session.state === 'active' || session.state === 'idle'))
+            .map((session) => ({id: session.id, host_kind: session.host_kind, started_at: session.started_at, state: session.state})),
         })),
         availability: person === 'raj' ? {away: true, until: '2027-01-06', next: null} : {away: false, until: null, next: null},
         load: {open, capacity},
@@ -39,7 +39,7 @@ function viewOf(team: Team): TeamView {
   } as TeamView;
 }
 
-const teamRoutes: RouteModule = ({path, method, url, json, problem, scenario}) => {
+const teamRoutes: RouteModule = ({path, method, url, json, problem, scenario, world}) => {
   if (method !== 'GET') return false;
   const one = /^\/v1\/teams\/(team_[a-z]+)$/.exec(path);
   if (one) {
@@ -49,7 +49,7 @@ const teamRoutes: RouteModule = ({path, method, url, json, problem, scenario}) =
   if (path === '/v1/reports/team') {
     if (scenario === 'error') return (problem(500, 'unavailable'), true);
     const team = teams.find((candidate) => candidate.id === url.searchParams.get('team'));
-    return team ? (json(200, viewOf(team)), true) : (problem(404, 'not-found'), true);
+    return team ? (json(200, viewOf(team, world)), true) : (problem(404, 'not-found'), true);
   }
   return false;
 };

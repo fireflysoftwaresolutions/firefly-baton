@@ -34,7 +34,7 @@ async function render(plans: Plan[]) {
   const loading = projects.load();
   http().expectOne((request) => request.url === '/v1/projects').flush({items: [{...project('acme/eu-fee-launch', 'EU fee launch'), id: 'prj_eu'}], next_cursor: null});
   await loading;
-  @Component({imports: [PlansPage], template: `<bt-plans-page owner="acme" repo="eu-fee-launch" />`})
+  @Component({imports: [PlansPage], template: `<bt-plans-page org="acme" project="eu-fee-launch" />`})
   class Host {}
   const fixture = TestBed.createComponent(Host);
   for (let round = 0; round < 6; round++) {
@@ -64,6 +64,21 @@ describe('PlansPage', () => {
     ]);
     expect(rows[0].querySelector('.warn-text')).not.toBeNull();
     await expectNoAxeViolations(element);
+  });
+
+  it('shows each plan’s last change whole, the month included, at 1440 px', async () => {
+    const element = await render([launch, research, notes]);
+    // The list as wide as it is beside the sidebar in a window 1440 px wide.
+    element.style.cssText = 'display:block;width:1134px';
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const changed = [...element.querySelectorAll<HTMLElement>('.plans .row-item .cell[data-label=Changed]')];
+    expect(changed.map((cell) => visibleText(cell))).toEqual(['09:40', 'Dec 20, 16:00', 'Dec 18, 12:00']);
+    const clipped = changed.filter((cell) => {
+      const time = cell.querySelector('time')!.getBoundingClientRect();
+      const box = cell.getBoundingClientRect();
+      return time.left < box.left - 0.5 || time.right > box.right + 0.5;
+    });
+    expect(clipped.map((cell) => visibleText(cell))).toEqual([]);
   });
 
   it('opens a plan on its Who does what, and a document on its text', async () => {

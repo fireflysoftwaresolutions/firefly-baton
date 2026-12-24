@@ -22,9 +22,13 @@ import {
   type PolicyDocument,
   type Session,
   type SourceBinding,
+  type Trail,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
+import {SettingsTabs} from '../project/settings-tabs';
+import {unavailableLine} from '../project/project-tabs';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {
@@ -68,13 +72,13 @@ const clone = (document: PolicyDocument): PolicyDocument => JSON.parse(JSON.stri
  */
 @Component({
   selector: 'bt-policy-page',
-  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHeader, ReasonDialog, Sheet, Skeleton, Time],
+  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHeader, ProjectUnavailable, ReasonDialog, SettingsTabs, Sheet, Skeleton, Time],
   templateUrl: './policy.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/policy.css',
 })
 export class PolicyPage {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
 
   private readonly api = inject(BatonApi);
   private readonly projects = inject(Projects);
@@ -116,11 +120,18 @@ export class PolicyPage {
   private saveKey = newIdempotencyKey();
   private leaveResolve: ((leave: boolean) => void) | null = null;
 
-  protected readonly project = computed(() => this.projects.byKey(`${this.owner()}/${this.repo()}`) ?? null);
-  protected readonly projectName = computed(() => this.project()?.name ?? 'this project');
+  protected readonly key = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly record = computed(() => this.projects.byKey(this.key()) ?? null);
+  /** An address naming no project the reader can see, or a project list that did not load: the page reads nothing. */
+  protected readonly unavailable = computed(() => {
+    const kind = this.projects.scopeOf(this.key()).kind;
+    return kind === 'missing' || kind === 'failed' ? kind : null;
+  });
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.key())]);
+  protected readonly projectName = computed(() => this.record()?.name ?? 'this project');
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'your organization');
-  protected readonly canChange = computed(() => this.project()?.your_role === 'maintainer' || this.session.isAdmin());
-  protected readonly archived = computed(() => this.project()?.status === 'archived');
+  protected readonly canChange = computed(() => this.record()?.your_role === 'maintainer' || this.session.isAdmin());
+  protected readonly archived = computed(() => this.record()?.status === 'archived');
   protected readonly editable = computed(() => this.canChange() && !this.archived());
   protected readonly base = computed(() => this.policy()?.effective ?? null);
   protected readonly changes = computed(() => {
@@ -130,6 +141,8 @@ export class PolicyPage {
   });
   protected readonly invalid = computed(() => POLICY_FIELDS.some((field) => field in NUMBER_FIELDS && this.numberError(field as NumberField)));
   protected readonly context = computed(() => {
+    const gone = unavailableLine(this.unavailable(), this.key());
+    if (gone) return gone;
     if (this.failure()?.status === 403) return `${this.projectName()} is visible to its team only`;
     if (this.failure() && !this.policy()) return 'baton could not load the policy';
     const policy = this.policy();
@@ -139,7 +152,7 @@ export class PolicyPage {
   protected readonly nextVersion = computed(() => (this.policy()?.version ?? 0) + 1);
   /** "Lea Park or Raj Mehta, its maintainers": who to ask, from the owning team's leads. */
   protected readonly maintainers = computed(() => {
-    const names = (this.project()?.team_leads ?? []).map((lead) => lead.display_name);
+    const names = (this.record()?.team_leads ?? []).map((lead) => lead.display_name);
     if (!names.length) return `a maintainer of ${this.projectName()}, or an admin`;
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
     return `${list}, its ${names.length > 1 ? 'maintainers' : 'maintainer'}`;
@@ -178,8 +191,7 @@ export class PolicyPage {
 
   constructor() {
     effect(() => {
-      const project = this.project();
-      this.projects.follow(`${this.owner()}/${this.repo()}`);
+      const project = this.record();
       if (project) untracked(() => void this.load());
     });
     const subscription = inject(LiveStream)
@@ -204,7 +216,7 @@ export class PolicyPage {
   }
 
   protected async load(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     try {
       const [policy, defaults] = await Promise.all([
@@ -339,7 +351,7 @@ export class PolicyPage {
   }
 
   protected async save(result: ReasonDialogResult): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     const policy = this.policy();
     const form = this.form();
     if (!project || !policy || !form) return;
@@ -395,7 +407,7 @@ export class PolicyPage {
 
   /** Someone saved a newer version meanwhile: say who and what changed, and offer to keep the reader's edits on it. */
   private async showConflict(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     const mine = this.policy();
     if (!project || !mine) return;
     try {
@@ -434,7 +446,7 @@ export class PolicyPage {
   protected async openHistory(): Promise<void> {
     this.historyOpen.set(true);
     this.shownVersion.set(null);
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     try {
       const page = await firstValueFrom(this.api.get('/v1/projects/{projectId}/policy/versions', {path: {projectId: project.id}, query: {limit: 100}}));

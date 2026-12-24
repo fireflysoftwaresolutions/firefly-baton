@@ -1,6 +1,7 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
+import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
-import {userEvent} from 'vitest/browser';
+import {page, userEvent} from 'vitest/browser';
 import {Toasts, type Lesson, type Member} from 'baton-ui';
 import {expectNoAxeViolations, spokenText, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
@@ -96,8 +97,8 @@ async function render(world: World, options: {role?: 'admin' | 'auditor'; view?:
   answer('/v1/projects', {items: [project('acme/payments', 'Payments', options.role === 'auditor' ? {your_role: 'viewer'} : {})], next_cursor: null});
   await loaded;
   const fixture = TestBed.createComponent(LessonsPage);
-  fixture.componentRef.setInput('owner', 'acme');
-  fixture.componentRef.setInput('repo', 'payments');
+  fixture.componentRef.setInput('org', 'acme');
+  fixture.componentRef.setInput('project', 'payments');
   if (options.view) fixture.componentRef.setInput('view', options.view);
   await serve(fixture, world);
   const element: HTMLElement = fixture.nativeElement;
@@ -105,11 +106,51 @@ async function render(world: World, options: {role?: 'admin' | 'auditor'; view?:
 }
 
 describe('LessonsPage', () => {
+  describe('on a phone', () => {
+    afterEach(async () => page.viewport(1440, 900));
+
+    it('paints the context line at its final height and the followed lessons only under the list, so nothing moves as it loads', async () => {
+      await page.viewport(390, 844);
+      TestBed.configureTestingModule({providers: consoleProviders()});
+      const signedIn = TestBed.inject(ConsoleSession).load();
+      answer('/v1/me', me('admin'));
+      await signedIn;
+      const loaded = TestBed.inject(Projects).load();
+      answer('/v1/projects', {items: [project('acme/payments', 'Payments')], next_cursor: null});
+      await loaded;
+      const fixture = TestBed.createComponent(LessonsPage);
+      fixture.componentRef.setInput('org', 'acme');
+      fixture.componentRef.setInput('project', 'payments');
+      const element: HTMLElement = fixture.nativeElement;
+      // The page's width on a 390 px phone, inside its 16 px margins.
+      element.style.cssText = 'display:block;width:358px';
+      await fixture.whenStable();
+      const context = () => element.querySelector<HTMLElement>('.answer')!.getBoundingClientRect().height;
+      const before = context();
+      const world: World = {agents: [ben, cara], imported: 2400, posts: []};
+      // The counts answer first; then what its agents follow answers before the list does.
+      http()
+        .match((one) => one.url === '/v1/lessons' && one.params.get('limit') === '1')
+        .forEach((request) => request.flush(list(world, request.request)));
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+      const followed = http().match((one) => one.url === '/v1/lessons' && one.params.get('shared') === 'true');
+      expect(followed.length).toBe(1);
+      followed[0].flush({items: [], next_cursor: null, total: 0});
+      await new Promise((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+      // It waits to appear under the list, instead of showing under the skeleton and being pushed down.
+      expect(element.querySelector('.lessons-followed')).toBeNull();
+      await serve(fixture, world);
+      expect(visibleText(element.querySelector('.answer'))).toBe('2,402 lessons wait for confirmation; 2,400 came from the import');
+      expect(context()).toBe(before);
+      expect(element.querySelector('.lessons-followed')).not.toBeNull();
+    });
+  });
+
   it('answers who each lesson reaches today and puts the consequence before the button', async () => {
     const {element, article} = await render({agents: [ben, cara], imported: 3, posts: []});
-    expect(visibleText(element.querySelector('.answer'))).toBe(
-      '5 lessons in Payments wait for confirmation. The 2 that agents wrote reach only their authors’ agents; the 3 imported for ana@old-mac, a placeholder, reach no one yet.',
-    );
+    expect(visibleText(element.querySelector('.answer'))).toBe('5 lessons wait for confirmation; 3 came from the import');
     expect([...element.querySelectorAll('.author-filter option')].map((option) => option.textContent?.trim())).toEqual(['Every author', 'ana@old-mac', 'Ben Okafor', 'Cara Lind']);
     const row = article('Ben Okafor’s agent wrote · Dec 20')!;
     expect(row.getAttribute('aria-labelledby')).toBe(row.querySelector('.by')!.id);
@@ -120,10 +161,30 @@ describe('LessonsPage', () => {
     // The consequence is the button's description: who the lesson reaches once confirmed, and who until then.
     const description = element.querySelector(`#${button.getAttribute('aria-describedby')}`)!;
     expect(description.textContent!.replace(/\s+/g, ' ').trim()).toBe('Once confirmed, the agents of everyone in Payments get this lesson when they touch src/api/** or run pytest. Until then only Ben Okafor’s agents get it.');
-    const placeholderRow = article('ana@old-mac wrote, imported today')!;
-    expect(visibleText(placeholderRow.querySelector('.said'))).toContain('Its author is a placeholder from the devkit import, so it reaches no one yet.');
-    expect(visibleText(placeholderRow.querySelector('.actions'))).toBe('Confirm See all 3 from this import');
+    // An imported row says once, on its author line, that it reaches no one yet; the whole sentence is its description.
+    const placeholderRow = article('ana@old-mac wrote, imported today · reaches no one yet')!;
+    expect(visibleText(placeholderRow.querySelector('.said'))).not.toContain('Its author is a placeholder');
+    const said = element.querySelector(`#${placeholderRow.getAttribute('aria-describedby')}`)!;
+    expect(said.textContent!.replace(/\s+/g, ' ').trim()).toMatch(/^Its author is a placeholder from the devkit import, so it reaches no one yet\. Once confirmed, /);
+    expect(row.getAttribute('aria-describedby')).toBeNull();
+    expect(visibleText(placeholderRow.querySelector('.actions'))).toBe('Confirm');
+    // One line above the list says what the import holds back, instead of a button on each of its rows.
+    const line = element.querySelector('.import-line')!;
+    expect(line.compareDocumentPosition(element.querySelector('.lessons')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(visibleText(line.querySelector('p'))).toBe('3 lessons imported for ana@old-mac reach no one until the placeholder is merged.');
+    expect([...line.querySelectorAll('button, a')].map((control) => [visibleText(control), control.getAttribute('href')])).toEqual([
+      ['See all 3', null],
+      ['Merge in People', '/org/people'],
+    ]);
     await expectNoAxeViolations(element);
+  });
+
+  it('opens the import’s lessons from the import line', async () => {
+    const {fixture, element} = await render({agents: [ben], imported: 3, posts: []});
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await userEvent.click(element.querySelector('.import-line button')!);
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith([], {queryParams: {view: 'imported', author: 'mbr_placeholder'}, queryParamsHandling: 'merge'});
   });
 
   it('confirms one lesson at once, and the row leaves the list', async () => {
@@ -134,7 +195,7 @@ describe('LessonsPage', () => {
     expect(world.posts).toEqual([{url: '/v1/lessons/L-ben0refund01:confirm', body: {base_version: 1}}]);
     expect(TestBed.inject(Toasts).message()?.text).toBe('Confirmed. The agents of everyone in Payments get it when they touch src/api/** or run pytest.');
     expect(article('Ben Okafor’s agent wrote · Dec 20')).toBeNull();
-    expect(visibleText(element.querySelector('.answer'))).toBe('1 lesson in Payments waits for confirmation. The 1 that agents wrote reaches only its author’s agents.');
+    expect(visibleText(element.querySelector('.answer'))).toBe('1 lesson waits for confirmation');
   });
 
   it('says who confirmed a lesson first', async () => {
@@ -184,5 +245,12 @@ describe('LessonsPage', () => {
     expect(visibleText(element.querySelector('bt-empty'))).toContain(
       'Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of Payments confirms them.',
     );
+    // What its agents follow says none is confirmed yet, inside the card's padding like its header.
+    const followed = element.querySelector('.lessons-followed')!;
+    const none = followed.querySelector(':scope > p')!;
+    expect(visibleText(none)).toContain('No lesson of Payments is confirmed yet');
+    const text = document.createRange();
+    text.selectNodeContents(none);
+    expect(Math.round(text.getBoundingClientRect().left)).toBe(Math.round(followed.querySelector('header .t')!.getBoundingClientRect().left));
   });
 });

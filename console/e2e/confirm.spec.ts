@@ -1,4 +1,4 @@
-import {APPROVED, ANAS, DECLINED, EXPIRED, PENDING, USED} from './fixtures/worlds/confirmations.ts';
+import {APPROVED, ANAS, DECLINED, EXPIRED, PENDING, USED, VERDICT} from './fixtures/worlds/confirmations.ts';
 import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
 test.describe('Confirm a request of the device CLI', () => {
@@ -29,14 +29,24 @@ test.describe('Confirm a request of the device CLI', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('asks to confirm a verdict a device asks for as a verdict, never as approving a rejection (M1824)', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, `/confirm/${VERDICT}`);
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('Give this verdict as you?');
+    await expect(page.locator('.facts')).toContainText('Reject a result');
+    await expect(page.locator('main .gate-card .actions button')).toHaveText(['Decline', 'Confirm']);
+    await page.getByRole('button', {name: 'Confirm'}).click();
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('Verdict confirmed');
+  });
+
   test('declines in one click and points to Devices', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, `/confirm/${PENDING}`);
     await page.getByRole('button', {name: 'Decline'}).click();
     await expect(page.getByRole('heading', {level: 1})).toHaveText('Change declined');
     await expect(page.getByText('Nothing changed, and your terminal stops waiting.')).toBeVisible();
-    await page.getByRole('link', {name: 'Open devices'}).click();
-    await page.waitForURL((url) => url.pathname === '/devices');
+    await page.getByRole('link', {name: 'Open My agents'}).click();
+    await page.waitForURL((url) => url.pathname === '/my-agents');
   });
 
   test('shows a request that is no longer pending, or not the reader’s, with no action on it', async ({page, world}) => {
@@ -49,7 +59,7 @@ test.describe('Confirm a request of the device CLI', () => {
       // Ana's terminal asked Ana, so Lea's console finds nothing (404).
       [ANAS]: 'No request waits here',
     };
-    await signIn(page, '/board');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     for (const [id, heading] of Object.entries(seen)) {
       await page.goto(`/confirm/${id}`);
       await expect(page.getByRole('heading', {level: 1})).toHaveText(heading);
@@ -59,7 +69,7 @@ test.describe('Confirm a request of the device CLI', () => {
 
   test('refuses an approval sent without the console session’s CSRF header', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/board');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     const refused = await page.request.post(`/v1/auth/confirmations/${PENDING}:approve`, {headers: {'Idempotency-Key': 'confirm-without-csrf'}});
     expect(refused.status()).toBe(403);
     await page.goto(`/confirm/${PENDING}`);

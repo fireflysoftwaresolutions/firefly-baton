@@ -7,8 +7,14 @@ import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
 import {AGENTS, ELIGIBLE, LAUNCH_PLAN, LAUNCH_PROJECT, buildPlanWorkWorld, inputsDigest, planWork, planWorkState, preview, runOf, teamRef} from '../worlds/plan-work.ts';
 import {workState} from '../worlds/work.ts';
+import {momentOf, runsState} from '../worlds/runs.ts';
 
-export function reset(_reader: Person, _scenario: Scenario): void {
+export function reset(_reader: Person, scenario: Scenario): void {
+  // The plan's step states follow the run's moment, which the scenario picks (worlds/runs.ts).
+  runsState.moment = momentOf(scenario);
+  runsState.answered = null;
+  runsState.reason = null;
+  runsState.long = scenario === 'run-long';
   planWorkState.world = buildPlanWorkWorld();
   snapshots.clear();
 }
@@ -38,15 +44,23 @@ function setResponsible(unit: WorkUnit, who: AssigneeRef | null): void {
   if (card) card.responsible = who;
 }
 
-const assignments: RouteModule = async ({path, method, url, reader, scenario, json, problem, body, emit, world: core}) => {
+const assignments: RouteModule = async ({path, method, url, reader, scenario, json, problem, refusesQueryId, body, emit, world: core}) => {
   const world = planWorkState.world;
   const me = members[reader].id;
   const owner = me === 'mbr_lea';
   const mayAssign = (unit: WorkUnit) => owner || unit.accountable?.id === me || members[reader].org_role === 'admin';
 
   if (path === '/v1/agents' && method === 'GET') {
-    const member = url.searchParams.get('member');
-    return (json(200, {items: AGENTS.filter((agent) => !member || agent.member.id === member), next_cursor: null}), true);
+    // As the server's listAgents: member is a member id, never "me" (422 before any role check); admins and auditors
+    // list everyone's agents; any other member lists their own, and asking for another member's is refused.
+    if (refusesQueryId('member', 'mbr')) return true;
+    const overseer = members[reader].org_role === 'admin' || members[reader].org_role === 'auditor';
+    const asked = url.searchParams.get('member');
+    if (!overseer && asked && asked !== me) return (problem(403, 'forbidden', {detail: "Another member's devices and agents are open to admins and auditors only."}), true);
+    const member = overseer ? asked : me;
+    // The empty world has no device (routes/devices.ts), so no agent runs anywhere either.
+    const agents = scenario === 'empty' ? [] : AGENTS;
+    return (json(200, {items: agents.filter((agent) => !member || agent.member.id === member), next_cursor: null}), true);
   }
   const run = /^\/v1\/runs\/(run_[0-9a-z]+)$/.exec(path);
   if (run && method === 'GET') {
@@ -99,7 +113,7 @@ const assignments: RouteModule = async ({path, method, url, reader, scenario, js
     if (typeof input.open_to_take === 'boolean') world.openToTake = input.open_to_take;
     world.settingsVersion += 1;
     emit('plan.settings_changed', `plan:${LAUNCH_PLAN}`, LAUNCH_PROJECT);
-    return (json(200, {id: LAUNCH_PLAN, settings: {open_to_take: world.openToTake, default_accountable: null, milestone: {id: 'mst_pricing', name: 'Pricing proposal'}, version: world.settingsVersion}}), true);
+    return (json(200, {id: LAUNCH_PLAN, settings: {open_to_take: world.openToTake, default_accountable: ref('lea'), milestone: {id: 'mst_pricing', name: 'Pricing proposal'}, version: world.settingsVersion}}), true);
   }
 
   // Assigning: an item's or a step's four roles in one change (R54).

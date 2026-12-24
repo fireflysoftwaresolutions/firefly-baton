@@ -1,0 +1,90 @@
+<main class="board" aria-labelledby="board-title" [attr.data-view]="view()">
+  <header class="head">
+    <h1 id="board-title">
+      <span class="vh">baton board, </span>
+      <svg class="sym" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
+        <path class="ink" fill-rule="evenodd" d="M12 30H24V42H60A24 24 0 0 1 60 90H12ZM24 54V78H60A12 12 0 0 0 60 54Z" />
+        <path class="spark" d="M12 12A6 6 0 0 1 24 12V18A6 6 0 0 1 12 18Z" />
+      </svg>
+      <span class="title">{{ title() }}</span>
+    </h1>
+    @if (showFreshness()) {
+      <p class="fresh" [attr.data-tone]="fresh().tone">
+        @switch (fresh().tone) {
+          @case ('live') {
+            <span class="pulse" aria-hidden="true"></span>
+          }
+          @case ('paused') {
+            <bt-icon name="pause" [size]="14" />
+          }
+          @case ('warn') {
+            <bt-icon name="triangle-alert" [size]="14" />
+          }
+        }
+        <span>{{ fresh().text }}</span>
+      </p>
+    }
+  </header>
+
+  @switch (view()) {
+    @case ('no-host') {
+      <section class="empty-state" aria-labelledby="no-host-title">
+        <h2 id="no-host-title">This board lives in your chat app</h2>
+        <p>It is baton’s live board for Claude and ChatGPT. In a chat where you added baton, ask “what is on the baton board?”. Elsewhere, the baton console shows the same board.</p>
+      </section>
+    }
+    @case ('refused') {
+      @if (store.refusal(); as refusal) {
+        <bt-banner [tone]="refusal.tone" [heading]="refusal.title" [icon]="refusal.icon">{{ refusal.body }}</bt-banner>
+      }
+    }
+    @case ('failed') {
+      <bt-banner tone="danger" heading="baton did not answer" icon="circle-x">The board tries again in 10 seconds. {{ store.host() }} answers from baton’s tools when it is back.</bt-banner>
+    }
+    @case ('no-project') {
+      <section class="empty-state" aria-labelledby="no-project-title">
+        <h2 id="no-project-title">Which project?</h2>
+        <p>Ask {{ store.host() }} for a project’s board, such as “show the baton board for the EU fee report”.</p>
+      </section>
+    }
+    @case ('loading') {
+      <div class="skeleton waiting" aria-busy="true" aria-hidden="true" inert>
+        <p class="context"><span class="trunc">Who works here and what waits for you</span></p>
+        <ul class="people card list">
+          @for (row of [1, 2, 3]; track row) {
+            <li class="row">
+              <span class="who"><span class="mark"></span><span class="avatar sm"></span><span class="trunc">A person and an agent</span></span>
+              <span class="does"><span class="trunc">Where it works</span></span>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+    @default {
+      <div class="lede">
+        <p class="context">{{ store.contextLine() }}</p>
+        @if (store.phase() === 'stale') {
+          <p class="note" role="status">baton did not answer. Retrying in 10 seconds.</p>
+        }
+        @if (store.firstTime(); as first) {
+          <p class="note">{{ first }}</p>
+        } @else if (!store.people().length) {
+          <p class="note">Ask {{ store.host() }} to claim a part for you, like “claim the Recommendation section of the EU fee report”.</p>
+        }
+        @for (grant of store.grants(); track grant) {
+          <p class="note granted"><bt-icon name="circle-check" [size]="16" /><span>{{ grant }}</span></p>
+        }
+        @if (store.notice(); as notice) {
+          <p class="restored" role="status"><bt-icon name="circle-check" [size]="16" /><span>{{ notice }}</span></p>
+        }
+      </div>
+      @if (store.cards().length) {
+        <bt-needs-you [cards]="store.cards()" [reader]="store.reader()" [projectName]="projectLabel()" (answered)="answered($event)" />
+      }
+      @if (store.people().length) {
+        <bt-who-works-here [people]="store.people()" [reader]="store.reader()" [projectName]="projectLabel()" (answered)="answered($event)" />
+      }
+    }
+  }
+  <bt-live-region />
+</main>

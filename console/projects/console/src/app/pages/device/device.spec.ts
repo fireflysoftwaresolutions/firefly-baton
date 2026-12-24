@@ -121,6 +121,6 @@ describe('DevicePage', () => {
     const {element} = await render('USED-CODE', (request) => request.flush(view({user_code: 'USED-CODE', state: 'used', used_at: '2026-12-21T09:43:00Z'})));
     expect(visibleText(element.querySelector('h1'))).toBe('This code was already used');
     expect(visibleText(element)).toContain('It signed in a device at 10:43. If that was not you, revoke the device now.');
-    expect(element.querySelector('a.btn')?.getAttribute('href')).toBe('/devices');
+    expect(element.querySelector('a.btn')?.getAttribute('href')).toBe('/my-agents');
   });
 });

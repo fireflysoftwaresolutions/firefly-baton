@@ -10,6 +10,10 @@ export interface PartNode {
   readonly id: string;
   /** As a person names it: "3 Fees by country", "sales.orders", "api/". */
   readonly name: string;
+  /** The file a part belongs to, shown before it as "EU fee report.docx ›", on its own line on phones. */
+  readonly within?: string | null;
+  /** The name screen readers hear when it differs: "Section 2 Market size of EU fee report.docx". */
+  readonly spoken?: string | null;
   /** A key people type or copy (a path, a table, a question), drawn in monospace. */
   readonly key?: boolean;
   /** The part's kind icon, after the twisty. */
@@ -68,7 +72,8 @@ const MORE_PREFIX = '\u0000more:';
           [attr.aria-posinset]="i + 1"
           [attr.aria-expanded]="node.hasChildren ? isExpanded(node) : null"
           [attr.aria-selected]="selected() === node.id"
-          [attr.aria-labelledby]="domId(node.id) + '-n'"
+          [attr.aria-labelledby]="node.spoken ? null : domId(node.id) + '-n'"
+          [attr.aria-label]="node.spoken ?? null"
           [attr.aria-describedby]="node.description ? domId(node.id) + '-d' : null"
           [tabindex]="tabStop() === node.id ? 0 : -1"
           (focus)="focusedId.set(node.id)"
@@ -91,7 +96,9 @@ const MORE_PREFIX = '\u0000more:';
               @if (node.type) {
                 <span class="type">{{ node.type }}</span>
               }
-              <span class="trunc" [class.key]="node.key" [class.plain]="node.plain" [class.quiet]="node.quiet" [id]="domId(node.id) + '-n'" dir="auto">{{ node.name }}</span>
+              <span class="trunc" [class.key]="node.key" [class.plain]="node.plain" [class.quiet]="node.quiet" [id]="domId(node.id) + '-n'" dir="auto"
+                >@if (node.within) {<span class="within">{{ node.within }}<span aria-hidden="true"> › </span></span>}{{ node.name }}</span
+              >
               @if (node.tag) {
                 <span class="chip neutral">{{ node.tag }}</span>
               }

@@ -1,9 +1,11 @@
-import {Component, computed, input} from '@angular/core';
-import {ICONS, IconName, IconShape} from '../../brand/icons';
+import {Component, computed, inject, input} from '@angular/core';
+import type {IconName, IconShape} from '../../brand/icons';
+import {ICON_TABLE} from './icon-table';
 
 /**
  * One icon of the brand set (Lucide, 24 by 24, 2 px stroke in currentColor), drawn from data so it needs no
- * innerHTML and no external sprite. Always decorative: the text next to it carries the meaning.
+ * innerHTML and no external sprite. Always decorative: the text next to it carries the meaning. The table comes from
+ * registerIcons; drawing before it is registered is a mistake of the screen, which a development build reports.
  */
 @Component({
   selector: 'bt-icon',
@@ -69,5 +71,12 @@ import {ICONS, IconName, IconShape} from '../../brand/icons';
 export class Icon {
   readonly name = input.required<IconName>();
   readonly size = input<10 | 12 | 14 | 16 | 20 | 24 | 28>(16);
-  protected readonly shapes = computed<readonly IconShape[]>(() => ICONS[this.name()]);
+  private readonly table = inject(ICON_TABLE);
+  protected readonly shapes = computed<readonly IconShape[]>(() => {
+    const table = this.table();
+    if (table) return table[this.name()];
+    // An empty square in production; in development and in tests, the screen that drew too early is named.
+    if (typeof ngDevMode === 'undefined' || ngDevMode) throw new Error(`bt-icon ${this.name()} drew before the icon table was registered (registerIcons)`);
+    return [];
+  });
 }

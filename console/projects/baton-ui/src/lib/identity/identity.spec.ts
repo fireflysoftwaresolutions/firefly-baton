@@ -97,3 +97,21 @@ describe('People, agents and teams', () => {
     await expectNoAxeViolations(fixture.nativeElement);
   });
 });
+
+@Component({
+  imports: [AgentMark],
+  template: `<span class="values" style="display:flex;align-items:center;gap:8px"><bt-agent-mark person="Lea Park" agent="Claude Cowork" /><span class="name">Lea Park · Claude Cowork</span></span>`,
+})
+class BesideName {}
+
+describe('AgentMark beside a name', () => {
+  it('keeps clear of the name it sits beside, its badge included, in any row that spaces them 8 px apart', async () => {
+    const fixture = TestBed.createComponent(BesideName);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const badge = element.querySelector('.agent-mark .badge')!.getBoundingClientRect();
+    const name = element.querySelector('.name')!.getBoundingClientRect();
+    // The badge's own 2 px ring is the surface color; its edge keeps at least 4 px from the first letter.
+    expect(name.left - badge.right).toBeGreaterThanOrEqual(4);
+  });
+});

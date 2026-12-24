@@ -1,8 +1,4 @@
-<header bt-page-header heading="Work" [context]="context()" [busy]="loading() && !board()">
-  <nav class="seg" aria-label="View">
-    <a [routerLink]="boardLink()"><bt-icon name="square-kanban" /><span class="btn-text">Board</span></a>
-    <a [routerLink]="[]" queryParamsHandling="preserve" aria-current="page"><bt-icon name="list" /><span class="btn-text">List</span></a>
-  </nav>
+<header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="loading() && !board()">
   <button class="btn" type="button" popovertarget="list-filter" [attr.aria-label]="filterChips().length ? 'Filter, ' + filterChips().length + ' on' : 'Filter'">
     <bt-icon name="list-filter" /><span class="btn-text">Filter</span>
     @if (filterChips().length) {
@@ -13,6 +9,7 @@
     <button class="btn primary" type="button" (click)="openAddItem()">Add work item</button>
   }
 </header>
+<bt-work-tabs [project]="key()" current="list" />
 
 <div id="list-filter" class="pop" popover role="dialog" aria-labelledby="list-filter-t">
   <header><div class="t"><h3 id="list-filter-t">Filter the work</h3></div></header>
@@ -48,7 +45,7 @@
   </div>
 }
 
-@if (projects.loaded() && !project()) {
+@if (projects.loaded() && !record()) {
   <section class="empty" aria-labelledby="list-missing">
     <h2 id="list-missing">This project is not one you can see</h2>
     <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
@@ -217,4 +214,4 @@
   }
 }
 
-<bt-add-item-dialog #addDialog [project]="project()" (added)="onAdded($event)" />
+<bt-add-item-dialog #addDialog [project]="record()" (added)="onAdded($event)" />

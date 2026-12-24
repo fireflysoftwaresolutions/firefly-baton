@@ -92,6 +92,7 @@ export const STATES = {
     running: {"label":"Running","icon":"circle-play","border":"solid","token":"run-running"},
     blocked: {"label":"Blocked","icon":"octagon-alert","border":"solid","token":"run-blocked"},
     done: {"label":"Done","icon":"circle-check","border":"solid","token":"run-done"},
+    ended: {"label":"Ended","icon":"circle-stop","border":"dotted","token":"run-ended"},
     orphaned: {"label":"Orphaned","icon":"unlink","border":"dotted","token":"run-orphaned"},
   },
   steps: {
@@ -113,6 +114,7 @@ export const STATES = {
     running: {"label":"Running","icon":"refresh-cw","border":"solid","token":"data-request-running"},
     completed: {"label":"Completed","icon":"circle-check","border":"solid","token":"data-request-completed"},
     refused: {"label":"Refused","icon":"x","border":"solid","token":"data-request-refused"},
+    failed: {"label":"Failed","icon":"circle-x","border":"solid","token":"data-request-failed"},
   },
 } as const satisfies Record<string, Record<string, StateToken>>;
 

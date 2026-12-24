@@ -51,3 +51,15 @@
   .gate-part.skeleton[aria-busy="true"] :is(p,dt,dd){forced-color-adjust:none}
 }
 @media (max-width:759px){.gate-part .actions .btn,.if-not-you .btn{min-height:var(--layout-target-touch)}}
+
+/* ------------------------------------------------------------ move your sign-in (R61.9) and the test sign-in's window
+   Two steps in order, the one done marked with its check, the one to take now in the body weight; an error line
+   under them. The sign-in page's email field and its "another way" link sit in the same column. */
+.gate-card .steps{display:grid;gap:var(--space-2);margin:0;padding-left:var(--space-6);list-style:decimal}
+.gate-card .steps li{color:var(--muted)}
+.gate-card .steps li.now{color:var(--text);font-weight:600}
+.gate-card .steps li.done{display:flex;align-items:center;gap:var(--space-2);margin-left:calc(-1 * var(--space-6));list-style:none;color:var(--success-ink)}
+.gate-card .error-line{display:flex;gap:var(--space-2);align-items:flex-start;margin:0;color:var(--danger-ink)}
+.gate-card .email-form{display:grid;gap:var(--space-3)}
+.gate-card .other-way{justify-self:start}
+.gate-card div.field{display:grid;gap:var(--space-1);font:var(--type-label)}

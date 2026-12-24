@@ -52,6 +52,19 @@ export function timePhrase(date: Date, now: Date, zone: string): string {
   return `on ${written['month']} ${written['day']} at ${time}`;
 }
 
+/** The day of a fact on a row: "today at 09:40", "yesterday", "Dec 19", "Dec 19, 2025" beyond a year ("Closed Dec 19"). */
+export function dayWords(date: Date, now: Date, zone: string): string {
+  const day = dayKey(date, zone);
+  if (day === dayKey(now, zone)) {
+    const clock = parts(date, zone, CLOCK);
+    return `today at ${clock['hour']}:${clock['minute']}`;
+  }
+  if (day === dayKey(new Date(now.getTime() - 24 * 3600 * 1000), zone)) return 'yesterday';
+  const written = parts(date, zone, DAY);
+  if (Math.abs(now.getTime() - date.getTime()) > 365 * 24 * 3600 * 1000) return `${written['month']} ${written['day']}, ${written['year']}`;
+  return `${written['month']} ${written['day']}`;
+}
+
 /** The time with seconds, for "Showing what baton knew at 10:41:52". */
 export function clockWithSeconds(date: Date, zone: string): string {
   const p = parts(date, zone, {...CLOCK, second: '2-digit'});

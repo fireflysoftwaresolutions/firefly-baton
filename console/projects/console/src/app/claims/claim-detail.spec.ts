@@ -1,7 +1,7 @@
 import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {userEvent} from 'vitest/browser';
-import type {Claim, Handoff, Project} from 'baton-ui';
+import type {Claim, Handoff, Project, Session} from 'baton-ui';
 import {ana, ben, claim, expectNoAxeViolations, holder, session, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, me, project} from '../../testing/console-testing';
 import {ConsoleSession} from '../core/session';
@@ -36,7 +36,7 @@ async function settle(fixture: {whenStable(): Promise<unknown>}): Promise<void> 
   }
 }
 
-async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce'; handoff?: Handoff | null; reader?: 'admin' | 'member'; project?: Project; holderState?: 'active' | 'stale'; asOf?: string} = {}) {
+async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce'; handoff?: Handoff | null; reader?: 'admin' | 'member'; project?: Project; holderState?: 'active' | 'stale'; holderSession?: Session; asOf?: string} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   if (options.asOf) await TestBed.inject(Router).navigateByUrl(`/?as_of=${options.asOf}`);
   const signedIn = TestBed.inject(ConsoleSession).load();
@@ -49,7 +49,7 @@ async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce
   answer(`/v1/claims/${record.id}`, record);
   await settle(fixture);
   answer(`/v1/claims/${record.id}/queue`, record.queue_length ? [benWaits] : []);
-  answer('/v1/sessions/ses_1', session({state: options.holderState ?? 'active'}));
+  answer('/v1/sessions/ses_1', options.holderSession ?? session({state: options.holderState ?? 'active'}));
   answer('/v1/projects/prj_payments/policy', policy(options.enforcement ?? 'advise'));
   if (options.handoff) answer('/v1/handoffs/hof_refunds', options.handoff);
   await settle(fixture);
@@ -99,6 +99,35 @@ describe('ClaimDetail', () => {
       'Ana is told in the inbox and at the session’s next call, with your reason.',
     ]);
     expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
+  });
+
+  it('names a stale holder working in a terminal herself by her session, never as an agent (host_kind direct, D726)', async () => {
+    const mbp = {id: 'dev_1', name: 'ana-mbp', kind: 'local' as const};
+    const terminal = session({state: 'stale', agent: {id: 'agt_ana_direct', host_kind: 'direct', label: '', device: mbp}, host_kind: 'direct', device: mbp});
+    const {element} = await render(anaApi, {holderState: 'stale', holderSession: terminal});
+    expect(visibleText(element.querySelector('bt-banner .banner[data-tone=warning] .body'))).toBe('Ana Ruiz’s session in a terminal on ana-mbp was last seen at 10:41. The claim lapses by itself at 10:52, in 9 min.');
+  });
+
+  it('leads a stale holder’s sheet with a warning: when its session was last seen and when the claim lapses by itself', async () => {
+    const {element} = await render(anaApi, {holderState: 'stale'});
+    const banner = element.querySelector('bt-banner .banner[data-tone=warning]') as HTMLElement;
+    expect(banner).not.toBeNull();
+    expect(visibleText(banner.querySelector('.heading'))).toBe('Its session stopped sending heartbeats');
+    expect(visibleText(banner.querySelector('.body'))).toBe('Ana Ruiz’s Claude Code on ana-mbp was last seen at 10:41. The claim lapses by itself at 10:52, in 9 min.');
+    // Above Held by, so the reader knows the session stopped before reading who holds it.
+    const who = element.querySelector('.who')!.getBoundingClientRect();
+    expect(banner.compareDocumentPosition(element.querySelector('.who')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // One gap between the groups of the sheet: the banner sits one row gap above Held by, like every other group.
+    expect(who.top - banner.getBoundingClientRect().bottom).toBe(parseFloat(getComputedStyle(element).rowGap));
+    await expectNoAxeViolations(element);
+    TestBed.resetTestingModule();
+    const active = await render(anaApi, {holderState: 'active'});
+    expect(active.element.querySelector('bt-banner .banner[data-tone=warning]')).toBeNull();
+  });
+
+  it('keeps the stale warning off a carried claim, which follows the handoff, not the heartbeats', async () => {
+    const {element} = await render({...anaApi, carried_by: 'hof_refunds'}, {holderState: 'stale', handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
+    expect(element.querySelector('bt-banner .banner[data-tone=warning]')).toBeNull();
   });
 
   it('uses the enforce line in an enforce project, and the stale line for a stale holder', async () => {
@@ -158,7 +187,7 @@ describe('ClaimDetail', () => {
 
   it('offers no action while a past moment is shown, and links on with the moment kept', async () => {
     const {element, button} = await render({...anaApi, state: 'released', ended_at: '2026-12-20T15:00:00Z'}, {asOf: '2026-12-20T16:00:00Z'});
-    expect(button('Trace it')?.getAttribute('href')).toBe('/trace?from=claim:clm_api&as_of=2026-12-20T16:00:00.000Z');
+    expect(button('Trace it')?.getAttribute('href')).toBe('/projects/acme/payments/history?from=claim:clm_api&as_of=2026-12-20T16:00:00.000Z');
     TestBed.resetTestingModule();
     const live = await render(anaApi, {asOf: '2026-12-20T16:00:00Z'});
     expect(live.button('Break claim…')).toBeUndefined();

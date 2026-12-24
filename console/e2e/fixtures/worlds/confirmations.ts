@@ -17,6 +17,7 @@ export const USED = 'pcf_01jfc4m8k2p6r0t4v8x2z6b0dd';
 export const DECLINED = 'pcf_01jfc4m8k2p6r0t4v8x2z6b0de';
 export const APPROVED = 'pcf_01jfc4m8k2p6r0t4v8x2z6b0df';
 export const ANAS = 'pcf_01jfc4m8k2p6r0t4v8x2z6b0dg';
+export const VERDICT = 'pcf_01jfc4m8k2p6r0t4v8x2z6b0dh';
 
 /**
  * What the device CLI asked its people to confirm, in baton's own words: Lea's terminal asks to apply the EU fee launch
@@ -50,5 +51,7 @@ export function confirmations(): Map<string, Confirmation> {
     asked('lea', DECLINED, 3, {operation: 'removeAwayPeriod', summary: 'Remove your away period from Jan 2 to Jan 6', state: 'declined', decided_at: at(-2.5)}),
     asked('lea', APPROVED, 2, {operation: 'addAwayPeriod', summary: 'Add an away period for you from Jan 12 to Jan 16', state: 'approved', decided_at: at(-0.5)}),
     asked('ana', ANAS, 1, {operation: 'transitionMilestone', summary: 'Close the milestone Pricing proposal of EU fee launch'}),
+    // A verdict a device asks its person for (M1824): Lea's terminal asks to reject a result as her.
+    asked('lea', VERDICT, 0.5, {operation: 'rejectResult', summary: 'Reject the result DE fee table of EU fee launch, with your reason “The 2024 source is out of date”'}),
   ]);
 }

@@ -1,13 +1,18 @@
-<header bt-page-header heading="Policy" [context]="context()" [busy]="!policy() && !failure()">
+<header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !policy() && !failure()">
   @if (policy()) {
     <button type="button" class="btn quiet" (click)="openHistory()">All versions</button>
   }
 </header>
+@if (!unavailable()) {
+  <bt-settings-tabs [project]="key()" current="claim-rules" />
+}
 
-@if (failure()?.status === 403) {
+@if (unavailable(); as gone) {
+  <bt-project-unavailable [state]="gone" [name]="trail()[0].label" />
+} @else if (failure()?.status === 403) {
   <section class="empty" aria-labelledby="denied-t">
     <h2 id="denied-t">{{ projectName() }} is visible to its team only</h2>
-    <p>Ask its lead, or an admin, for access. Projects you can see are in the project switcher.</p>
+    <p>Ask its lead, or an admin, for access. Projects you can see are in the place menu at the top of the sidebar.</p>
   </section>
 } @else if (failure() && !policy()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load the policy">

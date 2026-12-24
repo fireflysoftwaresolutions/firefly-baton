@@ -171,4 +171,10 @@ describe('pickOptions', () => {
     ]);
     expect(options[3]).toMatchObject({person: 'Ana Ruiz', agent: 'Claude', write: {agent: 'agt_mbr_ana'}});
   });
+
+  it('never offers the person herself as an agent (host_kind direct, D726)', () => {
+    const direct = {...agent('mbr_ana', 'Ana Ruiz', ''), agent: {id: 'agt_ana_direct', host_kind: 'direct', label: ''}};
+    const options = pickOptions([{holder: person('mbr_ana', 'Ana Ruiz'), free_capacity: 1, load: {open: 4, capacity: 5}}, {holder: direct, free_capacity: 1, load: {open: 0, capacity: 1}}] as never, {capabilities: () => [], team: null});
+    expect(options.map((option) => option.key)).toEqual(['person:mbr_ana']);
+  });
 });

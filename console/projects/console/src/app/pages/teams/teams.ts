@@ -1,7 +1,7 @@
 import {Component, computed, inject, signal} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, PageHeader, Rows, Skeleton, TeamMark, type Team} from 'baton-ui';
+import {Banner, PageHeader, Rows, Skeleton, TeamMark, type Team, type Trail} from 'baton-ui';
 import {BatonApi} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -13,7 +13,7 @@ import {teamsContext} from './teams-model';
   imports: [Banner, PageHeader, RouterLink, Rows, Skeleton, TeamMark],
   styleUrl: '../../../../../baton-ui/src/styles/screens/teams.css',
   template: `
-    <header bt-page-header heading="Teams" [context]="context()" [busy]="!teams() && !failed()"></header>
+    <header bt-page-header heading="Teams" [trail]="orgTrail()" [context]="context()" [busy]="!teams() && !failed()"></header>
     @if (failed()) {
       <bt-banner tone="danger" live="alert" heading="baton could not load the teams">
         Nothing changed. Try again in a moment.
@@ -34,8 +34,8 @@ import {teamsContext} from './teams-model';
         <div class="row-list lined" btRows>
           @for (team of rows(); track team.id) {
             <div class="row-item">
-              <span class="cell"><bt-team-mark [name]="team.name" /><a class="row-link" [routerLink]="['/teams', team.id]">{{ team.name }}</a></span>
-              <span class="cell" data-label="Led by"><span class="trunc">{{ team.leads || 'Nobody yet' }}</span></span>
+              <span class="cell"><bt-team-mark [name]="team.name" /><a class="row-link" [routerLink]="['/org/teams', team.id]">{{ team.name }}</a></span>
+              <span class="cell" data-label="Led by"><span class="trunc" [class.quiet-text]="!team.leads">{{ team.leads || 'Nobody yet' }}</span></span>
               <span class="cell" data-label="People"><span class="trunc">{{ team.people }}</span></span>
               <span class="cell" data-label="Projects"><span class="trunc">{{ team.projectCount }}</span></span>
               <span class="cell quiet" data-label="Owns"><span class="trunc">{{ team.projects || 'No project yet' }}</span></span>
@@ -47,6 +47,7 @@ import {teamsContext} from './teams-model';
   `,
 })
 export class TeamsPage {
+  protected readonly orgTrail = computed<Trail>(() => [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, icon: 'building-2'}]);
   private readonly api = inject(BatonApi);
   private readonly projects = inject(Projects);
   private readonly session = inject(ConsoleSession);

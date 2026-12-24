@@ -37,8 +37,12 @@ describe('Attribution', () => {
   });
 
   it('writes connectors, cloud sessions and the console in words', async () => {
-    expect((await line({...base, agent: {id: 'a', host_kind: 'claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude (connector)');
-    expect((await line({...base, member: ben, device: {name: 'web', kind: 'cloud'}})).text).toBe('Ben Okafor · Claude Code on the web (cloud)');
+    // A chat agent is named by its app, never as a connector (D284).
+    expect((await line({...base, agent: {id: 'a', host_kind: 'claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
+    expect((await line({...base, agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
+    expect((await line({...base, agent: {id: 'a', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude Cowork');
+    // One name for a cloud agent on every screen, the one its lists use (AC-434).
+    expect((await line({...base, member: ben, device: {name: 'web', kind: 'cloud'}})).text).toBe('Ben Okafor · Claude Code on the web');
     expect((await line({...base, member: lea, agent: null, device: {name: 'console', kind: 'web_console'}})).text).toBe('Lea Park · in the console');
   });
 

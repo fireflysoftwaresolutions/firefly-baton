@@ -6,19 +6,32 @@ import {at, members, type Person, type World} from '../world.ts';
 let devices: Device[] = buildDevices();
 let tokens: Token[] = buildTokens();
 
-export function reset(_reader: Person, scenario: Scenario, _world: World): void {
+export function reset(reader: Person, scenario: Scenario, world: World): void {
   devices = scenario === 'empty' ? [] : buildDevices();
   tokens = scenario === 'empty' ? [] : buildTokens();
+  if (scenario === 'devices-revoked') {
+    // As the revoke below does it: the device, its tokens and the sessions on it end; the agents stay listed.
+    for (const device of devices.filter((one) => one.member?.id === members[reader].id)) {
+      device.status = 'revoked';
+      for (const token of tokens.filter((one) => one.device === device.id)) token.revoked_at = at(-60);
+      for (const session of world.sessions.filter((one) => one.device.id === device.id)) session.state = 'ended';
+    }
+  }
 }
 
 /** Devices, their tokens, revocation, rename and the connector token (D45, ADR 0024). */
-const devicesRoute: RouteModule = async ({path, method, url, json, problem, body, reader, world, freshAdmin, emit}) => {
+const devicesRoute: RouteModule = async ({path, method, url, json, problem, refusesQueryId, body, reader, world, freshAdmin, emit}) => {
   const me = members[reader].id;
   const admin = members[reader].org_role === 'admin';
+  // As the server's listDevices: member is a member id, never "me" (422 before any role check); admins and auditors
+  // list everyone's devices; any other member lists their own, and asking for another member's is refused.
+  const overseer = admin || members[reader].org_role === 'auditor';
   const mine = (device: Device) => device.member?.id === me;
   if (path === '/v1/devices' && method === 'GET') {
+    if (refusesQueryId('member', 'mbr')) return true;
     const member = url.searchParams.get('member');
-    if (member === 'me' || !admin) return (json(200, {items: devices.filter(mine), next_cursor: null}), true);
+    if (!overseer && member && member !== me) return (problem(403, 'forbidden', {detail: "Another member's devices and agents are open to admins and auditors only."}), true);
+    if (!overseer) return (json(200, {items: devices.filter(mine), next_cursor: null}), true);
     return (json(200, {items: member ? devices.filter((device) => device.member?.id === member) : devices, next_cursor: null}), true);
   }
   if (path === '/v1/tokens' && method === 'GET') {

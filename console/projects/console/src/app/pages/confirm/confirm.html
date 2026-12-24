@@ -26,9 +26,12 @@
         @switch (state()) {
           @case ('pending') {
             <div class="gate-part">
-              <h1 class="page" #result tabindex="-1">Approve this change?</h1>
-              <p>Your terminal on <span class="device">{{ device() }}</span> asks to make this change as you. Approve only if you ran the command, or asked an agent to run it.</p>
+              <h1 class="page" #result tabindex="-1">{{ words().question }}</h1>
+              <p>Your terminal on <span class="device">{{ device() }}</span> {{ words().asks }} only if you ran the command, or asked an agent to run it.</p>
               <p class="confirm-summary" id="confirm-summary">{{ view.summary }}</p>
+              @if (view.other_pending) {
+                <p class="others">{{ view.other_pending }} other {{ view.other_pending === 1 ? 'request from your devices waits' : 'requests from your devices wait' }} for you too. Approve each one only if you started it.</p>
+              }
               <dl class="facts">
                 <dt>Action</dt>
                 <dd>{{ action() }}</dd>
@@ -44,13 +47,13 @@
               }
               <div class="actions">
                 <button type="button" class="btn" [disabled]="!!busy()" (click)="answer('decline')">{{ busy() === 'decline' ? 'Declining…' : 'Decline' }}</button>
-                <button type="button" class="btn primary" aria-describedby="confirm-summary" [disabled]="!!busy()" (click)="answer('approve')">{{ busy() === 'approve' ? 'Approving…' : 'Approve' }}</button>
+                <button type="button" class="btn primary" aria-describedby="confirm-summary" [disabled]="!!busy()" (click)="answer('approve')">{{ busy() === 'approve' ? words().approving : words().approve }}</button>
               </div>
             </div>
           }
           @case ('approved') {
             <div class="gate-part">
-              <h1 class="done-mark" #result tabindex="-1"><bt-icon name="circle-check" [size]="28" class="inherit" /><span>Change approved</span></h1>
+              <h1 class="done-mark" #result tabindex="-1"><bt-icon name="circle-check" [size]="28" class="inherit" /><span>{{ words().approved }}</span></h1>
               @if (justNow()) {
                 <p>Go back to your terminal: it makes the change now. You can close this tab.</p>
               } @else {
@@ -70,18 +73,18 @@
               <p class="confirm-summary">{{ view.summary }}</p>
               <p class="if-not-you">
                 <span>If you did not run this command, someone else or an agent used <span class="device">{{ device() }}</span>: revoke it in Devices.</span>
-                <a class="btn" routerLink="/devices">Open devices</a>
+                <a class="btn" routerLink="/my-agents">Open My agents</a>
               </p>
             </div>
           }
           @case ('used') {
             <div class="gate-part">
               <h1 class="page" #result tabindex="-1">This change was already made</h1>
-              <p>You approved it at {{ decided() }}, and your terminal used the approval once.</p>
+              <p>You approved it at {{ decided() }}, and your terminal used the approval once@if (used(); as used) {, at {{ used }}}.</p>
               <p class="confirm-summary">{{ view.summary }}</p>
               <p class="if-not-you">
                 <span>If that was not you, revoke <span class="device">{{ device() }}</span> in Devices.</span>
-                <a class="btn" routerLink="/devices">Open devices</a>
+                <a class="btn" routerLink="/my-agents">Open My agents</a>
               </p>
             </div>
           }

@@ -35,6 +35,16 @@
 .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),minmax(12rem,1fr))}
 .wcard .wlink{padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow-wrap:anywhere;cursor:pointer}
 .wcard .wlink:hover{text-decoration:underline;text-underline-offset:3px}
+/* On a phone or a touch screen, where Move to is the move and nothing drags, the title's button covers the card as a
+   row's link covers its row, so a tap anywhere on it opens it (WCAG 2.5.8); Give to…, the chips and the people keep
+   their own taps above it. With a mouse the card body stays the drag handle. */
+@media (max-width:759px),(pointer:coarse){
+  .wcard .wlink::after{content:"";position:absolute;inset:0;border-radius:inherit}
+  .wcard .wlink:focus-visible{outline:none}
+  .wcard:has(.wlink:focus-visible){outline:3px solid var(--focus);outline-offset:2px}
+  .wcard .grab{z-index:1}
+  .wcard :is(.chips,footer) > *{position:relative;z-index:1}
+}
 .wcard .wtitle{padding-right:var(--space-8)}
 .wcard .note{display:flex;align-items:flex-start;gap:var(--space-1);min-width:0;font:var(--type-caption)}
 .wcard .note bt-icon{margin-top:1px}

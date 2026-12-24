@@ -21,11 +21,25 @@ function codeList(values: readonly string[]): Segment[] {
   return segments;
 }
 
-/** The parts of a lesson's anchors, as verbs of an agent: "touches src/api/**", "runs pytest". */
+/** Documents, spreadsheets, decks and data files: work people name by their file name, not code. */
+const DOCUMENT = /\.(docx?|odt|rtf|pages|xlsx?|ods|csv|tsv|numbers|parquet|pptx?|odp|key|pdf)$/i;
+
+/** A file anchor that names one document or data file, with no wildcard: it reads as its name ("EU fee report.docx"). */
+function documentOf(pattern: string): string | null {
+  if (/[*]/.test(pattern) || !DOCUMENT.test(pattern)) return null;
+  return pattern.split('/').filter(Boolean).pop() ?? null;
+}
+
+/** The parts of a lesson's anchors, as verbs of an agent: "works on EU fee report.docx", "touches src/api/**", "runs pytest". */
 function anchorPhrases(anchors: LessonAnchors, form: 'touches' | 'touch'): Segment[][] {
   const third = form === 'touches';
   const phrases: Segment[][] = [];
-  if (anchors.files?.length) phrases.push([{text: third ? 'touches ' : 'touch '}, ...codeList(anchors.files)]);
+  const files = anchors.files ?? [];
+  const documents = files.map(documentOf).filter((name): name is string => !!name);
+  const paths = files.filter((pattern) => !documentOf(pattern));
+  // A document reads in words, the way its team names it; a path stays code.
+  if (documents.length) phrases.push([{text: third ? 'works on ' : 'work on '}, {text: listOf(documents)}]);
+  if (paths.length) phrases.push([{text: third ? 'touches ' : 'touch '}, ...codeList(paths)]);
   if (anchors.commands?.length) phrases.push([{text: third ? 'runs ' : 'run '}, ...codeList(anchors.commands)]);
   if (anchors.errors?.length) phrases.push([{text: third ? 'hits ' : 'hit '}, ...codeList(anchors.errors)]);
   if (anchors.activities?.length) phrases.push([{text: `${third ? 'works' : 'work'} on ${listOf(anchors.activities)}`}]);
@@ -108,19 +122,19 @@ export interface LessonCounts {
 }
 
 /**
- * The answer: "2,403 lessons in Payments wait for confirmation. The 3 that agents wrote reach only their
- * authors' agents; the 2,400 imported for ana@old-mac, a placeholder, reach no one yet."
+ * The context line, under 90 characters: "2,403 lessons wait for confirmation; 2,400 came from the import". Who each
+ * lesson reaches is on its row, and what the import's placeholder holds back is the import line above the list.
  */
 export function lessonsAnswer(counts: LessonCounts, project: string): string {
   if (!counts.total) return `No lessons wait for confirmation in ${project}.`;
-  const head = `${count(counts.total, 'lesson')} in ${project} ${counts.total === 1 ? 'waits' : 'wait'} for confirmation.`;
-  const agents = counts.total - counts.imported;
-  const agentPart = agents ? `The ${agents.toLocaleString('en-US')} that agents wrote ${agents === 1 ? 'reaches' : 'reach'} only ${agents === 1 ? 'its author’s' : 'their authors’'} agents` : '';
-  const importPart = counts.imported
-    ? counts.importedFor
-      ? `the ${counts.imported.toLocaleString('en-US')} imported for ${counts.importedFor}, a placeholder, ${counts.imported === 1 ? 'reaches' : 'reach'} no one yet`
-      : `the ${counts.imported.toLocaleString('en-US')} imported ${counts.imported === 1 ? 'reaches' : 'reach'} only ${counts.imported === 1 ? 'its author’s' : 'their authors’'} agents`
-    : '';
-  const tail = [agentPart, importPart].filter(Boolean).join('; ');
-  return tail ? `${head} ${tail.charAt(0).toUpperCase()}${tail.slice(1)}.` : head;
+  const head = `${count(counts.total, 'lesson')} ${counts.total === 1 ? 'waits' : 'wait'} for confirmation`;
+  if (!counts.imported) return head;
+  if (counts.imported === counts.total) return `${head}, all from the import`;
+  return `${head}; ${counts.imported.toLocaleString('en-US')} came from the import`;
+}
+
+/** "2,400 lessons imported for ana@old-mac reach no one until the placeholder is merged.", while a placeholder holds them. */
+export function importLine(counts: LessonCounts): string | null {
+  if (!counts.imported || !counts.importedFor) return null;
+  return `${count(counts.imported, 'lesson')} imported for ${counts.importedFor} ${counts.imported === 1 ? 'reaches' : 'reach'} no one until the placeholder is merged.`;
 }

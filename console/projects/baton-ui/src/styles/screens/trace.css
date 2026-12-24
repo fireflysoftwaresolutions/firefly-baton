@@ -15,3 +15,23 @@
 .steps-ol .cmd{margin-top:var(--space-2)}
 .data-list{--cols:minmax(0,1.6fr) 7rem 8rem 9rem 8rem;--cols-phone:minmax(0,1fr) auto}
 
+
+/* History's home: results newest first (console.md, History); across projects a Project column. */
+.results-list .row-head,.results-list .row-item{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+.results-list .across .row-item,.results-list:has(.across) .row-head{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+.results-list .row-list{margin:0;padding:0;list-style:none}
+/* A result recorded in a run's step says where, above its trace, with the link that opens the run there. */
+.run-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2);margin:0 0 var(--space-4);font:var(--type-body);color:var(--text)}
+/* On a phone a result takes two lines: the result and when, then who made it, person first, and its kind after it.
+   The row wraps as a line of parts instead of a grid, so the kind sits right after the person, whatever their length. */
+@media (max-width:759px){
+  .results-list .row-item{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--space-2);row-gap:var(--space-1)}
+  .results-list .row-item > .cell{min-width:0}
+  .results-list .row-item > .cell:first-child{order:1;flex:1 1 calc(100% - 6rem)}
+  .results-list .row-item > .cell[data-label="When"]{order:2;flex:none;margin-left:auto}
+  .results-list .row-item > .cell[data-label="Made by"]{order:3;flex:0 1 auto}
+  .results-list .row-item > .cell[data-label="Kind"]{order:4;flex:0 1 auto;color:var(--muted)}
+  .results-list .row-item > .cell[data-label]::before{content:none}
+  .results-list .row-item > .cell[data-label="Kind"]::before{content:"·";min-width:0;margin-right:var(--space-1);font:inherit}
+  .results-list .hide-phone{display:none}
+}

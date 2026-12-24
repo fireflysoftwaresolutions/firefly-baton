@@ -1,0 +1,131 @@
+<bt-page-head heading="Live" [trail]="trail()" [answer]="answer()" [busy]="loading() && !loadedOnce()">
+  <bt-time-control-button />
+  @if (loadedOnce() && !empty()) {
+    <nav class="seg" aria-label="Show">
+      <a routerLink="." [queryParams]="{show: null}" queryParamsHandling="merge" [attr.aria-current]="showFilter() === 'all' ? 'page' : null">All parts</a>
+      <a routerLink="." [queryParams]="{show: 'attention'}" queryParamsHandling="merge" [attr.aria-current]="showFilter() === 'attention' ? 'page' : null" [attr.aria-label]="attentionName()"
+        >Needs attention@if (attentionCount(); as parts) {{{ ' ' }}<span class="count">{{ parts }}</span>}</a
+      >
+    </nav>
+  }
+</bt-page-head>
+@if (unavailable(); as gone) {
+  <bt-project-unavailable [state]="gone" [name]="projectName()" />
+} @else {
+@if (key()) {
+  <bt-live-tabs [project]="key()" current="in-use" [inUseCount]="loadedOnce() ? inUseCount() : null" />
+}
+
+@if (!key()) {
+  <section class="empty" aria-labelledby="in-use-across">
+    <h2 id="in-use-across">In use reads one project at a time</h2>
+    <p>Choose a project to see what is in use there, by whom, and who waits.</p>
+    <ul class="said-list">
+      @for (one of projects.all(); track one.id) {
+        <li><a [routerLink]="inUseOf(one.key)">Open In use in {{ one.name }}</a></li>
+      }
+    </ul>
+  </section>
+} @else if (archived()) {
+  <bt-banner tone="info" icon="archive" [heading]="projectName() + ' is archived'">In use shows its claims as they were; nothing can be claimed or broken.</bt-banner>
+}
+
+@if (!key()) {
+} @else if (denied()) {
+  <bt-empty [heading]="projectName() + ' is visible to its team only'">
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the place menu at the top of the sidebar.</p>
+  </bt-empty>
+} @else if (refusal()) {
+  <bt-empty heading="Choose another moment">
+    <p>{{ refusal() }}</p>
+    <button type="button" class="btn" (click)="time.backToNow()">Back to now</button>
+  </bt-empty>
+} @else if (failure() && !loadedOnce()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load what is in use">
+    Claims still apply, and your agents keep working; only this view is missing. It tries again in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+  </bt-banner>
+} @else if (!loadedOnce()) {
+  <div class="sources-map">
+    <section class="card list src skeleton" aria-busy="true" inert aria-hidden="true">
+      <header><span class="kind-tile"></span><div class="t"><h3>A source</h3><p class="meta">Its kind</p></div></header>
+      <ul class="tree">
+        @for (row of [1, 2, 3]; track row) {
+          <li><div class="node"><span class="name"><span class="trunc">A part of it</span></span><span class="cell"><span class="pill"><span class="lbl">A holder</span></span></span><span class="end"><span class="trunc">10:41</span></span></div></li>
+        }
+      </ul>
+    </section>
+  </div>
+  @if (slow()) {
+    <p class="slow" role="status">Still loading. baton answers slowly right now.</p>
+  }
+} @else if (empty()) {
+  <bt-empty heading="How parts get here">
+    <p>A part appears here when an agent claims it through baton, such as a section of a document or a table of a dataset, or when <code>baton watch</code> sees a save in a watched folder.</p>
+    <a class="btn" [routerLink]="sourcesLink()">See the sources</a>
+  </bt-empty>
+} @else {
+  @if (failure()) {
+    <bt-banner tone="danger" live="alert" heading="Part of In use could not load">
+      What shows is what baton sent last.
+      <button actions type="button" class="btn" (click)="retry()">Retry</button>
+    </bt-banner>
+  }
+  <div class="toolbar">
+    <label class="search">
+      <bt-icon name="search" />
+      <span class="vh">Find a part</span>
+      <input type="search" placeholder="Find a part, like 3 Fees or sales.orders" autocomplete="off" [value]="findText()" (input)="onFind($any($event.target).value)" (keydown.enter)="selectFirstMatch($event)" />
+    </label>
+    <span class="end built">Built from claims and saves of the last 30 days; baton never reads your files</span>
+  </div>
+
+  <div class="sources-map">
+    @for (one of shown(); track one.card.id) {
+      <section class="card list src" [attr.aria-labelledby]="'src-' + $index">
+        <header>
+          <span class="kind-tile" aria-hidden="true"><bt-icon [name]="one.card.icon" /></span>
+          <div class="t">
+            <h2 class="title" [id]="'src-' + $index"><span [class.key]="one.card.key">{{ one.card.name }}</span></h2>
+            <p class="meta">{{ one.card.meta }}</p>
+          </div>
+        </header>
+        @if (one.tree.nodes.length) {
+          <bt-part-tree
+            [label]="one.card.name"
+            [nodes]="one.tree.nodes"
+            [expanded]="treeExpanded()"
+            (expandedChange)="onExpanded($event)"
+            [selected]="node() ?? null"
+            (activate)="activate($event)"
+            (loadChildren)="loadChildren(one.card, $event)"
+            (showMore)="loadChildren(one.card, $event)"
+          >
+            <ng-template let-part>
+              @if (rowOf(part.id); as row) {
+                <span class="cell" [class.quiet]="!row.pills.length">
+                  @for (pill of row.pills; track pill.claim.id) {
+                    <span class="pill" [class]="'m-' + pill.mode"><bt-icon [name]="pill.icon" [size]="14" /><span class="lbl">{{ pill.label }}</span></span>
+                  } @empty {
+                    <span class="trunc">{{ row.note }}</span>
+                  }
+                  @if (row.lapses) {
+                    <span class="warn-text away-tag"><bt-icon class="inherit" name="unplug" />{{ row.lapses }}</span>
+                  }
+                </span>
+                <span class="end"><span class="trunc">{{ row.changed ?? 'No change in 30 days' }}</span></span>
+              }
+            </ng-template>
+          </bt-part-tree>
+        } @else {
+          <p class="nothing">Nothing here is claimed, and nothing was saved in the last 30 days.</p>
+        }
+      </section>
+    } @empty {
+      <p class="nothing" role="status">{{ nothing() }}@if (offersAll()) {{{ ' ' }}<a routerLink="." [queryParams]="{show: null}" queryParamsHandling="merge">Show all parts</a>}</p>
+    }
+  </div>
+}
+
+<bt-claim-sheet [claimId]="claim() ?? null" [project]="record()" (closed)="closeClaim()" (changed)="onChanged()" />
+}

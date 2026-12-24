@@ -1,6 +1,6 @@
 import {Component, computed, inject, input, output} from '@angular/core';
 import {NgTemplateOutlet} from '@angular/common';
-import {Claim, claimPattern, claimStyle} from './claim-model';
+import {Claim, claimIsKey, claimPattern, claimStyle} from './claim-model';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
 import {absoluteTime, relativeTime} from '../time/format';
 import {Icon} from '../icon/icon';
@@ -27,7 +27,7 @@ const SOON_SECONDS = 120;
       </span>
     }
     <ng-template #body>
-      <span class="baton">
+      <span class="baton" [class.words]="!isKey()">
         <bt-icon [name]="icon()" [size]="14" />
         <span class="pattern">{{ label() ?? pattern() }}<span class="vh">, {{ whose() }}, </span></span>
       </span>
@@ -70,6 +70,8 @@ export class ClaimBar {
   protected readonly style = computed(() => claimStyle(this.claim()));
   protected readonly icon = computed(() => STATES.claims[this.style()].icon);
   protected readonly pattern = computed(() => claimPattern(this.claim()));
+  /** A git path stays in the code face; every other claim reads in plain words (D266). A label override keeps it. */
+  protected readonly isKey = computed(() => this.label() !== undefined || claimIsKey(this.claim()));
   private readonly holderName = computed(() => this.claim().holder.member?.display_name ?? 'someone');
 
   private readonly lease = computed(() => {

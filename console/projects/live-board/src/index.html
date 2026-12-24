@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The board reaches nothing but its host: every read and action is a tool call through the host's bridge
+         (contracts/mcp-app.md, MCP Apps 2026-01-26). Inline script and styles only; images and the font as data. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'" />
+    <title>baton board</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+  </head>
+  <body>
+    <bt-live-board></bt-live-board>
+  </body>
+</html>

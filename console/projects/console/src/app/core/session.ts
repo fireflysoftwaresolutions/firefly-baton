@@ -4,6 +4,7 @@ import {Router} from '@angular/router';
 import {Observable, catchError, firstValueFrom, map, tap, throwError} from 'rxjs';
 import {Clock, type Me, type Member, type Meta} from 'baton-ui/core';
 import {ApiError, toApiError} from './api';
+import {Preferences} from './preferences';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -14,9 +15,17 @@ export const LEAVE_CONSOLE = new InjectionToken<(url: string) => void>('LEAVE_CO
 
 /** Paths the console may return to after signing in: its own routes only, never another origin. */
 export function safeReturnPath(path: string | null | undefined): string {
-  if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\')) return '/board';
-  if (path.startsWith('/sign-in') || path.startsWith('/auth/')) return '/board';
+  if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\')) return '/inbox';
+  if (path.startsWith('/sign-in') || path.startsWith('/auth/')) return '/inbox';
   return path.slice(0, 500);
+}
+
+/**
+ * The time zone the console writes times in (console.md, Times): the member's own, else the organization's, else the
+ * browser's, so a reader travelling, or a browser left on UTC, still sees their working day's times.
+ */
+export function readerTimeZone(me: Pick<Me, 'member' | 'organization'> | null | undefined): string {
+  return me?.member?.time_zone || me?.organization?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 /**
@@ -35,6 +44,7 @@ export class ConsoleSession {
   private readonly router = inject(Router);
   private readonly clock = inject(Clock);
   private readonly leave = inject(LEAVE_CONSOLE);
+  private readonly preferences = inject(Preferences);
   private readonly current = signal<ConsoleReader | null>(null);
   private readonly service = signal<Meta | null>(null);
   readonly me = this.current.asReadonly();
@@ -101,10 +111,14 @@ export class ConsoleSession {
     return this.metaLoading;
   }
 
-  /** Service information without signing in (GET /v1/meta); it also sets the server clock. */
-  loadMeta(): Observable<Meta> {
+  /**
+   * Service information without signing in (GET /v1/meta); it also sets the server clock. With an organization's
+   * slug (the sign-in page's ?org=), auth.organization_provider names that organization's provider when it is on.
+   */
+  loadMeta(organization?: string | null): Observable<Meta> {
     const sent = Date.now();
-    return this.http.get<Meta>('/v1/meta').pipe(
+    const options = organization ? {params: {organization}} : {};
+    return this.http.get<Meta>('/v1/meta', options).pipe(
       tap((meta) => {
         this.service.set(meta);
         const received = Date.now();
@@ -123,6 +137,11 @@ export class ConsoleSession {
     this.leave(target);
   }
 
+  /** Leaves the console for one of the BFF's sign-in addresses (`/auth/login?…`), built by the sign-in page. */
+  leaveTo(url: string): void {
+    if (url.startsWith('/auth/login?')) this.leave(url);
+  }
+
   /** Ends the session at the server, then shows the sign-in page. */
   async signOut(): Promise<void> {
     try {
@@ -132,6 +151,8 @@ export class ConsoleSession {
     }
     this.current.set(null);
     this.loading = null;
+    // The next person on this browser starts without this reader's place and project names.
+    this.preferences.forgetPlace();
     await this.router.navigate(['/sign-in'], {queryParams: {signed_out: 1}});
   }
 

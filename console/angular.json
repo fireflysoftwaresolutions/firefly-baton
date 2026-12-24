@@ -154,6 +154,89 @@
           }
         }
       }
+    },
+    "live-board": {
+      "projectType": "application",
+      "schematics": {},
+      "root": "projects/live-board",
+      "sourceRoot": "projects/live-board/src",
+      "prefix": "bt",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": {
+              "base": "dist/live-board",
+              "browser": "mcp-app"
+            },
+            "index": "projects/live-board/src/index.html",
+            "browser": "projects/live-board/src/main.ts",
+            "tsConfig": "projects/live-board/tsconfig.app.json",
+            "styles": [
+              "projects/baton-ui/src/brand/tokens.css",
+              "projects/baton-ui/src/styles/system.css",
+              "projects/live-board/src/styles.css"
+            ]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "700kB",
+                  "maximumError": "800kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "8kB",
+                  "maximumError": "12kB"
+                }
+              ],
+              "outputHashing": "none",
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": false
+              },
+              "subresourceIntegrity": false
+            },
+            "development": {
+              "outputHashing": "none",
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": false
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "projects/live-board/tsconfig.spec.json",
+            "browsers": [
+              "chromium"
+            ],
+            "headless": true,
+            "browserViewport": "720x900",
+            "setupFiles": [
+              "projects/baton-ui/testing/setup.ts"
+            ]
+          }
+        },
+        "lint": {
+          "builder": "@angular-eslint/builder:lint",
+          "options": {
+            "lintFilePatterns": [
+              "projects/live-board/**/*.ts",
+              "projects/live-board/**/*.html"
+            ],
+            "eslintConfig": "projects/live-board/eslint.config.js"
+          }
+        }
+      }
     }
   }
 }

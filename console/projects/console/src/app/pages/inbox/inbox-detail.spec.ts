@@ -3,7 +3,7 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
 import {ToastOutlet, Toasts, type Claim, type Handoff, type InboxItem, type Request, type Session} from 'baton-ui';
-import {ana, claim, expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
+import {ana, claim, expectNoAxeViolations, finding, run, session, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -143,14 +143,14 @@ describe('InboxDetail', () => {
     const checked = pick.querySelector<HTMLInputElement>('input:checked')!;
     expect(visibleText(checked.closest('label'))).toContain('Split them: code waits for your next coding session, the section goes to this chat');
     expect(visibleText(element.querySelector('.outcome'))).toBe(
-      'When you accept, your claude.ai chat holds Rollout/Plan in rollout.docx with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your claude.ai chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
     );
     await expectNoAxeViolations(element);
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({});
     expect(TestBed.inject(Toasts).message()?.text).toBe(
-      'Accepted. Your claude.ai chat holds Rollout/Plan in rollout.docx; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
+      'Accepted. Your claude.ai chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
     );
   });
 
@@ -168,12 +168,174 @@ describe('InboxDetail', () => {
   it('sends every claim to the chat when the reader picks it', async () => {
     const record = handoff([users, section]);
     const {fixture, element, posts} = await render(record, [claudeAi]);
-    const chat = [...element.querySelectorAll<HTMLInputElement>('fieldset input')].find((input) => visibleText(input.closest('label')).startsWith('Claude (connector)'))!;
+    const chat = [...element.querySelectorAll<HTMLInputElement>('fieldset input')].find((input) => visibleText(input.closest('label')).startsWith('Claude in claude.ai'))!;
     await userEvent.click(chat);
     expect(visibleText(element.querySelector('.outcome'))).toContain('Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again');
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({session: 'ses_lea_web'});
-    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your claude.ai chat holds src/api/users.py and Rollout/Plan in rollout.docx now.');
+    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your claude.ai chat holds src/api/users.py and rollout.docx › Rollout/Plan now.');
+  });
+});
+
+
+describe('InboxDetail, an import placeholder to merge', () => {
+  it('opens the placeholder’s row in People, where Merge… is, and offers no Mark done, which baton refuses for it', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('admin'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    const ask: InboxItem = {id: 'inb_placeholder', kind: 'notice', ref: 'placeholder:mbr_placeholder_ana', project: null, summary: 'A placeholder from an import waits to be merged', created_at: '2026-12-21T08:00:00Z', actions: ['open']};
+    fixture.componentInstance.selection.set({kind: 'item', item: ask});
+    for (let round = 0; round < 4; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) request.flush({items: [], next_cursor: null});
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const element = fixture.nativeElement as HTMLElement;
+    const link = element.querySelector<HTMLAnchorElement>('.detail .actions a')!;
+    expect(visibleText(link)).toBe('Open it in People');
+    expect(link.getAttribute('href')).toBe('/org/people?placeholder=mbr_placeholder_ana');
+    expect([...element.querySelectorAll('.detail .actions button')].map((button) => visibleText(button))).toEqual([]);
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+  });
+});
+
+describe('InboxDetail, decisions and released claims', () => {
+  const decisionItem: InboxItem = {id: 'inb_dec', kind: 'decision', ref: 'dec_01jfb0q4z6x8n2m4k6h8g0f2d4', summary: 'Which fee table goes in the report?', created_at: '2026-12-21T09:20:00Z', actions: ['open']};
+  const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
+
+  it('says who wrote each option of a decision (R6.3)', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item: decisionItem});
+    for (let round = 0; round < 6; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) {
+        if (request.request.url === `/v1/decisions/${decisionItem.ref}`) {
+          request.flush({
+            id: decisionItem.ref,
+            question: {text: 'Which fee table goes in the report?', author: ana},
+            options: [
+              {letter: 'A', text: 'The 2026 table from the regulator', author: ana},
+              {letter: 'B', text: 'Our own survey of 40 acquirers', author: ben},
+            ],
+            recommended: 'A',
+            mode: 'guided',
+            state: 'open',
+            automatic: false,
+            created_at: '2026-12-21T09:20:00Z',
+            version: 1,
+          });
+        } else request.flush({items: [], next_cursor: null});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const element = fixture.nativeElement as HTMLElement;
+    expect([...element.querySelectorAll('.decide .option-by')].map((line) => visibleText(line))).toEqual(['Written by Ana Ruiz', 'Written by Ben Okafor']);
+    // The letter and the option's words read apart: "A. The 2026 table…", not "A.The…".
+    expect(visibleText(element.querySelector('.decide label'))).toMatch(/^A\. The 2026 table from the regulator/);
+    await expectNoAxeViolations(element);
+  });
+
+  it('tells the receiver how many carried claims were released while the handoff waited (D356)', async () => {
+    const released = claim({...section, id: 'clm_section', state: 'released'});
+    const item: InboxItem = {id: 'inb_hof', kind: 'handoff', ref: 'hof_rollout', summary: 'Ana Ruiz hands you the rollout', created_at: '2026-12-21T09:00:00Z', actions: ['open', 'accept', 'decline']};
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item});
+    await serve(fixture, handoff([users, released]), [], []);
+    expect(visibleText((fixture.nativeElement as HTMLElement).querySelector('.released'))).toBe('1 of 2 claims released; the work and the context stay');
+  });
+});
+
+describe('InboxDetail, a run step’s approval', () => {
+  const stepItem: InboxItem = {
+    id: 'inb_step8',
+    kind: 'approval',
+    ref: 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008',
+    project: {id: 'prj_eu', key: 'acme/eu-fee-launch'},
+    summary: 'Approve step 8 of EU fee benchmarks: Review and approve',
+    created_at: '2026-12-21T09:31:00Z',
+    actions: ['open', 'approve', 'reject'],
+    marks: [{mark: 'source_changed', because: 'cit_01jfb0q4z6x8n2m4k6h8g0f2de', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}}],
+  };
+  const stepRequest = {
+    id: 'req_step8',
+    kind: 'approval',
+    project: 'prj_eu',
+    subject: 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008',
+    run: 'run_01jfb0q4z6x8n2m4k6h8g0f2b1',
+    from: {member: ana, agent: null, device: null, session: null, trust: 'system', at: '2026-12-21T09:31:00Z'},
+    to: {member: lea},
+    text: {text: 'Step 8 waits for your approval.', author: null},
+    due_at: '2026-12-22T16:00:00Z',
+    state: 'open',
+    created_at: '2026-12-21T09:31:00Z',
+    version: 1,
+  } as unknown as Request;
+  const benchmarks = run({
+    approvals_missing: ['stp_01jfb0q4z6x8n2m4k6h8g0s008'],
+    steps: run().steps.map((one) =>
+      one.number === 8
+        ? {...one, state: 'running' as const, results: ['res_01jfb0q4z6x8n2m4k6h8g0f2r6'], marks: stepItem.marks}
+        : one.number === 6 || one.number === 7
+          ? {...one, state: 'done' as const, marks: []}
+          : one,
+    ),
+  });
+  const reportV6 = {
+    ...finding('res_01jfb0q4z6x8n2m4k6h8g0f2r6', 'x'),
+    kind: 'report',
+    details: {uri: 'https://acme.sharepoint.com/sites/pricing/EU%20fee%20report.docx'},
+    checks: [{id: 'chk_peer', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'peer_review', outcome: 'passed', ran_by: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}, agent: {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'}, ran_at: '2026-12-21T09:30:00Z'}],
+  };
+
+  async function serveStep(fixture: ComponentFixture<Host>, posts: {url: string; body: unknown}[]): Promise<void> {
+    for (let round = 0; round < 8; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) {
+        const url = request.request.url;
+        if (request.request.method === 'POST') posts.push({url, body: request.request.body});
+        if (url === '/v1/requests' && request.request.method === 'GET') request.flush({items: [stepRequest], next_cursor: null});
+        else if (url === '/v1/runs/run_01jfb0q4z6x8n2m4k6h8g0f2b1') request.flush(benchmarks);
+        else if (url === '/v1/results/res_01jfb0q4z6x8n2m4k6h8g0f2r6') request.flush(reportV6);
+        else if (url === '/v1/playbooks') request.flush({items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research', description: '', item_type: 'research', steps: 8, capabilities: []}], next_cursor: null});
+        else if (url === '/v1/requests/req_step8:answer') request.flush({...stepRequest, state: 'answered'});
+        else request.flush({items: [], next_cursor: null});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+  }
+
+  it('opens as the step’s approval, never a result’s: the marks, then the evidence; approves through the request', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item: stepItem});
+    const posts: {url: string; body: unknown}[] = [];
+    await serveStep(fixture, posts);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('#detail-title'))).toBe('Approve step 8 of EU fee benchmarks?');
+    expect(visibleText(element.querySelector('bt-step-approval .sub'))).toBe('Review and approve · Market and desk research, version 1 · Open the run at step 8');
+    const lines = ['.marks-banner', 'fieldset.evidence'].map((selector) => visibleText(element.querySelector(selector)));
+    expect(lines).toEqual(['Uses 1 finding whose source changed: DE fees.', expect.stringContaining('Peer review of EU fee report.docx · Ben Okafor · Claude Cowork · passed')]);
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+    await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('bt-step-approval .actions button')].find((button) => visibleText(button) === 'Approve')!);
+    await serveStep(fixture, posts);
+    expect(posts.find((post) => post.url === '/v1/requests/req_step8:answer')?.body).toEqual({approve: true, evidence: ['chk_peer']});
   });
 });

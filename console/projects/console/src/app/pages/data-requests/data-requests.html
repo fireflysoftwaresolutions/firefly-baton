@@ -1,4 +1,4 @@
-<header bt-page-header heading="Data requests" [context]="context()" [busy]="!requests() && !failure()">
+<header bt-page-header [heading]="scope() === 'everyone' ? 'Data requests' : 'Your data'" [trail]="trail()" [context]="context()" [busy]="!requests() && !failure()">
   @if (requests()) {
     <button type="button" class="btn primary" [disabled]="exportBusy() || busy() === 'export'" [attr.aria-busy]="busy() === 'export' ? 'true' : null" (click)="askForCopy()">
       <bt-icon name="download" />Download a copy of my data
@@ -75,7 +75,7 @@
     </section>
   }
 
-  @if (session.isAdmin()) {
+  @if (scope() === 'everyone' && session.isAdmin()) {
     <section class="card list region data-list" aria-labelledby="ar-t">
       <header><div class="t"><h2 class="title" id="ar-t">Requests to approve</h2><p class="meta">You see these as an admin</p></div></header>
       <div class="row-list lined">

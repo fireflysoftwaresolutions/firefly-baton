@@ -35,17 +35,18 @@ export function typeWord(type: WorkItem['type']): string {
 export const PRIORITY_WORDS: Record<WorkItem['priority'], string> = {high: 'High priority', normal: 'Normal priority', low: 'Low priority'};
 
 /**
- * The lock in words: who holds it, on which branch, how it renews, and when it lapses; the reader's own lock says
- * so. Null when nobody holds the item.
+ * The lock in words, short enough for the page header's context line: who holds it, on which branch, and when it
+ * lapses unless its holder keeps working (it renews while a session works on it); the reader's own lock says so.
+ * Null when nobody holds the item.
  */
 export function lockLine(item: Pick<WorkItem, 'lock'>, readerId: string | null, now: Date, zone: string): string | null {
   const lock = item.lock;
   if (!lock) return null;
   const branch = lock.linked_branch ? ` on ${lock.linked_branch}` : '';
   const lapses = absoluteTime(new Date(lock.lease_end.at), now, zone);
-  if (lock.holder.id === readerId) return `You hold the lock${branch}. It renews while you work on it and lapses at ${lapses} if no session works there.`;
+  if (lock.holder.id === readerId) return `You hold the lock${branch}; it lapses at ${lapses} unless you keep working`;
   const first = firstName(lock.holder.display_name);
-  return `Locked by ${lock.holder.display_name}${branch}. It renews while ${first} works on it and lapses at ${lapses} if no session works there.`;
+  return `Locked by ${lock.holder.display_name}${branch}; it lapses at ${lapses} unless ${first} keeps working`;
 }
 
 /** Minutes as "6 h", "1 h 20", "45 min". */

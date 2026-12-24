@@ -4,7 +4,7 @@ import {firstValueFrom} from 'rxjs';
 import {Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, absoluteTime, problemSlug, relativeTime, type PersonConfirmationView} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
-import {askedBy, isConfirmationId, operationWords, visibleState} from './confirm-model';
+import {askedBy, confirmWords, isConfirmationId, operationWords, visibleState} from './confirm-model';
 
 type Stage =
   | {readonly kind: 'loading'}
@@ -60,6 +60,7 @@ export class ConfirmPage {
   });
   protected readonly device = computed(() => this.view()?.device.name ?? 'your device');
   protected readonly action = computed(() => operationWords(this.view()?.operation ?? ''));
+  protected readonly words = computed(() => confirmWords(this.view()?.operation ?? ''));
   protected readonly asker = computed(() => {
     const view = this.view();
     const person = this.session.me()?.member.display_name;
@@ -75,6 +76,8 @@ export class ConfirmPage {
   });
   protected readonly ended = computed(() => this.time(this.view()?.expires_at));
   protected readonly decided = computed(() => this.time(this.view()?.decided_at));
+  /** When the terminal used the approval, once it did. */
+  protected readonly used = computed(() => (this.view()?.used_at ? this.time(this.view()?.used_at) : null));
 
   constructor() {
     effect(() => {

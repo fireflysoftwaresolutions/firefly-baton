@@ -1,5 +1,5 @@
 import {capitalize, count, listOf, possessive, type IconName, type ItemType, type PlaybookSummary, type SchemaVersion} from 'baton-ui';
-import {needsList, type TemplateWords} from '../../ui/add-item/add-item-model';
+import {KIND_ORDER, needsList, type TemplateWords} from '../../ui/add-item/add-item-model';
 
 /** The kinds of work by their key, with an icon: the non-code ones first in the registry's own order. */
 const TYPE_ICONS: Record<string, IconName> = {
@@ -34,6 +34,36 @@ export function playbooksContext(playbooks: readonly PlaybookSummary[], organiza
   const builtIn = playbooks.length - own;
   if (!own) return `${organization} uses the ${builtIn} built-in ${builtIn === 1 ? 'playbook' : 'playbooks'}`;
   return `${count(playbooks.length, 'playbook')}: ${builtIn} built in and ${own} of ${possessive(organization)}`;
+}
+
+/**
+ * The playbook list's order (a non-code example first): the organization's own, then the built-in ones by the kind
+ * of work they serve in the Add work item dialog's order (Research, Document, … Analysis, Data, then software), then
+ * those for any work; within each, one that needs code comes after the others, then by title.
+ */
+export function playbooksInOrder(playbooks: readonly PlaybookSummary[]): PlaybookSummary[] {
+  const rank = (one: PlaybookSummary) => {
+    if (one.namespace === 'org') return -1;
+    if (!one.item_type) return KIND_ORDER.length + 1;
+    const at = KIND_ORDER.indexOf(one.item_type);
+    return at < 0 ? KIND_ORDER.length : at;
+  };
+  const code = (one: PlaybookSummary) => (one.capabilities?.includes('code') ? 1 : 0);
+  return [...playbooks].sort((a, b) => rank(a) - rank(b) || code(a) - code(b) || a.title.localeCompare(b.title));
+}
+
+/**
+ * The Types list's order, as the playbooks' (a non-code example first): the organization's own kinds of work, then the
+ * built-in ones in the Add work item dialog's order (Research, Document, … Analysis, Data, Task, then software), then
+ * any other built-in kind by name. The registry answers in key order, which would put Bug second.
+ */
+export function typesInOrder(types: readonly ItemType[]): ItemType[] {
+  const rank = (one: ItemType) => {
+    if (!one.built_in) return -1;
+    const at = KIND_ORDER.indexOf(one.key);
+    return at < 0 ? KIND_ORDER.length : at;
+  };
+  return [...types].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
 /** What done needs for a type, as one phrase: "A fact check of each finding"; its criteria when it asks for nothing. */
@@ -162,7 +192,9 @@ export function versionRows(versions: readonly SchemaVersion[], current: number,
   return versions.map((version) => {
     if (version.withdrawn_at) {
       const fixed = version.withdrawn_by ? refParts(version.withdrawn_by)?.version : null;
-      const reason = version.withdraw_reason?.text ? `: “${version.withdraw_reason.text}”` : '';
+      // A reason is quoted with its author, the member who withdrew the version (D436).
+      const author = version.withdraw_reason?.author?.display_name;
+      const reason = version.withdraw_reason?.text ? `: “${version.withdraw_reason.text}”${author ? ` ${author}` : ''}` : '';
       // The chip says Withdrawn; the line says when, by which fix and why.
       return {version: version.version, label: `Version ${version.version}`, state: 'withdrawn', line: `${fixed ? `Fixed by version ${fixed}` : 'Withdrawn'} on ${day(version.withdrawn_at, now, zone)}${reason}`};
     }

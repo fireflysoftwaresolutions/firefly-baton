@@ -4,6 +4,18 @@
    Role tokens and the --space-* scale only. */
 :host{display:block}
 .devices-list{--cols:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 6rem;--cols-phone:minmax(0,1fr)}
+/* My agents: the agents under where each runs, chats first (console.md, My agents). A group's heading names the place;
+   a phone keeps it above its rows. A place no agent has run in keeps its group with one muted line that wraps. */
+.agents-by-place{--cols:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1fr) 7rem}
+.agents-by-place .group-head{display:flex;align-items:center;gap:var(--space-2);min-width:0;margin:0;padding:var(--space-4) var(--space-4) var(--space-1);font:var(--type-label);color:var(--muted)}
+.agents-by-place .group-head .chip{margin-left:var(--space-2)}
+.agents-by-place .empty-line{grid-column:1 / -2}
+.agents-by-place .empty-line > span{white-space:normal;text-wrap:pretty}
+@media (max-width:759px){
+  .agents-by-place .empty-line{grid-column:1}
+  /* Every line of an agent's row carries its label on a phone, Can do then Now, as People labels its rows. */
+  .agents-by-place .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
+}
 /* Rows with and without their Revoke button keep one height. */
 .devices-list .row-item{min-height:calc(var(--layout-control) + 2 * var(--space-2))}
 /* The agent badge hangs below and right of its person's circle; the cell clips only beyond it. */
@@ -24,3 +36,13 @@ p.context[sheet-context]{white-space:normal}
 .kind-tile{display:inline-grid;place-items:center;flex:none;width:var(--layout-avatar-sm);height:var(--layout-avatar-sm);border-radius:var(--radius-sm);background:var(--sunken);color:var(--text)}
 .facts dd .btn{margin-left:var(--space-2)}
 .form-sm .choice{gap:var(--space-2)}
+
+/* Connect an agent: two equal choices side by side, then the chosen path's steps (console.md, My agents). */
+.paths-pick{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2);margin-bottom:var(--space-6)}
+.paths-pick legend{grid-column:1/-1}
+.paths-pick .opt b{font:var(--type-strong)}
+@media (max-width:759px){.paths-pick{grid-template-columns:minmax(0,1fr)}}
+/* Surfaces that could not load: the section keeps its heading, with the banner in place of its rows. */
+.surfaces-failed{display:grid;gap:var(--space-4);margin-top:var(--space-8)}
+.surfaces-failed h2{font:var(--type-title)}
+.surfaces-skeleton{margin-top:var(--space-8);--cols:minmax(0,1fr) 5rem minmax(0,2fr);--cols-phone:minmax(0,1fr)}

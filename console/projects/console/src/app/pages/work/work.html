@@ -1,11 +1,5 @@
-<header bt-page-header [heading]="mine() ? 'My work' : 'Work'" [context]="context()" [busy]="loading() && !board()">
+<header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="loading() && !board()">
   <bt-time-control-button />
-  @if (listLink(); as list) {
-    <nav class="seg" aria-label="View">
-      <a [routerLink]="[]" [queryParams]="{}" queryParamsHandling="merge" aria-current="page"><bt-icon name="square-kanban" /><span class="btn-text">Board</span></a>
-      <a [routerLink]="list"><bt-icon name="list" /><span class="btn-text">List</span></a>
-    </nav>
-  }
   <button class="btn" type="button" popovertarget="work-view"><bt-icon name="sliders-horizontal" /><span class="btn-text">Group: {{ groupWords() }}</span></button>
   <button class="btn" type="button" popovertarget="work-filter" [attr.aria-label]="filterChips().length ? 'Filter, ' + filterChips().length + ' on' : 'Filter'">
     <bt-icon name="list-filter" /><span class="btn-text">Filter</span>
@@ -17,6 +11,10 @@
     <button class="btn primary" type="button" (click)="openAddItem()">Add work item</button>
   }
 </header>
+@if (unavailable(); as gone) {
+  <bt-project-unavailable [state]="gone" [name]="trail()[0].label" />
+} @else {
+<bt-work-tabs [project]="projectKey()" current="board" />
 
 <div id="work-view" class="pop" popover role="dialog" aria-labelledby="work-view-t">
   <header><div class="t"><h3 id="work-view-t">Show the board</h3></div></header>
@@ -73,13 +71,14 @@
 
 @if (board()?.lane_moves === false && (groupBy() === 'plan' || groupBy() === 'milestone')) {
   <bt-banner tone="info" icon="info" [heading]="'Lanes by ' + groupWords().toLowerCase() + ' only group the cards'" live="status">
-    Move a card between columns, or give it to someone from its Move to menu after grouping by person.
+    Move a card between columns, or give it to someone with Give to… on the card.
   </bt-banner>
 }
 
 @if (failure() && !board()) {
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the work board">
-    Nothing changed. Your agents keep working, and the board still shows who works where.
+    Nothing changed. Your agents keep working, and Live still shows who works now.
+    <a actions class="btn quiet" [routerLink]="liveLink()">Open Live</a>
     <button actions type="button" class="btn" (click)="retry()">Retry</button>
   </bt-banner>
 } @else if (loading() && !board()) {
@@ -108,10 +107,6 @@
   </section>
 } @else if (empty() && !filtered()) {
   <section class="empty" aria-labelledby="work-empty">
-    @if (mine()) {
-      <h2 id="work-empty">Nothing is assigned to you yet</h2>
-      <p>Work you or your agents are responsible for appears here, from every project. Take work from a project’s board, or ask your lead.</p>
-    } @else {
       <h2 id="work-empty">Add the first piece of work</h2>
       <p>A work item is anything someone does in {{ scopeName() }}: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.</p>
       <div class="page-actions">
@@ -123,7 +118,6 @@
         }
       </div>
       <p class="muted">Work kept in devkit comes over with its import, <code class="key">baton import devkit &lt;path&gt;</code>.</p>
-    }
   </section>
 } @else if (empty()) {
   <section class="empty" aria-labelledby="work-nomatch">
@@ -147,8 +141,49 @@
       [refusals]="refusals()"
       (moved)="onMove($event)"
       (opened)="openCard($event)"
+      (give)="openGive($event.card, $event.to)"
     />
   </section>
+}
+
+<bt-sheet [open]="!!sheetCard()" (closed)="closeSheet()">
+  @if (sheetCard(); as card) {
+    <span sheet-title>{{ card.title }}</span>
+  }
+  @if (sheetFacts(); as facts) {
+    <p sheet-context class="context">{{ facts.kind }} · {{ facts.id }}</p>
+  }
+  @if (sheetFacts(); as facts) {
+    <dl class="facts">
+      <dt>State</dt>
+      <dd>
+        @if (facts.chip; as chip) {
+          <bt-state-chip [group]="chip.group" [state]="chip.state" />
+        }
+      </dd>
+      <dt>Who does it</dt>
+      <dd>{{ facts.who }}</dd>
+      <dt>Due</dt>
+      <dd>{{ facts.due }}</dd>
+    </dl>
+  }
+  @if (sheetCard(); as card) {
+    <div sheet-actions>
+      <a class="btn" [routerLink]="['/items', card.id]">Open the item</a>
+      <!-- An item with a run opens its run from here too (docs/design/run-view.md, How people reach it). -->
+      @if (sheetFacts()?.run) {
+        <a class="btn" [routerLink]="['/items', card.id, 'run']">Open the run</a>
+      }
+      @if (!board()?.read_only) {
+        <button #moveButton class="btn" type="button" (click)="moveFromSheet(moveButton)">Move to…</button>
+        <button class="btn" type="button" (click)="openGive(card)"><bt-icon name="arrow-right-left" /><span class="btn-text">Give to…</span></button>
+      }
+    </div>
+  }
+</bt-sheet>
+
+@if (giving()) {
+  <bt-give-dialog #give [subject]="giveSubject()" [people]="givePeople()" [teams]="giveTeams()" [place]="scopeName()" [preselected]="givePreselected()" (given)="onGiven($event)" (dismissed)="giving.set(null)" />
 }
 
 @if (pending(); as pending) {
@@ -165,4 +200,5 @@
   />
 }
 
-<bt-add-item-dialog #addItem [project]="project()" (added)="onAdded($event)" />
+<bt-add-item-dialog #addItem [project]="record()" (added)="onAdded($event)" />
+}

@@ -30,6 +30,14 @@ describe('problem sentences', () => {
     expect(problemSentence(problem('legal-hold'), {organization: 'Acme'})).toBe('Acme is under a legal hold, so this cannot be removed now.');
   });
 
+  it('names the whole folder when a claim on a watched folder’s root needs a maintainer', () => {
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'folder'})).toBe('Claiming the whole folder needs a maintainer in an enforce project.');
+  });
+
+  it('names the whole repository when a claim on a git source’s root needs a maintainer', () => {
+    expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'git'})).toBe('Claiming the whole repository needs a maintainer in an enforce project.');
+  });
+
   it('takes the retry time of a rate limit from the problem', () => {
     expect(problemSentence(problem('rate-limited', {status: 429, retry_after: 35}))).toBe('Too many requests. Try again in 35 seconds.');
   });

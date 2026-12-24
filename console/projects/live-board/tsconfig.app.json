@@ -1,0 +1,13 @@
+/* The MCP App live board: one self-contained page the host renders in a sandboxed frame (contracts/mcp-app.md). */
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/**/*.spec.ts"
+  ]
+}

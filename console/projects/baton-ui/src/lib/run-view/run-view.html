@@ -1,0 +1,243 @@
+<h2 class="vh">Run</h2>
+
+<div class="run-status">
+  <p class="status-line">
+    <bt-state-chip group="runs" [state]="run().state" />
+    <bt-meter [done]="run().progress.done" [total]="run().progress.counted" noun="steps" [showWords]="false" />
+    <span class="counts">{{ counts() }}</span>
+    @if (nowLine(); as line) {
+      <span class="now">{{ line }}</span>
+    }
+  </p>
+  <p class="run-facts">
+    @if (playbook(); as playbook) {
+      Follows
+      @if (playbook.link; as link) {
+        <a [routerLink]="link">{{ playbook.title }}</a>
+      } @else {
+        {{ playbook.title }}
+      },
+      {{ versionWords() }} ·
+    }
+    {{ facts() }}
+  </p>
+  @if (ended(); as line) {
+    <p class="run-ended" dir="auto">{{ line }}</p>
+  }
+</div>
+
+<ng-template #row let-step>
+  <li class="step" [id]="'step-' + step.number" [class.open-step]="step.state === 'running' || step.state === 'blocked' || step.state === 'unverified'">
+    <details [open]="isOpen(step)" (toggle)="onToggle(step, $event)">
+      <summary class="step-row">
+        <bt-icon class="caret" name="chevron-right" />
+        <span class="n" aria-hidden="true">{{ step.number }}</span>
+        <span class="name" dir="auto"><span class="vh">{{ step.number }}, </span>{{ step.name }}@if (step.optional) {<span class="quiet-text"> (optional)</span>}</span>
+        <span class="vh">, </span>
+        <span class="state">
+          <bt-state-chip group="steps" [state]="step.state" />
+          @if (step.needs_recheck) {
+            <span class="recheck"><bt-icon name="refresh-cw" [size]="14" />Needs a recheck</span>
+          }
+          @for (mark of rowMarks(step); track $index) {
+            <bt-state-chip group="marks" [state]="markChip(mark.mark)" />
+          }
+          @if (moreMarks(step); as more) {
+            <span class="more">+{{ more }}<span class="vh"> more {{ more === 1 ? 'mark' : 'marks' }}</span></span>
+          }
+        </span>
+        <span class="vh">, </span>
+        <span class="who">{{ who(step) }}</span>
+        @if (fact(step); as fact) {
+          <span class="vh">, </span>
+          <span class="fact" dir="auto">{{ fact }}</span>
+        }
+      </summary>
+      <div class="step-body">
+        @if (waits(step); as waits) {
+          <p class="waits">{{ waits.line }}</p>
+          @switch (waits.action?.kind) {
+            @case ('inbox') {
+              <a class="btn primary act" [routerLink]="$any(waits.action).link">{{ $any(waits.action).label }}</a>
+            }
+            @case ('command') {
+              <bt-command class="act" [command]="$any(waits.action).command" />
+            }
+            @case ('give') {
+              <a class="btn act" [routerLink]="$any(waits.action).link" [queryParams]="$any(waits.action).query">{{ $any(waits.action).label }}</a>
+            }
+          }
+          @if (step.state === 'unverified') {
+            <p class="quiet-text">Its claims ended with the session; only a handoff carries claims.</p>
+          }
+        }
+        @if (step.needs_recheck) {
+          <p>Runs again: a step before it reopened, so its results need a new check.</p>
+        }
+        <dl class="parts">
+          @if (starts(step); as lines) {
+            @if (lines.length) {
+              <dt>To start</dt>
+              <dd>
+                <ul class="needs">
+                  @for (line of lines; track $index) {
+                    <li [class.met]="line.met"><bt-icon [name]="line.met ? 'circle-check' : 'circle-x'" [size]="16" /><span dir="auto"><span class="vh">{{ line.met ? 'Met:' : 'Missing:' }} </span>{{ line.text }}</span></li>
+                  }
+                </ul>
+              </dd>
+            }
+          }
+          @if (closes(step); as lines) {
+            @if (lines.length) {
+              <dt>To close</dt>
+              <dd>
+                <ul class="needs">
+                  @for (line of lines; track $index) {
+                    <li [class.met]="line.met"><bt-icon [name]="line.met ? 'circle-check' : 'circle-x'" [size]="16" /><span dir="auto"><span class="vh">{{ line.met ? 'Met:' : 'Missing:' }} </span>{{ line.text }}</span></li>
+                  }
+                </ul>
+              </dd>
+            }
+          }
+          @if (marks(step); as marks) {
+            @if (marks.length) {
+              <dt>Marks</dt>
+              <dd>
+                <ul class="marks">
+                  @for (mark of marks; track $index) {
+                    <li><bt-state-chip group="marks" [state]="mark.state" />@if (mark.name) {&ngsp;<span dir="auto">{{ mark.name }}</span>}</li>
+                  }
+                </ul>
+              </dd>
+            }
+          }
+          @if (closing(step); as lines) {
+            @if (lines.length) {
+              <dt>Closes as</dt>
+              <dd>
+                @for (line of lines; track $index) {
+                  <p>{{ line }}</p>
+                }
+              </dd>
+            }
+          }
+          @if (closedAs(step); as outcome) {
+            <dt>Closed as</dt>
+            <dd>{{ outcome }}</dd>
+          }
+          @if (approvals(step); as approvals) {
+            @if (approvals.length) {
+              <dt>Approvals</dt>
+              <dd>
+                @for (approval of approvals; track $index) {
+                  <p class="approval">{{ approval.text }}@if (approval.reason; as reason) {: <span dir="auto">{{ reason }}</span>}</p>
+                }
+              </dd>
+            }
+          }
+          @if (step.state === 'skipped' && step.skip_reason; as reason) {
+            <dt>Skipped</dt>
+            <dd dir="auto">{{ reason.author ? '“' + reason.text + '” ' + reason.author.display_name : reason.text }}</dd>
+          }
+          @if (step.last_checkpoint; as checkpoint) {
+            @if (checkpoint.note; as note) {
+              <dt>Last saved</dt>
+              <dd>
+                <p class="note" [class.whole]="wholeNotes().has(checkpoint.id)" [id]="'note-' + checkpoint.id" [attr.data-note]="checkpoint.id">
+                  <bt-time [at]="checkpoint.recorded_at" /> · <bdi>{{ note.author?.display_name ?? 'Someone outside baton' }}</bdi> wrote: <span dir="auto">“{{ note.text }}”</span>
+                </p>
+                @if (wholeNotes().has(checkpoint.id) || longNotes().has(checkpoint.id)) {
+                  <button type="button" class="btn quiet whole-note" [attr.aria-expanded]="wholeNotes().has(checkpoint.id)" [attr.aria-controls]="'note-' + checkpoint.id" (click)="toggleNote(checkpoint.id)">
+                    {{ wholeNotes().has(checkpoint.id) ? 'Show less' : 'Show the whole note' }}
+                  </button>
+                }
+              </dd>
+            }
+          }
+          @if (stepResults(step); as results) {
+            @if (results.length) {
+              <dt>What it produced</dt>
+              <dd>
+                <ul class="produced-list">
+                  @for (result of results; track result.id) {
+                    <li><span dir="auto">{{ resultName(result) }}</span>&ngsp;<span class="quiet-text">· {{ kindWord(result) }}</span></li>
+                  }
+                </ul>
+              </dd>
+            }
+          }
+        </dl>
+      </div>
+    </details>
+  </li>
+</ng-template>
+
+<section class="card list run-steps" aria-labelledby="run-steps-title">
+  <header><div class="t"><h3 class="title" id="run-steps-title">Steps</h3></div></header>
+  <ol class="steps">
+    @if (fold(); as fold) {
+      <li class="fold">
+        <details [open]="foldOpen()" (toggle)="onFold('before', $event)">
+          <summary class="step-row fold-row">
+            <bt-icon class="caret" name="chevron-right" />
+            <span class="fold-label"><span class="vh">Show </span>{{ fold.label }}</span>
+            <span class="show" aria-hidden="true">{{ foldOpen() ? 'Hide' : 'Show' }}</span>
+          </summary>
+          <ol class="steps inner">
+            @for (step of fold.steps; track step.id) {
+              <ng-container *ngTemplateOutlet="row; context: {$implicit: step}" />
+            }
+          </ol>
+        </details>
+      </li>
+    }
+    @for (step of listed(); track step.id) {
+      <ng-container *ngTemplateOutlet="row; context: {$implicit: step}" />
+    }
+    @if (openFold(); as fold) {
+      <li class="fold">
+        <details [open]="leftOpen()" (toggle)="onFold('left', $event)">
+          <summary class="step-row fold-row">
+            <bt-icon class="caret" name="chevron-right" />
+            <span class="fold-label"><span class="vh">Show </span>{{ fold.label }}</span>
+            <span class="show" aria-hidden="true">{{ leftOpen() ? 'Hide' : 'Show' }}</span>
+          </summary>
+          <ol class="steps inner">
+            @for (step of fold.steps; track step.id) {
+              <ng-container *ngTemplateOutlet="row; context: {$implicit: step}" />
+            }
+          </ol>
+        </details>
+      </li>
+    }
+  </ol>
+</section>
+
+<section class="card list run-produced" aria-labelledby="run-produced-title">
+  <header><div class="t"><h3 class="title" id="run-produced-title">{{ producedTitle() }}</h3></div></header>
+  @if (produced().length) {
+    <ul class="row-list lined produced">
+      @for (result of produced(); track result.id) {
+        <li class="row-item">
+          <span class="cell name" dir="auto">{{ resultName(result) }}</span>
+          <span class="cell result-kind">{{ kindWord(result) }}</span>
+          <span class="cell marks-cell">
+            @for (mark of result.marks ?? []; track $index) {
+              <bt-state-chip group="marks" [state]="markChip(mark.mark)" />
+            }
+          </span>
+          <span class="cell by">@if (resultStep(result); as number) {step {{ number }} · }{{ resultWho(result) }}</span>
+          <span class="cell end">
+            @if (traceLink(); as link) {
+              <a class="btn quiet" [routerLink]="link" [queryParams]="{from: 'result:' + result.id}">Trace<span class="vh"> {{ resultName(result) }}</span></a>
+            }
+          </span>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="nothing">Nothing yet. Each result its steps record shows here.</p>
+  }
+</section>
+
+<p class="run-closing">The console does not change runs. To work on a step, ask your agent, or use the CLI.</p>

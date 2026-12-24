@@ -1,59 +1,55 @@
-# FireflyBatonConsole
+# baton console
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.2.7.
+This folder is the Angular workspace of baton's web interfaces: the console people open in a browser, the live
+board that Claude and ChatGPT show inside a chat, and the component library both use. The server serves the built
+console on the same address as the API.
 
-## Development server
+## What's inside
 
-To start a local development server, run:
+| Project | What it is |
+| --- | --- |
+| `projects/console` | The console: the seven modules of [the console map](../docs/console.md), sign-in, and the device approval page |
+| `projects/live-board` | The MCP App board for Claude and ChatGPT, built as one file with its script, styles, and fonts inlined |
+| `projects/baton-ui` | The components, styles, design tokens, and API client the two apps share |
+| `e2e/` | Playwright flows of the console, against a fixture server or a running baton |
 
-```bash
-ng serve
-```
+## Build
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
-```
-
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+You need Node.js and npm. Install the locked dependencies once, then build:
 
 ```bash
-ng generate --help
+npm ci
+npm run build
+npm run build:board
 ```
 
-## Building
+`npm run build` writes the console to `dist/console/browser`, which the server's `dev` profile serves at `/`; set
+`PYFLY_BATON_CONSOLE_DIR` to serve another build. `npm run build:board` writes the live board to
+`dist/live-board/mcp-app/index.html`, which `/mcp` serves.
 
-To build the project run:
+## Work on the console
 
 ```bash
-ng build
+npm start
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+The development server listens on `http://127.0.0.1:4280` and sends `/v1` and `/auth` to the baton server at
+`http://127.0.0.1:8000`, so sign-in and the API work while the console reloads on every change. Start the server
+first, as [Getting started](../docs/getting-started.md) shows.
 
-## Running unit tests
+## Check it
 
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
+| Command | What it checks |
+| --- | --- |
+| `npm test` | The unit tests of the component library, the console, and the live board |
+| `npm run lint` | The lint rules |
+| `npm run test:e2e` | The console's flows in a browser, with Playwright |
+| `npm run check:generated` | That the brand tokens and the API client match the brand files and the REST contract |
 
-```bash
-ng test
-```
+After a change to the REST contract, `npm run generate:api` writes the API client again; after a change to the
+brand, `npm run sync:brand` copies the tokens.
 
-## Running end-to-end tests
+## See also
 
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+[Console map](../docs/console.md) · [Console design](../docs/design/console.md) ·
+[MCP App design](../docs/design/mcp-app.md) · [Design system](../DESIGN.md)

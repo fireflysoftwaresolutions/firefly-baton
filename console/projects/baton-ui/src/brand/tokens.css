@@ -277,6 +277,9 @@
   --run-done-ink: #3b6a32;
   --run-done-bg: #e5f0e1;
   --run-done-edge: #447a3a;
+  --run-ended-ink: #62645b;
+  --run-ended-bg: #efede7;
+  --run-ended-edge: #858580;
   --run-orphaned-ink: #62645b;
   --run-orphaned-bg: #efede7;
   --run-orphaned-edge: #858580;
@@ -322,6 +325,9 @@
   --data-request-refused-ink: #575950;
   --data-request-refused-bg: #efede7;
   --data-request-refused-edge: #858580;
+  --data-request-failed-ink: #a33325;
+  --data-request-failed-bg: #fbe5e1;
+  --data-request-failed-edge: #b93a2b;
   --shadow-0: none;
   --shadow-1: 0 1px 2px rgb(16 17 15 / 0.08);
   --shadow-2: 0 8px 24px rgb(16 17 15 / 0.12);
@@ -549,6 +555,9 @@
   --run-done-ink: #97c08c;
   --run-done-bg: #262c23;
   --run-done-edge: #97c08c;
+  --run-ended-ink: #9d9c97;
+  --run-ended-bg: #272725;
+  --run-ended-edge: #767672;
   --run-orphaned-ink: #9d9c97;
   --run-orphaned-bg: #272725;
   --run-orphaned-edge: #767672;
@@ -594,6 +603,9 @@
   --data-request-refused-ink: #bfb8ab;
   --data-request-refused-bg: #272725;
   --data-request-refused-edge: #8d8d86;
+  --data-request-failed-ink: #f0938a;
+  --data-request-failed-bg: #33231f;
+  --data-request-failed-edge: #f0938a;
   --shadow-0: none;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
@@ -821,6 +833,9 @@
   --run-done-ink: #97c08c;
   --run-done-bg: #262c23;
   --run-done-edge: #97c08c;
+  --run-ended-ink: #9d9c97;
+  --run-ended-bg: #272725;
+  --run-ended-edge: #767672;
   --run-orphaned-ink: #9d9c97;
   --run-orphaned-bg: #272725;
   --run-orphaned-edge: #767672;
@@ -866,6 +881,9 @@
   --data-request-refused-ink: #bfb8ab;
   --data-request-refused-bg: #272725;
   --data-request-refused-edge: #8d8d86;
+  --data-request-failed-ink: #f0938a;
+  --data-request-failed-bg: #33231f;
+  --data-request-failed-edge: #f0938a;
   --shadow-0: none;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);

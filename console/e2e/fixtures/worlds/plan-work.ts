@@ -4,8 +4,9 @@
 // does what show the same work. Test data only.
 import {createHash} from 'node:crypto';
 import type {AssigneeRef, ChangelogEntry, DistributionPreview, DistributionUnit, Load, MemberRef, PlanWork, Request, Run, WorkUnit} from '../../../projects/baton-ui/src/lib/api/index.ts';
-import {at, members, ref, teams, type Person} from '../world.ts';
+import {AGENTS as WORLD_AGENTS, at, members, ref, teams, type AgentKey, type Person} from '../world.ts';
 import {assignee, buildWorkCards} from './work.ts';
+import {BENCHMARKS_RUN as RUN, answered, benchmarksRun, lengthened, runsState} from './runs.ts';
 
 export const LAUNCH_PLAN = 'P-ii8w0plan01';
 export const LAUNCH_PROJECT = 'prj_eu_fee_launch';
@@ -23,7 +24,7 @@ export const PLAN_ITEMS = [
   'F-ii8w0fqy8nb2',
 ] as const;
 
-const BENCHMARKS_RUN = 'run_01jfb0q4z6x8n2m4k6h8g0f2b1';
+const BENCHMARKS_RUN = RUN;
 const CAPS_RUN = 'run_01jfb0q4z6x8n2m4k6h8g0f2c2';
 
 interface StepSeed {
@@ -39,9 +40,11 @@ interface StepSeed {
 }
 
 const STEPS: StepSeed[] = [
-  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s006', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 6, name: 'Fact check', state: 'running', who: assignee({person: 'ana', agent: 'ana-claude'}), accountable: 'lea', capability: 'research'},
-  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s007', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 7, name: 'Draft the summary', state: 'pending', who: null, accountable: 'lea', capability: 'writing'},
-  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 8, name: 'Approve the report', state: 'pending', who: assignee({person: 'lea'}), accountable: 'lea', capability: 'review'},
+  // The playbook's names (contracts/playbooks/market-research.v1.json); a fact check by the findings' author does not
+  // count (ADR 0032 decision 5), so Ben Okafor's Claude Cowork has it.
+  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s006', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 6, name: 'Fact check', state: 'running', who: assignee({person: 'ben', agent: 'ben-cowork'}), accountable: 'lea', capability: 'review'},
+  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s007', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 7, name: 'Write the report', state: 'pending', who: null, accountable: 'lea', capability: 'writing'},
+  {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', item: 'RS-ii8vx2k4m9pq', run: BENCHMARKS_RUN, number: 8, name: 'Review and approve', state: 'pending', who: assignee({person: 'lea'}), accountable: 'lea', capability: 'review'},
   {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s103', item: 'F-ii8w0f5tz7mo', run: CAPS_RUN, number: 3, name: 'Review the caps', state: 'pending', who: null, accountable: 'raj', capability: 'review'},
   {id: 'stp_01jfb0q4z6x8n2m4k6h8g0s105', item: 'F-ii8w0f5tz7mo', run: CAPS_RUN, number: 5, name: 'Fee caps for ES', state: 'pending', who: null, accountable: 'raj', capability: 'code'},
 ];
@@ -56,10 +59,11 @@ export const LOADS: Record<string, Load> = {
   mbr_cara: {open: 2, capacity: 4},
   mbr_lea: {open: 4, capacity: 5},
   mbr_raj: {open: 1, capacity: 5},
-  agt_ana_claude: {open: 1, capacity: 3},
-  agt_ben_codex: {open: 3, capacity: 3},
-  agt_lea_cowork: {open: 1, capacity: 3},
-  agt_cara_code: {open: 2, capacity: 2},
+  [WORLD_AGENTS['ana-claude'].id]: {open: 1, capacity: 3},
+  [WORLD_AGENTS['ben-codex'].id]: {open: 3, capacity: 3},
+  [WORLD_AGENTS['ben-cowork'].id]: {open: 1, capacity: 3},
+  [WORLD_AGENTS['lea-cowork'].id]: {open: 1, capacity: 3},
+  [WORLD_AGENTS['cara-code'].id]: {open: 2, capacity: 2},
 };
 
 /** Who may take work in EU fee launch: its contributors and maintainers, and their agents (Tom is a viewer). */
@@ -75,13 +79,21 @@ export const ELIGIBLE: AssigneeRef[] = [
   assignee({person: 'cara', agent: 'cara-code'})!,
 ];
 
-/** The agents of the people on the plan, with what they can do (listAgents). */
-export const AGENTS = [
-  {id: 'agt_ana_claude', member: ref('ana'), host_kind: 'claude', label: 'Claude', capabilities: ['research', 'review', 'writing'], capacity: 3, version: 1},
-  {id: 'agt_ben_codex', member: ref('ben'), host_kind: 'codex', label: 'Codex', capabilities: ['code', 'data', 'review'], capacity: 3, version: 1},
-  {id: 'agt_lea_cowork', member: ref('lea'), host_kind: 'claude', label: 'Claude Cowork', capabilities: ['review', 'writing'], capacity: 3, version: 1},
-  {id: 'agt_cara_code', member: ref('cara'), host_kind: 'claude_code', label: 'Claude Code', capabilities: ['code'], capacity: 2, version: 1},
-];
+/** Every agent of the world, each on its device or connector, with what it can do (listAgents, R46.9). */
+const CAN_DO: Record<AgentKey, {capabilities: string[]; capacity: number; created: string}> = {
+  'lea-cowork': {capabilities: ['review', 'writing'], capacity: 3, created: '2026-12-20T09:05:00Z'},
+  'lea-code': {capabilities: ['code', 'review', 'writing'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ana-claude': {capabilities: ['research', 'review', 'writing'], capacity: 3, created: '2026-12-17T09:05:00Z'},
+  'ana-code': {capabilities: ['code', 'research'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ana-codex': {capabilities: ['code'], capacity: 3, created: '2026-11-20T09:10:00Z'},
+  'ben-codex': {capabilities: ['code', 'data', 'review'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ben-cowork': {capabilities: ['research', 'review'], capacity: 3, created: '2026-12-15T09:05:00Z'},
+  'cara-code': {capabilities: ['code'], capacity: 2, created: '2026-11-02T09:10:00Z'},
+};
+export const AGENTS = (Object.keys(WORLD_AGENTS) as AgentKey[]).map((key) => {
+  const agent = WORLD_AGENTS[key];
+  return {id: agent.id, member: agent.member, host_kind: agent.host_kind, label: agent.label, device: agent.device, capabilities: CAN_DO[key].capabilities, capacity: CAN_DO[key].capacity, created_at: CAN_DO[key].created, version: 1};
+});
 
 export const holderKey = (who: AssigneeRef | null | undefined): string => (!who ? 'nobody' : who.kind === 'team' ? `team:${who.team?.id}` : who.agent ? `agent:${who.agent.id}` : `person:${who.member?.id}`);
 
@@ -102,6 +114,17 @@ export interface PlanWorkWorld {
   settingsVersion: number;
 }
 
+const CAPS_GOAL: Run['goal'] = {text: 'Fee caps for DE and NL', author: ref('raj')};
+const CLOSED = new Set(['done', 'skipped', 'succeeded', 'failed', 'abandoned', 'canceled']);
+
+/** The first step not yet closed that a pending step depends on, in number order (D516); null for any other step. */
+function waitsFor(run: Run | null, number: number, state: string): WorkUnit['waits_for'] {
+  if (!run || state !== 'pending') return null;
+  const own = run.steps.find((one) => one.number === number);
+  const open = run.steps.filter((one) => own?.depends_on?.includes(one.number) && !CLOSED.has(one.state)).sort((a, b) => a.number - b.number)[0];
+  return open ? {number: open.number, name: open.name} : null;
+}
+
 function buildUnits(): WorkUnit[] {
   const cards = new Map(buildWorkCards().map((card) => [card.id, card]));
   const units: WorkUnit[] = [];
@@ -113,6 +136,9 @@ function buildUnits(): WorkUnit[] {
       kind: 'item',
       id,
       title: card.title,
+      item: null,
+      run_goal: null,
+      waits_for: null,
       run: STEPS.find((step) => step.item === id)?.run ?? null,
       project: LAUNCH_PROJECT,
       plan: LAUNCH_PLAN,
@@ -129,16 +155,22 @@ function buildUnits(): WorkUnit[] {
       take_requests_open: id === 'RS-ii8w0b7qnv5c' ? 1 : 0,
       version: 3,
     } as WorkUnit);
+    const moment = id === 'RS-ii8vx2k4m9pq' ? benchmarksRun(runsState.moment, () => undefined) : null;
     for (const step of STEPS.filter((one) => one.item === id)) {
+      const state = moment?.steps.find((one) => one.id === step.id)?.state ?? step.state;
       units.push({
         unit: `step:${step.id}`,
         kind: 'step',
         id: step.id,
         title: step.name,
+        item: {id, title: card.title},
+        run_goal: moment?.goal ?? CAPS_GOAL,
+        // The fee caps run's steps depend on none, so only the benchmarks run's pending steps wait.
+        waits_for: waitsFor(moment, step.number, state),
         run: step.run,
         project: LAUNCH_PROJECT,
         plan: LAUNCH_PLAN,
-        state: step.state,
+        state,
         responsible: step.who,
         accountable: ref(step.accountable),
         consulted: [],
@@ -284,14 +316,35 @@ export function preview(world: PlanWorkWorld, by: readonly string[], reassign: b
 
 export const teamRef = {id: teams[0].id, name: teams[0].name};
 
-/** The runs of the plan's items, with their steps by number, for the step tiles (getRun). */
+/** The runs of the plan's items (getRun): EU fee benchmarks whole, at the scenario's moment; the fee caps run's steps. */
 export function runOf(world: PlanWorkWorld, id: string): Run | null {
+  const responsible = (step: string) => {
+    const unit = world.units.find((one) => one.id === step);
+    return unit ? (unit.responsible ?? null) : undefined;
+  };
+  if (id === BENCHMARKS_RUN) return lengthened(answered(benchmarksRun(runsState.moment, responsible)));
   const steps = STEPS.filter((step) => step.run === id);
   if (!steps.length) return null;
+  const states = steps.map((step) => world.units.find((unit) => unit.id === step.id)?.state ?? step.state);
   return {
     id,
+    session: 'ses_01jfb0q4z6x8n2m4k6h8g0f2c2',
+    owner: ref('raj'),
+    project: LAUNCH_PROJECT,
+    plan: LAUNCH_PLAN,
     item: steps[0].item,
+    goal: CAPS_GOAL,
+    mode: 'auto',
     state: 'running',
-    steps: steps.map((step) => ({id: step.id, number: step.number, name: step.name, state: world.units.find((unit) => unit.id === step.id)?.state ?? step.state, depends_on: [], needs_recheck: false, version: 2})),
+    headline: `now ${steps[0].number}. ${steps[0].name}`,
+    progress: {done: 2, counted: 5, skipped: 0, running: [], active_minutes: 90},
+    started_at: '2026-12-19T09:00:00Z',
+    started_by: {member: ref('raj'), agent: null, device: null, session: null, trust: 'console', at: '2026-12-19T09:00:00Z'},
+    ended_at: null,
+    ended_by: null,
+    end_reason: null,
+    version: 3,
+    playbook: 'baton:playbook/code-change@1',
+    steps: steps.map((step, index) => ({id: step.id, number: step.number, name: step.name, state: states[index], depends_on: [], needs_recheck: false, skip_reason: null, version: 2, assignee: responsible(step.id) ?? null, performer: {capability: step.capability}})),
   } as unknown as Run;
 }

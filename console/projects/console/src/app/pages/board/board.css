@@ -1,4 +1,0 @@
-/* The board's own touches on the design system: a stale session's warning icon keeps the warning ink. */
-.sessions .c-doing.warn-text bt-icon {
-  color: inherit;
-}

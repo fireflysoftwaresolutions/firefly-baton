@@ -5,7 +5,7 @@ import {TimeControl} from '../core/time-control';
 
 const SHOWN: Record<LiveState, {readonly text: string; readonly icon: IconName}> = {
   connecting: {text: 'Connecting…', icon: 'refresh-cw'},
-  live: {text: 'Live', icon: 'radio'},
+  live: {text: 'Up to date', icon: 'circle'},
   reconnecting: {text: 'Reconnecting…', icon: 'refresh-cw'},
   reloading: {text: 'Catching up…', icon: 'refresh-cw'},
   offline: {text: 'Offline', icon: 'wifi-off'},
@@ -16,7 +16,11 @@ const SPOKEN: Partial<Record<LiveState, string>> = {
   offline: 'You are offline.',
 };
 
-/** The one live status of the console (console.md, the shell): Live, Reconnecting…, Catching up…, Offline. */
+/**
+ * The console's one connection status (console.md, the shell): Up to date, Reconnecting…, Catching up…, Offline,
+ * or Paused at a past moment, with a steady dot; never Live, which is only the module's name (D264). In the header
+ * from 760 px up; below it, the page header shows it as one caption line after the context line.
+ */
 @Component({
   selector: 'bt-live-status',
   template: `

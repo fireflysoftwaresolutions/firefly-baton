@@ -40,7 +40,7 @@ const policy: Policy = {
 };
 const launch = (extra: Partial<Project> = {}) => ({...project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', team_leads: [{id: 'mbr_lea', display_name: 'Lea Park'}]}), ...extra});
 
-@Component({imports: [PolicyPage], template: `<bt-policy-page owner="acme" repo="eu-fee-launch" />`})
+@Component({imports: [PolicyPage], template: `<bt-policy-page org="acme" project="eu-fee-launch" />`})
 class Host {}
 
 async function serve(fixture: {whenStable(): Promise<unknown>}) {

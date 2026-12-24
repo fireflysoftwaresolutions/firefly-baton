@@ -1,0 +1,303 @@
+/* The live board's page (docs/design/mcp-app.md, Layout): the host draws the frame, so the page has no chrome, no
+   canvas grey and no margins of its own. The design system's tokens and stylesheet come first (baton-ui); this adds
+   the board's own parts. Manrope is inlined (latin, variable) so numbers and state labels match the console in every
+   host. Role tokens and the spacing scale only. */
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../../baton-ui/src/brand/fonts/manrope-latin-wght-normal.woff2') format('woff2');
+}
+html {
+  scroll-padding-top: var(--space-4);
+}
+body {
+  background: var(--surface);
+}
+bt-live-board {
+  display: block;
+}
+
+/* ------------------------------------------------------------ the board and its header line */
+.board {
+  container: board / inline-size;
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  padding: var(--space-4);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.head h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font: var(--type-title);
+}
+.head .title {
+  overflow-wrap: anywhere;
+}
+/* The brand mark: ink and spark as the brand's symbol files draw them, light and dark. */
+.sym {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.sym .ink {
+  fill: #10110f;
+}
+.sym .spark {
+  fill: #ffb34a;
+}
+:root[data-theme='dark'] .sym .ink {
+  fill: #f3f1eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .sym .ink {
+    fill: #f3f1eb;
+  }
+}
+.fresh {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  font: var(--type-caption);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fresh[data-tone='warn'] {
+  color: var(--warning-ink);
+}
+.fresh .pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--session-active-solid);
+}
+/* The context line and what is said about the board right now sit tight under the header. */
+.lede {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: calc(-1 * var(--space-3));
+}
+.lede > .context {
+  white-space: normal;
+}
+.note {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------ sections and cards */
+.sec {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.sec > h2 {
+  font: var(--type-label);
+  color: var(--muted);
+}
+.cards {
+  display: grid;
+  gap: var(--space-3);
+}
+.card.need {
+  grid-template-rows: none;
+}
+.card.need > header .kind {
+  flex: none;
+}
+.consequence {
+  color: var(--muted);
+}
+/* A card folded to one line: a conflict the reader waits on, a request the reader answered. The kind tile, the
+   sentence, and the one quiet action left at its end; below 480 px the action moves under the sentence. */
+.card.need.fold {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: none;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  padding-block: var(--space-3);
+}
+.fold-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.fold-title {
+  font: var(--type-strong);
+  color: var(--text);
+}
+.card.need.fold > .problem {
+  grid-column: 2 / -1;
+}
+/* What baton gave the reader while this chat was quiet: good news, said once under the context line. */
+.note.granted {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.note.granted bt-icon {
+  margin-top: 2px;
+  color: var(--success-ink);
+}
+.problem,
+.reason .error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--danger-ink);
+}
+.problem bt-icon,
+.reason .error bt-icon {
+  margin-top: 3px;
+}
+.reason {
+  display: grid;
+  gap: var(--space-2);
+}
+.reason .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.chips > li {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.lapse {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--warning-ink);
+}
+.lapse bt-icon {
+  margin-top: 3px;
+}
+
+/* ------------------------------------------------------------ who works here: one row per agent session */
+.people.card.list {
+  display: grid;
+  grid-template-rows: none;
+  gap: 0;
+  padding: 0;
+}
+.people > .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-4);
+  row-gap: var(--space-2);
+  min-height: var(--layout-row-default);
+  padding: var(--space-2) var(--space-4);
+}
+.people > .row + .row {
+  border-top: 1px solid var(--line);
+}
+.row .who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.row .who .agent-mark {
+  margin-right: var(--space-2);
+}
+.row .name,
+.row .clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .does {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--muted);
+}
+.row .does[data-tone='warn'] {
+  color: var(--warning-ink);
+}
+.row .under {
+  grid-column: 1 / -1;
+  padding-left: var(--space-6);
+}
+/* Where the session works, on the line under it before its pills (docs/design/mcp-app.md, Who works here). */
+.row .where {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  font: var(--type-caption);
+  color: var(--muted);
+}
+
+/* A service account's session filed under the person it acts for says so, on its own line under the agent. */
+.row .acting {
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* A quiet button under a list lines its words up with the list's edge. */
+.sec > .more {
+  justify-self: start;
+  margin-left: calc(-1 * var(--space-3));
+}
+
+/* Below 480 px, a row stacks its agent line and its place; the pills start under the agent. */
+@container board (max-width: 479.98px) {
+  .people > .row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .row .does {
+    padding-left: var(--space-6);
+  }
+  .row .under {
+    margin-top: var(--space-1);
+  }
+  .card.need > footer .btn {
+    flex: 1 1 auto;
+  }
+  .card.need.fold {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .card.need.fold > .btn {
+    grid-column: 2;
+    justify-self: start;
+    margin-left: calc(-1 * var(--space-3));
+  }
+}
+
+/* ------------------------------------------------------------ states without a board */
+.empty-state {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.empty-state h2 {
+  font: var(--type-title);
+}
+.empty-state p {
+  max-width: 65ch;
+  color: var(--muted);
+}
+/* The first load: the context line and three rows in the skeleton tone, at their real height. */
+.skeleton.waiting {
+  display: grid;
+  gap: var(--space-4);
+}
+.skeleton.waiting > .context {
+  margin-top: calc(-1 * var(--space-3));
+}

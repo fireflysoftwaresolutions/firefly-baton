@@ -1,8 +1,11 @@
-// The work board of EU fee launch (getBoard) and moving a card (moveItem), with the state machine's moves, a lock
-// that keeps work someone is doing from changing hands, and the work-in-progress limit that warns and never blocks.
+// The work board of a project (getBoard) and moving a card (moveItem), with the state machine's moves, a lock that
+// keeps work someone is doing from changing hands, and the work-in-progress limit that warns and never blocks. EU
+// fee launch's cards come from worlds/work.ts; every other project's from its items in worlds/items.ts, so a
+// project's board, its work list, its items and My work read the same work, as the server's one table of items does.
 import type {AssigneeRef, Board, BoardCard, BoardLane, WorkItem} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
+import {itemsState} from '../worlds/items.ts';
 import {INITIAL_LANE_LIMITS, INITIAL_LIMITS, MOVES, assignee, buildWorkCards, lockOf, workState} from '../worlds/work.ts';
 
 export function reset(_reader: Person, _scenario: Scenario): void {
@@ -24,6 +27,52 @@ const LABELS: Record<BoardCard['state'], string> = {
 };
 const LOADS: Partial<Record<Person, [number, number]>> = {ana: [4, 5], ben: [3, 5], cara: [2, 4], lea: [4, 5], raj: [1, 5]};
 const LAUNCH = 'prj_eu_fee_launch';
+/** Today in Madrid at the fixture moment: an earlier due date is overdue. */
+const TODAY = '2026-12-21';
+
+/** An item of a project other than EU fee launch (worlds/items.ts) as its board reads it. */
+function itemCard(item: WorkItem, index: number): BoardCard {
+  const who = item.assignee;
+  const responsible: AssigneeRef | null = who ? {kind: who.team ? 'team' : who.agent ? 'agent' : 'person', member: who.member ?? null, team: who.team ?? null, agent: who.agent ?? null} : null;
+  const closed = item.state === 'done' || item.state === 'canceled';
+  const labels = item.labels ?? [];
+  return {
+    id: item.id,
+    title: item.title,
+    type: item.type,
+    source: null,
+    state: item.state,
+    responsible,
+    lock_holder: item.lock && item.lock.holder.id !== who?.member?.id ? item.lock.holder : null,
+    priority: item.priority,
+    due_date: item.due_date ?? null,
+    overdue: !closed && !!item.due_date && item.due_date < TODAY,
+    blocked_by: item.blocked_by_open ?? [],
+    milestone: item.milestone ?? null,
+    plan: item.plan ?? null,
+    labels: labels.slice(0, 2),
+    more_labels: Math.max(0, labels.length - 2),
+    steps: null,
+    marks: [],
+    take_requested: false,
+    take_requested_by: null,
+    rank: `i${String(index).padStart(4, '0')}`,
+    version: item.version,
+    moves: MOVES[item.state],
+  };
+}
+
+/** The items of the projects other than EU fee launch, or of one of them. */
+function otherItems(project: string | null): WorkItem[] {
+  return itemsState.world.items.filter((item) => !!item.project && item.project.id !== LAUNCH && (!project || item.project.id === project));
+}
+
+/** The cards a board reads: one project's, or for My work every project's. */
+function cardsOf(project: string | null, mine: boolean): BoardCard[] {
+  const others = otherItems(project).map(itemCard);
+  if (project === LAUNCH || (!project && !mine)) return workState.cards;
+  return project ? others : [...workState.cards, ...others];
+}
 
 function laneKey(card: BoardCard, by: string): string {
   const who = card.responsible;
@@ -35,10 +84,10 @@ function laneKey(card: BoardCard, by: string): string {
   return who.member!.id;
 }
 
-function lanesOf(cards: readonly BoardCard[], by: string, states: readonly BoardCard['state'][], everyone: boolean): BoardLane[] {
+function lanesOf(cards: readonly BoardCard[], by: string, states: readonly BoardCard['state'][], everyone: boolean, laneLimits: Partial<Record<BoardCard['state'], number>>): BoardLane[] {
   const cell = (key: string, state: BoardCard['state']) => {
     const inCell = cards.filter((card) => laneKey(card, by) === key && card.state === state);
-    const laneLimit = workState.laneLimits[state] ?? null;
+    const laneLimit = laneLimits[state] ?? null;
     return {state, count: inCell.length, lane_limit: laneLimit, over_limit: laneLimit !== null && inCell.length > laneLimit, cards: inCell, next_cursor: null};
   };
   const lane = (key: string, kind: BoardLane['kind'], label: string, holder: AssigneeRef | null, load: [number, number] | null): BoardLane => ({
@@ -74,7 +123,7 @@ function lanesOf(cards: readonly BoardCard[], by: string, states: readonly Board
   return lanes;
 }
 
-const work: RouteModule = async ({path, method, url, json, problem, scenario, reader, body}) => {
+const work: RouteModule = async ({path, method, url, json, problem, scenario, reader, body, world}) => {
   // The board's WIP limits as a whole set, checked against the version the client read (putBoardLimits).
   if (path === '/v1/board/limits' && method === 'PUT') {
     const input = (await body()) as {columns?: {state: BoardCard['state']; limit: number | null; lane_limit?: number | null}[]; base_version?: number};
@@ -93,7 +142,11 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
     const by = url.searchParams.get('by') ?? (mine ? 'none' : 'person');
     const hidden = new Set((url.searchParams.get('columns') ?? 'backlog,canceled').split(',').filter(Boolean));
     const asOf = url.searchParams.get('as_of');
-    let cards = scenario === 'empty' || scenario === 'new-org' || (project && project !== LAUNCH) ? [] : workState.cards;
+    let cards = scenario === 'empty' || scenario === 'new-org' ? [] : cardsOf(project, mine);
+    // The WIP limits are EU fee launch's (putBoardLimits); the other projects set none.
+    const launch = !project || project === LAUNCH;
+    const limits = launch ? workState.limits : {};
+    const laneLimits = launch ? workState.laneLimits : {};
     if (mine) cards = cards.filter((card) => card.responsible?.member?.id === members[reader].id);
     const milestone = url.searchParams.get('milestone');
     if (milestone) cards = cards.filter((card) => card.milestone?.id === milestone);
@@ -103,16 +156,17 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
     if (url.searchParams.get('blocked') === 'true') cards = cards.filter((card) => card.state === 'blocked');
     const states = ORDER.filter((state) => !hidden.has(state));
     const readOnly = !!asOf;
-    const shown = readOnly ? cards.map((card) => ({...card, moves: []})) : cards;
+    const asked = (card: BoardCard): BoardCard => ({...card, take_requested: card.take_requested_by?.id === members[reader].id});
+    const shown = readOnly ? cards.map((card) => ({...asked(card), moves: []})) : cards.map(asked);
     const answer: Board = {
-      scope: mine ? {kind: 'mine', id: null, label: 'My work'} : {kind: 'project', id: LAUNCH, label: 'EU fee launch'},
+      scope: mine ? {kind: 'mine', id: null, label: 'My work'} : {kind: 'project', id: project ?? LAUNCH, label: world.projects.find((one) => one.id === (project ?? LAUNCH))?.name ?? 'EU fee launch'},
       by: by as Board['by'],
       columns: states.map((state) => {
         const count = shown.filter((card) => card.state === state).length;
-        const limit = workState.limits[state] ?? null;
-        return {state, label: LABELS[state], count, limit, lane_limit: workState.laneLimits[state] ?? null, over_limit: limit !== null && count > limit};
+        const limit = limits[state] ?? null;
+        return {state, label: LABELS[state], count, limit, lane_limit: laneLimits[state] ?? null, over_limit: limit !== null && count > limit};
       }),
-      lanes: lanesOf(shown, by, states, !mine && !milestone && !responsible),
+      lanes: lanesOf(shown, by, states, !mine && !milestone && !responsible, laneLimits),
       read_only: readOnly,
       read_only_reason: readOnly ? 'as_of' : null,
       lane_moves: by === 'person' || by === 'team' || by === 'agent',
@@ -124,7 +178,8 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
   }
   const move = /^\/v1\/items\/([^/:]+):move$/.exec(path);
   if (move && method === 'POST') {
-    const card = workState.cards.find((one) => one.id === move[1]);
+    const other = otherItems(null).find((one) => one.id === move[1]);
+    const card = workState.cards.find((one) => one.id === move[1]) ?? (other ? itemCard(other, otherItems(other.project!.id).indexOf(other)) : undefined);
     if (!card) return (problem(404, 'not-found'), true);
     const request = (await body()) as {event?: string; responsible?: {member?: string; team?: string} | null; after?: string; before?: string};
     const next = {...card};
@@ -135,13 +190,21 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
       next.moves = MOVES[step.to];
     }
     if (request.responsible !== undefined) {
-      const lock = lockOf(card.id);
+      const lock = lockOf(card.id) ?? (other?.lock ? other.lock.holder.display_name.split(' ')[0] : null);
       if (lock) return (problem(409, 'item-locked', {detail: `${lock} is working on it: ask for a handoff instead.`}), true);
       const to = request.responsible;
       const person = to?.member ? (Object.keys(members) as Person[]).find((one) => members[one].id === to.member) : undefined;
       next.responsible = !to ? null : to.team ? assignee({team: 'payments'}) : person ? assignee({person}) : card.responsible;
     }
     next.version = card.version + 1;
+    if (other) {
+      // Another project's card is its item: the item keeps the move, so its board, list, page and My work agree.
+      other.state = next.state;
+      other.assignee = next.responsible ? {kind: next.responsible.kind === 'lane' ? 'agent' : next.responsible.kind, member: next.responsible.member, team: next.responsible.team, agent: next.responsible.agent} : null;
+      other.version = next.version;
+      json(200, {item: other, card: next, take_request: null, warnings: []});
+      return true;
+    }
     workState.cards = workState.cards.map((one) => (one.id === card.id ? next : one));
     if (request.before) {
       const others = workState.cards.filter((one) => one.id !== card.id);

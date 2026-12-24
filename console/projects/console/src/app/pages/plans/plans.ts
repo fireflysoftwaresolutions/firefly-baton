@@ -1,10 +1,11 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan} from 'baton-ui';
+import {Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
+import {WorkTabs} from '../work/work-tabs';
 import {nobodyCount} from '../plan/plan-model';
 import {coverageWords, planChipState, plansContext, type Coverage} from './plans-model';
 
@@ -17,20 +18,21 @@ const RETRY_MS = 10_000;
  */
 @Component({
   selector: 'bt-plans-page',
-  imports: [Avatar, Banner, Command, Icon, PageHeader, RouterLink, Rows, Skeleton, StateChip, Time],
+  imports: [Avatar, Banner, Command, Icon, PageHeader, RouterLink, Rows, Skeleton, StateChip, Time, WorkTabs],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
-    <header bt-page-header heading="Plans" [context]="context()" [busy]="!list() && !failure()"></header>
+    <header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="!list() && !failure()"></header>
+    <bt-work-tabs [project]="key()" current="plans" />
 
     @if (missing()) {
       <section class="empty" aria-labelledby="pl-missing">
         <h2 id="pl-missing">This project is not one you can see</h2>
-        <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
+        <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the place menu at the top of the sidebar.</p>
       </section>
     } @else if (denied()) {
       <section class="empty" aria-labelledby="pl-denied">
         <h2 id="pl-denied">{{ name() }} is visible to its team only</h2>
-        <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+        <p>Ask its lead, or an admin, to give you access. Projects you can see are in the place menu at the top of the sidebar.</p>
       </section>
     } @else if (failure() && !list()) {
       <bt-banner tone="danger" live="alert" heading="baton could not load the plans">
@@ -80,8 +82,8 @@ const RETRY_MS = 10_000;
   `,
 })
 export class PlansPage {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
 
   private readonly api = inject(BatonApi);
   private readonly projects = inject(Projects);
@@ -93,10 +95,11 @@ export class PlansPage {
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
-  protected readonly project = computed(() => this.projects.byKey(this.key()) ?? null);
-  protected readonly name = computed(() => this.project()?.name ?? this.key());
-  protected readonly missing = computed(() => this.projects.loaded() && !this.project());
+  protected readonly key = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.key())]);
+  protected readonly record = computed(() => this.projects.byKey(this.key()) ?? null);
+  protected readonly name = computed(() => this.record()?.name ?? this.key());
+  protected readonly missing = computed(() => this.projects.loaded() && !this.record());
   protected readonly denied = computed(() => this.failure()?.status === 403);
   protected readonly context = computed(() => {
     if (this.missing()) return `No project ${this.key()} that you can see`;
@@ -115,14 +118,14 @@ export class PlansPage {
       untracked(() => this.projects.follow(key));
     });
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project.id));
     });
     const subscription = this.live
       .on('plan.', 'item.', 'step.', 'distribution.')
       .pipe(debounceTime(400))
       .subscribe(() => {
-        const project = this.project();
+        const project = this.record();
         if (project) void this.load(project.id, true);
       });
     inject(DestroyRef).onDestroy(() => {
@@ -132,7 +135,7 @@ export class PlansPage {
   }
 
   protected retry(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id);
   }
 

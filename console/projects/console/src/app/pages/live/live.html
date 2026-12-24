@@ -1,0 +1,267 @@
+<header bt-page-header heading="Live" [trail]="trail()" [context]="context()" [busy]="loading() && !report()">
+  <bt-time-control-button />
+  <button class="btn" type="button" popovertarget="board-filter" [attr.aria-label]="filterLabel()" data-action>
+    <bt-icon name="list-filter" />Filter
+    @if (filterCount()) {
+      <span class="count" aria-hidden="true">{{ filterCount() }}</span>
+    }
+  </button>
+</header>
+@if (unavailable(); as gone) {
+  <bt-project-unavailable [state]="gone" [name]="scopeName()" />
+} @else {
+
+<div id="board-filter" class="pop" popover role="dialog" aria-labelledby="board-filter-t">
+  <header><div class="t"><h3 id="board-filter-t">Show in Live</h3></div></header>
+  <label class="field">Group by
+    <select [value]="byDevice() ? 'device' : 'person'" (change)="setParam('group', $any($event.target).value === 'device' ? 'device' : null)">
+      <option value="person">Person</option>
+      <option value="device">Device</option>
+    </select>
+  </label>
+  <label class="field">Team
+    <select [value]="team() ?? ''" (change)="setParam('team', $any($event.target).value || null)">
+      <option value="">All teams</option>
+      @for (option of teams(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="field">Person
+    <select [value]="person() ?? ''" (change)="setParam('person', $any($event.target).value || null)">
+      <option value="">Everyone</option>
+      <option value="me">Only me</option>
+      @for (option of people$(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <footer><button class="btn" type="button" popovertarget="board-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+@if (!allProjects()) {
+  <bt-live-tabs [project]="projectKey()" current="people" [peopleCount]="report() ? people().length : null" [inUseCount]="inUseCount()" />
+}
+
+@if (filterChips().length) {
+  <div class="filters-on" role="group" aria-label="Filters on">
+    @for (chip of filterChips(); track chip.param) {
+      <span class="chip neutral">
+        <span>{{ chip.label }}</span>
+        <button type="button" class="x" [attr.aria-label]="'Remove the filter ' + chip.label" (click)="setParam(chip.param, chip.value ?? null)"><bt-icon name="x" [size]="14" /></button>
+      </span>
+    }
+  </div>
+}
+
+@if (live.state() === 'reconnecting' && report()) {
+  <bt-banner tone="warning" icon="refresh-cw" heading="Live updates paused" live="status">
+    Live shows what baton knew at {{ lastHeard() }} and catches up when the connection is back. Your agents keep working.
+  </bt-banner>
+}
+
+@if (momentProblem(); as problem) {
+  <bt-banner tone="info" live="alert" heading="baton cannot show that moment">
+    {{ problem }}
+    <button actions type="button" class="btn" (click)="time.backToNow()">Back to now</button>
+  </bt-banner>
+} @else if (denied()) {
+  <section class="empty" aria-labelledby="board-denied">
+    <h2 id="board-denied">{{ scopeName() }} is visible to its team only</h2>
+    <p>Ask its lead, or an admin, to give you access. The projects you can see are in the place menu at the top of the sidebar.</p>
+  </section>
+} @else if (failure() && !report()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load Live">
+    Your agents keep working. Live tries again in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+  </bt-banner>
+} @else if (loading() && !report()) {
+  <!-- Loading: the loaded page's column heads and two cards at their real size, and no heading the page then lacks. -->
+  <section class="region sessions" btSkeleton>
+    <div class="row-head" aria-hidden="true"><span></span><span>Agent</span><span>Working in</span><span>Doing</span><span class="end">Last seen</span></div>
+    <div class="people">
+      @for (card of [1, 2]; track card) {
+        <article class="card list person">
+          <header><span class="avatar"></span><div class="t"><span class="title">A person’s name</span><p class="meta">Team and work</p></div></header>
+          <div class="row-list"><div class="row-item"><span class="cell c-mark"><span class="mark"></span></span><span class="cell c-agent"><span class="trunc">An agent on a device</span></span><span class="cell c-place"><span class="trunc">A source and its part</span></span><span class="cell c-doing"><span class="trunc">What it is doing now</span></span><span class="cell c-last"><span class="trunc">now</span></span></div></div>
+        </article>
+      }
+    </div>
+    @if (slow()) {
+      <p class="muted" role="status">Still loading. baton answers slowly right now.</p>
+    }
+  </section>
+} @else if (newOrganization()) {
+  <section class="empty" aria-labelledby="board-start">
+    <h2 id="board-start">Add a project and its sources</h2>
+    <p>Then connect Claude or an agent to work in them. Sessions appear here when an agent works in a source of a project.</p>
+    <div class="page-actions">
+      @if (mayCreateProject()) {
+        <button type="button" class="btn primary" (click)="newProject.open()"><bt-icon name="folder-plus" />New project</button>
+      }
+      <a class="btn" [class.primary]="!mayCreateProject()" routerLink="/my-agents" [queryParams]="{connect: 'chats'}">Connect Claude</a>
+    </div>
+    <p class="muted">Coming from devkit? This brings its projects and their history:</p>
+    <bt-command command="baton import devkit <handoff repository>" />
+  </section>
+  <bt-new-project-dialog #newProject />
+} @else {
+  @if (report() && !time.active() && needsLoaded() && noAgent()) {
+    <bt-banner class="region" tone="info" icon="plug" live="none" [heading]="'You have no agent in ' + scopeName() + ' yet'">
+      Connect Claude in your chats to see who works here and take your part of the work from a chat or Cowork. Nothing to install.
+      <a actions class="btn" routerLink="/my-agents" [queryParams]="{connect: 'chats'}">Connect in your chats</a>
+    </bt-banner>
+  }
+
+  @if (allProjects() && !filtered()) {
+    <section class="card list region all-live" aria-labelledby="all-t">
+      <header><div class="t"><h2 class="title" id="all-t">Projects in {{ reader.me()?.organization?.name ?? 'your organization' }}</h2><p class="meta">Where someone waits first, then by name; open one to see its people</p></div></header>
+      <div class="row-head" aria-hidden="true"><span>Project</span><span>Working now</span><span class="hide-phone">Waits</span></div>
+      <ul class="row-list lined">
+        @for (row of across(); track row.project.id) {
+          <li class="row-item">
+            <span class="cell"><span class="place-tile" aria-hidden="true">{{ tileOf(row.project.name) }}</span><a class="row-link trunc" [routerLink]="liveOf(row.project.key)" [queryParams]="time.param() ? {as_of: time.param()} : null">{{ row.project.name }}</a></span>
+            <span class="cell" data-label="Working now" [class.quiet]="!row.working"><span class="trunc">{{ row.working ?? 'Nobody works here now' }}</span></span>
+            <span class="cell hide-phone" data-label="Waits" [class.quiet]="!row.wait">
+              @if (row.wait) {
+                <span class="wait-note"><bt-icon name="hourglass" class="inherit" /><span class="trunc">{{ row.wait }}</span></span>
+              } @else {
+                <span class="trunc">Nobody waits</span>
+              }
+            </span>
+          </li>
+        }
+      </ul>
+    </section>
+  } @else if (!rows().length && filtered()) {
+    <section class="empty" aria-labelledby="board-filtered">
+      <h2 id="board-filtered">Nothing matches {{ filterWords() }}</h2>
+      <p>No live session matches these filters. People may be working in another project.</p>
+      <div class="page-actions"><button type="button" class="btn" (click)="clearFilters()">Clear filters</button></div>
+    </section>
+  } @else if (!rows().length && !people().length) {
+    <section class="empty" aria-labelledby="board-empty">
+      <h2 id="board-empty">How sessions get here</h2>
+      <p>A session appears when an agent works in a source of {{ scopeName() }}: a document, a dataset, a research corpus, a watched folder or a repository.</p>
+      <div class="page-actions">
+        <a class="btn primary" routerLink="/my-agents" [queryParams]="{connect: 'chats'}" data-action>Connect in your chats</a>
+        <a class="btn" routerLink="/my-agents" [queryParams]="{connect: 'computer'}">Connect on a computer</a>
+        @if (sourcesLink(); as sources) {
+          <a class="btn" [routerLink]="sources">See the sources</a>
+        }
+      </div>
+    </section>
+  } @else {
+    <section class="region sessions" [attr.aria-labelledby]="'people-t'">
+      <h2 class="vh" id="people-t">{{ byDevice() ? 'Devices' : 'People' }}</h2>
+      <div class="row-head" aria-hidden="true"><span></span><span>Agent</span><span>Working in</span><span>Doing</span><span class="end">Last seen</span></div>
+      @if (byDevice() && presenceFailed()) {
+        <p class="muted" role="status">Devices could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button></p>
+      }
+      <div class="people" btRows>
+        @for (group of groups(); track group.key) {
+          <article bt-card [list]="true" class="person" [heading]="group.name" [meta]="group.meta">
+            <span card-mark>
+              @if (group.device) {
+                <span class="kind" aria-hidden="true"><bt-icon [name]="group.icon" /></span>
+              } @else {
+                <bt-avatar [name]="group.name" [status]="group.status" />
+              }
+            </span>
+            @if (group.isReader) {
+              <span card-heading class="muted"> (you)</span>
+            }
+            @if (!group.device && group.memberId) {
+              <ng-container ngProjectAs="[card-control]">
+              <button class="btn quiet icon reveal" type="button" [attr.popovertarget]="'pm-' + group.key" [attr.aria-label]="'More for ' + group.name" [btTip]="'More for ' + group.name">
+                <bt-icon name="ellipsis" />
+              </button>
+              <div class="pop menu" popover [id]="'pm-' + group.key">
+                <button type="button" (click)="onlyPerson(group.memberId!, 'pm-' + group.key)"><bt-icon name="list-filter" />Show only this person</button>
+                <a [routerLink]="historyOf()" [queryParams]="{from: 'member:' + group.memberId}"><bt-icon name="waypoints" />Trace today’s sessions</a>
+              </div>
+              </ng-container>
+            }
+            @if (group.rows.length) {
+              <div class="row-list">
+                @for (row of group.rows; track row.session.id) {
+                  <div class="row-item" [attr.data-session]="row.session.id" [class.is-selected]="session() === row.session.id">
+                    <span class="cell c-mark"><bt-session-mark [state]="row.session.state" /></span>
+                    <span class="cell c-agent">
+                      @let name = rowName(row.session);
+                      <!-- A direct session is the person herself, never an agent: her circle, no agent badge (D726). -->
+                      @if (name.direct) {
+                        <bt-avatar size="sm" [name]="name.who" />
+                      } @else {
+                        <bt-agent-mark [person]="personOf(row.session)" [agent]="name.who" [decorative]="false" />
+                      }
+                      <button class="row-link" type="button" [class.two-lines]="name.direct" [attr.aria-current]="session() === row.session.id ? 'true' : null" (click)="openSession(row.session)">
+                        {{ name.who }}@if (name.where) {<span class="muted">&#32;{{ name.where }}</span>}
+                      </button>
+                    </span>
+                    <span class="cell c-place">
+                      @if (place(row.session); as place) {
+                        <bt-icon [name]="place.icon" />
+                        <span class="trunc">@for (part of place.parts; track $index) {@if (!$first) {<span aria-hidden="true"> › </span><span class="vh">, </span>}<span [class.key]="part.key">{{ part.text }}</span>}</span>
+                      } @else {
+                        <span class="trunc muted">Nowhere yet</span>
+                      }
+                    </span>
+                    <span class="cell c-doing" [class.quiet]="doing(row).tone === 'quiet'" [class.warn-text]="doing(row).tone === 'warn'">
+                      @if (doing(row).tone === 'warn') {
+                        <bt-icon name="unplug" class="inherit" />
+                      }
+                      <!-- What a session does in a run opens that run (docs/design/run-view.md, How people reach it). -->
+                      @if (doingLink(row); as link) {
+                        @if (doing(row).tone === 'plain') {
+                          <a class="trunc" [routerLink]="link.path" [queryParams]="link.query">{{ doing(row).text }}</a>
+                        } @else {
+                          <span class="trunc">{{ doing(row).text }}</span>
+                        }
+                      } @else {
+                        <span class="trunc">{{ doing(row).text }}</span>
+                      }
+                    </span>
+                    <span class="cell c-last"><time [attr.datetime]="row.session.last_seen_at">{{ seen(row.session) }}</time></span>
+                    @if (row.claims.length || serviceAccountFor(row.session)) {
+                      <div class="under chips">
+                        @if (serviceAccountFor(row.session); as actingFor) {
+                          <!-- A service account's session sits under the person it acts for, marked as such. -->
+                          <span class="acting-note"><bt-icon name="key-round" class="inherit" /><span>{{ actingFor }}</span></span>
+                        }
+                        @for (claim of ordered(row.claims); track claim.id) {
+                          <bt-claim-pill [claim]="claim" [reader]="readerId()" [waiting]="waitingWords(claim)" [past]="time.active()">
+                            <a pill-action class="btn" [routerLink]="projectMapLink()" [queryParams]="{claim: claim.id}">Open in In use</a>
+                          </bt-claim-pill>
+                        }
+                        @if (waitNote(row); as wait) {
+                          <span class="wait-note"><bt-icon name="hourglass" class="inherit" /><span>{{ wait.text }}@if (wait.link) { · <a [routerLink]="wait.link">Answer in your inbox</a>}</span></span>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            } @else {
+              <div class="row-list">
+                <div class="row-item">
+                  <span class="cell c-mark"></span>
+                  <span class="cell quiet" style="grid-column: 2 / -1"><span class="trunc">No live session. Parked for their next session:</span></span>
+                  <div class="under chips">
+                    @for (claim of group.parked; track claim.id) {
+                      <bt-claim-pill [claim]="claim" [reader]="readerId()" />
+                    }
+                  </div>
+                </div>
+              </div>
+            }
+          </article>
+        }
+      </div>
+    </section>
+  }
+}
+
+<bt-session-sheet [sessionId]="session() ?? null" (closed)="closeSheet('session')" (openClaim)="openClaim($event)" (sessionEnded)="retry()" />
+<bt-claim-sheet [claimId]="claim() ?? null" [project]="scopeProject()" [mapLink]="projectMapLink()" (closed)="closeSheet('claim')" (changed)="retry()" />
+}

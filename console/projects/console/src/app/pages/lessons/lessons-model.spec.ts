@@ -1,5 +1,5 @@
 import type {Lesson} from 'baton-ui';
-import {anchorSegments, anchorWords, calendarDay, confirmedToast, consequence, isImported, lessonsAnswer} from './lessons-model';
+import {anchorSegments, anchorWords, calendarDay, confirmedToast, consequence, importLine, isImported, lessonsAnswer} from './lessons-model';
 
 const lesson = (extra: Partial<Lesson> = {}): Lesson => ({
   id: 'L-1',
@@ -21,6 +21,15 @@ describe('lessons model', () => {
     expect(anchorWords({files: ['src/api/**'], commands: ['pytest']})).toBe('When an agent touches src/api/** or runs pytest');
     expect(anchorWords({files: ['uv.lock']})).toBe('When an agent touches uv.lock');
     expect(anchorWords({})).toBe('Whenever an agent starts work');
+  });
+
+  it('names a document or a data file in words, by its name, and keeps code paths as code', () => {
+    expect(anchorSegments({files: ['pricing/EU fee report.docx']})).toEqual([{text: 'When an agent '}, {text: 'works on '}, {text: 'EU fee report.docx'}]);
+    expect(anchorWords({files: ['data/EU fee benchmarks.xlsx', 'fee_engine/**'], commands: ['pytest']})).toBe('When an agent works on EU fee benchmarks.xlsx or touches fee_engine/** or runs pytest');
+    expect(anchorSegments({files: ['reports/*.docx']})).toEqual([{text: 'When an agent '}, {text: 'touches '}, {text: 'reports/*.docx', code: true}]);
+    expect(consequence(lesson({anchors: {files: ['pricing/EU fee report.docx'], activities: ['fact check']}}), 'EU fee launch', 'Ana Ruiz', false)).toBe(
+      'Once confirmed, the agents of everyone in EU fee launch get this lesson when they work on EU fee report.docx or work on fact check. Until then only Ana Ruiz’s agents get it.',
+    );
   });
 
   it('marks paths, commands and errors as code, and nothing else', () => {
@@ -62,11 +71,18 @@ describe('lessons model', () => {
     expect(isImported(lesson({recorded_trust: 'mcp_device'}))).toBe(false);
   });
 
-  it('answers with who each group reaches today', () => {
-    expect(lessonsAnswer({total: 2403, imported: 2400, importedFor: 'ana@old-mac'}, 'Payments')).toBe(
-      '2,403 lessons in Payments wait for confirmation. The 3 that agents wrote reach only their authors’ agents; the 2,400 imported for ana@old-mac, a placeholder, reach no one yet.',
-    );
-    expect(lessonsAnswer({total: 1, imported: 0, importedFor: null}, 'Payments')).toBe('1 lesson in Payments waits for confirmation. The 1 that agents wrote reaches only its author’s agents.');
+  it('answers in one short line how many wait and how many came from the import; who each reaches is on its row', () => {
+    expect(lessonsAnswer({total: 2403, imported: 2400, importedFor: 'ana@old-mac'}, 'Payments')).toBe('2,403 lessons wait for confirmation; 2,400 came from the import');
+    expect(lessonsAnswer({total: 2400, imported: 2400, importedFor: 'ana@old-mac'}, 'Payments')).toBe('2,400 lessons wait for confirmation, all from the import');
+    expect(lessonsAnswer({total: 4, imported: 1, importedFor: null}, 'Payments')).toBe('4 lessons wait for confirmation; 1 came from the import');
+    expect(lessonsAnswer({total: 1, imported: 0, importedFor: null}, 'Payments')).toBe('1 lesson waits for confirmation');
     expect(lessonsAnswer({total: 0, imported: 0, importedFor: null}, 'Payments')).toBe('No lessons wait for confirmation in Payments.');
+  });
+
+  it('says in one line what the import’s placeholder holds back, while one holds it', () => {
+    expect(importLine({total: 2403, imported: 2400, importedFor: 'ana@old-mac'})).toBe('2,400 lessons imported for ana@old-mac reach no one until the placeholder is merged.');
+    expect(importLine({total: 3, imported: 1, importedFor: 'ana@old-mac'})).toBe('1 lesson imported for ana@old-mac reaches no one until the placeholder is merged.');
+    expect(importLine({total: 3, imported: 2, importedFor: null})).toBeNull();
+    expect(importLine({total: 3, imported: 0, importedFor: 'ana@old-mac'})).toBeNull();
   });
 });

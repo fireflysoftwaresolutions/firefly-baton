@@ -1,9 +1,9 @@
-import {Component, DestroyRef, ElementRef, computed, inject, signal, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {
-  Avatar,
+import {Avatar,
   Banner,
+  Command,
   Icon,
   PageHeader,
   Rows,
@@ -22,43 +22,50 @@ import {
   type Member,
   type MemberMergePreview,
   type Session,
-  type Team,
-} from 'baton-ui';
+  type Team, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
 import {
-  type AgentCount,
+  type MemberAgents,
   type RemoveFacts,
   devicesAndAgents,
+  memberAgents,
+  memberTeams,
   membersContext,
   mergeLines,
   mergeToast,
   placeholderLine,
   removeLines,
   roleWord,
-  teamsOf,
+  workingWords,
 } from './members-model';
 
 interface Counts {
-  /** Active machines (not connectors or cloud runners); null when the reader may not see the person's devices. */
+  /** Active machines (not connectors or cloud runners); null when baton could not list the devices. */
   readonly devices: number | null;
-  readonly agents: AgentCount;
+  readonly agents: MemberAgents;
 }
 
 /**
  * Members and Remove a member (console.md): who is in the organization, how to offboard someone without losing
  * their work (one handoff accepted at once by the successor), and how to merge an import placeholder into a member.
+ * The console does not invite people in v1: under the list, admins get the commands that do it from a terminal.
  */
 @Component({
   selector: 'bt-members-page',
-  imports: [Avatar, Banner, Icon, PageHeader, ReasonDialog, RouterLink, Rows, Skeleton],
+  imports: [Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, Skeleton],
   templateUrl: './members.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/members.css',
 })
 export class MembersPage {
+  /** ?placeholder=<member>: the import placeholder the inbox asks an admin to merge; its row opens selected. */
+  readonly placeholder = input<string | undefined>(undefined);
+  private readonly injector = inject(Injector);
+  private focusedPlaceholder: string | null = null;
+  protected readonly orgTrail = computed<Trail>(() => [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, icon: 'building-2'}]);
   private readonly api = inject(BatonApi);
   protected readonly session = inject(ConsoleSession);
   private readonly projects = inject(Projects);
@@ -92,6 +99,13 @@ export class MembersPage {
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'your organization');
   protected readonly admin = computed(() => this.session.isAdmin());
+  /** Admins and auditors list every member's devices and agents; anyone else is given only her own (D703). */
+  private readonly overseer = computed(() => this.session.isAdmin() || this.session.isAuditor());
+  /**
+   * Whether the reader may not see this person's devices and agents: their two cells stay empty, never "No agent" or
+   * "none", which would say something false, and a phone leaves them out rather than show a label with no value.
+   */
+  protected readonly unseen = (member: Member) => !this.overseer() && member.id !== this.readerId();
   /** People in name order: everyone active, and for admins also those removed. */
   protected readonly people = computed(() =>
     (this.members() ?? [])
@@ -103,7 +117,7 @@ export class MembersPage {
   protected readonly context = computed(() => {
     if (this.failure() && !this.members()) return 'baton could not load the members';
     if (!this.members()) return 'Loading the members…';
-    return membersContext(this.organization(), this.members() ?? [], this.admin());
+    return membersContext(this.organization(), this.members() ?? []);
   });
   protected readonly successors = computed(() =>
     (this.members() ?? []).filter((member) => member.kind === 'person' && member.status === 'active' && member.id !== this.removing()?.id),
@@ -124,15 +138,23 @@ export class MembersPage {
   protected readonly provider = computed(() => this.session.meta()?.auth.identity_provider_name ?? null);
   protected readonly role = roleWord;
   protected readonly capitalize = capitalize;
-  protected readonly teamWords = (member: Member) => teamsOf(member, this.teams());
   protected readonly placeholderLine = (member: Member) => placeholderLine(member, this.zone);
   protected readonly placeholderName = (member: Member) => member.placeholder_identity ?? member.display_name;
   protected readonly removingFirst = computed(() => firstName(this.removing()?.display_name ?? 'the member'));
   /** The first team that lists the member: their row opens it, where their sheet and team changes are. */
-  protected readonly teamOf = (member: Member) => this.teams().find((team) => !team.archived && team.members?.some((one) => one.member.id === member.id))?.id ?? null;
+  /** Each team of a member, linked to its page from the Teams column. */
+  protected readonly teamLinks = (member: Member) => memberTeams(member, this.teams());
+  /** Empty until the counts are read, and for a person whose devices and agents the reader may not see. */
   protected readonly devicesOf = (member: Member) => {
     const counts = this.counts().get(member.id);
-    return devicesAndAgents(counts ? counts.devices : null, counts?.agents ?? {agents: 0, cloud: 0});
+    return counts ? devicesAndAgents(counts.devices, counts.agents.count) : '';
+  };
+  /** The person's agents by name, for the cell's tooltip and accessible name: "Claude Code on lea-mbp, Claude Cowork". */
+  protected readonly agentNamesOf = (member: Member) => this.counts().get(member.id)?.agents.names.join(', ') ?? '';
+  /** Working now: the agents with a live session, active or idle; never the sessions (R46.9). Empty as devicesOf is. */
+  protected readonly workingOf = (member: Member) => {
+    const counts = this.counts().get(member.id);
+    return counts ? workingWords(counts.agents.working) : '';
   };
   /** "Jan 6" when the person is away now, from their availability. */
   protected readonly awayUntil = (member: Member) => {
@@ -154,6 +176,24 @@ export class MembersPage {
 
   constructor() {
     void this.load();
+    effect(() => {
+      // The inbox's link to a placeholder: once its row is listed, bring it into view and focus its Merge… (once).
+      const id = this.placeholder();
+      const listed = this.placeholders().some((one) => one.id === id);
+      if (!id || !listed || this.focusedPlaceholder === id) return;
+      untracked(() =>
+        afterNextRender(
+          () => {
+            const row = this.host.nativeElement.querySelector<HTMLElement>(`#placeholder-${CSS.escape(id)}`);
+            if (!row) return;
+            this.focusedPlaceholder = id;
+            row.scrollIntoView({block: 'center'});
+            row.querySelector<HTMLButtonElement>('button')?.focus({preventScroll: true});
+          },
+          {injector: this.injector},
+        ),
+      );
+    });
     const subscription = inject(LiveStream)
       .on('member.', 'team.', 'device.', 'session.')
       .subscribe(() => void this.load());
@@ -177,26 +217,25 @@ export class MembersPage {
   }
 
   /**
-   * Machines and agents per member, for the Devices and agents column. Admins see everyone's devices; others see
-   * only their own, so another person's cell counts agents only. Agents come from the sessions they ran.
+   * Machines and agents per member, for the Devices and agents and Working now columns (R46.9, AC-435). Admins and
+   * auditors are given everyone's devices and agents; anyone else only her own (D703), so only her own row is counted.
+   * Agents come from listAgents, the same agents My agents and a team's page count; their sessions say which work now.
    */
   private async loadCounts(members: readonly Member[]): Promise<void> {
-    const admin = this.admin();
-    const [devices, sessions] = await Promise.all([
-      firstValueFrom(this.api.get('/v1/devices', {query: {member: admin ? undefined : 'me', limit: 500}})).then((page) => page.items).catch(() => null),
+    const overseer = this.overseer();
+    const reader = this.readerId();
+    const [devices, sessions, agents] = await Promise.all([
+      // listDevices takes a member id only, never "me" (D702); left out, an overseer is given everyone's.
+      firstValueFrom(this.api.get('/v1/devices', {query: {member: overseer ? undefined : (reader ?? undefined), limit: 500}})).then((page) => page.items).catch(() => null),
       firstValueFrom(this.api.get('/v1/sessions', {query: {limit: 500}})).then((page) => page.items).catch(() => [] as Session[]),
+      firstValueFrom(this.api.get('/v1/agents', {query: {limit: 500}})).then((page) => page.items).catch(() => null),
     ]);
     const counts = new Map<string, Counts>();
     for (const member of members) {
-      const agents = new Map<string, boolean>();
-      for (const session of sessions) {
-        if (session.member?.id !== member.id || !session.agent) continue;
-        agents.set(session.agent.id, (agents.get(session.agent.id) ?? true) && session.device.kind === 'cloud');
-      }
-      const known = devices !== null && (admin || member.id === this.readerId());
+      if (!overseer && member.id !== reader) continue;
       counts.set(member.id, {
-        devices: known ? devices.filter((device) => device.member?.id === member.id && device.status === 'active' && device.kind === 'local').length : null,
-        agents: {agents: agents.size, cloud: [...agents.values()].filter(Boolean).length},
+        devices: devices ? devices.filter((device) => device.member?.id === member.id && device.status === 'active' && device.kind === 'local').length : null,
+        agents: memberAgents(member.id, agents, sessions),
       });
     }
     this.counts.set(counts);
@@ -216,11 +255,6 @@ export class MembersPage {
         }),
     );
     this.records.set(found);
-  }
-
-  /** Invitations go out from the identity provider in v1; the button says so (R16.6). */
-  protected invite(): void {
-    this.toasts.show('Invitations go out from your identity provider; baton adds a member at their first sign-in.');
   }
 
   private menuInvoker: HTMLElement | null = null;
@@ -295,7 +329,8 @@ export class MembersPage {
       member,
       successor,
       liveSessions: sessions.filter((session) => session.state !== 'ended').length,
-      devices: devices.length,
+      // A chat connector is not a device (R46.9): its tokens stop with the others, and only machines are counted.
+      devices: devices.filter((device) => device.kind !== 'connector').length,
       tokens: tokens.filter((token) => token.device && deviceIds.has(token.device) && !token.revoked_at).length,
       claims,
       openItems: items.length,

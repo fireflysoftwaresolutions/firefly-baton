@@ -37,6 +37,10 @@ button.claim:hover .meta {
   max-width: 100%;
   border: 1px solid transparent;
 }
+/* A claim named in plain words (a document, a section, a question) reads in the body face; only keys keep the code face. */
+.baton.words {
+  font-family: var(--font-sans);
+}
 .dense .baton {
   height: 20px;
 }

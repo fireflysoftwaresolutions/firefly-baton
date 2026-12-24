@@ -1,6 +1,7 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {Icon} from './icon';
+import {ICON_TABLE, type IconTable} from './icon-table';
 import {ICONS, IconName} from '../../brand/icons';
 
 @Component({
@@ -46,6 +47,12 @@ describe('Icon', () => {
       ['12', '12', '8', '12'],
       ['12', '12.01', '16', '16'],
     ]);
+  });
+
+  it('refuses to draw an empty square when a screen draws an icon before the icon table is registered', () => {
+    TestBed.configureTestingModule({providers: [{provide: ICON_TABLE, useValue: signal<IconTable | null>(null)}]});
+    const fixture = TestBed.createComponent(Host);
+    expect(() => fixture.detectChanges()).toThrow('bt-icon lock drew before the icon table was registered');
   });
 
   it('gives every shape of every icon the attributes that place it', () => {

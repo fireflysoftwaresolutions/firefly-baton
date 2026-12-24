@@ -40,7 +40,7 @@ export const test = base.extend<ConsoleFixtures>({
 export {expect};
 
 /** Signs in through the BFF's /auth/login and lands on `path`. */
-export async function signIn(page: Page, path = '/board'): Promise<void> {
+export async function signIn(page: Page, path = '/inbox'): Promise<void> {
   await page.goto(`/auth/login?return_to=${encodeURIComponent(path)}`);
   await page.waitForURL((url) => url.pathname === path.split('?')[0]);
 }

@@ -7,9 +7,9 @@ const lock: WorkItem['lock'] = {claim: 'clm_lock', holder: {id: 'mbr_ana', displ
 const time = (extra: Partial<AccountingTime>): AccountingTime => ({scope: {kind: 'item', id: 'T-1'}, from: '2026-12-01T00:00:00Z', to: '2026-12-21T00:00:00Z', ...extra});
 
 describe('item model', () => {
-  it('says who holds the lock, on which branch, how it renews and when it lapses', () => {
-    expect(lockLine({lock}, 'mbr_lea', now, zone)).toBe('Locked by Ana Ruiz on feat/refunds. It renews while Ana works on it and lapses at 18:02 if no session works there.');
-    expect(lockLine({lock}, 'mbr_ana', now, zone)).toBe('You hold the lock on feat/refunds. It renews while you work on it and lapses at 18:02 if no session works there.');
+  it('says who holds the lock, on which branch, and when it lapses unless they keep working, in one short line', () => {
+    expect(lockLine({lock}, 'mbr_lea', now, zone)).toBe('Locked by Ana Ruiz on feat/refunds; it lapses at 18:02 unless Ana keeps working');
+    expect(lockLine({lock}, 'mbr_ana', now, zone)).toBe('You hold the lock on feat/refunds; it lapses at 18:02 unless you keep working');
     expect(lockLine({lock: null}, 'mbr_ana', now, zone)).toBeNull();
   });
 

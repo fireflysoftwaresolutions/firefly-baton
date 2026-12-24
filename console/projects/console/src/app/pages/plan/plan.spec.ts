@@ -1,7 +1,7 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
+import {page} from 'vitest/browser';
 import type {AssigneeRef, Plan, PlanWork, Request, WorkUnit} from 'baton-ui';
-import {Toasts} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {Projects} from '../../core/projects';
@@ -12,6 +12,7 @@ const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
 const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
 const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
 const raj = {id: 'mbr_raj', display_name: 'Raj Mehta'};
+const tom = {id: 'mbr_tom', display_name: 'Tom Nguyen'};
 const person = (member: {id: string; display_name: string}, away: string | null = null): AssigneeRef => ({kind: 'person', member, team: null, agent: null, away_until: away});
 const claude: AssigneeRef = {kind: 'agent', member: ana, team: null, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}};
 const payments: AssigneeRef = {kind: 'team', member: null, team: {id: 'team_payments', name: 'Payments'}, agent: null};
@@ -107,8 +108,10 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: str
         continue;
       }
       if (url === '/v1/plans/P-launch') request.flush(plan);
+      else if (url === '/v1/board') request.flush(board());
+      else if (url === '/v1/projects/prj_eu/grants') request.flush([{member: tom, role: 'contributor'}, {member: ben, role: 'contributor'}]);
       else if (url === '/v1/plans/P-launch/work') request.flush(work());
-      else if (url === '/v1/runs/run_bench') request.flush({id: 'run_bench', item: 'RS-bench', steps: [{id: 'stp_7', number: 7, name: 'Draft the summary', state: 'pending'}]});
+      else if (url === '/v1/runs/run_bench') request.flush({id: 'run_bench', item: 'RS-bench', steps: [{id: 'stp_7', number: 7, name: 'Draft the summary', state: 'pending', needs: [{type: 'check', detail: 'A passed fact check of every finding, 1 of 3 passed'}, {type: 'input', detail: 'The scope is written in the item'}]}]});
       else if (url === '/v1/requests') request.flush({items: request.request.params.get('direction') === 'received' && reader === 'lea' ? [takeRequest] : [], next_cursor: null});
       else if (url === '/v1/plans/P-launch/distribution' && request.request.params.get('by') === 'hand') request.flush({...preview(), units: work().units.map((one) => ({unit: one, current: one.responsible, proposed: null, why: 'Pick someone', offered: true, candidates}))});
       else if (url === '/v1/plans/P-launch/distribution') request.flush(preview());
@@ -120,6 +123,17 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: str
     await fixture.whenStable();
     await new Promise((resolve) => setTimeout(resolve));
   }
+}
+
+/** The project's board by person, as the Work page reads it: the lanes Give to… takes people's open work from. */
+function board() {
+  const lane = (key: string, kind: 'person' | 'team', holder: AssigneeRef, load: {open: number; capacity: number} | null, open = 0) => ({key, kind, holder, load, cells: [{column: 'todo', cards: Array.from({length: open}, (_, index) => ({id: `T-${key}-${index}`, state: 'ready'}))}]});
+  return {
+    project: 'prj_eu',
+    by: 'person',
+    columns: [],
+    lanes: [lane('person:mbr_lea', 'person', person(lea), {open: 4, capacity: 5}), lane('person:mbr_raj', 'person', person(raj, '2027-01-06'), {open: 1, capacity: 5}), lane('team:team_payments', 'team', payments, null, 1)],
+  };
 }
 
 function preview() {
@@ -159,6 +173,18 @@ async function render(reader: 'lea' | 'ben' = 'lea', fake: Fake = {writes: [], d
 }
 
 describe('PlanPage, Who does what', () => {
+  it('keeps an agent’s holder on one line with its Give to…, the name cut and whole on hover', async () => {
+    const {row} = await render('lea');
+    const cell = row('EU fee benchmarks').querySelector('[data-label="Responsible"]') as HTMLElement;
+    const holder = cell.querySelector('.holder') as HTMLElement;
+    const name = holder.querySelector('.trunc') as HTMLElement;
+    const give = holder.querySelector('button[aria-label="Give EU fee benchmarks to…"]') as HTMLElement;
+    expect(getComputedStyle(holder).flexWrap).toBe('nowrap');
+    expect(Math.abs(give.getBoundingClientRect().top + give.getBoundingClientRect().height / 2 - (name.getBoundingClientRect().top + name.getBoundingClientRect().height / 2))).toBeLessThan(2);
+    expect(name.getAttribute('data-tip')).toBe('Ana Ruiz · Claude');
+  });
+
+
   it('shows the owner who does what, with each step under its item and the reader’s action per unit', async () => {
     const {element, rows, row} = await render('lea');
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15');
@@ -166,8 +192,10 @@ describe('PlanPage, Who does what', () => {
     expect(element.querySelector('.tabs .count')?.getAttribute('aria-label')).toBe('2 with nobody');
     expect(rows().map((one) => one.classList.contains('step'))).toEqual([false, true, false, false, false, false]);
     expect(visibleText(row('Draft the summary').querySelector('.n') as HTMLElement)).toBe('7');
-    expect(visibleText(row('Draft the summary').querySelector('.pick-btn') as HTMLElement)).toBe('Assign…');
-    expect(visibleText(row('Source review').querySelector('[data-label="Responsible"]') as HTMLElement)).toContain('Ana asks');
+    // One way to give work everywhere: the board's Give to…, named for its work, and no picker on the plan's rows.
+    expect(row('Draft the summary').querySelector('button[aria-label="Give Draft the summary to…"]')).not.toBeNull();
+    expect(element.querySelector('.units bt-assignee-picker')).toBeNull();
+    expect(visibleText(row('Source review').querySelector('[data-label="Responsible"]') as HTMLElement)).toContain('Ana asks to take');
     expect(visibleText(row('EU fee benchmarks').querySelector('[data-label="Responsible"] .trunc') as HTMLElement)).toBe('Ana Ruiz · Claude');
     await expectNoAxeViolations(element);
   });
@@ -178,15 +206,172 @@ describe('PlanPage, Who does what', () => {
     expect(people).toEqual(['Ana Ruiz 4 of 5', 'Ben Okafor 3 of 5', 'Raj Mehta Away until Jan 6']);
   });
 
-  it('puts the take requests the owner decides first, and accepts one', async () => {
-    const {element, fake, again} = await render('lea');
-    const card = element.querySelector('.queue .card') as HTMLElement;
-    expect(visibleText(card.querySelector('h3') as HTMLElement)).toBe('Ana asks to take Source review for FR fees');
-    expect(visibleText(card.querySelector('.meta') as HTMLElement)).toBe('Today at 10:12; Ana has 4 of 5 open');
-    (card.querySelector('footer .btn') as HTMLButtonElement).click();
+  it('shows a request to take on its row, answered in the Inbox, with no take request cards on the plan (D250)', async () => {
+    const {element, row} = await render('lea');
+    expect(element.querySelector('.queue')).toBeNull();
+    const asked = row('Source review for FR fees');
+    expect([...asked.querySelectorAll('bt-state-chip')].map((chip) => visibleText(chip as HTMLElement))).toContain('Ana asks to take');
+    const answer = asked.querySelector('a[href="/inbox"]') as HTMLAnchorElement;
+    expect(visibleText(answer)).toBe('Answer in your inbox');
+  });
+
+  it('wraps a request’s link under the responsible’s values on a phone, not under the column’s caption', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {row} = await render('lea');
+      const cell = row('Source review for FR fees').querySelector('[data-label="Responsible"]') as HTMLElement;
+      const first = cell.querySelector('.nobody') as HTMLElement;
+      const link = cell.querySelector('a[href="/inbox"]') as HTMLElement;
+      expect(link.getBoundingClientRect().top).toBeGreaterThan(first.getBoundingClientRect().bottom);
+      expect(Math.round(link.getBoundingClientRect().left)).toBe(Math.round(first.getBoundingClientRect().left));
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    it(`starts a text action on its own line at the Responsible column’s edge at ${width} px, with a touch area past its box`, async () => {
+      await page.viewport(width, height);
+      try {
+        const {rows} = await render('lea');
+        let actions = 0;
+        for (const one of rows()) {
+          const responsible = one.querySelector('[data-label="Responsible"]') as HTMLElement | null;
+          if (!responsible) continue;
+          const edge = Math.round((responsible.querySelector('.holder') as HTMLElement).getBoundingClientRect().left);
+          for (const action of responsible.querySelectorAll<HTMLElement>('.values > .btn:not(.icon)')) {
+            action.scrollIntoView({block: 'center'});
+            const text = document.createTreeWalker(action, NodeFilter.SHOW_TEXT).nextNode()!;
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const label = range.getBoundingClientRect();
+            // Only an action that starts a line: none of its cell's values sits before it on that line.
+            const box = action.getBoundingClientRect();
+            const before = [...action.parentElement!.children].slice(0, [...action.parentElement!.children].indexOf(action));
+            if (before.some((one) => Math.abs(one.getBoundingClientRect().top - box.top) < box.height / 2)) continue;
+            // Its label starts where the avatars and the chips start, give or take its 1 px border.
+            expect(Math.round(label.left) - edge, action.textContent?.trim()).toBeLessThanOrEqual(1);
+            // A touch a few pixels above or below its box still lands on it.
+            const above = document.elementFromPoint(label.left + label.width / 2, box.top - 3);
+            const below = document.elementFromPoint(label.left + label.width / 2, box.bottom + 3);
+            expect(action.contains(above) && action.contains(below), action.textContent?.trim()).toBe(true);
+            actions++;
+          }
+        }
+        expect(actions).toBeGreaterThan(0);
+      } finally {
+        await page.viewport(1440, 900);
+      }
+    });
+  }
+
+  it('lines each caption up with the first line of its values on a phone, where every value line is 24 px', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {fixture, rows} = await render('lea');
+      // The page's width on a 390 px phone, inside its 16 px margins.
+      (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:358px';
+      await fixture.whenStable();
+      const firstLine = (cell: HTMLElement) => cell.getBoundingClientRect().top;
+      let lines = 0;
+      for (const one of rows()) {
+        const title = one.querySelector('.row-link')?.textContent?.trim() ?? '';
+        const responsible = one.querySelector('[data-label="Responsible"]') as HTMLElement | null;
+        if (!responsible) continue;
+        one.scrollIntoView({block: 'center'});
+        const caption = getComputedStyle(responsible, '::before');
+        const holder = (responsible.querySelector('.holder') as HTMLElement).getBoundingClientRect();
+        // The caption takes the first line's box, at the top of the cell, however many lines the values wrap to.
+        // Chromium writes flex-start as flow-start.
+        expect(['flex-start', 'flow-start', 'start'], title).toContain(caption.alignSelf);
+        expect(parseFloat(caption.height), title).toBe(24);
+        expect(holder.height, title).toBe(24);
+        expect(Math.round(holder.top), title).toBe(Math.round(firstLine(responsible)));
+        // Its buttons and link keep a 24 px box, and a touch still lands on them a few pixels past it.
+        for (const control of responsible.querySelectorAll<HTMLElement>('.values > .btn, .holder > .btn')) {
+          control.scrollIntoView({block: 'center'});
+          const box = control.getBoundingClientRect();
+          expect(box.height, `${title}: ${control.textContent?.trim() || control.getAttribute('aria-label')}`).toBe(24);
+          const above = document.elementFromPoint(box.left + box.width / 2, box.top - 3);
+          const below = document.elementFromPoint(box.left + box.width / 2, box.bottom + 3);
+          expect(control.contains(above) && control.contains(below), `${title}: ${control.textContent?.trim() || control.getAttribute('aria-label')}`).toBe(true);
+          lines++;
+        }
+        // A one-line value centers on its caption's line: Accountable reads beside its caption.
+        const accountable = one.querySelector('[data-label="Accountable"]') as HTMLElement;
+        const name = (accountable.querySelector('.trunc') as HTMLElement).getBoundingClientRect();
+        expect(Math.round(name.top + name.height / 2), title).toBe(Math.round(firstLine(accountable) + 12));
+      }
+      expect(lines).toBeGreaterThan(3);
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('gives the work’s names the room at 1440 px, where Responsible has more than it needs', async () => {
+    const {fixture, rows} = await render('lea');
+    // The page's width at 1440 px, beside the 240 px sidebar and inside the 32 px margins.
+    (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:1136px';
+    await fixture.whenStable();
+    const cut = rows()
+      .map((one) => one.querySelector('.row-link') as HTMLElement)
+      .filter((link) => link.scrollWidth > link.clientWidth)
+      .map((link) => link.textContent?.trim());
+    expect(cut).toEqual([]);
+    const responsible = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.units [data-label="Responsible"] .trunc')] as HTMLElement[];
+    expect(responsible.filter((value) => value.scrollWidth > value.clientWidth).map((value) => value.textContent?.trim())).toEqual([]);
+    // A person with their agent stays on one line beside their mark.
+    for (const values of [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.units [data-label="Responsible"] .values')]) {
+      const mark = values.querySelector('bt-avatar, bt-agent-mark, bt-team-mark');
+      const name = values.querySelector('.trunc');
+      if (mark && name) expect(Math.abs(name.getBoundingClientRect().top - mark.getBoundingClientRect().top), name.textContent ?? '').toBeLessThan(12);
+    }
+    // Every column says what it is: no caption is cut, Accountable included.
+    const captions = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.units .row-head > span')] as HTMLElement[];
+    expect(captions.filter((caption) => caption.scrollWidth > caption.clientWidth).map((caption) => caption.textContent?.trim())).toEqual([]);
+  });
+
+  it('shows a work or step name whole on a phone, on two lines, with its state and More beside the first', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {fixture, row} = await render('lea');
+      // The page's width on a 390 px phone, inside its 16 px margins.
+      (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:358px';
+      await fixture.whenStable();
+      for (const title of ['EU fee benchmarks', 'Draft the summary']) {
+        const one = row(title);
+        const name = one.querySelector('.row-link') as HTMLElement;
+        expect(name.scrollWidth, title).toBeLessThanOrEqual(name.clientWidth);
+        expect(name.scrollHeight, title).toBeLessThanOrEqual(name.clientHeight);
+        // The first line's middle is where the state chip and More have theirs.
+        const firstLine = name.getBoundingClientRect().top + 10;
+        const middle = (element: Element) => {
+          const box = element.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        expect(Math.round(middle(one.querySelector('bt-state-chip')!)), title).toBe(Math.round(firstLine));
+        expect(Math.round(middle(one.querySelector('.cell.end .btn')!)), title).toBe(Math.round(firstLine));
+      }
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('beside an open sheet gives the work the people card’s room, and lays its rows out as on a phone when it is narrow', async () => {
+    const {fixture, element, row, again} = await render('lea');
+    // The page's width beside a sheet at about 1100 px: under 40rem for the work card once the people card goes.
+    (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:600px';
+    (row('EU fee benchmarks').querySelector('.row-link') as HTMLButtonElement).click();
     await again();
-    expect(fake.writes).toEqual([{url: '/v1/requests/req_take:answer', body: {accept: true}}]);
-    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Ana Ruiz is responsible for Source review for FR fees; Ana is told, with the request as the reason.');
+    expect((element.querySelector('.people-load') as HTMLElement).checkVisibility()).toBe(false);
+    expect(getComputedStyle(element.querySelector('.units .row-head') as HTMLElement).display).toBe('none');
+    const one = row('Fee cap tests for DE and NL');
+    const title = one.querySelector('.row-link') as HTMLElement;
+    const responsible = one.querySelector('[data-label="Responsible"]') as HTMLElement;
+    // Title on the first line, Responsible under it with its caption, and nothing cut to a few letters.
+    expect(responsible.getBoundingClientRect().top).toBeGreaterThanOrEqual(title.getBoundingClientRect().bottom - 1);
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+    expect(title.scrollHeight).toBeLessThanOrEqual(title.clientHeight);
   });
 
   it('offers a contributor Ask to take it, Take it on the team’s work and Hand back… on their own, and no Distribute', async () => {
@@ -199,12 +384,103 @@ describe('PlanPage, Who does what', () => {
     expect(row('Fee cap tests').querySelector('.pick-btn')).toBeNull();
   });
 
-  it('assigns nobody’s work at once, without a reason', async () => {
-    const {row, fake, again} = await render('lea');
-    const picker = row('Draft the summary');
-    (picker.querySelectorAll<HTMLButtonElement>('.opt-row')[1]).click();
+  it('offers Give to… on every row the owner may change, whoever holds it, as the board does on every card', async () => {
+    const {row} = await render('lea');
+    for (const title of ['EU fee benchmarks', 'Draft the summary', 'Source review for FR fees', '4 Recommendation', 'Fee elasticity by segment', 'Fee cap tests for DE and NL']) {
+      expect(row(title).querySelector(`button[aria-label="Give ${title} to…"]`), title).not.toBeNull();
+    }
+  });
+
+  it('opens the board’s Give to… dialog from the plan, with the project’s people and teams', async () => {
+    const {element, row, again} = await render('lea');
+    (row('Fee cap tests').querySelector('button[aria-label="Give Fee cap tests for DE and NL to…"]') as HTMLButtonElement).click();
+    await again();
+    const dialog = element.querySelector('bt-give-dialog dialog') as HTMLDialogElement;
+    const choices = [...dialog.querySelectorAll('label')].map((label) => visibleText(label as HTMLElement).replace(/^[A-Z]{2} /, ''));
+    // A contributor with nothing open, the reader marked, and the team with the work in its lane, as on the board.
+    expect(choices.some((one) => one.startsWith('Tom Nguyen') && one.includes('nothing open'))).toBe(true);
+    expect(choices.some((one) => one.startsWith('Lea Park (you)') && one.includes('4 of 5 open'))).toBe(true);
+    expect(choices.some((one) => one.startsWith('Payments team') && one.includes('1 open in its lane'))).toBe(true);
+  });
+
+  it('names the four roles in a unit’s sheet as the item does, in plain words', async () => {
+    const {element, row, again} = await render('lea');
+    (row('Draft the summary').querySelector('.row-link') as HTMLButtonElement).click();
+    await again();
+    const sheet = element.querySelector('bt-sheet') as HTMLElement;
+    expect([...sheet.querySelectorAll('bt-raci .raci > span')].map((chip) => chip.textContent)).toEqual(['Does it', 'Answers for it', 'Asked', 'Told']);
+    expect(visibleText(sheet.querySelector('.raci-note') as HTMLElement)).toBe('Asked hear when it starts; told hear when it changes. Approval follows the item’s type, not these roles.');
+    // Every empty role says Nobody the same way: muted ink, regular weight (DESIGN.md).
+    const nobody = [...sheet.querySelectorAll('.raci-row .who .name')].filter((name) => name.textContent?.trim() === 'Nobody') as HTMLElement[];
+    expect(nobody.length).toBeGreaterThan(1);
+    expect(new Set(nobody.map((name) => `${getComputedStyle(name).color}|${getComputedStyle(name).fontWeight}`)).size).toBe(1);
+    expect(nobody.every((name) => name.classList.contains('muted'))).toBe(true);
+  });
+
+  it('ends every role’s action at the sheet’s inner edge: Give to…, Change… and Add… on one line of ends', async () => {
+    const {element, row, again} = await render('lea');
+    (row('Draft the summary').querySelector('.row-link') as HTMLButtonElement).click();
+    await again();
+    const sheet = element.querySelector('bt-sheet') as HTMLElement;
+    const actions = [...sheet.querySelectorAll('.raci-row > button, .raci-row > bt-assignee-picker > button')] as HTMLButtonElement[];
+    expect(actions.map((button) => visibleText(button))).toEqual(['Give to…', 'Change…', 'Add…', 'Add…']);
+    // Where each visible label ends: its first text, measured, never the button's box.
+    const labelEnd = (button: HTMLButtonElement) => {
+      const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT, {acceptNode: (node) => (node.parentElement?.closest('.vh') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)});
+      const range = document.createRange();
+      range.selectNodeContents(walker.nextNode()!);
+      return Math.round(range.getBoundingClientRect().right);
+    };
+    expect(new Set(actions.map(labelEnd)).size).toBe(1);
+    expect(new Set(actions.map((button) => Math.round(button.getBoundingClientRect().right))).size).toBe(1);
+  });
+
+  it('offers Give to… in the More menu of work someone is doing, as the board does', async () => {
+    const {element, row, again} = await render('lea');
+    (row('EU fee benchmarks').querySelector('button[aria-label^="More for"]') as HTMLButtonElement).click();
+    await again();
+    const menu = element.querySelector('#wdw-menu') as HTMLElement;
+    expect([...menu.querySelectorAll('button')].some((button) => button.textContent?.includes('Give to…'))).toBe(true);
+    expect(menu.querySelector('.menu-note')).toBeNull();
+  });
+
+  it('gives nobody’s work with the board’s Give to… dialog, without a reason', async () => {
+    const {element, row, fake, again} = await render('lea');
+    (row('Draft the summary').querySelector('button[aria-label="Give Draft the summary to…"]') as HTMLButtonElement).click();
+    await again();
+    const dialog = element.querySelector('bt-give-dialog dialog') as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    expect(visibleText(dialog.querySelector('h1') as HTMLElement)).toBe('Give Draft the summary to…');
+    const ben = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find((radio) => radio.value === 'person:mbr_ben')!;
+    ben.click();
+    await again();
+    (dialog.querySelector('button[type="submit"]') as HTMLButtonElement).click();
     await again();
     expect(fake.writes).toEqual([{url: '/v1/runs/run_bench/steps/stp_7:assign', body: {responsible: {member: 'mbr_ben'}, base_version: 3}}]);
+  });
+
+  it('opens a step’s sheet with Give to… for who does it, Can do for its capability, and the run at its step', async () => {
+    const {element, row, again} = await render('lea');
+    (row('Draft the summary').querySelector('.row-link') as HTMLButtonElement).click();
+    await again();
+    const sheet = element.querySelector('bt-sheet') as HTMLElement;
+    const responsible = sheet.querySelector('.raci-row') as HTMLElement;
+    expect(responsible.querySelector('bt-assignee-picker')).toBeNull();
+    expect(visibleText(responsible.querySelector('button') as HTMLElement)).toBe('Give to…');
+    expect([...sheet.querySelectorAll('.facts dt')].map((term) => visibleText(term as HTMLElement))).toContain('Can do');
+    expect([...sheet.querySelectorAll('.facts dt')].map((term) => visibleText(term as HTMLElement))).not.toContain('Needs');
+    const run = [...sheet.querySelectorAll<HTMLAnchorElement>('a')].find((link) => visibleText(link) === 'Open the run at step 7')!;
+    expect(run.getAttribute('href')).toBe('/runs/run_bench?step=7');
+  });
+
+  it('says under Now the first thing a step still needs, to start or to close', async () => {
+    const {element, row, again} = await render('lea');
+    (row('Draft the summary').querySelector('.row-link') as HTMLButtonElement).click();
+    await again();
+    const now = element.querySelector('bt-sheet [aria-labelledby="wdw-now"] .facts') as HTMLElement;
+    const terms = [...now.querySelectorAll('dt')].map((term) => visibleText(term as HTMLElement));
+    expect(terms).toEqual(['State', 'Due', 'Can do', 'To start']);
+    expect(visibleText(now.querySelectorAll('dd')[3] as HTMLElement)).toBe('A passed fact check of every finding, 1 of 3 passed');
   });
 
   it('asks for a reason before handing work back, and sends it', async () => {
@@ -225,16 +501,17 @@ describe('PlanPage, Who does what', () => {
     await again();
     expect(fake.writes).toEqual([{url: '/v1/items/DAT-elast:assign', body: {responsible: null, reason: 'Out of scope for the Jan 15 proposal.', base_version: 3}}]);
   });
-  it('opens the unit’s sheet from its More menu to reassign it', async () => {
+  it('opens Give to… from a step’s More menu, the board’s dialog with the people who may take it', async () => {
     const {element, row, again} = await render('lea');
     (row('Fee cap tests').querySelector('button[aria-label^="More for"]') as HTMLButtonElement).click();
     await again();
     const menu = element.querySelector('#wdw-menu') as HTMLElement;
-    [...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Reassign'))!.click();
+    expect([...menu.querySelectorAll('button')].some((button) => button.textContent?.includes('Reassign'))).toBe(false);
+    [...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Give to…'))!.click();
     await again();
-    const sheet = element.querySelector('bt-sheet dialog') as HTMLDialogElement;
-    expect(sheet.open).toBe(true);
-    expect(visibleText(sheet.querySelector('h2') as HTMLElement)).toBe('Fee cap tests for DE and NL');
+    const dialog = element.querySelector('bt-give-dialog dialog') as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    expect(visibleText(dialog.querySelector('h1') as HTMLElement)).toBe('Give Fee cap tests for DE and NL to…');
   });
 });
 
@@ -258,6 +535,26 @@ describe('PlanPage, Distribute', () => {
     expect(visibleText(dialog.querySelector('.left-alone summary') as HTMLElement)).toBe('1 unit stays as they are');
     expect(visibleText(dialog.querySelector('label[for="dd-reason"]') as HTMLElement)).toBe('Why, shown to the 2 people it changes');
     expect(visibleText(dialog.querySelector('button[type="submit"]') as HTMLElement)).toBe('Apply to 2 units');
+  });
+
+  it('lines each caption up with the control beside it on a phone, where a control is 44 px tall', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {dialog} = await openDistribute({writes: [], distribution: 'fresh'});
+      const cells = [...dialog.querySelectorAll<HTMLElement>('.preview .row-item [data-label="After"]')];
+      expect(cells.length).toBe(2);
+      for (const cell of cells) {
+        const button = cell.querySelector('.pick-btn') as HTMLElement;
+        expect(button.getBoundingClientRect().height).toBe(44);
+        const caption = getComputedStyle(cell, '::before');
+        // The caption's box starts at the cell's top: its middle is the middle of the control's line.
+        const captionMiddle = cell.getBoundingClientRect().top + parseFloat(caption.height) / 2;
+        const box = button.getBoundingClientRect();
+        expect(Math.round(captionMiddle), visibleText(button)).toBe(Math.round(box.top + box.height / 2));
+      }
+    } finally {
+      await page.viewport(1440, 900);
+    }
   });
 
   it('keeps the dialog open with the fresh preview and what changed when the preview went stale', async () => {

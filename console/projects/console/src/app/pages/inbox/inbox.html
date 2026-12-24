@@ -1,4 +1,4 @@
-<bt-page-head heading="Inbox" [answer]="answer()" [busy]="!items() && !failure()" />
+<bt-page-head heading="Inbox" [trail]="trail" [answer]="answer()" [busy]="!items() && !failure()" />
 
 <nav class="tabs" aria-label="Inbox views">
   <a routerLink="/inbox" [attr.aria-current]="current() === 'to-you' ? 'page' : null">To you@if (sorted().waiting.length) {<span class="count">{{ sorted().waiting.length }}</span>}</a>
@@ -34,10 +34,10 @@
         @if (sorted().waiting.length || sorted().information.length) {
           @if (sorted().waiting.length) {
             <section class="card list inbox-list region" aria-labelledby="wait-t">
-              <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">From every project, the newest on top</p></div></header>
+              <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">{{ serverOrder() ? 'From every project: who waits on you now, then what ends first' : 'From every project, the newest on top' }}</p></div></header>
               <div class="row-list lined">
                 @for (row of sorted().waiting; track row.item.id) {
-                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [due]="row.facts.due" [dueWord]="row.facts.dueWord" [label]="row.facts.label" />
+                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [due]="row.facts.due" [dueWord]="row.facts.dueWord" [label]="row.facts.label" [line]="row.facts.line" [project]="projectName(row.item)" />
                 }
               </div>
             </section>
@@ -47,7 +47,7 @@
               <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to do; they leave once read</p></div></header>
               <div class="row-list lined">
                 @for (row of sorted().information; track row.item.id) {
-                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [label]="row.facts.label" />
+                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [label]="row.facts.label" [line]="row.facts.line" [project]="projectName(row.item)" />
                 }
               </div>
             </section>
@@ -91,7 +91,7 @@
               <header><div class="t"><h2 class="title" id="done-t">Done</h2></div></header>
               <div class="row-list lined">
                 @for (item of done; track item.id) {
-                  <bt-inbox-item class="is-read" [item]="item" [href]="href(item.id)" [current]="item.id === id()" />
+                  <bt-inbox-item class="is-read" [item]="item" [href]="href(item.id)" [current]="item.id === id()" [project]="projectName(item)" />
                 }
               </div>
             </section>

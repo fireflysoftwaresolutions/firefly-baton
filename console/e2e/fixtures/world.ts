@@ -2,8 +2,10 @@
 // one moment, 2026-12-21 10:42:05 in Madrid. Test data only; it never ships in a build. Every record is typed by
 // the generated contract types, so a contract change that breaks a fixture fails the type check.
 import type {
+  AgentRef,
   Claim,
   Decision,
+  DeviceRef,
   Handoff,
   HolderSummary,
   InboxItem,
@@ -17,6 +19,8 @@ import type {
   Project,
   Request,
   Session,
+  WhoReport,
+  SignInProviderRef,
   Team,
 } from '../../projects/baton-ui/src/lib/api/index.ts';
 
@@ -35,6 +39,7 @@ export const organization: Organization = {
   stale_end_minutes: 60,
   idle_after_minutes: 15,
   surfaces: {claude_connectors: true, chatgpt_app: false, api_tokens: true},
+  surface_contact: {setting: 'nobody', text: null},
   version: 3,
 };
 
@@ -95,7 +100,7 @@ export const teams: Team[] = [
     archived: false,
     version: 1,
     members: [
-      {member: ref('cara'), role: 'member'},
+      {member: ref('cara'), role: 'lead'},
       {member: ref('raj'), role: 'member'},
     ],
   },
@@ -145,14 +150,89 @@ export function projects(reader: Person): Project[] {
   ];
 }
 
-const device = (name: string, kind: 'local' | 'cloud' | 'connector' = 'local', platform = 'macOS 15') => ({id: `dev_${name.replace(/\W/g, '_')}`, name, kind, platform});
-const agent = (host: string, label: string) => ({id: `agt_${host}_${label.replace(/\W/g, '')}`, host_kind: host, label});
+/**
+ * The machines and chat connectors agents run on, one per person and place; their ids match worlds/devices.ts. Lea's
+ * lea-studio and Ana's ana-studio have run only their own CLI, so no agent runs on them (R46.9).
+ */
+export const DEVICES = {
+  'lea-mbp': {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local', platform: 'macOS 15'},
+  'lea-claude': {id: 'dev_claude_lea', name: 'Claude', kind: 'connector', platform: 'claude.ai'},
+  'ana-mbp': {id: 'dev_ana_mbp', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'},
+  'ana-claude': {id: 'dev_claude_ana', name: 'Claude', kind: 'connector', platform: 'claude.ai'},
+  'ben-xps': {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'Windows 11'},
+  'ben-claude': {id: 'dev_claude_ben', name: 'Claude', kind: 'connector', platform: 'Claude Desktop'},
+  'cara-web': {id: 'dev_cara_web', name: 'cara-web', kind: 'cloud', platform: 'Linux'},
+} satisfies Record<string, DeviceRef>;
+
+/** An agent is one host acting for one person on one device or connector (R46.9, D528): its id says all three. */
+const agentOn = (person: Person, host: string, device: DeviceRef, label: string) => ({
+  id: `agt_${person}_${host}_${device.id!.replace(/^dev_/, '')}`,
+  member: ref(person),
+  host_kind: host,
+  label,
+  device,
+});
+
+/**
+ * Every agent of the fixture, named by its own label on every screen: Lea's chat agent is "Claude Cowork" in claude.ai
+ * and in Cowork alike; Ana's chat agent is labelled only "Claude", so screens name it "Claude in claude.ai" (D284).
+ */
+export const AGENTS = {
+  'lea-cowork': agentOn('lea', 'claude', DEVICES['lea-claude'], 'Claude Cowork'),
+  'lea-code': agentOn('lea', 'claude_code', DEVICES['lea-mbp'], 'Claude Code'),
+  'ana-claude': agentOn('ana', 'claude', DEVICES['ana-claude'], 'Claude'),
+  'ana-code': agentOn('ana', 'claude_code', DEVICES['ana-mbp'], 'Claude Code'),
+  'ana-codex': agentOn('ana', 'codex', DEVICES['ana-mbp'], 'Codex'),
+  'ben-codex': agentOn('ben', 'codex', DEVICES['ben-xps'], 'Codex'),
+  'ben-cowork': agentOn('ben', 'claude', DEVICES['ben-claude'], 'Claude Cowork'),
+  'cara-code': agentOn('cara', 'claude_code', DEVICES['cara-web'], 'Claude Code'),
+} satisfies Record<string, AgentRef & {member: AgentRef['member']; device: DeviceRef}>;
+export type AgentKey = keyof typeof AGENTS;
+
+/** An agent as a record names it: its id, host and own label, with its device or connector. */
+export const agentRef = (key: AgentKey): AgentRef => {
+  const agent = AGENTS[key];
+  return {id: agent.id, host_kind: agent.host_kind, label: agent.label, device: agent.device};
+};
+
+/** The steps live sessions run through a lane, with their run and its number of steps (R16.24, D547). */
+export const RUNNING_STEPS: Record<string, NonNullable<WhoRow['run_step']>> = {
+  stp_01jfb0q4z6x8n2m4k6h8g0s006: {run: {id: 'run_01jfb0q4z6x8n2m4k6h8g0f2b1', goal: {text: 'EU fee benchmarks', author: ref('lea')}}, id: 'stp_01jfb0q4z6x8n2m4k6h8g0s006', number: 6, name: 'Fact check', of: 8, more: 0},
+  stp_ses_ana_cc_3: {run: {id: 'run_ses_ana_cc', goal: {text: 'Refunds split', author: ref('ana')}}, id: 'stp_ses_ana_cc_3', number: 3, name: 'Write tests', of: 5, more: 0},
+  stp_ses_lea_cc_2: {run: {id: 'run_ses_lea_cc', goal: {text: 'Ledger export paging', author: ref('lea')}}, id: 'stp_ses_lea_cc_2', number: 2, name: 'Page the ledger export', of: 4, more: 0},
+};
+type WhoRow = WhoReport['sessions'][number];
+
+/**
+ * The step a session runs, as the who report names it (R16.24): a running step of its own project's run that one of its
+ * lanes runs, the lowest-numbered when it runs more than one; null otherwise. Owning the run never names a step.
+ */
+export function runStepOf(session: Session): WhoRow['run_step'] {
+  const steps = (session.lanes ?? [])
+    .filter((lane) => !lane.ended_at && lane.step)
+    .map((lane) => RUNNING_STEPS[lane.step!])
+    .filter((step): step is NonNullable<WhoRow['run_step']> => !!step)
+    .sort((a, b) => a.number - b.number);
+  return steps.length ? {...steps[0], more: steps.length - 1} : null;
+}
+
+/**
+ * The deprecated step words as the server fills them until D587: "6. Fact check", the running step of the run the
+ * session owns, whoever runs it. Ana's chat owns EU fee benchmarks, so its row gets the words of the step that Ben's
+ * Claude Cowork runs, with run_step null: a client reads them only from a server that sends no run_step at all.
+ */
+export function ownedRunStepWords(session: Session): string | null {
+  const running = Object.values(RUNNING_STEPS)
+    .filter((step) => step.run.id === session.run?.id)
+    .sort((a, b) => a.number - b.number)[0];
+  return running ? `${running.number}. ${running.name}` : null;
+}
 
 interface SessionSeed {
   id: string;
   who: Person;
-  host: 'claude_code' | 'codex' | 'claude';
-  device: ReturnType<typeof device>;
+  /** Which of the person's agents runs it: one host on one device or connector. */
+  agent: AgentKey;
   project: Project;
   state: Session['state'];
   branch: string | null;
@@ -166,8 +246,10 @@ interface SessionSeed {
   hooks?: Session['hooks_state'];
   cap?: Session['enforcement_cap'];
   leaseMinutes?: number;
-  /** The agent's own name when it is not the host's ("Claude Cowork"). */
-  label?: string;
+  /** The run steps its lanes run (stp_ ids of RUNNING_STEPS). */
+  lanes?: string[];
+  /** The chat app a chat session runs in: one chat agent works in claude.ai and in Cowork alike (AC-434). */
+  app?: 'claude.ai' | 'Claude Cowork';
   /** The work item its activity is on. */
   item?: string;
   /** Where it works: a source and a part of it. */
@@ -175,18 +257,19 @@ interface SessionSeed {
 }
 
 function sessionOf(seed: SessionSeed, claims: number): Session {
-  const host = seed.label ?? {claude_code: 'Claude Code', codex: 'Codex', claude: 'Claude'}[seed.host];
+  const agent = AGENTS[seed.agent];
+  const chat = agent.device.kind === 'connector';
   return {
     id: seed.id,
     member: ref(seed.who),
-    agent: agent(seed.host, host),
-    device: seed.device,
+    agent: agentRef(seed.agent),
+    device: agent.device,
     project: {id: seed.project.id, key: seed.project.key},
-    host_kind: seed.host,
-    hooks_state: seed.hooks ?? (seed.host === 'claude' ? 'none' : 'active'),
-    liveness: seed.liveness ?? (seed.host === 'claude' ? 'calls' : 'heartbeat'),
+    host_kind: agent.host_kind,
+    hooks_state: seed.hooks ?? (chat ? 'none' : 'active'),
+    liveness: seed.liveness ?? (chat ? 'calls' : 'heartbeat'),
     enforcement_cap: seed.cap ?? 'none',
-    trust: seed.trust ?? (seed.host === 'claude' ? 'mcp_connector' : 'device_hook'),
+    trust: seed.trust ?? (chat ? 'mcp_connector' : 'device_hook'),
     branch: seed.branch,
     state: seed.state,
     started_at: at(-seed.startedMinutesAgo),
@@ -197,13 +280,58 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
       ? {id: `act_${seed.id}`, session: seed.id, item: seed.item ?? 'T-ihu5cyodam75', title: seed.activity, state: 'running', started_at: at(-44)}
       : null,
     latest_status: seed.status ? {id: `stb_${seed.id}`, session: seed.id, project: seed.project.id, text: {text: seed.status, author: ref(seed.who)}, posted_at: at(-11)} : null,
-    run: seed.run ? {id: `run_${seed.id}`, headline: seed.run} : null,
+    // The run the session owns: Ana's chat session owns EU fee benchmarks (worlds/runs.ts), so Live opens that run.
+    run: seed.run ? {id: seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, headline: seed.run} : null,
     ended_at: seed.state === 'ended' ? at(-seed.startedMinutesAgo + 30) : null,
     end_reason: seed.state === 'ended' ? 'closed' : null,
-    lanes: [],
+    lanes: (seed.lanes ?? []).map((step, index) => ({id: `lan_${seed.id}_${index + 1}`, label: RUNNING_STEPS[step]?.name ?? 'a lane', agent_type: null, step, scope_patterns: [], started_at: at(-30), ended_at: null, outcome: null})),
     claims_held: claims,
     place: seed.place ?? null,
+    ...(seed.app ? {host_detected: seed.app} : {}),
   };
+}
+
+/**
+ * The person herself, never an agent (host_kind direct, ADR 0017 decision 4, D726), as the server records her: the
+ * reader's console sign-in, live and holding nothing, which the server starts at every sign-in (its direct record
+ * carries no device); and Lea in a terminal on lea-mbp outside any agent, holding the launch checklist with the baton
+ * CLI. listAgents never answers either record; Live lists only the second, which holds a claim.
+ */
+function directSessions(reader: Person, launch: Project, held: (id: string) => number): Session[] {
+  const direct = {host_kind: 'direct', hooks_state: 'none', liveness: 'calls', enforcement_cap: 'none', branch: null, state: 'active', current_activity: null, latest_status: null, run: null, ended_at: null, end_reason: null, place: null} as const;
+  const signIn = `ses_${reader}_console`;
+  return [
+    {
+      ...direct,
+      id: signIn,
+      member: ref(reader),
+      agent: {id: `agt_${reader}_direct`, host_kind: 'direct', label: '', device: null},
+      device: {id: null, name: 'web console', kind: 'web_console', platform: null},
+      project: null,
+      trust: 'console',
+      started_at: at(-25),
+      last_seen_at: new Date(NOW.getTime() - 5_000).toISOString(),
+      turn_started_at: null,
+      lease_end: seconds(30),
+      lanes: [],
+      claims_held: held(signIn),
+    },
+    {
+      ...direct,
+      id: 'ses_lea_terminal',
+      member: ref('lea'),
+      agent: {id: 'agt_lea_direct_lea_mbp', host_kind: 'direct', label: '', device: DEVICES['lea-mbp']},
+      device: DEVICES['lea-mbp'],
+      project: {id: launch.id, key: launch.key},
+      trust: 'device_cli',
+      started_at: at(-20),
+      last_seen_at: new Date(NOW.getTime() - 60_000).toISOString(),
+      turn_started_at: null,
+      lease_end: seconds(10),
+      lanes: [],
+      claims_held: held('ses_lea_terminal'),
+    },
+  ];
 }
 
 export function holderOf(session: Session, reader: Person): HolderSummary {
@@ -285,13 +413,12 @@ export function buildWorld(reader: Person = 'lea'): World {
     part: part ?? null,
   });
   const seeds: SessionSeed[] = [
-    // EU fee launch: 4 people and 5 agent sessions at 10:42.
+    // EU fee launch at 10:42: 4 people and 6 agents, one session each (AC-430): Lea 1, Ana 2, Ben 2 and Cara 1.
     {
       id: 'ses_lea_cowork',
       who: 'lea',
-      host: 'claude',
-      label: 'Claude Cowork',
-      device: device('Claude Cowork', 'connector', 'claude.ai'),
+      agent: 'lea-cowork',
+      app: 'Claude Cowork',
       project: launch,
       state: 'active',
       branch: null,
@@ -303,16 +430,17 @@ export function buildWorld(reader: Person = 'lea'): World {
       leaseMinutes: 59,
     },
     {
+      // Ana's chat session owns the run; its own activity mentions step 6, which Ben's Claude Cowork runs (R16.24).
       id: 'ses_ana_claude',
       who: 'ana',
-      host: 'claude',
-      device: device('Claude', 'connector', 'claude.ai'),
+      agent: 'ana-claude',
+      app: 'claude.ai',
       project: launch,
       state: 'active',
       branch: null,
       startedMinutesAgo: 70,
       lastSeenSecondsAgo: 1,
-      activity: 'Fact check, step 6 of 8',
+      activity: 'Rechecks DE and FR fees for step 6',
       item: 'RS-ii8vx2k4m9pq',
       run: 'EU fee benchmarks',
       place: place('src_benchmarks', 'corpus', 'EU fee benchmarks'),
@@ -321,8 +449,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {
       id: 'ses_ana_drafts',
       who: 'ana',
-      host: 'claude_code',
-      device: device('ana-mbp'),
+      agent: 'ana-code',
       project: launch,
       state: 'idle',
       branch: null,
@@ -333,8 +460,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {
       id: 'ses_ben_volumes',
       who: 'ben',
-      host: 'codex',
-      device: device('ben-xps', 'local', 'Windows 11'),
+      agent: 'ben-codex',
       project: launch,
       state: 'active',
       branch: null,
@@ -346,10 +472,26 @@ export function buildWorld(reader: Person = 'lea'): World {
       leaseMinutes: 59,
     },
     {
+      // Ben's Claude Cowork runs step 6, which is given to it, through a lane; it holds nothing (R16.20's 7 claims).
+      id: 'ses_ben_factcheck',
+      who: 'ben',
+      agent: 'ben-cowork',
+      app: 'Claude Cowork',
+      project: launch,
+      state: 'active',
+      branch: null,
+      startedMinutesAgo: 36,
+      lastSeenSecondsAgo: 8,
+      activity: 'Fact check',
+      item: 'RS-ii8vx2k4m9pq',
+      lanes: ['stp_01jfb0q4z6x8n2m4k6h8g0s006'],
+      place: place('src_benchmarks', 'corpus', 'EU fee benchmarks'),
+      leaseMinutes: 58,
+    },
+    {
       id: 'ses_cara_caps',
       who: 'cara',
-      host: 'claude_code',
-      device: device('cara-web', 'cloud', 'Linux'),
+      agent: 'cara-code',
       project: launch,
       state: 'stale',
       branch: 'feat/eu-fee-caps',
@@ -361,11 +503,11 @@ export function buildWorld(reader: Person = 'lea'): World {
       leaseMinutes: 1,
     },
     {
+      // The same agent in Fee pricing study: it records an activity on the item, and runs no step of the run (R54.12).
       id: 'ses_ben_cowork',
       who: 'ben',
-      host: 'claude',
-      label: 'Claude Cowork',
-      device: device('Claude Cowork', 'connector', 'claude.ai'),
+      agent: 'ben-cowork',
+      app: 'Claude Cowork',
       project: study,
       state: 'active',
       branch: null,
@@ -373,16 +515,14 @@ export function buildWorld(reader: Person = 'lea'): World {
       lastSeenSecondsAgo: 40,
       activity: 'Fact check',
       item: 'RS-ii8vx2k4m9pq',
-      run: 'EU fee benchmarks',
       status: '**Done:** fact checked 3 findings\n**Check:** ⚠ DE source changed, FR source gone\n**Next:** Ana rechecks DE and FR',
       leaseMinutes: 58,
     },
-    {id: 'ses_lea_study', who: 'lea', host: 'claude', device: device('Claude', 'connector', 'claude.ai'), project: study, state: 'ended', branch: null, startedMinutesAgo: 120, lastSeenSecondsAgo: 5400},
+    {id: 'ses_lea_study', who: 'lea', agent: 'lea-cowork', app: 'Claude Cowork', project: study, state: 'ended', branch: null, startedMinutesAgo: 120, lastSeenSecondsAgo: 5400},
     {
       id: 'ses_ana_cc',
       who: 'ana',
-      host: 'claude_code',
-      device: device('ana-mbp'),
+      agent: 'ana-code',
       project: payments,
       state: 'active',
       branch: 'feat/refunds',
@@ -390,14 +530,14 @@ export function buildWorld(reader: Person = 'lea'): World {
       lastSeenSecondsAgo: 4,
       activity: 'Write tests',
       run: 'Refunds split',
+      lanes: ['stp_ses_ana_cc_3'],
       status: '**Done:** split the refund handler into three services\n**Check:** ✓ 48 tests pass\n**Next:** tests for partial refunds',
     },
-    {id: 'ses_ana_codex', who: 'ana', host: 'codex', device: device('ana-mbp'), project: payments, state: 'idle', branch: 'feat/refunds', startedMinutesAgo: 40, lastSeenSecondsAgo: 20},
+    {id: 'ses_ana_codex', who: 'ana', agent: 'ana-codex', project: payments, state: 'idle', branch: 'feat/refunds', startedMinutesAgo: 40, lastSeenSecondsAgo: 20},
     {
       id: 'ses_ben',
       who: 'ben',
-      host: 'codex',
-      device: device('ben-xps', 'local', 'Windows 11'),
+      agent: 'ben-codex',
       project: payments,
       state: 'active',
       branch: 'feat/fees',
@@ -409,8 +549,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {
       id: 'ses_lea_cc',
       who: 'lea',
-      host: 'claude_code',
-      device: device('lea-mbp'),
+      agent: 'lea-code',
       project: payments,
       state: 'active',
       branch: 'feat/export-paging',
@@ -418,14 +557,15 @@ export function buildWorld(reader: Person = 'lea'): World {
       lastSeenSecondsAgo: 3,
       activity: 'Page the ledger export',
       run: 'Ledger export paging',
+      lanes: ['stp_ses_lea_cc_2'],
       status: '**Done:** merged the fee rounding fix\n**Check:** ✓ 214 tests\n**Next:** refunds review with Ana',
     },
-    {id: 'ses_lea', who: 'lea', host: 'claude', device: device('Claude', 'connector', 'claude.ai'), project: payments, state: 'active', branch: null, startedMinutesAgo: 12, lastSeenSecondsAgo: 30, activity: 'Reviewing the refunds plan'},
+    // Lea's chat agent in claude.ai: the same agent as her Cowork sessions, with the same name (AC-434).
+    {id: 'ses_lea', who: 'lea', agent: 'lea-cowork', app: 'claude.ai', project: payments, state: 'active', branch: null, startedMinutesAgo: 12, lastSeenSecondsAgo: 30, activity: 'Reviewing the refunds plan'},
     {
       id: 'ses_cara',
       who: 'cara',
-      host: 'claude_code',
-      device: device('cara-web', 'cloud', 'Linux'),
+      agent: 'cara-code',
       project: payments,
       state: 'stale',
       branch: 'fix/ledger-rounding',
@@ -440,13 +580,15 @@ export function buildWorld(reader: Person = 'lea'): World {
   const report = `${pricing}/EU fee report.docx`;
   const section = (heading: string): Claim['resource'] => ({kind: 'doc_part', document: 'EU fee report.docx', uri: report, part: {scheme: 'heading', path: [heading], label: heading}, branches: '**'});
   const claimSeeds: ClaimSeed[] = [
-    // EU fee launch: 7 claims in 4 sources. Lea's Cowork holds two sections of the report and Ben waits for one.
+    // EU fee launch: 8 claims in 4 sources. Lea's Cowork holds two sections of the report and Ben waits for one.
     {id: 'clm_lea_market', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 38, token: 91, connector: true, advisory: true, resource: section('2 Market size')},
     {id: 'clm_lea_fees', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 30, token: 92, connector: true, advisory: true, queueLength: 1, resource: section('3 Fees by country')},
     {id: 'clm_ben_fees', session: 'ses_ben_volumes', patterns: [], mode: 'exclusive', state: 'waiting', queuePosition: 1, requestedMinutesAgo: 11, advisory: true, reason: 'Paste the EU volumes table into the fees section.', resource: section('3 Fees by country')},
     {id: 'clm_ben_orders_eu', session: 'ses_ben_volumes', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 40, token: 93, advisory: true, resource: {kind: 'dataset', dataset: {namespace: 'sales', name: 'orders'}, branches: '**'}},
     {id: 'clm_ana_de', session: 'ses_ana_claude', patterns: [], mode: 'exclusive', leaseMinutes: 48, grantedMinutesAgo: 25, token: 94, connector: true, resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}},
     {id: 'clm_ana_topic', session: 'ses_ana_claude', patterns: [], mode: 'intent', leaseMinutes: 78, grantedMinutesAgo: 20, token: 95, connector: true, resource: {kind: 'named', named: 'topic:interchange-caps', branches: '**'}},
+    // Lea herself in a terminal on lea-mbp, outside any agent, holds the launch checklist (host_kind direct, D726).
+    {id: 'clm_lea_checklist', session: 'ses_lea_terminal', patterns: [], mode: 'exclusive', leaseMinutes: 120, grantedMinutesAgo: 15, token: 96, advisory: true, resource: {kind: 'doc', document: 'Launch checklist.docx', uri: `${pricing}/Launch checklist.docx`, branches: '**'}},
     {id: 'clm_cara_caps', session: 'ses_cara_caps', patterns: ['src/fees/caps/**'], mode: 'exclusive', leaseMinutes: 1, grantedMinutesAgo: 90, token: 15, source: 'github.com/acme/fee-engine'},
 
     // The study: a section of a document, a dataset partition, questions and a deck, held through Claude Cowork.
@@ -468,7 +610,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {id: 'clm_lea_cursor', session: 'ses_lea_cc', patterns: ['src/ledger/0043_export_cursor.sql'], mode: 'exclusive', state: 'denied', grantedMinutesAgo: 1},
   ];
   const held = (id: string) => claimSeeds.filter((seed) => seed.session === id && !seed.state).length;
-  const sessions = seeds.map((seed) => sessionOf(seed, held(seed.id)));
+  const sessions = [...seeds.map((seed) => sessionOf(seed, held(seed.id))), ...directSessions(reader, launch, held)];
   const byId = new Map(sessions.map((session) => [session.id, session]));
   const claims: Claim[] = claimSeeds.map((seed) => {
     const session = byId.get(seed.session)!;
@@ -546,13 +688,13 @@ export function buildWorld(reader: Person = 'lea'): World {
     reader === 'lea'
       ? [
           {id: 'inb_eu_request', kind: 'request', ref: 'req_ben_fees', project: {id: launch.id, key: launch.key}, summary: 'Ben Okafor waits for 3 Fees by country of EU fee report.docx, first in line since 10:31.', created_at: at(-11), actions: ['open', 'answer', 'decline']},
-          {id: 'inb_eu_approval', kind: 'approval', ref: 'res_desk_research', project: {id: launch.id, key: launch.key}, summary: 'Approve step 5, desk research. Ana Ruiz, EU fee benchmarks, due 17:00.', created_at: at(-24), actions: ['open', 'done']},
+          {id: 'inb_eu_approval', kind: 'approval', ref: 'res_desk_research', project: {id: launch.id, key: launch.key}, summary: 'Approve step 5, desk research', created_at: at(-24), ends_at: '2026-12-21T16:00:00Z', actions: ['open', 'done']},
           {id: 'inb_eu_take', kind: 'request', ref: 'req_01jfb0q4z6x8n2m4k6h8g0take1', project: {id: launch.id, key: launch.key}, summary: 'Asked to take Source review for FR fees', created_at: at(-30), actions: ['open', 'accept', 'decline']},
           {id: 'inb_eu_decision', kind: 'decision', ref: 'dec_nl', project: {id: launch.id, key: launch.key}, summary: 'Ana Ruiz asks you to decide: include NL in the summary?', created_at: at(-32), actions: ['open', 'decide']},
           {id: 'inb_conflict', kind: 'contention', ref: 'claim:clm_lea_cursor', project: {id: payments.id, key: payments.key}, summary: 'Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor holds it, as part of src/**/*.sql, until 11:10.', created_at: at(-1), actions: ['open', 'done']},
-          {id: 'inb_handoff', kind: 'handoff', ref: 'hof_refunds', project: {id: payments.id, key: payments.key}, summary: 'Ana Ruiz handed you “Refunds API” with 2 claims. It expires at 02:00 (in 15 h).', created_at: at(-42), actions: ['open', 'accept', 'decline']},
-          {id: 'inb_request', kind: 'request', ref: 'req_cara_export', project: {id: payments.id, key: payments.key}, summary: 'Cara Lind asks you to hand over src/ledger/export.py. Due 12:00.', created_at: at(-20), actions: ['open', 'answer', 'decline']},
-          {id: 'inb_decision', kind: 'decision', ref: 'dec_jpy', project: {id: payments.id, key: payments.key}, summary: 'Ben Okafor asks you to decide: round JPY refunds up or down? Due 17:00.', created_at: at(-15), actions: ['open', 'decide']},
+          {id: 'inb_handoff', kind: 'handoff', ref: 'hof_refunds', project: {id: payments.id, key: payments.key}, summary: 'Ana Ruiz handed you “Refunds API” with 2 claims.', created_at: at(-42), actions: ['open', 'accept', 'decline']},
+          {id: 'inb_request', kind: 'request', ref: 'req_cara_export', project: {id: payments.id, key: payments.key}, summary: 'Cara Lind asks you to hand over src/ledger/export.py.', created_at: at(-20), actions: ['open', 'answer', 'decline']},
+          {id: 'inb_decision', kind: 'decision', ref: 'dec_jpy', project: {id: payments.id, key: payments.key}, summary: 'Ben Okafor asks you to decide: round JPY refunds up or down?', created_at: at(-15), ends_at: '2026-12-21T16:00:00Z', actions: ['open', 'decide']},
           {id: 'inb_mention', kind: 'mention', ref: 'T-ihu5cyodam75#cmt_jpy', project: {id: payments.id, key: payments.key}, summary: 'Ben Okafor mentioned you in Refunds API.', created_at: at(-60), actions: ['open', 'done']},
         ]
       : [];
@@ -565,7 +707,7 @@ export function buildWorld(reader: Person = 'lea'): World {
             kind: 'handoff',
             project: launch.id,
             subject: 'claim:clm_lea_fees',
-            from: {member: ref('ben'), agent: agent('codex', 'Codex'), device: device('ben-xps', 'local', 'Windows 11'), session: {id: 'ses_ben_volumes', host_kind: 'codex', started_at: at(-44)}, trust: 'device_hook', at: at(-11)},
+            from: {member: ref('ben'), agent: agentRef('ben-codex'), device: DEVICES['ben-xps'], session: {id: 'ses_ben_volumes', host_kind: 'codex', started_at: at(-44)}, trust: 'device_hook', at: at(-11)},
             to: {member: ref('lea')},
             text: {text: 'Paste the EU volumes table into the fees section.', author: ref('ben')},
             due_at: at(78),
@@ -596,8 +738,8 @@ export function buildWorld(reader: Person = 'lea'): World {
             project: launch.id,
             question: {text: 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', author: ref('ana')},
             options: [
-              {letter: 'A', text: 'Include NL with a note on the source'},
-              {letter: 'B', text: 'Leave NL out until the 2026 source is in'},
+              {letter: 'A', text: 'Include NL with a note on the source', author: ref('ana')},
+              {letter: 'B', text: 'Leave NL out until the 2026 source is in', author: ref('ana')},
             ],
             recommended: 'A',
             mode: 'guided',
@@ -612,8 +754,8 @@ export function buildWorld(reader: Person = 'lea'): World {
             project: payments.id,
             question: {text: 'Round JPY refunds up or down?', author: ref('ben')},
             options: [
-              {letter: 'A', text: 'Round half up'},
-              {letter: 'B', text: 'Round half to even'},
+              {letter: 'A', text: 'Round half up', author: ref('ben')},
+              {letter: 'B', text: 'Round half to even', author: ref('ben')},
             ],
             recommended: 'B',
             mode: 'guided',
@@ -633,6 +775,20 @@ export function buildWorld(reader: Person = 'lea'): World {
   return {reader, projects: visible, sessions, claims, handoffs, inbox, requests, decisions, policies};
 }
 
+/**
+ * How the reader's console session signed in, which the organization's sign-in area sets per scenario: through the
+ * deployment's provider (Acme ID) or the organization's own, a break-glass session, and what GET /v1/meta says
+ * about organization providers.
+ */
+export const signInState: {
+  through: SignInProviderRef;
+  breakGlass: boolean;
+  /** Whether any organization of the deployment has its provider on (Meta.auth.organization_providers). */
+  organizationProviders: boolean;
+  /** Acme's provider when it is on, for GET /v1/meta?organization=acme. */
+  acmeProvider: SignInProviderRef | null;
+} = {through: {id: null, kind: 'deployment', name: 'Acme ID'}, breakGlass: false, organizationProviders: false, acmeProvider: null};
+
 /** The reader as GET /v1/me says: signed in recently, long ago (08:10), or just now after a step-up. */
 export function meOf(reader: Person, signIn: 'recent' | 'old' | 'now' = 'recent'): Me {
   const admin = members[reader].org_role === 'admin';
@@ -648,8 +804,10 @@ export function meOf(reader: Person, signIn: 'recent' | 'old' | 'now' = 'recent'
       signed_in_at: signedInAt,
       admin_until: adminUntil,
       recent_sign_in_until: recentUntil,
-      session_expires_at: at(600),
-      session_idle_expires_at: at(480),
+      session_expires_at: signInState.breakGlass ? at(58) : at(600),
+      session_idle_expires_at: signInState.breakGlass ? at(58) : at(480),
+      signed_in_through: signInState.through,
+      break_glass: signInState.breakGlass,
     },
     csrf_token: 'csrf-fixture',
   };

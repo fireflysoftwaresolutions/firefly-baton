@@ -6,8 +6,11 @@
   } @else if (loaded(); as loaded) {
     @if (endedLine(); as ended) {
       <bt-banner tone="info">{{ ended }}</bt-banner>
-      <a class="btn" routerLink="/trace" [queryParams]="{from: 'claim:' + loaded.claim.id, as_of: asOf()}">Trace it</a>
+      <a class="btn" [routerLink]="historyOf()" [queryParams]="{from: 'claim:' + loaded.claim.id, as_of: asOf()}">Trace it</a>
     } @else {
+      @if (staleWarning(); as stale) {
+        <bt-banner tone="warning" heading="Its session stopped sending heartbeats">{{ stale.body }}</bt-banner>
+      }
       <p class="who">{{ loaded.claim.state === 'waiting' ? 'Requested by' : 'Held by' }} <bt-attribution [chain]="loaded.claim.holder" /></p>
       @if (parkedText(); as parked) {
         <bt-banner tone="info" icon="handshake">{{ parked }}</bt-banner>

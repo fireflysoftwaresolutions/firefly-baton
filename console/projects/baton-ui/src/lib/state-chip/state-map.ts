@@ -61,7 +61,7 @@ export function chipFor(kind: string, state: string | null | undefined): ChipSta
     case 'project':
       return ['active', 'paused', 'blocked', 'done', 'archived'].includes(state) ? {group: 'projects', state} : null;
     case 'data-request':
-      return ['requested', 'approved', 'running', 'completed', 'refused'].includes(state) ? {group: 'dataRequests', state: camel(state)} : null;
+      return ['requested', 'approved', 'running', 'completed', 'refused', 'failed'].includes(state) ? {group: 'dataRequests', state: camel(state)} : null;
     default:
       return null;
   }

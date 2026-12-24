@@ -3,10 +3,29 @@
    role, teams, and the machines and agents that act for them; import placeholders and erased members after them.
    Role tokens and the --space-* scale only. */
 :host{display:block}
-.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) 5.5rem;--cols-phone:minmax(0,1fr) auto auto}
+.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) minmax(0,0.8fr) 5.5rem;--cols-phone:minmax(0,1fr) auto}
+/* The longest of a person's labels on a phone, "Devices and agents", sets the one label column of every row. */
+.org-members{--label-width:7.5rem}
 /* Rows with and without their More button keep one height. */
 .org-members .row-item{min-height:calc(var(--layout-control) + 2 * var(--space-2))}
-@media (max-width:759px){.org-members .row-item > .cell.end{grid-row:1;grid-column:3}}
+/* On a phone the role ends the first line at one edge on every row. An admin's rows keep one touch-sized track for
+   More after it, on every row, so the edge holds; Merge… goes on its own line under the details, as phone rows place
+   actions; a reader with no actions reserves no track. */
+@media (max-width:759px){
+  .org-members.with-actions{--cols-phone:minmax(0,1fr) auto var(--layout-target-touch)}
+  .org-members .row-item > .cell[data-label="Role"]{justify-self:end}
+  .org-members.with-actions .row-item > .cell.end{grid-row:1;grid-column:3}
+  .org-members .row-item > .cell.end:has([data-merge]){grid-row:auto;grid-column:1/-1}
+  .org-members:not(.with-actions) .row-item > .cell.end{display:none}
+  /* Another person's devices and agents, which a member is not given (D703): no label with no value after it. */
+  .org-members .row-item > .cell.unseen{display:none}
+}
 .warn-text{color:var(--warning-ink)}
 .away-tag{display:inline-flex;align-items:center;gap:var(--space-1);flex:none;font:var(--type-caption);white-space:nowrap}
 .row-item .avatar.sm{flex:none}
+/* How to invite people while the console cannot: a caption under the list, on the reading width, with the commands. */
+.invite-how{display:grid;gap:var(--space-2);max-width:var(--layout-reading-max);margin-top:var(--space-6);font:var(--type-body);color:var(--muted)}
+.invite-how p{text-wrap:pretty}
+.invite-how .commands{display:grid;gap:var(--space-2)}
+.invite-how .hint{font:var(--type-caption)}
+.invite-how .hint code{font:var(--type-code-sm);color:var(--text)}

@@ -11,7 +11,7 @@ import {PageHead} from '../../ui/page-head';
     <section class="empty" aria-labelledby="nf-where">
       <h2 id="nf-where">Where to go from here</h2>
       <p>The link may be old, or the page moved. The board shows who works on what now.</p>
-      <div class="page-actions"><a class="btn" routerLink="/board">Open the board</a></div>
+      <div class="page-actions"><a class="btn" routerLink="/inbox">Open your inbox</a></div>
     </section>
   `,
 })

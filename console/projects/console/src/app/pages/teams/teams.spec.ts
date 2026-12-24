@@ -1,4 +1,5 @@
 import {TestBed} from '@angular/core/testing';
+import {page} from 'vitest/browser';
 import type {TeamView} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, project} from '../../../testing/console-testing';
@@ -17,7 +18,10 @@ const view: TeamView = {
       member: lea,
       role: 'lead',
       capabilities: ['writing', 'review'],
-      agents: [{agent: {id: 'agt_1', member: lea, host_kind: 'claude', label: 'Claude Cowork', version: 1}, live_sessions: []}],
+      agents: [
+        {agent: {id: 'agt_lea_cowork', member: lea, host_kind: 'claude', label: 'Claude Cowork', device: {id: 'dev_claude_lea', name: 'Claude', kind: 'connector'}, version: 1}, live_sessions: [{id: 'ses_1', host_kind: 'claude', started_at: '2026-12-21T09:00:00Z', state: 'active'}]},
+        {agent: {id: 'agt_lea_code', member: lea, host_kind: 'claude_code', label: 'Claude Code', device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, capabilities: ['code'], version: 1}, live_sessions: []},
+      ],
       availability: null,
       load: {open: 4, capacity: 5},
       now: {items_in_progress: [], steps_running: [], claims_held: 0},
@@ -25,11 +29,11 @@ const view: TeamView = {
   ],
 };
 
-async function withProjects() {
+async function withProjects(more: ReturnType<typeof project>[] = []) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
-  answer('/v1/projects', {items: [project('acme/eu-fee-launch', 'EU fee launch', {team: {id: 'team_payments', name: 'Payments'}}), project('acme/ledger', 'Ledger', {team: {id: 'team_ledger', name: 'Ledger'}})], next_cursor: null});
+  answer('/v1/projects', {items: [project('acme/eu-fee-launch', 'EU fee launch', {team: {id: 'team_payments', name: 'Payments'}}), project('acme/ledger', 'Ledger', {team: {id: 'team_ledger', name: 'Ledger'}}), ...more], next_cursor: null});
   await loading;
 }
 
@@ -40,7 +44,11 @@ describe('team words', () => {
     expect(loadWords({open: 6, capacity: 5})).toEqual({text: '6 of 5 open', over: true});
     expect(availabilityWords({away: true, until: '2027-01-06', next: null})).toEqual({text: 'Away until Jan 6', away: true});
     expect(availabilityWords(null)).toEqual({text: 'Here', away: false});
-    expect(teamContext(view, [project('acme/eu-fee-launch', 'EU fee launch', {team: {id: 'team_payments', name: 'Payments'}})])).toBe('Led by Lea Park; 2 people and 1 agent, working in 1 project');
+    const owned = [project('acme/eu-fee-launch', 'EU fee launch', {team: {id: 'team_payments', name: 'Payments'}}), project('acme/payments', 'Payments', {team: {id: 'team_payments', name: 'Payments'}})];
+    // The members' agents in the team's projects, each once (R46.9, D530), and the projects are part of the count.
+    expect(teamContext(view, owned)).toBe('Led by Lea Park; 2 people and 2 agents in its 2 projects');
+    const quiet: TeamView = {team: {id: 'team_ledger', name: 'Ledger'}, rows: view.rows.map((row) => ({...row, role: row.member.id === 'mbr_lea' ? 'lead' : 'member', agents: []}))};
+    expect(teamContext(quiet, [project('acme/ledger', 'Ledger', {team: {id: 'team_ledger', name: 'Ledger'}})])).toBe('Led by Lea Park; 2 people and no agents in its projects');
   });
 });
 
@@ -55,7 +63,7 @@ describe('TeamsPage', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('1 team in your organization; every project belongs to one');
     expect([...element.querySelectorAll('.row-item .cell')].map((cell) => visibleText(cell))).toEqual(['PA Payments', 'Lea Park', '2 people', '1', 'EU fee launch']);
-    expect(element.querySelector('a.row-link')?.getAttribute('href')).toBe('/teams/team_payments');
+    expect(element.querySelector('a.row-link')?.getAttribute('href')).toBe('/org/teams/team_payments');
     await expectNoAxeViolations(element);
   });
 });
@@ -73,8 +81,9 @@ describe('TeamPage', () => {
     expect(visibleText(element.querySelector('h1'))).toBe('Payments team');
     const rows = [...element.querySelectorAll('.team-list .row-item')];
     expect(rows.map((row) => visibleText(row.querySelector('.row-link')))).toEqual(['Lea Park', 'Raj Mehta']);
-    expect(visibleText(rows[0].querySelector('[data-label=Agents]'))).toBe('LP 1 agent');
-    expect(rows[0].querySelector('[data-label=Agents] .vh')?.textContent).toBe(': Claude Cowork');
+    // Each agent by its own label and where it runs, as My agents and People name it (AC-434).
+    expect(visibleText(rows[0].querySelector('[data-label=Agents]'))).toBe('LP Claude Cowork and Claude Code on lea-mbp');
+    expect(visibleText(rows[1].querySelector('[data-label=Agents]'))).toBe('No agent in these projects');
     expect(visibleText(rows[1].querySelector('.capacity'))).toBe('6 of 5 open');
     expect(rows[1].querySelector('.capacity')?.classList).toContain('over');
     expect(visibleText(rows[1].querySelector('[data-label=Availability]'))).toBe('Away until Jan 6');
@@ -83,6 +92,68 @@ describe('TeamPage', () => {
     const sheet = element.querySelector('dialog.sheet') as HTMLDialogElement;
     expect(sheet.open).toBe(true);
     expect(visibleText(sheet.querySelector('h2'))).toBe('Lea Park');
+    expect(visibleText(sheet.querySelector('#pa-t'))).toBe('Their agents in the team’s projects');
+    expect([...sheet.querySelectorAll('.agent-row .t')].map((one) => visibleText(one))).toEqual(['Claude Cowork Working now', 'Claude Code on lea-mbp No live session, can do software']);
     await expectNoAxeViolations(element);
+  });
+
+  it('lists no agent for a person working in the console or a terminal herself, and counts none (host_kind direct, D726)', async () => {
+    await withProjects();
+    const fixture = TestBed.createComponent(TeamPage);
+    fixture.componentRef.setInput('team', 'team_payments');
+    await fixture.whenStable();
+    const direct = {agent: {id: 'agt_lea_direct', member: lea, host_kind: 'direct', label: '', device: null, version: 1}, live_sessions: [{id: 'ses_lea_console', host_kind: 'direct', started_at: '2026-12-21T09:00:00Z', state: 'active' as const}]};
+    const withDirect: TeamView = {...view, rows: view.rows.map((row) => (row.member.id === 'mbr_lea' ? {...row, agents: [...row.agents, direct]} : row))};
+    http().expectOne((request) => request.url === '/v1/reports/team').flush(withDirect);
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('header .context'))).toBe('Led by Lea Park; 2 people and 2 agents in its project');
+    const leaRow = [...element.querySelectorAll('.team-list .row-item')].find((row) => visibleText(row.querySelector('.row-link')) === 'Lea Park')!;
+    expect(visibleText(leaRow.querySelector('[data-label=Agents]'))).toBe('LP Claude Cowork and Claude Code on lea-mbp');
+  });
+
+  describe('on a phone', () => {
+    afterEach(async () => page.viewport(1440, 900));
+
+    it('wraps what a person can do, as it wraps their agents, so each value shows whole where nothing hovers', async () => {
+      await page.viewport(390, 844);
+      await withProjects();
+      const fixture = TestBed.createComponent(TeamPage);
+      fixture.componentRef.setInput('team', 'team_payments');
+      await fixture.whenStable();
+      const wide = {...view, rows: view.rows.map((row) => (row.member.id === 'mbr_raj' ? {...row, capabilities: ['data', 'software', 'review', 'research', 'writing']} : row))};
+      http().expectOne((request) => request.url === '/v1/reports/team').flush(wide);
+      await new Promise((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+      const value = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.team-list .row-item [data-label="Can do"] > .trunc')[1];
+      expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth);
+      expect(value.getBoundingClientRect().height).toBeGreaterThan(30);
+    });
+  });
+
+  it('says what the list is in one line and explains Agents and Open in their tips, never in a paragraph (D588)', async () => {
+    // An archived project of the team counts as the context line counts it: not at all.
+    await withProjects([project('acme/old-fees', 'Old fees', {team: {id: 'team_payments', name: 'Payments'}, status: 'archived'})]);
+    const fixture = TestBed.createComponent(TeamPage);
+    fixture.componentRef.setInput('team', 'team_payments');
+    await fixture.whenStable();
+    http().expectOne((request) => request.url === '/v1/reports/team').flush(view);
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    const list = (fixture.nativeElement as HTMLElement).querySelector('.team-list')!;
+    expect(visibleText(list.querySelector(':scope > header'))).toBe('People Who works in the team’s project');
+    const agents = 'Agents that worked in, or have open work in, the team’s projects';
+    const open = 'Open items and steps of each person and their agents, of what they take on at once';
+    // The column header at 1440 and the row label on a phone carry the same tip.
+    const head = [...list.querySelectorAll('.row-head span')].map((one) => [one.textContent, one.getAttribute('data-tip')]);
+    expect(head).toContainEqual(['Agents', agents]);
+    expect(head).toContainEqual(['Open', open]);
+    expect(list.querySelector('.row-item [data-label=Agents]')?.getAttribute('data-tip')).toBe(agents);
+    expect(list.querySelector('.row-item [data-label=Open]')?.getAttribute('data-tip')).toBe(open);
+    // A screen reader still hears what the columns count: the tip is visual only.
+    const described = list.getAttribute('aria-describedby')!;
+    expect(list.querySelector(`#${described}`)?.textContent).toBe(`Agents: ${agents}. Open: ${open}.`);
+    await expectNoAxeViolations(fixture.nativeElement as HTMLElement);
   });
 });

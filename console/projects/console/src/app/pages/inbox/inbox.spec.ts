@@ -1,7 +1,7 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
-import type {Handoff, InboxItem, Request} from 'baton-ui';
-import {ana, expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import type {Decision, Handoff, InboxItem, Lesson, Request} from 'baton-ui';
+import {ana, expectNoAxeViolations, run, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -20,15 +20,27 @@ const items = [
 ];
 const handoff = {id: 'hof_refunds', sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'}, receiver: {kind: 'member', member: lea}, expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
 const request = {id: 'req_export', kind: 'handoff', from: {member: cara}, to: {kind: 'member', member: lea}, due_at: '2026-12-21T11:00:00Z', subject: 'claim:clm_lea_export'} as unknown as Request;
+const decision = {id: 'dec_jpy', question: {text: 'Round JPY refunds up or down?', author: {id: 'mbr_ben', display_name: 'Ben Okafor'}}} as unknown as Decision;
+/** Lessons that wait in Payments: one by Ben's agent, one by the reader's, then the import's (listLessons). */
+const waitingLessons = [
+  {id: 'L-ben1', recorded_by: 'mbr_ben', recorded_trust: 'mcp_device', author_label: 'Ben Okafor'},
+  {id: 'L-lea1', recorded_by: 'mbr_lea', recorded_trust: 'mcp_connector', author_label: 'Lea Park'},
+  {id: 'L-imp1', recorded_by: 'mbr_placeholder_ana', recorded_trust: 'imported', imported: true, author_label: 'ana@old-mac'},
+] as unknown as Lesson[];
 
-async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 'error'): Promise<void> {
+async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 'error', urls: string[] = []): Promise<void> {
   for (let round = 0; round < 8; round++) {
     for (const open of http().match(() => true) as TestRequest[]) {
       const url = open.request.url;
+      urls.push(open.request.urlWithParams);
       if (url === '/v1/inbox' && inbox === 'error') open.flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: 503}, {status: 503, statusText: 'Unavailable'});
       else if (url === '/v1/inbox') open.flush({items: inbox, next_cursor: null});
       else if (url === '/v1/handoffs/hof_refunds') open.flush(handoff);
       else if (url === '/v1/requests/req_export') open.flush(request);
+      else if (url === '/v1/decisions/dec_jpy') open.flush(decision);
+      else if (url === '/v1/lessons' && open.request.params.get('recorded_trust') === 'imported') open.flush({items: waitingLessons.slice(2), next_cursor: null});
+      else if (url === '/v1/lessons') open.flush({items: waitingLessons, next_cursor: null});
+      else if (url === '/v1/runs') open.flush({items: [run()], next_cursor: null});
       else open.flush({items: [], next_cursor: null});
     }
     await fixture.whenStable();
@@ -36,7 +48,7 @@ async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 
   }
 }
 
-async function render(inbox: InboxItem[] | 'error') {
+async function render(inbox: InboxItem[] | 'error', urls: string[] = []) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
   const signedIn = session.load();
@@ -47,7 +59,7 @@ async function render(inbox: InboxItem[] | 'error') {
   answer('/v1/projects', {items: [project('acme/payments', 'Payments')], next_cursor: null});
   await loaded;
   const fixture = TestBed.createComponent(InboxPage);
-  await serve(fixture, inbox);
+  await serve(fixture, inbox, urls);
   return {fixture, element: fixture.nativeElement as HTMLElement};
 }
 
@@ -59,9 +71,40 @@ describe('InboxPage', () => {
     expect(visibleText(element.querySelector('.card.list .meta'))).toBe('From every project, the newest on top');
     const lists = [...element.querySelectorAll('.card.list .row-list')];
     expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_handoff', '/inbox/inb_request']);
-    expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Ana Ruiz, Handoff', 'Cara Lind, Handoff request']);
+    // Each row names its project after who sent it (D470).
+    expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Ana Ruiz, Handoff · Payments · expires Dec 22, 02:00', 'Cara Lind, Handoff request · Payments · due 12:00']);
+    expect([...lists[1].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Mention · Payments', 'Mention · Payments']);
+    // The time column says when each came, so the newest-first order can be checked at a glance.
+    expect([...lists[0].querySelectorAll('.cell.end')].map((cell) => visibleText(cell))).toEqual(['10:20', '10:00']);
     expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_new', '/inbox/inb_old']);
     await expectNoAxeViolations(element);
+  });
+
+  it('names a step approval by who asks, its run’s owner, and when it is due, without reading it as a result', async () => {
+    const step = {...item('inb_step8', 'approval', 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', 'Approve step 8 of EU fee benchmarks: Review and approve', '2026-12-21T09:31:00Z'), ends_at: '2026-12-22T16:00:00Z'};
+    const urls: string[] = [];
+    const {element} = await render([step], urls);
+    expect(visibleText(element.querySelector('.card.list .row-list .cell.quiet'))).toBe('Ana Ruiz, Approval of a step · Payments · due Dec 22, 17:00');
+    expect(urls).toContain('/v1/runs?step=stp_01jfb0q4z6x8n2m4k6h8g0s008&limit=1');
+    expect(urls.some((url) => url.startsWith('/v1/results/'))).toBe(false);
+  });
+
+  it('shows when a decision is due once, in the row’s line, from the item’s end time', async () => {
+    const asked = {...item('inb_decision', 'decision', 'dec_jpy', 'Ben Okafor asks you to decide: round JPY refunds up or down?', '2026-12-21T09:15:00Z'), ends_at: '2026-12-21T16:00:00Z'};
+    const {element} = await render([asked]);
+    const meta = element.querySelector('.card.list .row-list .cell.quiet')!;
+    expect(visibleText(meta)).toBe('Ben Okafor, Decision · Payments · due 17:00');
+    expect(meta.querySelector('.deadline')?.classList).toContain('warn-text');
+  });
+
+  it('asks those who may confirm to confirm the lessons that wait, saying who wrote them (D69)', async () => {
+    const lessons = item('inb_lessons', 'notice', 'lessons:prj_payments', 'Confirm 2,403 agent lessons for Payments', '2026-12-21T08:00:00Z');
+    const urls: string[] = [];
+    const {element} = await render([lessons], urls);
+    const waiting = element.querySelector('[aria-labelledby="wait-t"]')!;
+    expect(visibleText(waiting.querySelector('a.row-link'))).toBe('Confirm 2,403 agent lessons for Payments');
+    expect(visibleText(waiting.querySelector('.cell.quiet'))).toBe('From 2 agents and the import · Payments');
+    expect(urls).toContain('/v1/lessons?project=prj_payments&shared=false&limit=50');
   });
 
   it('says what arrives here when nothing waits', async () => {

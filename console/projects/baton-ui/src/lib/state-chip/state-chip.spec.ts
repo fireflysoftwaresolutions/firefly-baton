@@ -3,6 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {expectNoAxeViolations} from '../../../testing';
 import {StateGroup} from '../../brand/states';
 import {StateChip} from './state-chip';
+import {chipFor} from './state-map';
 
 @Component({
   imports: [StateChip],
@@ -54,6 +55,17 @@ describe('StateChip', () => {
     expect(getComputedStyle(chip.querySelector('.label')!).textDecorationLine).toBe('line-through');
   });
 
+  it('shows a failed data request as Failed, in the red tone of every failed state', async () => {
+    const state = chipFor('data-request', 'failed');
+    expect(state).toEqual({group: 'dataRequests', state: 'failed'});
+    const {chip} = await render(state!.group, state!.state);
+    expect(chip.textContent?.trim()).toBe('Failed');
+    expect(getComputedStyle(chip).borderTopStyle).toBe('solid');
+    // Light theme: --data-request-failed-ink #a33325 on --data-request-failed-bg #fbe5e1, as a failed result.
+    expect(getComputedStyle(chip).color).toBe('rgb(163, 51, 37)');
+    expect(getComputedStyle(chip).backgroundColor).toBe('rgb(251, 229, 225)');
+  });
+
   it('takes a label for a state that borrows a group hue', async () => {
     const {chip} = await render('items', 'done', 'Succeeded');
     expect(chip.textContent?.trim()).toBe('Succeeded');
@@ -64,6 +76,20 @@ describe('StateChip', () => {
     await expectNoAxeViolations(fixture.nativeElement);
     document.documentElement.dataset['theme'] = 'dark';
     try {
+      await expectNoAxeViolations(fixture.nativeElement);
+    } finally {
+      delete document.documentElement.dataset['theme'];
+    }
+  });
+
+  it('keeps a failed data request readable in both themes', async () => {
+    const {fixture} = await render('dataRequests', 'failed');
+    await expectNoAxeViolations(fixture.nativeElement);
+    document.documentElement.dataset['theme'] = 'dark';
+    try {
+      // Dark theme: --data-request-failed-ink #f0938a on --data-request-failed-bg #33231f.
+      const chip: HTMLElement = fixture.nativeElement.querySelector('.chip');
+      expect(getComputedStyle(chip).color).toBe('rgb(240, 147, 138)');
       await expectNoAxeViolations(fixture.nativeElement);
     } finally {
       delete document.documentElement.dataset['theme'];

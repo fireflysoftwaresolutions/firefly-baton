@@ -1,6 +1,6 @@
-import type {Device, Handoff, Token} from 'baton-ui';
+import type {Agent, Device, Handoff, Token} from 'baton-ui';
 import {ana, ben, claim, holder, lea, session} from 'baton-ui/testing';
-import {agentsOn, connectorToken, devicesContext, everyoneContext, kindWords, nowWords, platformWords, revokeSessionsLine, tokenFact} from './devices-model';
+import {agentGroups, agentsContext, agentsOn, connectorToken, everyoneContext, kindWords, nowWords, platformWords, revokeSessionsLine, tokenFact} from './devices-model';
 
 const now = new Date('2026-12-21T09:42:00Z');
 const zone = 'Europe/Madrid';
@@ -13,8 +13,8 @@ describe('devices model', () => {
     expect(platformWords(device({kind: 'connector', connector_host: 'claude.ai'}))).toBe('claude.ai');
     expect(kindWords(device({}), null, now, zone)).toBe('macOS 15');
     expect(kindWords(device({kind: 'cloud', platform: 'cloud', os_version: null}), null, now, zone)).toBe('Cloud environment');
-    expect(kindWords(device({kind: 'connector'}), {kind: 'oauth'}, now, zone)).toBe('Connector, signed in through Claude');
-    expect(kindWords(device({kind: 'connector'}), {kind: 'token', ends: new Date('2027-01-20T09:42:00Z'), state: 'ok'}, now, zone)).toBe('Connector, token until Jan 20');
+    expect(kindWords(device({kind: 'connector'}), {kind: 'oauth'}, now, zone)).toBe('In your chats, signed in through Claude');
+    expect(kindWords(device({kind: 'connector'}), {kind: 'token', ends: new Date('2027-01-20T09:42:00Z'), state: 'ok'}, now, zone)).toBe('In your chats, token until Jan 20');
   });
 
   it('says what runs on a device now, by the liveliest session, and when it last worked', () => {
@@ -30,15 +30,97 @@ describe('devices model', () => {
     const claude = {id: 'agt_1', host_kind: 'claude_code', label: 'Claude Code'};
     expect(agentsOn([session({id: 'a', agent: claude}), session({id: 'b', agent: claude}), session({id: 'c', agent: {id: 'agt_2', host_kind: 'codex', label: 'Codex'}})])).toEqual(['Claude Code', 'Codex']);
     expect(agentsOn([])).toEqual([]);
+    // The reader herself in a terminal (host_kind direct) is no agent that ran there (D726).
+    expect(agentsOn([session({id: 'a', agent: claude}), session({id: 'd', agent: {id: 'agt_direct', host_kind: 'direct', label: ''}, host_kind: 'direct'})])).toEqual(['Claude Code']);
   });
 
-  it('answers what acts for the reader, and what the organization has', () => {
-    const studio = device({id: 'dev_2', name: 'lea-studio'});
+  describe('the agents that act for the reader, grouped by where each runs (R46.9, AC-433)', () => {
+    const mbp = device({id: 'dev_lea_mbp', name: 'lea-mbp'});
+    const studio = device({id: 'dev_lea_studio', name: 'lea-studio', last_seen_at: '2026-12-18T15:00:00Z'});
+    const chats = device({id: 'dev_claude_lea', kind: 'connector', name: 'Claude', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-20T09:00:00Z'});
+    const agent = (id: string, host_kind: string, label: string, on: Device, capabilities: string[] = []): Agent => ({id, member: lea, host_kind, label, device: {id: on.id, name: on.name, kind: on.kind}, capabilities, version: 1});
+    const cowork = agent('agt_cowork', 'claude', 'Claude Cowork', chats, ['writing', 'review']);
+    const code = agent('agt_code', 'claude_code', 'Claude Code', mbp, ['code', 'writing', 'review']);
+    const live = (id: string, of: Agent, on: Device, state: 'active' | 'idle' | 'stale' | 'ended' = 'active') => session({id, member: lea, agent: {id: of.id, host_kind: of.host_kind, label: of.label}, device: {id: on.id, name: on.name, kind: on.kind}, state});
+    // Claude Cowork runs in two chat apps at once: one agent; lea-studio has run only Lea's own CLI.
+    const groups = agentGroups([studio, mbp, chats], [code, cowork], [live('s1', cowork, chats), live('s2', cowork, chats), live('s3', code, mbp)], 'mem_lea', now, zone);
+
+    it('lists the chats first, then each computer by name, and keeps a computer with no agent as its own group', () => {
+      expect(groups.map((group) => [group.heading, group.agents.map((row) => row.name), group.empty])).toEqual([
+        ['In your chats', ['Claude Cowork'], null],
+        ['lea-mbp · macOS 15', ['Claude Code'], null],
+        ['lea-studio · macOS 15', [], 'No agent has run here. Your own baton commands ran here last on Dec 18.'],
+      ]);
+      // Under the Now column, and after its label on a phone, the state reads Working: "Now: Working".
+      expect(groups[0].agents[0]).toMatchObject({canDo: 'Writing and review', now: {working: true, text: 'Working'}});
+    });
+
+    it('counts the agents it lists, chats first, and how many work now; a device with no agent counts none', () => {
+      expect(agentsContext(groups)).toBe('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
+      const onStudio = agent('agt_studio', 'claude_code', 'Claude Code', studio);
+      const three = agentGroups([studio, mbp, chats], [code, cowork, onStudio], [live('s1', cowork, chats), live('s3', code, mbp), live('s4', onStudio, studio)], 'mem_lea', now, zone);
+      expect(agentsContext(three)).toBe('3 agents act for you: 1 in your chats and 2 on your computers; 3 are working now');
+      const codex = agent('agt_codex', 'codex', 'Codex', mbp);
+      expect(agentsContext(agentGroups([mbp], [code, codex], [live('s5', code, mbp, 'ended')], 'mem_lea', now, zone))).toBe('2 agents act for you: 2 on your computer; none is working now');
+      expect(agentsContext(agentGroups([studio, chats], [], [], 'mem_lea', now, zone))).toBe('No agent acts for you yet');
+    });
+
+    it('lists no agent for the reader herself in a terminal or the console (host_kind direct, D726)', () => {
+      const direct = agent('agt_direct', 'direct', '', mbp);
+      const withDirect = agentGroups([mbp], [code, direct], [live('s3', code, mbp), live('s7', direct, mbp)], 'mem_lea', now, zone);
+      expect(withDirect.map((group) => [group.heading, group.agents.map((row) => row.name)])).toEqual([['lea-mbp · macOS 15', ['Claude Code']]]);
+      expect(agentsContext(withDirect)).toBe('1 agent acts for you: 1 on your computer; 1 is working now');
+    });
+
+    it('says when an agent last worked, and that a connector no chat has called yet holds no agent (EC-151)', () => {
+      const ended = agentGroups([mbp], [code], [{...live('s6', code, mbp, 'ended'), last_seen_at: '2026-12-18T10:00:00Z'}], 'mem_lea', now, zone);
+      expect(ended[0].agents[0].now).toEqual({working: false, text: 'Last worked Dec 18'});
+      const waiting = agentGroups([chats], [], [], 'mem_lea', now, zone);
+      expect(waiting.map((group) => [group.heading, group.empty])).toEqual([['In your chats', 'Signed in Dec 20. No chat has called baton yet: ask Claude “what is on the baton board?”']]);
+    });
+
+    it('places an agent by its sessions’ device when the server does not name its device yet', () => {
+      const unplaced = {...code, device: undefined};
+      expect(agentGroups([mbp], [unplaced], [live('s7', code, mbp)], 'mem_lea', now, zone)[0].agents.map((row) => row.name)).toEqual(['Claude Code']);
+    });
+
+    it('lists and counts an agent with no known place in its own last group, so none is hidden (D597)', () => {
+      // No device named, and none of its sessions among the rows read: it still acts for Lea.
+      const codex = {...agent('agt_codex', 'codex', 'Codex', mbp), device: undefined};
+      const placed = agentGroups([mbp, chats], [code, cowork, codex], [live('s1', cowork, chats), live('s3', code, mbp)], 'mem_lea', now, zone);
+      expect(placed.map((group) => [group.heading, group.devices.length, group.agents.map((row) => row.name)])).toEqual([
+        ['In your chats', 1, ['Claude Cowork']],
+        ['lea-mbp · macOS 15', 1, ['Claude Code']],
+        ['Place not known yet', 0, ['Codex']],
+      ]);
+      expect(agentsContext(placed)).toBe('3 agents act for you: 1 in your chats, 1 on your computer and 1 with no known place; 2 are working now');
+    });
+
+    it('counts an agent whose device the page does not list under Place not known yet: revoked, inactive or past the read (D616)', () => {
+      const old = device({id: 'dev_old', name: 'old-mbp', status: 'revoked'});
+      const onOld = agent('agt_old', 'claude_code', 'Claude Code', old);
+      const unlisted = agent('agt_far', 'codex', 'Codex', device({id: 'dev_far', name: 'far-away'}));
+      const groups = agentGroups([mbp, old], [code, onOld, unlisted], [live('s3', code, mbp)], 'mem_lea', now, zone);
+      expect(groups.map((group) => [group.heading, group.agents.map((row) => row.name)])).toEqual([
+        ['lea-mbp · macOS 15', ['Claude Code']],
+        ['Place not known yet', ['Claude Code', 'Codex']],
+      ]);
+      expect(agentsContext(groups)).toBe('3 agents act for you: 1 on your computer and 2 with no known place; 1 is working now');
+    });
+
+    it('says nothing of now when the sessions could not be read, and leaves the working part out of the count', () => {
+      const unread = agentGroups([mbp, chats], [code, {...cowork, device: undefined}], null, 'mem_lea', now, zone);
+      expect(unread.map((group) => [group.heading, group.agents.map((row) => [row.name, row.now.text])])).toEqual([
+        ['In your chats', []],
+        ['lea-mbp · macOS 15', [['Claude Code', 'Not known']]],
+        ['Place not known yet', [['Claude Cowork', 'Not known']]],
+      ]);
+      expect(agentsContext(unread)).toBe('2 agents act for you: 1 on your computer and 1 with no known place');
+    });
+  });
+
+  it('answers what the organization has', () => {
     const connector = device({id: 'c', kind: 'connector', name: 'Claude'});
-    expect(devicesContext([device({}), studio, connector], ['lea-mbp'])).toBe('2 machines and 1 chat connector act for you; lea-mbp is active now');
-    expect(devicesContext([device({}), studio], [])).toBe('2 machines act for you; no chat connector');
-    expect(devicesContext([connector], [])).toBe('1 chat connector acts for you; no machine yet');
-    expect(devicesContext([], [])).toBe('Nothing acts for you yet');
     expect(everyoneContext('Acme', [device({}), connector, device({id: 'x', status: 'revoked'})], 1)).toBe('2 devices and connectors in Acme, 1 with live sessions');
   });
 

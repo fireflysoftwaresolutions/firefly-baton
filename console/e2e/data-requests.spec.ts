@@ -5,7 +5,7 @@ test.describe('Data requests', () => {
 
   test('downloads the copy once and says baton deleted it', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/data-requests');
+    await signIn(page, '/my-data');
     const context = page.locator('.page-head .context');
     await expect(context).toHaveText('Your copy is ready to download once; 1 erasure waits for an admin');
     await expect(page.getByRole('heading', {name: 'What baton holds about you'})).toBeVisible();
@@ -20,10 +20,28 @@ test.describe('Data requests', () => {
     await expect(page.getByRole('button', {name: 'Download a copy of my data'})).toBeEnabled();
   });
 
+  test('shows a failed export as failed and lets the member ask for a new copy', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/my-data');
+    const context = page.locator('.page-head .context');
+    await expect(context).toHaveText('baton could not prepare your copy; ask for a new one');
+    const row = page.locator('.data-list .row-item').first();
+    await expect(row.locator('bt-state-chip')).toHaveText('Failed');
+    await expect(row).toContainText('Could not be prepared');
+    await expect(row.getByRole('button', {name: 'Download once'})).toHaveCount(0);
+    await expectAccessible(page);
+    const ask = page.getByRole('button', {name: 'Download a copy of my data'});
+    await expect(ask).toBeEnabled();
+    await ask.click();
+    await expect(page.getByRole('status').filter({hasText: 'Preparing your copy.'})).toHaveText('Preparing your copy. It is ready within 1 hour; you get an inbox notice.');
+    await expect(context).toHaveText('Your copy is being prepared, ready within 1 hour');
+    await expect(page.locator('.data-list .row-item').nth(1).locator('bt-state-chip')).toHaveText('Failed');
+  });
+
   test('approves an erasure only after a fresh sign-in, keeping the reason', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow is the same on a phone; it runs once, on desktop.');
     await world('old-sign-in', 'lea');
-    await signIn(page, '/data-requests');
+    await signIn(page, '/org/data-requests');
     await page.getByRole('button', {name: 'Refuse…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Refuse the erasure of Cara Lind’s data?'});
     await dialog.getByLabel('Why, shown to Cara Lind').fill('A legal hold applies to the ledger records for now.');
@@ -42,7 +60,7 @@ test.describe('Data requests', () => {
 
   test('explains erasure before it is asked', async ({page, world}) => {
     await world('empty', 'ana');
-    await signIn(page, '/data-requests');
+    await signIn(page, '/my-data');
     await expect(page.locator('.page-head .context')).toHaveText('You have not asked for your data yet');
     await expect(page.getByRole('heading', {name: 'Your requests appear here'})).toBeVisible();
     await page.getByRole('button', {name: 'Ask to erase my personal data…'}).click();

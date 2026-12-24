@@ -1,7 +1,9 @@
-import {ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, model, signal, untracked} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, inject, input, model, signal} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
 import {NavigationEnd, Router, RouterLink} from '@angular/router';
 import type {IconName} from '../../brand/icons';
 import {Icon} from '../icon/icon';
+import {initials} from '../identity/identity';
 
 export interface NavItem {
   readonly label: string;
@@ -9,95 +11,101 @@ export interface NavItem {
   readonly link: string | readonly string[];
   /** Current only on this exact address, not below it (a project's Overview). */
   readonly exact?: boolean;
-  /** Query parameters the link keeps, such as the past moment of the board, the claims map and the trace. */
+  /** Query parameters the link keeps, such as the past moment of Live and History. */
   readonly queryParams?: Readonly<Record<string, string>> | null;
   /** A count badge, such as the inbox's open items. */
   readonly count?: number | null;
   /** What the count counts, read after the label: "3 waiting". */
   readonly countWords?: string;
+  /** A muted word after the label, such as "Organization" after Acme in the foot. */
+  readonly sub?: string;
 }
 
-export interface NavGroup {
-  readonly id: string;
-  readonly heading: string;
-  /** A disclosure button, remembered per browser; "Now" is not. */
-  readonly collapsible?: boolean;
-  /** Open the first time; the group of the current page always opens. */
-  readonly openByDefault?: boolean;
+/** The place the reader works in: a project, All projects, or the organization, with its own links. */
+export interface NavPlace {
+  readonly kind: 'project' | 'all' | 'org';
+  /** The block's accessible name: "Project EU fee launch", "All projects", "Acme organization". */
+  readonly label: string;
   readonly items: readonly NavItem[];
-}
-
-const KEY = 'baton.nav.';
-
-function stored(id: string): boolean | null {
-  try {
-    const value = localStorage.getItem(KEY + id);
-    return value === null ? null : value === 'open';
-  } catch {
-    return null;
-  }
-}
-
-function store(id: string, open: boolean): void {
-  try {
-    localStorage.setItem(KEY + id, open ? 'open' : 'closed');
-  } catch {
-    // A browser that keeps nothing still works: the group just opens again next time.
-  }
+  /** The place is not known yet (nothing remembered and the projects still loading): a skeleton, never a guess. */
+  readonly loading?: boolean;
 }
 
 /**
- * The sidebar (DESIGN.md, Navigation): groups in the order of a working day, project and organization headings as
- * disclosure buttons remembered per browser, the group of the current page always open. The current item has the
- * selected background, a semibold label and aria-current="page", never amber. As a 64 px rail it keeps every item
- * as an icon named for screen readers and in a tooltip, counts as small badges, and a line between groups. The
- * toggle at the bottom collapses and expands it.
+ * The sidebar in three zones (console.md, Navigation), told apart by their structure rather than by headings: the
+ * reader's own area on the sidebar's background (their name, then Inbox, My work and My agents); the place block,
+ * one framed surface whose top is the place switcher (projected as `[place-switch]`) and whose links are the place's
+ * modules; and the foot, which leads to the other place. Each zone is a section with its accessible name. The
+ * current link has the selected background, a semibold label and aria-current="page", never amber. As a 64 px rail
+ * it keeps every link as an icon named for screen readers and in a tooltip.
  */
 @Component({
   selector: 'nav[bt-sidebar]',
-  imports: [Icon, RouterLink],
+  imports: [Icon, NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @for (group of groups(); track group.id) {
-      <section class="nav-group" [attr.aria-labelledby]="'nav-h-' + group.id">
-        @if (group.collapsible && !rail()) {
-          <h2>
-            <button class="nav-head" type="button" [id]="'nav-h-' + group.id" [attr.aria-expanded]="isOpen(group)" [attr.aria-controls]="'nav-l-' + group.id" (click)="toggle(group)">
-              <span class="nav-label">{{ group.heading }}</span>
-              <bt-icon name="chevron-down" />
-            </button>
-          </h2>
-        } @else {
-          <h2 class="nav-head" [id]="'nav-h-' + group.id"><span class="nav-label">{{ group.heading }}</span></h2>
+    <section class="me" aria-label="You">
+      <p class="me-who" [attr.data-tip]="rail() ? reader() : null"><span class="avatar" aria-hidden="true">{{ readerInitials() }}</span><span class="nav-label">{{ reader() }}</span></p>
+      <ul class="nav-list">
+        @for (item of mine(); track item.label) {
+          <li><ng-container *ngTemplateOutlet="link; context: {$implicit: item}" /></li>
         }
-        <ul class="nav-list" [id]="'nav-l-' + group.id" [hidden]="!rail() && !isOpen(group)">
-          @for (item of group.items; track item.label) {
-            <li>
-              <a [routerLink]="item.link" [queryParams]="item.queryParams ?? null" [attr.aria-current]="isCurrent(item) ? 'page' : null" [attr.data-tip]="rail() ? item.label : null">
-                <bt-icon [name]="item.icon" [size]="20" />
-                <span class="nav-label">{{ item.label }}@if (item.count) {<span class="vh">, {{ item.countWords ?? item.count }}</span>}</span>
-                @if (item.count) {
-                  <span class="count" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
-                }
-              </a>
-            </li>
+      </ul>
+    </section>
+    <section class="place" [attr.data-kind]="place().kind" [attr.aria-label]="place().label" [attr.aria-busy]="place().loading || null">
+      <ng-content select="[place-switch]" />
+      <ul class="nav-list">
+        @if (place().loading) {
+          @for (bar of [1, 2, 3]; track bar) {
+            <li class="nav-skeleton" aria-hidden="true"><span></span></li>
           }
-        </ul>
-      </section>
-    }
-    @if (collapsible()) {
-      <div class="side-foot">
+        }
+        @for (item of place().items; track item.label) {
+          <li>
+            <a [routerLink]="item.link" [queryParams]="item.queryParams ?? null" [attr.aria-current]="isCurrent(item) ? 'page' : null" [attr.data-tip]="rail() ? item.label : null">
+              <bt-icon [name]="item.icon" [size]="20" />
+              <span class="nav-label">{{ item.label }}</span>
+            </a>
+          </li>
+        }
+      </ul>
+    </section>
+    <div class="side-foot">
+      @if (foot(); as item) {
+        <a class="foot-link" [routerLink]="item.link" [attr.data-tip]="rail() ? item.label : null">
+          <bt-icon [name]="item.icon" [size]="20" />
+          <span class="nav-label">{{ item.label }}</span>
+          @if (item.sub) {
+            <span class="sub nav-label">{{ item.sub }}</span>
+          }
+        </a>
+      }
+      @if (collapsible()) {
         <button type="button" (click)="rail.set(!rail())" [attr.data-tip]="rail() ? 'Expand sidebar' : null">
           <bt-icon [name]="rail() ? 'panel-left-open' : 'panel-left-close'" [size]="20" />
           <span class="nav-label">{{ rail() ? 'Expand sidebar' : 'Collapse sidebar' }}</span>
         </button>
-      </div>
-    }
+      }
+    </div>
+
+    <ng-template #link let-item>
+      <a [routerLink]="item.link" [queryParams]="item.queryParams ?? null" [attr.aria-current]="isCurrent(item) ? 'page' : null" [attr.data-tip]="rail() ? item.label : null">
+        <bt-icon [name]="item.icon" [size]="20" />
+        <span class="nav-label">{{ item.label }}@if (item.count) {<span class="vh">, {{ item.countWords ?? item.count }}</span>}</span>
+        @if (item.count) {
+          <span class="count" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
+        }
+      </a>
+    </ng-template>
   `,
-  host: {class: 'side', '[attr.data-rail]': "rail() ? '' : null"},
+  host: {class: 'side mod', '[attr.data-rail]': "rail() ? '' : null"},
 })
 export class Sidebar {
-  readonly groups = input.required<readonly NavGroup[]>();
+  /** The reader's name, over their own links. */
+  readonly reader = input('');
+  readonly mine = input.required<readonly NavItem[]>();
+  readonly place = input.required<NavPlace>();
+  readonly foot = input<NavItem | null>(null);
   /** Icons only, 64 px. */
   readonly rail = model(false);
   /** Shows the collapse toggle; the phone's menu sheet has none. */
@@ -105,33 +113,12 @@ export class Sidebar {
 
   private readonly router = inject(Router);
   private readonly url = signal(this.router.url);
-  private readonly chosen = signal<ReadonlyMap<string, boolean>>(new Map());
 
-  /** The group that holds the current page: it always opens. */
-  private readonly currentGroup = computed(() => {
-    this.url();
-    return this.groups().find((group) => group.items.some((item) => this.isCurrent(item)))?.id ?? null;
-  });
+  protected readonly readerInitials = () => initials(this.reader());
 
   constructor() {
     const subscription = this.router.events.subscribe((event) => {
       if (event instanceof NavigationEnd) this.url.set(event.urlAfterRedirects);
-    });
-    // Arriving on a page opens its group again, even if the reader closed it before.
-    let handled: string | null = null;
-    effect(() => {
-      const url = this.url();
-      untracked(() => {
-        if (url === handled) return;
-        handled = url;
-        const current = this.currentGroup();
-        if (!current || !this.chosen().has(current)) return;
-        this.chosen.update((now) => {
-          const next = new Map(now);
-          next.delete(current);
-          return next;
-        });
-      });
     });
     inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
   }
@@ -140,19 +127,5 @@ export class Sidebar {
     this.url();
     const tree = this.router.createUrlTree(typeof item.link === 'string' ? [item.link] : [...item.link]);
     return this.router.isActive(tree, {paths: item.exact ? 'exact' : 'subset', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'});
-  }
-
-  protected isOpen(group: NavGroup): boolean {
-    if (!group.collapsible) return true;
-    const chosen = this.chosen().get(group.id);
-    if (chosen !== undefined) return chosen;
-    if (this.currentGroup() === group.id) return true;
-    return stored(group.id) ?? group.openByDefault ?? true;
-  }
-
-  protected toggle(group: NavGroup): void {
-    const open = !this.isOpen(group);
-    store(group.id, open);
-    this.chosen.update((now) => new Map(now).set(group.id, open));
   }
 }

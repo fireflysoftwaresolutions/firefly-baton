@@ -1,13 +1,16 @@
-// The lessons area of the fixture world: lessons that reach only their authors until someone in Payments confirms
-// them. Three were written by agents; 2,400 came with the devkit import, by the placeholder ana@old-mac. Test data only.
+// The lessons area of the fixture world: lessons that reach only their authors until someone in the project confirms
+// them. In EU fee launch, four by agents, on a document, a spreadsheet of data and a fact check before the one on code.
+// In Payments, three by agents and 2,400 that came with the devkit import, by the placeholder ana@old-mac. Test data only.
 import type {Lesson, LessonAnchors} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {members, placeholder, type Person} from '../world.ts';
 
 const payments = 'prj_payments';
 
-const lesson = (id: string, title: string, anchors: LessonAnchors, extra: Partial<Lesson>): Lesson => ({
+const launch = 'prj_eu_fee_launch';
+
+const lesson = (id: string, title: string, anchors: LessonAnchors, extra: Partial<Lesson>, project = payments): Lesson => ({
   id,
-  scope: {kind: 'project', project: payments},
+  scope: {kind: 'project', project},
   title,
   kind: 'pitfall',
   severity: 'medium',
@@ -47,6 +50,19 @@ export function agentLessons(): Lesson[] {
       {files: ['src/ledger/**']},
       byAgent('cara', '2026-12-19'),
     ),
+  ];
+}
+
+/**
+ * The lessons agents wrote in EU fee launch, newest first as the server lists them: the report, the benchmark data
+ * and the fact check come before the fee engine's code.
+ */
+export function launchLessons(): Lesson[] {
+  return [
+    lesson('L-ana0source01', 'Quote every fee with its source and the date of that source; the proposal cites both.', {files: ['pricing/EU fee report.docx']}, byAgent('ana', '2026-12-21'), launch),
+    lesson('L-ben0rates01', 'Convert fees to euro at the ECB rate of the source’s date, never today’s rate.', {files: ['data/EU fee benchmarks.xlsx']}, byAgent('ben', '2026-12-21'), launch),
+    lesson('L-lea0check01', 'Send a question about a country’s fees to its reviewer before the summary uses the answer.', {activities: ['fact check']}, byAgent('lea', '2026-12-21'), launch),
+    lesson('L-ben0engine01', 'Load the 2026 rates before the fee engine tests: uv run pytest fee_engine.', {files: ['fee_engine/**'], commands: ['pytest']}, byAgent('ben', '2026-12-20'), launch),
   ];
 }
 

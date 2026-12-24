@@ -1,4 +1,4 @@
-import {askedBy, isConfirmationId, operationWords, visibleState} from './confirm-model';
+import {askedBy, confirmWords, isConfirmationId, operationWords, visibleState} from './confirm-model';
 
 const NOW = new Date('2026-12-21T09:42:05Z');
 
@@ -18,6 +18,12 @@ describe('person confirmation model', () => {
     expect(operationWords('setMemberWork')).toBe('Set capacity and skills');
     expect(operationWords('transitionMilestone')).toBe('Close, cancel or reopen a milestone');
     expect(operationWords('archiveSomethingNew')).toBe('Archive something new');
+    // A device asks its person for these too (M1824): verdicts and removing someone's role in a project.
+    expect(operationWords('approvePlan')).toBe('Approve a plan');
+    expect(operationWords('approveStep')).toBe('Approve a step');
+    expect(operationWords('approveResult')).toBe('Approve a result');
+    expect(operationWords('rejectResult')).toBe('Reject a result');
+    expect(operationWords('deleteProjectGrant')).toBe('Remove someone’s role in a project');
   });
 
   it('shows a pending confirmation past its end as expired, whatever the last answer said', () => {
@@ -29,5 +35,11 @@ describe('person confirmation model', () => {
 
   it('names who asks with the person first, then the CLI and its device', () => {
     expect(askedBy('Lea Park', {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local', platform: 'macos'})).toBe('Lea Park · baton CLI on lea-mbp');
+  });
+
+  it('asks to confirm a verdict as a verdict, so Approve never approves a rejection', () => {
+    expect(confirmWords('rejectResult')).toEqual({question: 'Give this verdict as you?', asks: 'asks to give this verdict as you. Confirm', approve: 'Confirm', approving: 'Confirming…', approved: 'Verdict confirmed'});
+    expect(confirmWords('approvePlan').approve).toBe('Confirm');
+    expect(confirmWords('deleteProjectGrant')).toEqual({question: 'Approve this change?', asks: 'asks to make this change as you. Approve', approve: 'Approve', approving: 'Approving…', approved: 'Change approved'});
   });
 });

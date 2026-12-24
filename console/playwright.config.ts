@@ -11,6 +11,8 @@ const baseURL = external ?? `http://127.0.0.1:${consolePort}`;
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
+  // The live board runs in its own mock host, on its own build: npx playwright test -c e2e/live-board.config.ts.
+  testIgnore: '**/live-board.spec.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

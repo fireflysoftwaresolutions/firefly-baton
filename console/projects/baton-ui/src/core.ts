@@ -1,25 +1,24 @@
 /*
- * The part of baton-ui a console loads at start (its shell, services and app root): types, icons, states, banners,
- * live announcements, toasts, the clock and the words. Code that runs before a page loads imports from
- * 'baton-ui/core', so the components only pages use (the file tree, Markdown, dialogs, the trace outline) load with
- * those pages instead of with the first screen.
+ * The part of baton-ui a console loads at start (its shell, services and app root): types, the icon component,
+ * banners, live announcements, toasts, the clock and the words. Code that runs before a page loads imports from
+ * 'baton-ui/core', so what only pages use (the icon table, the state chips and their states, the command palette,
+ * the file tree, Markdown, dialogs, the trace outline) loads with those pages instead of with the first screen.
  */
 export * from './lib/api';
-export * from './brand/icons';
-export * from './brand/states';
+export type {IconName, IconShape} from './brand/icons';
 export {Banner} from './lib/banner/banner';
 export {AgentMark, Avatar, Marks, SessionMark, TeamMark, initials, type PersonStatus, type SessionState} from './lib/identity/identity';
-export {PageHeader} from './lib/page-header/page-header';
-export {Palette, type PaletteEntry} from './lib/palette/palette';
-export {Sidebar, type NavGroup, type NavItem} from './lib/sidebar/sidebar';
+export {PAGE_HEADER_STATUS, PageHeader, type Trail, type TrailStep} from './lib/page-header/page-header';
+export {Sidebar, type NavItem, type NavPlace} from './lib/sidebar/sidebar';
 export {Tip, Tips, isCut} from './lib/tooltip/tooltip';
 export {Icon} from './lib/icon/icon';
+export {ICON_TABLE, registerIcons, type IconTable} from './lib/icon/icon-table';
 export {LiveAnnouncer} from './lib/live/live-announcer';
 export {LiveRegion} from './lib/live/live-region';
 export {SheetHost} from './lib/sheet/sheet-host';
-export {StateChip} from './lib/state-chip/state-chip';
-export {chipFor, trustChip, type ChipState} from './lib/state-chip/state-map';
 export {capitalize, count, firstName, listOf, ordinal, possessive} from './lib/text/words';
+// Whether a record is the person herself, never an agent (D726): the start-up Directory leaves her out of its agents.
+export {isDirect} from './lib/attribution/agents';
 export {Clock, FixedClock, READER_TIME_ZONE, provideFixedClock} from './lib/time/clock';
 export {absoluteTime, clockWithSeconds, durationWords, fullTime, relativeTime, shortSpan, timePhrase} from './lib/time/format';
 export {ToastOutlet, Toasts, type ToastAction} from './lib/toast/toast';

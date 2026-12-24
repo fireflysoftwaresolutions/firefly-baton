@@ -49,7 +49,7 @@ export class ClaimSheet {
   /** The claimed part as a person names it, and where it is: "3 Fees by country", "Section of EU fee report.docx". */
   protected readonly words = computed(() => {
     const claim = this.detailRef().claim();
-    return claim ? resourceWords(claim.resource) : null;
+    return claim ? resourceWords(claim.resource, claim.source) : null;
   });
   protected readonly time = inject(TimeControl);
   /** While a past moment is shown the sheet says why it offers no action. */

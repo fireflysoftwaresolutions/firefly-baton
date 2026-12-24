@@ -11,6 +11,22 @@ export function isCut(element: Element): boolean {
   return element instanceof HTMLElement && element.scrollWidth > element.clientWidth + 1;
 }
 
+/** The popover or menu a control opens: its popovertarget, else the element its aria-controls names. */
+function controlled(control: Element): Element | null {
+  const button = control.closest('button, [aria-controls]');
+  if (!button) return null;
+  const target = (button as HTMLButtonElement).popoverTargetElement ?? null;
+  if (target) return target;
+  const id = button.getAttribute('aria-controls');
+  return id ? button.ownerDocument.getElementById(id) : null;
+}
+
+/** Whether a control's menu or popover is open now: its tip would cover what it opened. */
+function opened(control: Element): boolean {
+  if (control.closest('[aria-expanded="true"]')) return true;
+  return !!controlled(control)?.matches(':popover-open');
+}
+
 /**
  * One shared tooltip for the whole page (DESIGN.md, Overlays): the full value of a cut text and the name of an
  * icon-only control, on hover and on focus. It is dismissed by Escape, the pointer can move onto it without it
@@ -39,10 +55,20 @@ export class Tips {
     const doc = this.document;
     doc.addEventListener('pointerover', (event) => this.interest(event.target, 'pointer'), {passive: true, signal});
     doc.addEventListener('pointerout', (event) => this.lose(event as PointerEvent), {signal});
-    // Focus moves inside the browser's popover steps (an auto popover gives focus back to its opener as it closes),
-    // and a popover may not open during another one's show or hide, so a tip asked for by focus waits for them to end.
-    doc.addEventListener('focusin', (event) => queueMicrotask(() => this.document.activeElement === event.target && this.interest(event.target, 'focus')), {signal});
+    // Focus moves inside the browser's popover steps (an auto popover gives focus back to its opener as it closes, and
+    // focuses its autofocus control as it opens), and a popover may not open during another one's show or hide. When
+    // a person's click runs those steps no script is on the stack, so a microtask would still run inside them: a tip
+    // asked for by focus waits one task, which starts only after they end.
+    doc.addEventListener('focusin', (event) => setTimeout(() => this.document.activeElement === event.target && this.interest(event.target, 'focus')), {signal});
     doc.addEventListener('focusout', () => this.hide(), {signal});
+    // A control's menu opening hides that control's tip, which would sit on the menu's first item.
+    doc.addEventListener(
+      'beforetoggle',
+      (event) => {
+        if ((event as ToggleEvent).newState === 'open' && event.target !== this.tip && this.owner && controlled(this.owner) === event.target) this.hide();
+      },
+      {capture: true, signal},
+    );
     doc.addEventListener(
       'keydown',
       (event) => {
@@ -78,7 +104,8 @@ export class Tips {
     if (this.tip?.contains(target)) return;
     const explicit = target.closest('[data-tip]');
     if (explicit) {
-      this.show(explicit, explicit.getAttribute('data-tip') ?? '');
+      if (opened(explicit)) this.hide();
+      else this.show(explicit, explicit.getAttribute('data-tip') ?? '');
       return;
     }
     const cut = how === 'focus' ? [target, ...target.querySelectorAll(CUT)].find((one) => one.matches(CUT) && isCut(one)) : target.closest(CUT);

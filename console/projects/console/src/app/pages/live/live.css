@@ -1,0 +1,57 @@
+/* The board's own touches on the design system: a stale session's warning icon keeps the warning ink. */
+.sessions .c-doing.warn-text bt-icon {
+  color: inherit;
+}
+
+/*
+ * The place's cut line holds a visually hidden separator, positioned absolutely: without its own containing block it
+ * escapes the cut and, after a long address, sits past the screen's edge on a phone.
+ */
+.c-place > .trunc {
+  position: relative;
+}
+
+/* A wait on the row it concerns (console.md, Live): the violet of waits on a person, never amber. */
+.wait-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-caption);
+  color: var(--request-open-ink);
+}
+.wait-note a {
+  color: inherit;
+}
+
+/* A service account's session filed under the person it acts for says so, first on the line under its row. */
+.acting-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-caption);
+  color: var(--muted);
+}
+
+/* Live in All projects: one row a project, with who works and the first wait. */
+.all-live .row-head,
+.all-live .row-item {
+  --cols: minmax(12rem, 1.4fr) minmax(10rem, 1fr) minmax(12rem, 1.6fr);
+}
+.all-live .row-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.all-live .place-tile {
+  width: 28px;
+  height: 28px;
+}
+@media (max-width: 759px) {
+  .all-live .row-head,
+  .all-live .row-item {
+    --cols: minmax(0, 1fr) auto;
+  }
+  .all-live .hide-phone {
+    display: none;
+  }
+}

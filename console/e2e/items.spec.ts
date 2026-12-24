@@ -5,7 +5,7 @@ test.describe('Work, as a list', () => {
 
   test('lists the open work and the backlog with who has it, and sorts it by priority', async ({page, world, isMobile, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/items');
+    await signIn(page, '/projects/acme/eu-fee-launch/work/list');
     await expect(page.getByRole('heading', {level: 1, name: 'Work'})).toBeVisible();
     await expect(page.locator('.page-head .context')).toHaveText('11 open items and 1 in the backlog in EU fee launch; 2 have nobody on them');
     await expect(page.getByRole('navigation', {name: 'View'}).getByRole('link', {name: 'List'})).toHaveAttribute('aria-current', 'page');
@@ -29,10 +29,10 @@ test.describe('Work, as a list', () => {
 
   test('opens from the board’s view=list, finds work by its title or id, and says when nothing matches', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/work?view=list&milestone=mst_pricing');
-    await expect(page).toHaveURL(/\/p\/acme\/eu-fee-launch\/items\?milestone=mst_pricing$/);
+    await signIn(page, '/projects/acme/eu-fee-launch/work?view=list&milestone=mst_pricing');
+    await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/work\/list\?milestone=mst_pricing$/);
     await expect(page.locator('.page-head .context')).toHaveText('8 open items match the filters in EU fee launch');
-    await page.goto('/p/acme/eu-fee-launch/items');
+    await page.goto('/projects/acme/eu-fee-launch/work/list');
     const search = page.getByRole('searchbox', {name: 'Find work'});
     await search.fill('volume');
     await expect(page.locator('tbody tr')).toHaveCount(2);
@@ -46,7 +46,7 @@ test.describe('Work, as a list', () => {
 
   test('adds a work item to the backlog from the list', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/items');
+    await signIn(page, '/projects/acme/eu-fee-launch/work/list');
     await page.getByRole('button', {name: 'Add work item'}).click();
     const dialog = page.getByRole('dialog', {name: 'Add work item to EU fee launch'});
     await dialog.getByLabel('Kind of work').selectOption('analysis');
@@ -60,5 +60,29 @@ test.describe('Work, as a list', () => {
     await expect(row.locator('td[data-label=Priority]')).toHaveText('High');
     await expect(row.getByRole('link')).toBeFocused();
     await expect(page.locator('.page-head .context')).toHaveText('11 open items and 2 in the backlog in EU fee launch; 3 have nobody on them');
+  });
+
+  test('offers agents in Who does it by their person and label, never the person herself in the console or a terminal (D726)', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work/list');
+    await page.getByRole('button', {name: 'Add work item'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Add work item to EU fee launch'});
+    await dialog.getByRole('button', {name: /who does it, change it/}).click();
+    const picker = page.getByRole('dialog', {name: 'Who does it'});
+    const agents = picker.locator('p.pick-group:text-is("Agents") + .pick-list .opt-row .name');
+    await expect(agents.first()).toBeVisible();
+    // Lea's console sign-in and her terminal on lea-mbp are Lea herself: no option without an agent's label.
+    expect((await agents.allTextContents()).filter((name) => !/ · \S/.test(name))).toEqual([]);
+    await expect(picker.locator('.opt-row', {hasText: 'Lea Park ·'})).toHaveText([/Lea Park · Claude Code/, /Lea Park · Claude Cowork/]);
+  });
+
+  test('lists the work of a project other than EU fee launch: Payments holds Ana’s Refunds API, as her My work does', async ({page, world}) => {
+    await world('full', 'ana');
+    await signIn(page, '/projects/acme/payments/work/list');
+    await expect(page.locator('.page-head .context')).toHaveText('7 open items and 5 in the backlog in Payments; 8 have nobody on them');
+    const table = page.getByRole('table', {name: 'Open work and the backlog in Payments'});
+    await expect(table.locator('tbody tr')).toHaveCount(12);
+    await expect(table.locator('tbody tr', {hasText: 'Refunds API'})).toContainText('Ana Ruiz');
+    await expect(table).not.toContainText('Currency table migration');
   });
 });

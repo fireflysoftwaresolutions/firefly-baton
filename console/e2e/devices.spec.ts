@@ -1,18 +1,23 @@
 import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
-test.describe('Devices and connectors', () => {
+test.describe('My agents, and the organization’s Agents and devices', () => {
   test.skip(realServer, 'Runs on the fixture world until the server seeds the same devices.');
 
-  test('revokes a device of one’s own, computing what it does', async ({page, world}) => {
+  test('lists each agent under where it runs, and revokes a computer no agent has run on, which counts none (AC-433)', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/devices');
+    await signIn(page, '/my-agents');
     const context = page.locator('.page-head .context');
-    await expect(context).toHaveText('2 machines and 1 chat connector act for you; lea-mbp is active now');
-    const connector = page.locator('.devices-list .row-item').filter({has: page.getByRole('button', {name: 'Claude', exact: true})});
-    await expect(connector).toContainText('Connector, signed in through Claude');
-    await expect(page.getByRole('button', {name: 'Connect Claude'})).toHaveCount(0);
+    // Claude Cowork has live sessions in EU fee launch and Payments, and is one agent; lea-studio holds none. Lea's
+    // console sign-in and Lea in a terminal on lea-mbp are Lea herself: no group, no row and no count (D726).
+    await expect(context).toHaveText('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
+    await expect(page.locator('.agents-by-place .group-head')).toHaveText(['In your chats · signed in through Claude', 'lea-mbp · macOS 15', 'lea-studio · macOS 15']);
+    // A chat agent runs in your chats, by its own label, never as a connector (D284).
+    await expect(page.getByRole('list', {name: 'In your chats'}).getByRole('listitem')).toContainText(['Claude Cowork']);
+    await expect(page.getByRole('list', {name: 'lea-mbp · macOS 15'}).getByRole('listitem')).toContainText(['Claude Code']);
+    await expect(page.getByRole('list', {name: 'lea-studio · macOS 15'}).getByRole('listitem')).toContainText('No agent has run here. Your own baton commands ran here last on Dec 18.');
+    await expect(page.locator('.page-head .page-actions .btn')).toHaveText(['Connect in your chats', 'Connect on a computer']);
     await expectAccessible(page);
-    await page.getByRole('button', {name: 'lea-studio', exact: true}).click();
+    await page.getByRole('button', {name: 'Manage lea-studio'}).click();
     const sheet = page.getByRole('dialog', {name: 'lea-studio'});
     await sheet.getByRole('button', {name: 'Revoke this device…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Revoke lea-studio?'});
@@ -21,17 +26,29 @@ test.describe('Devices and connectors', () => {
     await dialog.getByLabel('Note for the journal').fill('Sold the studio machine');
     await dialog.getByRole('button', {name: 'Revoke lea-studio'}).click();
     await expect(page.getByRole('status').filter({hasText: 'lea-studio revoked.'})).toHaveText('lea-studio revoked. Its tokens stop working within 5 seconds.');
-    await expect(context).toHaveText('1 machine and 1 chat connector act for you; lea-mbp is active now');
+    await expect(page.locator('.agents-by-place .group-head')).toHaveText(['In your chats · signed in through Claude', 'lea-mbp · macOS 15']);
+    await expect(context).toHaveText('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
+  });
+
+  test('lists the agents of a reader who revoked every computer and connector under Place not known yet (D616)', async ({page, world}) => {
+    await world('devices-revoked', 'lea');
+    await signIn(page, '/my-agents');
+    // baton still lists the agents that ran on the revoked devices: the page counts them and lists them, never none.
+    await expect(page.locator('.page-head .context')).toHaveText('2 agents act for you: 2 with no known place; none is working now');
+    await expect(page.locator('.agents-by-place .group-head')).toHaveText(['Place not known yet']);
+    await expect(page.getByRole('list', {name: 'Place not known yet'}).getByRole('listitem')).toContainText(['Claude Cowork', 'Claude Code']);
+    await expect(page.getByRole('heading', {name: 'No agent acts for you yet'})).toHaveCount(0);
+    await expect(page.locator('.page-head .page-actions .btn')).toHaveText(['Connect in your chats', 'Connect on a computer']);
+    await expectAccessible(page);
   });
 
   test('makes a connector token, shows it once, and clears it', async ({page, world}) => {
     await world('empty', 'ana');
-    await signIn(page, '/devices');
-    await expect(page.locator('.page-head .context')).toHaveText('Nothing acts for you yet');
-    await expect(page.getByRole('heading', {name: 'Work with your team from Claude'})).toBeVisible();
-    await expect(page.getByText('For coding agents on a computer, sign in from its terminal with baton login.')).toBeVisible();
-    await page.getByRole('button', {name: 'See the steps'}).click();
-    const sheet = page.getByRole('dialog', {name: 'Connect Claude'});
+    await signIn(page, '/my-agents');
+    await expect(page.locator('.page-head .context')).toHaveText('No agent acts for you yet');
+    await expect(page.getByRole('heading', {name: 'No agent acts for you yet'})).toBeVisible();
+    await page.locator('.empty').getByRole('button', {name: 'Connect in your chats'}).click();
+    const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
     await expect(sheet).toContainText('Open Customize, then Connectors, then Add custom connector.');
     await expect(sheet).toContainText('On Claude’s Free plan you can add one custom connector.');
     await sheet.getByRole('button', {name: 'Use a token instead'}).click();
@@ -49,7 +66,7 @@ test.describe('Devices and connectors', () => {
   test('an admin revokes another member’s device after a fresh sign-in, naming the owner and the claims', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');
-    await signIn(page, '/devices?view=everyone');
+    await signIn(page, '/org/devices');
     await expect(page.locator('.page-head .context')).toHaveText(/^\d+ devices and connectors in Acme, \d+ with live sessions$/);
     await page.getByRole('button', {name: 'Revoke… ana-mbp'}).click();
     const dialog = page.getByRole('dialog', {name: 'Revoke Ana Ruiz’s ana-mbp?'});

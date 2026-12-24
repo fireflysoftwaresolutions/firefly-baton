@@ -1,5 +1,5 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
-import {Router} from '@angular/router';
+import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
   AgentMark,
@@ -18,13 +18,15 @@ import {
   type Lesson,
   type Member,
   type Project,
+  type Trail,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {PageHead} from '../../ui/page-head';
-import {anchorSegments, calendarDay, confirmedToast, consequenceSegments, dateIn, isImported, lessonsAnswer, type LessonCounts, type Segment} from './lessons-model';
+import {SettingsTabs} from '../project/settings-tabs';
+import {anchorSegments, calendarDay, confirmedToast, consequenceSegments, dateIn, importLine, isImported, lessonsAnswer, type LessonCounts, type Segment} from './lessons-model';
 
 const PAGE = 50;
 /** Agents is every waiting lesson but the imported ones, which the API cannot leave out: read at most this many pages. */
@@ -51,8 +53,6 @@ interface Row {
   readonly byLine: string;
   readonly anchors: Segment[];
   readonly reach: Segment[];
-  /** "See all 2,400 from this import" on a placeholder's imported lesson. */
-  readonly importTotal: number | null;
 }
 
 function authorFrom(member: Member): Author {
@@ -66,13 +66,13 @@ function authorFrom(member: Member): Author {
  */
 @Component({
   selector: 'bt-lessons-page',
-  imports: [AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog],
+  imports: [AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog, RouterLink, SettingsTabs],
   templateUrl: './lessons.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/lessons.css',
 })
 export class LessonsPage {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
   /** Query parameters: which lessons (`agents`, `imported`) and whose (a member or placeholder id). */
   readonly view = input<string | undefined>(undefined);
   readonly author = input<string | undefined>(undefined);
@@ -91,6 +91,8 @@ export class LessonsPage {
   /** The server's count of the current filter. */
   protected readonly matching = signal<number | null>(null);
   protected readonly counts = signal<LessonCounts | null>(null);
+  /** Who recorded the imported lessons (the import's placeholder, when one holds them all): See all filters on it. */
+  private readonly importAuthor = signal<string | null>(null);
   private readonly authors = signal<ReadonlyMap<string, Author>>(new Map());
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly moreFailed = signal(false);
@@ -104,16 +106,23 @@ export class LessonsPage {
   private setKey = newIdempotencyKey();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
-  protected readonly project = computed<Project | undefined>(() => this.projects.byKey(this.key()));
-  protected readonly projectName = computed(() => this.project()?.name ?? this.repo());
+  protected readonly key = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly record = computed<Project | undefined>(() => this.projects.byKey(this.key()));
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.key())]);
+  /** The lessons its agents follow: the confirmed ones, after what waits (console.md, Agent lessons). */
+  protected readonly followed = signal<readonly Lesson[] | null>(null);
+  protected readonly followedMeta = computed(() => {
+    const followed = this.followed() ?? [];
+    return followed.length ? `${followed.length} ${followed.length === 1 ? 'lesson' : 'lessons'} confirmed for the team; agents get them when they work here` : 'None confirmed yet';
+  });
+  protected readonly projectName = computed(() => this.record()?.name ?? this.project());
   protected readonly current = computed<LessonsView>(() => {
     const view = this.view();
     return view === 'agents' || view === 'imported' ? view : 'all';
   });
   /** Contributors and maintainers confirm (R29.10); viewers and auditors read. */
-  protected readonly readOnlyRole = computed(() => (this.reader.isAuditor() ? 'an auditor' : this.project()?.your_role === 'viewer' ? 'a viewer' : null));
-  protected readonly canConfirm = computed(() => !!this.project() && !this.readOnlyRole());
+  protected readonly readOnlyRole = computed(() => (this.reader.isAuditor() ? 'an auditor' : this.record()?.your_role === 'viewer' ? 'a viewer' : null));
+  protected readonly canConfirm = computed(() => !!this.record() && !this.readOnlyRole());
   protected readonly filteredAuthor = computed(() => {
     const id = this.author();
     return id ? (this.authors().get(id) ?? null) : null;
@@ -145,13 +154,23 @@ export class LessonsPage {
   });
 
   /** The project list loaded and has no project with this key. */
-  protected readonly missing = computed(() => this.projects.loaded() && !this.project());
+  protected readonly missing = computed(() => this.projects.loaded() && !this.record());
   protected readonly loading = computed(() => !this.missing() && !this.lessons() && !this.failure());
   protected readonly headAnswer = computed(() => (this.missing() ? `No project you can see has the key ${this.key()}.` : this.answer()));
   protected readonly count = count;
 
-  protected readonly rows = computed<Row[]>(() => {
+  /**
+   * The one line above the list while a placeholder holds the import's lessons back, with See all and, for admins,
+   * Merge in People; none once the list shows just the import.
+   */
+  protected readonly importNote = computed(() => {
     const counts = this.counts();
+    const text = counts ? importLine(counts) : null;
+    if (!counts || !text || this.current() === 'imported') return null;
+    return {text, see: counts.imported > 1 ? `See all ${counts.imported.toLocaleString('en-US')}` : 'See it', merge: this.reader.isAdmin()};
+  });
+
+  protected readonly rows = computed<Row[]>(() => {
     return (this.lessons() ?? []).map((lesson) => {
       const author = this.authorOf(lesson);
       return {
@@ -162,7 +181,6 @@ export class LessonsPage {
         byLine: this.byLine(lesson, author),
         anchors: anchorSegments(lesson.anchors),
         reach: consequenceSegments(lesson, this.projectName(), author.name, author.placeholder),
-        importTotal: isImported(lesson) && author.placeholder && counts?.importedFor === author.name && counts.imported > 1 ? counts.imported : null,
       };
     });
   });
@@ -208,11 +226,7 @@ export class LessonsPage {
 
   constructor() {
     effect(() => {
-      const key = this.key();
-      untracked(() => this.projects.follow(key));
-    });
-    effect(() => {
-      const project = this.project();
+      const project = this.record();
       this.view();
       this.author();
       if (!project) return;
@@ -245,7 +259,7 @@ export class LessonsPage {
 
   /** The counts, the filter's count and its first page; `quiet` keeps what is shown when more pages were read. */
   protected async load(quiet = false): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (!quiet) {
@@ -263,10 +277,14 @@ export class LessonsPage {
           ? firstValueFrom(this.api.get('/v1/lessons', {query: {project: project.id, shared: false, recorded_trust: 'imported', recorded_by: authorId, limit: 1}}))
           : Promise.resolve(null),
       ]);
+      void firstValueFrom(this.api.get('/v1/lessons', {query: {project: project.id, shared: true, limit: 50}}))
+        .then((answer) => this.followed.set(answer.items))
+        .catch(() => this.followed.set(null));
       const keepPages = quiet && (this.lessons()?.length ?? 0) > PAGE;
       const page = keepPages ? null : await this.page(project, null);
       await this.learnAuthors([...imported.items, ...(page?.items ?? []), ...(authorId ? [{recorded_by: authorId} as Lesson] : [])]);
       const importAuthor = imported.items[0]?.recorded_by ?? null;
+      this.importAuthor.set(importAuthor);
       this.noteAuthors([...imported.items, ...(page?.items ?? [])]);
       const placeholder = importAuthor ? this.authors().get(importAuthor) : null;
       const counts: LessonCounts = {
@@ -308,7 +326,7 @@ export class LessonsPage {
   }
 
   protected async more(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.busy.set('more');
     this.moreFailed.set(false);
@@ -401,8 +419,8 @@ export class LessonsPage {
     void this.router.navigate([], {queryParams: {view: null, author: null}, queryParamsHandling: 'merge'});
   }
 
-  protected seeImport(lesson: Lesson): void {
-    void this.router.navigate([], {queryParams: {view: 'imported', author: lesson.recorded_by ?? null}, queryParamsHandling: 'merge'});
+  protected seeImport(): void {
+    void this.router.navigate([], {queryParams: {view: 'imported', author: this.importAuthor()}, queryParamsHandling: 'merge'});
   }
 
   protected async confirmOne(lesson: Lesson): Promise<void> {
@@ -464,7 +482,7 @@ export class LessonsPage {
   }
 
   protected async confirmSet(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.busy.set('set');
     this.setError.set(null);

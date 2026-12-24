@@ -75,7 +75,7 @@ test.describe('Approve a device', () => {
     await expect(page.getByText('It was tried 5 times without a match. Run baton login again for a new one.')).toBeVisible();
     await page.goto('/device?code=USED-CODE');
     await expect(page.getByText('It already signed in a device. If that was not you, revoke the device now.')).toBeVisible();
-    await expect(page.getByRole('link', {name: 'Open devices'})).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Open My agents'})).toBeVisible();
     await page.goto('/device?code=USED-NOTE');
     await expect(page.getByText('It signed in a device at 10:43. If that was not you, revoke the device now.')).toBeVisible();
   });

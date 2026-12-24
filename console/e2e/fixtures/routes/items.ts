@@ -62,6 +62,11 @@ const items: RouteModule = async (context) => {
     if (scenario === 'slow') await new Promise((resolve) => setTimeout(resolve, 15_000));
     const params = url.searchParams;
     let list = scenario === 'empty' || scenario === 'new-org' ? [] : world.items;
+    // My work reads every project: EU fee launch's work lives on its board.
+    if (params.get('responsible') && !params.get('project') && list.length) {
+      const known = new Set(list.map((item) => item.id));
+      list = [...list, ...workState.cards.filter((card) => !known.has(card.id)).map(launchItem)];
+    }
     const filters: [string, (item: WorkItem, value: string) => boolean][] = [
       ['project', (item, value) => item.project?.id === value],
       ['bucket', (item, value) => item.bucket === value && item.state !== 'done' && item.state !== 'canceled'],
@@ -71,6 +76,9 @@ const items: RouteModule = async (context) => {
       ['assignee', (item, value) => item.assignee?.member?.id === (value === 'me' ? members[reader].id : value)],
       ['blocked', (item, value) => (value === 'true' ? (item.blocked_by_open?.length ?? 0) > 0 || item.state === 'blocked' : true)],
       ['parent', (item, value) => item.parent === value],
+      // The reader and their agents, a member, an agent, a team, or nobody (listItems' responsible).
+      ['responsible', (item, value) => (value === 'unassigned' ? !item.assignee : value === 'me' ? item.assignee?.member?.id === members[reader].id && !item.assignee?.team : [item.assignee?.member?.id, item.assignee?.agent?.id, item.assignee?.team?.id].includes(value))],
+      ['open', (item, value) => (value === 'true' ? item.state !== 'done' && item.state !== 'canceled' : true)],
     ];
     for (const [name, keep] of filters) {
       const value = params.get(name);
@@ -167,7 +175,8 @@ const items: RouteModule = async (context) => {
   }
   if (path === '/v1/results' && method === 'GET') {
     const item = url.searchParams.get('item');
-    json(200, {items: world.results.filter((result) => !item || result.item === item), next_cursor: null});
+    const project = url.searchParams.get('project');
+    json(200, {items: world.results.filter((result) => (!item || result.item === item) && (!project || result.project === project)), next_cursor: null});
     return true;
   }
   if (path === '/v1/accounting/time' && method === 'GET') {

@@ -1,4 +1,4 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -19,7 +19,6 @@ import {
   Skeleton,
   Toasts,
   absoluteTime,
-  agentName,
   count,
   deviceIcon,
   firstName,
@@ -28,33 +27,41 @@ import {
   problemSlug,
   relativeTime,
   type Claim,
+  type Agent,
   type Device,
   type Handoff,
   type Member,
   type Organization,
   type Session,
   type Token,
+  type Trail,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
 import {SheetRoute} from '../../core/sheet-route';
 import {StepUp} from '../../core/step-up';
+import {liveLink} from '../../core/routes';
 import {
   CONNECTOR_SCOPES,
   type ConnectorScope,
   SCOPE_WORDS,
   type SessionClaims,
+  agentGroups,
+  agentsContext,
   agentsOn,
+  sessionAgentName,
   connectorToken,
-  devicesContext,
   everyoneContext,
   kindWords,
   nowWords,
   platformWords,
   revokeSessionsLine,
+  signInWords,
   tokenFact,
 } from './devices-model';
+import {SurfacesSection} from './surfaces-section';
+import {bannerWhom, firstAdmins, offSurfaces} from './surfaces-model';
 
 interface Revoking {
   readonly device: Device;
@@ -75,16 +82,23 @@ interface RevokingToken {
  */
 @Component({
   selector: 'bt-devices-page',
-  imports: [AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton],
+  imports: [AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
   templateUrl: './devices.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/devices.css',
 })
 export class DevicesPage {
+  protected readonly liveOf = (session: {readonly project?: {readonly key: string} | null}) => liveLink(session.project?.key ?? null);
+  /** My agents (the reader's own) or the organization's Agents and devices, from the route (console.md, D245). */
+  readonly scope = input<'mine' | 'everyone'>('mine');
   /** Query parameters. */
-  readonly view = input<string | undefined>(undefined);
   readonly device = input<string | undefined>(undefined);
-  /** `claude` opens the Connect Claude sheet, as the board's Connect Claude does. */
+  /** `chats` or `computer` opens the Connect an agent sheet on that path, as Live's Connect in your chats does. */
   readonly connect = input<string | undefined>(undefined);
+  /** Where the agent works, in the Connect an agent sheet: in the reader's chats, or on a computer (D262). */
+  protected readonly connectPath = signal<'chats' | 'computer'>('chats');
+  protected readonly trail = computed<Trail>(() =>
+    this.everyone() ? [{label: `${this.orgName()} organization`, icon: 'building-2'}] : [{label: 'You', icon: 'user'}],
+  );
 
   private readonly api = inject(BatonApi);
   protected readonly session = inject(ConsoleSession);
@@ -96,11 +110,23 @@ export class DevicesPage {
   private readonly stepUp = inject(StepUp);
   private readonly revokeDialog = viewChild.required<ReasonDialog>('revokeDialog');
   private readonly tokenDialog = viewChild.required<ReasonDialog>('tokenDialog');
+  private readonly surfacesSection = viewChild(SurfacesSection);
+  private readonly leaveDialog = viewChild<ElementRef<HTMLDialogElement>>('leaveDialog');
+  private leaveResolve: ((leave: boolean) => void) | null = null;
 
   protected readonly devices = signal<readonly Device[] | null>(null);
+  /** The reader's agents (listAgents): what My agents lists and counts, never its devices (R46.9). */
+  protected readonly agents = signal<readonly Agent[]>([]);
+  /** True when the agents could not be read: the page says so and claims no empty place, as for the sessions. */
+  protected readonly agentsFailed = signal(false);
   protected readonly tokens = signal<readonly Token[]>([]);
   protected readonly sessions = signal<readonly Session[]>([]);
+  /** True when the sessions could not be read: where an agent runs and whether it works now are not known. */
+  protected readonly sessionsFailed = signal(false);
   protected readonly organization = signal<Organization | null>(null);
+  /** True when the organization could not be read: its surfaces and whom to ask are not known. */
+  protected readonly organizationFailed = signal(false);
+  /** The organization's active admins, by display name (whom a refused agent names, R38.25). */
   protected readonly admins = signal<readonly Member[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly tokenForm = signal(false);
@@ -126,12 +152,23 @@ export class DevicesPage {
 
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
   protected readonly orgName = computed(() => this.session.me()?.organization.name ?? 'your organization');
-  protected readonly everyone = computed(() => this.view() === 'everyone' && this.session.isAdmin());
+  protected readonly everyone = computed(() => this.scope() === 'everyone');
+  /** Everyone's agents and devices are the admins' view (console.md, Organization); a member keeps My agents. */
+  protected readonly closed = computed(() => this.everyone() && !!this.session.me() && !this.session.isAdmin());
   protected readonly own = computed(() => (this.devices() ?? []).filter((device) => device.member?.id === this.readerId() && device.status === 'active'));
   protected readonly ownMachines = computed(() => this.own().filter((device) => device.kind !== 'connector'));
   protected readonly ownConnectors = computed(() => this.own().filter((device) => device.kind === 'connector'));
   protected readonly liveOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id && session.state !== 'ended');
   protected readonly connectorsOn = computed(() => this.organization()?.surfaces.claude_connectors ?? true);
+  /** Surfaces in Acme shows on My agents only while a surface is off (D571). */
+  protected readonly anySurfaceOff = computed(() => {
+    const organization = this.organization();
+    return !!organization && offSurfaces(organization.surfaces).length > 0;
+  });
+  /** Whom the Claude connectors banner tells a member to ask, as the whom-to-ask setting says (D568). */
+  protected readonly connectorsWhom = computed(() =>
+    bannerWhom(this.organization()?.surface_contact ?? {setting: 'nobody', text: null}, this.orgName(), firstAdmins(this.admins())),
+  );
   protected readonly mcpUrl = computed(() => this.session.meta()?.auth.mcp_resource ?? `${location.origin}/mcp`);
   /** The full tool set's address (D209): the same server, with every tool listed in a chat. */
   protected readonly mcpAllUrl = computed(() => `${this.mcpUrl().replace(/\/+$/, '')}/all`);
@@ -140,12 +177,16 @@ export class DevicesPage {
   );
   protected readonly readerName = computed(() => this.session.me()?.member.display_name ?? 'You');
   protected readonly context = computed(() => {
+    if (this.closed()) return `Only ${this.orgName()} admins see everyone’s agents and devices`;
     if (this.failure() && !this.devices()) return 'baton could not load your devices';
     if (!this.devices()) return 'Loading your devices…';
     if (this.everyone()) return everyoneContext(this.orgName(), this.active(), this.active().filter((device) => this.liveOn(device).length).length);
-    const activeNames = this.ownMachines().filter((device) => this.liveOn(device).some((session) => session.state === 'active')).map((device) => device.name);
-    return devicesContext(this.own(), activeNames);
+    if (this.agentsFailed()) return 'baton could not load your agents';
+    return agentsContext(this.groups());
   });
+  /** The reader's agents under where each runs, chats first (console.md, My agents). */
+  protected readonly groups = computed(() => agentGroups(this.own(), this.agents(), this.sessionsFailed() ? null : this.sessions(), this.readerId(), this.clock.now(), this.zone));
+  protected readonly hasAgent = computed(() => this.groups().some((group) => group.agents.length));
   /** The reader's connector and how it signed in, for its row and the ending-soon banner. */
   protected readonly connector = computed(() => {
     const device = this.ownConnectors()[0];
@@ -178,10 +219,12 @@ export class DevicesPage {
   private readonly sessionsOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id);
   protected readonly agentsOf = (device: Device) => agentsOn(this.sessionsOn(device));
   protected readonly now = (device: Device) => nowWords(device, this.sessionsOn(device), this.clock.now(), this.zone);
+  /** How the reader's chats signed in, for the In your chats heading. */
+  protected readonly signIn = computed(() => signInWords(this.connector()?.token ?? null, this.clock.now(), this.zone));
   protected readonly kind = (device: Device) => kindWords(device, device.kind === 'connector' && this.connector()?.device.id === device.id ? this.connector()!.token : null, this.clock.now(), this.zone);
   /** Each agent that ran on a device, with its live session there when there is one. */
   protected readonly agentSessions = (device: Device) =>
-    this.agentsOf(device).map((name) => ({name, live: this.liveOn(device).find((session) => agentName(session.agent) === name) ?? null}));
+    this.agentsOf(device).map((name) => ({name, live: this.liveOn(device).find((session) => sessionAgentName(session) === name) ?? null}));
   protected readonly connectorEnds = computed(() => {
     const token = this.connector()?.token;
     return token?.kind === 'token' ? token.ends : null;
@@ -210,8 +253,10 @@ export class DevicesPage {
       untracked(() => void this.load());
     });
     effect(() => {
-      // A link from the board opens the steps at once.
-      if (this.connect() === 'claude') untracked(() => this.openConnect());
+      // A link from Live or the palette opens the steps at once, on its path.
+      const path = this.connect();
+      if (path === 'chats' || path === 'claude') untracked(() => this.openConnect(false, 'chats'));
+      else if (path === 'computer') untracked(() => this.openConnect(false, 'computer'));
     });
     effect(() => {
       // A new device sheet starts without a rename in progress.
@@ -224,30 +269,68 @@ export class DevicesPage {
     const subscription = inject(LiveStream)
       .on('device.', 'token.', 'session.')
       .subscribe(() => void this.load());
-    inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (this.surfacesSection()?.hasChanges()) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    inject(DestroyRef).onDestroy(() => {
+      subscription.unsubscribe();
+      window.removeEventListener('beforeunload', beforeUnload);
+    });
   }
 
   protected async load(): Promise<void> {
+    if (this.closed()) return;
     const everyone = this.everyone();
     try {
-      const [devices, tokens, sessions, organization] = await Promise.all([
-        firstValueFrom(this.api.get('/v1/devices', {query: {member: everyone ? undefined : 'me', limit: 500}})),
+      const me = this.readerId();
+      const [devices, tokens, sessions, organization, agents] = await Promise.all([
+        // listDevices takes a member id only, never "me" (D702); left out, an admin would be given everyone's.
+        firstValueFrom(this.api.get('/v1/devices', {query: {member: everyone ? undefined : (me ?? undefined), limit: 500}})),
         firstValueFrom(this.api.get('/v1/tokens', {query: {limit: 500}})).catch(() => ({items: [] as Token[], next_cursor: null})),
-        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', limit: 500}})).catch(() => ({items: [] as Session[], next_cursor: null})),
-        firstValueFrom(this.api.get('/v1/organization')).catch(() => null),
+        // A failed sessions read is said, never shown as agents with no session (D597).
+        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', limit: 500}})).catch(() => null),
+        firstValueFrom(this.api.get('/v1/organization')).catch(() => undefined),
+        // A failed agents read is said, never shown as a page with no agent.
+        everyone || !me ? Promise.resolve({items: [] as Agent[]}) : firstValueFrom(this.api.get('/v1/agents', {query: {member: me, limit: 500}})).catch(() => null),
       ]);
       this.devices.set(devices.items);
+      this.agents.set(agents?.items ?? []);
+      this.agentsFailed.set(!agents);
       this.tokens.set(tokens.items);
-      this.sessions.set(sessions.items);
-      this.organization.set(organization);
+      this.sessions.set(sessions?.items ?? []);
+      this.sessionsFailed.set(!sessions);
+      this.organization.set(organization ?? null);
+      this.organizationFailed.set(organization === undefined);
       this.failure.set(null);
-      if (organization && !organization.surfaces.claude_connectors) {
+      // The admins name whom to ask: in Whom to ask's preview, and on My agents while a surface is off.
+      if (organization && (everyone || offSurfaces(organization.surfaces).length)) {
         const members = await firstValueFrom(this.api.get('/v1/members', {query: {status: 'active', limit: 500}})).catch(() => null);
         this.admins.set((members?.items ?? []).filter((member) => member.org_role === 'admin').sort((a, b) => a.display_name.localeCompare(b.display_name)));
       }
     } catch (error) {
       this.failure.set(toApiError(error));
     }
+  }
+
+  /** Reads the organization again: after a save another admin's save made stale, or Retry. */
+  protected async reloadOrganization(): Promise<void> {
+    const organization = await firstValueFrom(this.api.get('/v1/organization')).catch(() => undefined);
+    if (organization) this.organization.set(organization);
+    this.organizationFailed.set(organization === undefined && !this.organization());
+  }
+
+  /** Leaving with whom to ask changed asks first (the router's canDeactivate and the window's beforeunload). */
+  confirmLeave(): Promise<boolean> | boolean {
+    if (!this.surfacesSection()?.hasChanges()) return true;
+    this.leaveDialog()?.nativeElement.showModal();
+    return new Promise((resolve) => (this.leaveResolve = resolve));
+  }
+
+  protected leave(answer: boolean): void {
+    this.leaveDialog()?.nativeElement.close();
+    this.leaveResolve?.(answer);
+    this.leaveResolve = null;
   }
 
   protected setView(everyone: boolean): void {
@@ -269,9 +352,10 @@ export class DevicesPage {
     });
   }
 
-  /** Opens Connect Claude, on its token form when the reader needs a new token. */
-  protected openConnect(token = false): void {
+  /** Opens Connect an agent on one path, the chats path on its token form when the reader needs a new token. */
+  protected openConnect(token = false, path: 'chats' | 'computer' = 'chats'): void {
     this.sheets.close('device');
+    this.connectPath.set(path);
     this.secret.set(null);
     this.tokenForm.set(false);
     if (token) this.openTokenForm();

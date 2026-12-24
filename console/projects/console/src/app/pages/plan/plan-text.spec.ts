@@ -3,7 +3,8 @@ import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {JournalEntry, Plan} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
-import {consoleProviders, http} from '../../../testing/console-testing';
+import {Projects} from '../../core/projects';
+import {consoleProviders, http, project} from '../../../testing/console-testing';
 import {PlanText} from './plan-text';
 
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
@@ -39,6 +40,10 @@ class Host {
 
 async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: string} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
+  // The plan's project is one the reader can see, so its requirements trace in that project's History.
+  const loading = TestBed.inject(Projects).load();
+  http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/payments', 'Payments', {id: 'prj_payments'})], next_cursor: null});
+  await loading;
   const fixture = TestBed.createComponent(Host);
   if (answers.plan) fixture.componentRef.setInput('plan', answers.plan);
   if (answers.version) fixture.componentRef.setInput('version', answers.version);
@@ -66,7 +71,7 @@ describe('PlanText', () => {
     expect([...outline.querySelectorAll('a')].map((link) => visibleText(link))).toEqual(['Refunds redesign', 'Requirements', 'R4.3']);
     const trace = element.querySelector('.plan-body a.trace') as HTMLAnchorElement;
     expect(trace.textContent).toBe('Trace R4.3');
-    expect(trace.getAttribute('href')).toBe('/trace?from=plan%3AP-ii8hmdz02jjq%23R4.3');
+    expect(trace.getAttribute('href')).toBe('/projects/acme/payments/history?from=plan%3AP-ii8hmdz02jjq%23R4.3');
     await expectNoAxeViolations(element);
   });
 

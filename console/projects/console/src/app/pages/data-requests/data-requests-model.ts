@@ -7,7 +7,9 @@ export type ExportStatus =
   | {readonly kind: 'ready'; readonly request: DataRequest; readonly until: Date}
   | {readonly kind: 'downloaded'; readonly request: DataRequest; readonly at: Date}
   | {readonly kind: 'lapsed'; readonly request: DataRequest}
-  | {readonly kind: 'refused'; readonly request: DataRequest};
+  | {readonly kind: 'refused'; readonly request: DataRequest}
+  /** The export failed 5 passes in a row (D647): final, so the reader may ask for a new copy. */
+  | {readonly kind: 'failed'; readonly request: DataRequest};
 
 const newestFirst = (a: DataRequest, b: DataRequest) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
 
@@ -26,6 +28,7 @@ export function toApprove(requests: readonly DataRequest[], readerId: string | n
 /** The status of one export request at `now`. */
 export function exportStatus(request: DataRequest, now: Date): ExportStatus {
   if (request.state === 'refused') return {kind: 'refused', request};
+  if (request.state === 'failed') return {kind: 'failed', request};
   if (request.state !== 'completed') return {kind: 'preparing', request};
   if (request.downloaded_at) return {kind: 'downloaded', request, at: new Date(request.downloaded_at)};
   const until = request.download_until ? new Date(request.download_until) : null;
@@ -54,6 +57,8 @@ export function doneOrDue(request: DataRequest, now: Date, zone: string): string
         return `Downloaded ${absoluteTime(status.at, now, zone)}`;
       case 'lapsed':
         return 'Deleted, not downloaded';
+      case 'failed':
+        return 'Could not be prepared';
       default:
         return 'Refused';
     }
@@ -89,6 +94,9 @@ export function dataContext(context: DataContext, now: Date, zone: string): stri
       break;
     case 'lapsed':
       parts.push('Your copy was not downloaded within 24 hours, so baton deleted it');
+      break;
+    case 'failed':
+      parts.push('baton could not prepare your copy; ask for a new one');
       break;
   }
   const erasure = context.own.find((request) => request.kind === 'erasure' && ['requested', 'approved', 'running'].includes(request.state));

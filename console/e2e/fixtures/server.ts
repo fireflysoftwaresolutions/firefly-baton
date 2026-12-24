@@ -4,22 +4,55 @@
 //
 //   node e2e/fixtures/server.ts            listens on 127.0.0.1:4281 (BATON_FIXTURE_PORT)
 //   POST /__fixture/reset {"scenario": "full", "reader": "lea"}   a fresh world
-//   GET /auth/login?scenario=empty&reader=ana&return_to=/board   a fresh world, then the sign-in (visual captures)
+//   GET /auth/login?scenario=empty&reader=ana&return_to=/inbox   a fresh world, then the sign-in (visual captures)
 import {readdirSync, statSync} from 'node:fs';
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http';
 import {dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import type {Claim, Problem} from '../../projects/baton-ui/src/lib/api/index.ts';
+import type {Claim, Problem, Session} from '../../projects/baton-ui/src/lib/api/index.ts';
 import {globMatch} from '../../projects/baton-ui/src/lib/glob/glob.ts';
 import {chooseOrganization, startPendingSignIn, startsPendingSignIn} from './routes/organizations.ts';
-import {NOW, buildWorld, meOf, meta, members, organization, placeholder, teams, type Person, type World} from './world.ts';
+import {NOW, buildWorld, meOf, meta, members, organization, ownedRunStepWords, placeholder, runStepOf, signInState, teams, type Person, type World} from './world.ts';
 
 /**
  * full: the design's moment. empty: no sessions or claims. new-org: no projects. error: the main read of a page
  * answers 500. denied: it answers 403. slow: it answers after 15 seconds. signed-out: every call answers 401.
  * old-sign-in: the reader signed in at 08:10, so admin actions need a fresh sign-in until GET /auth/login?step_up=true.
  */
-export type Scenario = 'full' | 'empty' | 'new-org' | 'error' | 'denied' | 'slow' | 'signed-out' | 'old-sign-in';
+export type Scenario =
+  | 'full'
+  | 'empty'
+  | 'new-org'
+  | 'error'
+  | 'denied'
+  | 'slow'
+  | 'signed-out'
+  | 'old-sign-in'
+  // The organization's sign-in (routes/sign-in.ts): no provider yet, one that is off and untested, one off with a
+  // passing test to turn on, one on with saved changes waiting for a test, and one required with a break-glass admin.
+  | 'sso-none'
+  | 'sso-off'
+  | 'sso-ready'
+  | 'sso-staged'
+  | 'sso-required'
+  | 'sso-break-glass'
+  // The EU fee benchmarks run (worlds/runs.ts): its last step waits for Lea's approval; ended by its owner early.
+  | 'run-approval'
+  | 'run-ended'
+  // The same run with its names and authored text three times their usual length, for the long-content captures.
+  | 'run-long'
+  // AC-431: Ben's only Claude Cowork session is in Fee pricing study, so no session of EU fee launch runs step 6.
+  | 'cowork-elsewhere'
+  // Acme's surfaces (routes/surfaces.ts): Claude connectors off (AC-450), off with the contact the IT service desk.
+  // saved, and every surface on (AC-448's second visit).
+  | 'surfaces-connectors-off'
+  | 'surfaces-desk'
+  | 'surfaces-on'
+  // The reader revoked every computer and connector of theirs (routes/devices.ts); baton still lists their agents.
+  | 'devices-revoked'
+  // AC-468 (routes/claims-map.ts): Raj Mehta also holds src/pricing/page.tsx in acme/fee-engine from a live session,
+  // and nobody waits for it.
+  | 'needs-attention';
 
 /** What a route module of routes/ receives: the request, its URL and body, and the helpers to answer. */
 export interface RouteContext {
@@ -38,6 +71,11 @@ export interface RouteContext {
   readonly body: () => Promise<Record<string, unknown>>;
   readonly json: (status: number, body: unknown, headers?: Record<string, string>) => void;
   readonly problem: (status: number, slug: string, extra?: Partial<Problem>) => void;
+  /**
+   * As the server's query_id: when the query parameter `name` is present and is not a `prefix`_ id ("me", say),
+   * answers its 422 and returns true. A fixture id is the prefix and a word (mbr_lea), the stand-in for a TypeID.
+   */
+  readonly refusesQueryId: (name: string, prefix: string) => boolean;
   readonly emit: (type: string, subject: string, project: string | null) => void;
 }
 
@@ -103,10 +141,14 @@ function emit(type: string, subject: string, project: string | null): void {
   for (const stream of state.streams) stream.write(`id: ${id}\nevent: io.firefly.baton.${type}\ndata: ${JSON.stringify(event)}\n\n`);
 }
 
+/**
+ * Who waits for a claim, first in line first: paths by their overlapping patterns; a document's part, a dataset, a
+ * named part or a whole folder (no patterns) by the resource they claim.
+ */
 function queueOf(claim: Claim): Claim[] {
-  return state.world.claims
-    .filter((other) => other.state === 'waiting' && (other.resource.patterns ?? []).some((pattern) => (claim.resource.patterns ?? []).some((held) => overlaps(held, pattern))))
-    .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0));
+  const held = claim.resource.patterns ?? [];
+  const waitsFor = (other: Claim) => (held.length ? (other.resource.patterns ?? []).some((pattern) => held.some((one) => overlaps(one, pattern))) : other.resource_key === claim.resource_key);
+  return state.world.claims.filter((other) => other.state === 'waiting' && waitsFor(other)).sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0));
 }
 
 /** Ends a granted claim and gives it to the first waiter, as the server's queue does. */
@@ -128,6 +170,14 @@ function endClaim(claim: Claim, how: Claim['state']): void {
   if (session) session.claims_held = state.world.claims.filter((one) => one.holder.session?.id === session.id && one.state === 'granted').length;
 }
 
+/** Whether a session holds a claim now: a direct session (the person herself) is listed only then (D726). */
+const holdsClaim = (world: World, session: Session) => world.claims.some((claim) => claim.holder.session?.id === session.id && claim.state === 'granted');
+
+/** Ends every session but the reader's console sign-in: she is signed in, so the server keeps its session. */
+function keepSignIn(world: World): void {
+  world.sessions.splice(0, world.sessions.length, ...world.sessions.filter((session) => session.device.kind === 'web_console'));
+}
+
 function reset(scenario: Scenario, reader: Person): void {
   state.scenario = scenario;
   state.steppedUp = false;
@@ -140,15 +190,19 @@ function reset(scenario: Scenario, reader: Person): void {
       console.error(`fixture reset hook failed: ${(error as Error).message}`);
     }
   }
+  if (scenario === 'cowork-elsewhere') {
+    const index = state.world.sessions.findIndex((session) => session.id === 'ses_ben_factcheck');
+    if (index >= 0) state.world.sessions.splice(index, 1);
+  }
   if (scenario === 'empty') {
-    state.world.sessions.length = 0;
+    keepSignIn(state.world);
     state.world.claims.length = 0;
     state.world.handoffs.length = 0;
     state.world.inbox.length = 0;
   }
   if (scenario === 'new-org') {
     state.world.projects.length = 0;
-    state.world.sessions.length = 0;
+    keepSignIn(state.world);
     state.world.claims.length = 0;
     state.world.handoffs.length = 0;
     state.world.inbox.length = 0;
@@ -178,7 +232,11 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (path === '/__fixture/state') return json(response, 200, state.world);
   if (path === '/__fixture/health') return json(response, 200, {ok: true});
 
-  if (path === '/v1/meta') return json(response, 200, {...meta, time: NOW.toISOString()});
+  if (path === '/v1/meta') {
+    // Organization sign-in (R61.6): whether to ask for the email first, and Acme's provider for ?organization=acme.
+    const named = url.searchParams.get('organization') === 'acme' ? signInState.acmeProvider : null;
+    return json(response, 200, {...meta, time: NOW.toISOString(), auth: {...meta.auth, organization_providers: signInState.organizationProviders, organization_provider: named}});
+  }
   // Choosing an organization runs on the pending sign-in, before any console session exists (D160): its own cookie,
   // and on the choice the CSRF header that echoes the cookie set with it (D180), both checked by the route.
   const choice = {request, response, path, method, scenario: state.scenario, reader, json: (status: number, payload: unknown) => json(response, status, payload), problem: (status: number, slug: string, detail?: string) => problem(response, status, slug, detail ? {detail} : {})};
@@ -189,9 +247,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     const scenario = url.searchParams.get('scenario') as Scenario | null;
     if (scenario) reset(scenario, (url.searchParams.get('reader') as Person | null) ?? 'lea');
     if (url.searchParams.get('step_up') === 'true') state.steppedUp = true;
-    const back = url.searchParams.get('return_to') ?? '/board';
+    const back = url.searchParams.get('return_to') ?? '/inbox';
     if (startsPendingSignIn(url)) return startPendingSignIn(response, back);
-    response.writeHead(302, {Location: back.startsWith('/') && !back.startsWith('//') ? back : '/board', 'Set-Cookie': 'baton_session=fixture; Path=/; HttpOnly; SameSite=Lax'});
+    response.writeHead(302, {Location: back.startsWith('/') && !back.startsWith('//') ? back : '/inbox', 'Set-Cookie': 'baton_session=fixture; Path=/; HttpOnly; SameSite=Lax'});
     return void response.end();
   }
   if (path === '/auth/logout' && method === 'POST') {
@@ -203,7 +261,8 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (isWrite(method) && !request.headers['idempotency-key']) return problem(response, 400, 'bad-request', {detail: 'missing Idempotency-Key'});
 
   if (path === '/v1/me') return json(response, 200, meOf(reader, state.scenario === 'old-sign-in' && !state.steppedUp ? 'old' : state.steppedUp ? 'now' : 'recent'));
-  if (path === '/v1/organization') return json(response, 200, organization);
+  // PATCH goes to routes/surfaces.ts, which checks and saves whom to ask.
+  if (path === '/v1/organization' && method === 'GET') return json(response, 200, organization);
   if (path === '/v1/projects' && method === 'GET') return json(response, 200, {items: world.projects, next_cursor: null});
   if (path === '/v1/teams') return json(response, 200, {items: teams, next_cursor: null});
   if (path === '/v1/stream') {
@@ -229,19 +288,25 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (state.scenario === 'denied') return problem(response, 403, 'forbidden');
     if (state.scenario === 'slow') await new Promise((resolve) => setTimeout(resolve, 15_000));
     const project = url.searchParams.get('project');
-    const sessions = world.sessions.filter((session) => !project || session.project?.id === project);
+    // As the server's reportWho: a direct session (the person herself in the console or a terminal) is listed only
+    // while it holds a claim or runs a step (D726).
+    const sessions = world.sessions.filter((session) => (!project || session.project?.id === project) && (session.host_kind !== 'direct' || holdsClaim(world, session) || runStepOf(session)));
     return json(response, 200, {
       generated_at: new Date().toISOString(),
       sessions: sessions.map((session) => ({
         session,
-        step: session.current_activity ? `${session.current_activity.title}${session.run ? ' (step 3 of 5)' : ''}` : null,
+        // The step the session runs (R16.24), always sent; and the deprecated words as the server fills them, from
+        // the run the session owns, which may name a step another agent runs.
+        run_step: runStepOf(session),
+        step: ownedRunStepWords(session),
         claims: world.claims.filter((claim) => claim.holder.session?.id === session.id && (claim.state === 'granted' || claim.state === 'waiting')),
       })),
     });
   }
   if (path === '/v1/presence') {
     const project = url.searchParams.get('project');
-    const sessions = world.sessions.filter((session) => !project || session.project?.id === project);
+    // As the server's getPresence: a direct session is listed only while it holds a claim or a lock (D726).
+    const sessions = world.sessions.filter((session) => (!project || session.project?.id === project) && (session.host_kind !== 'direct' || holdsClaim(world, session)));
     const devices = new Map<string, {device: (typeof sessions)[number]['device']; member: (typeof sessions)[number]['member']; sessions: typeof sessions; locks: Claim[]}>();
     for (const session of sessions) {
       const key = session.device.id ?? session.device.name;
@@ -350,6 +415,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (String(input['reason'] ?? '').trim().length < 10) return problem(response, 422, 'reason-required');
     if (memberMatch[2] === ':merge') {
       state.mergedPlaceholder = true;
+      // The ask to merge it leaves every admin's inbox once the placeholder is merged.
+      for (let index = state.world.inbox.length - 1; index >= 0; index--) if (state.world.inbox[index].ref === `placeholder:${placeholder.id}`) state.world.inbox.splice(index, 1);
+      emit('inbox.changed', `member:${placeholder.id}`, null);
       return json(response, 200, {...placeholder, status: 'deactivated'});
     }
     const member = Object.values(members).find((one) => one.id === memberMatch[1]);
@@ -403,6 +471,12 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     body: () => body(request),
     json: (status, payload, headers) => json(response, status, payload, headers),
     problem: (status, slug, extra) => problem(response, status, slug, extra),
+    refusesQueryId: (name, prefix) => {
+      const value = url.searchParams.get(name);
+      if (value === null || new RegExp(`^${prefix}_[0-9a-z_]+$`).test(value)) return false;
+      problem(response, 422, 'validation', {title: 'Validation failed', detail: `${name} is not a ${prefix}_ id.`, errors: [{pointer: `/query/${name}`, message: `not a ${prefix}_ id`}]});
+      return true;
+    },
     emit,
   };
   for (const route of routes) if (await route(context)) return;

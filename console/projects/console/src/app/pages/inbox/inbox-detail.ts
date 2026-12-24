@@ -17,6 +17,7 @@ import {
   absoluteTime,
   agentOnDevice,
   chipFor,
+  claimIsKey,
   claimPattern,
   count,
   firstName,
@@ -31,25 +32,28 @@ import {
   type Project,
   type Request,
   type Result,
+  type Run,
   type Session,
+  type Step,
+  SessionPick,
+  StepApproval,
+  stepOfRun,
   Skeleton,
-} from 'baton-ui';
-import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
-import {Projects} from '../../core/projects';
-import {ConsoleSession} from '../../core/session';
-import {SessionPick} from '../../ui/session-pick';
-import {
-  ClaimTarget,
   acceptOutcome,
   acceptToast,
   claimTargets,
   declineLines,
   isCodingSession,
-  isWaiting,
   sessionName,
   type AcceptFacts,
-} from './inbox-model';
+  type ClaimTarget,
+} from 'baton-ui';
+import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {Projects} from '../../core/projects';
+import {ConsoleSession} from '../../core/session';
+import {isWaiting, releasedLine} from './inbox-model';
 import {receiverName} from '../../sessions/end-words';
+import {inUseLink, settingsLink} from '../../core/routes';
 
 /** What the detail shows: an inbox item and the record behind it, or a record the reader sent. */
 export type InboxSelection = {readonly kind: 'item'; readonly item: InboxItem} | {readonly kind: 'sent-handoff'; readonly id: string} | {readonly kind: 'sent-request'; readonly id: string};
@@ -60,6 +64,7 @@ type Loaded =
   | {readonly kind: 'take'; readonly item: InboxItem | null; readonly request: Request; readonly mine: boolean; readonly work: {readonly title: string; readonly link: readonly string[] | null}}
   | {readonly kind: 'decision'; readonly item: InboxItem; readonly decision: Decision}
   | {readonly kind: 'approval'; readonly item: InboxItem; readonly result: Result}
+  | {readonly kind: 'step-approval'; readonly item: InboxItem | null; readonly request: Request | null; readonly run: Run; readonly step: Step; readonly results: readonly Result[]; readonly playbook: string | null}
   | {readonly kind: 'team'; readonly item: InboxItem; readonly title: string | null}
   | {readonly kind: 'notice'; readonly item: InboxItem};
 
@@ -90,7 +95,7 @@ function selectionKey(selection: InboxSelection): string {
 
 @Component({
   selector: 'bt-inbox-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StateChip, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StateChip, StepApproval, Time],
   templateUrl: './inbox-detail.html',
   styleUrl: './inbox-detail.css',
 })
@@ -111,6 +116,7 @@ export class InboxDetail {
   private readonly declineDialog = viewChild<ReasonDialog>('declineDialog');
   private readonly withdrawDialog = viewChild<ReasonDialog>('withdrawDialog');
   private readonly rejectDialog = viewChild<ReasonDialog>('rejectDialog');
+  private readonly rejectStepDialog = viewChild<ReasonDialog>('rejectStepDialog');
   private readonly requestDeclineDialog = viewChild<ReasonDialog>('requestDeclineDialog');
   private readonly handOverDialog = viewChild<ReasonDialog>('handOverDialog');
 
@@ -121,6 +127,7 @@ export class InboxDetail {
   protected readonly dialogError = signal<string | null>(null);
   protected readonly outcomeNotice = signal<string | null>(null);
   protected readonly target = signal<ClaimTarget | null>(null);
+  protected readonly released = releasedLine;
   protected readonly chosenOption = signal<Decision['options'][number]['letter'] | null>(null);
   protected readonly evidence = signal<ReadonlySet<string>>(new Set());
   protected readonly answering = signal(false);
@@ -134,13 +141,14 @@ export class InboxDetail {
   protected readonly carriedBy = (handoff: Handoff) => ((handoff.state === 'proposed' || handoff.state === 'acknowledged') ? {to: receiverName(handoff, this.readerId()), until: handoff.expires_at.at} : null);
   protected readonly contextSections = CONTEXT;
   protected readonly claimPattern = claimPattern;
+  protected readonly claimIsKey = claimIsKey;
   protected readonly time = (at: string) => absoluteTime(new Date(at), this.clock.now(), this.zone);
   protected readonly chip = (kind: string, state: string | null | undefined) => chipFor(kind, state);
   protected readonly where = (session: Session) => sessionName(session);
 
   protected readonly project = computed<Project | null>(() => {
     const loaded = this.loaded();
-    const id = loaded?.kind === 'handoff' ? loaded.handoff.project : loaded?.kind === 'request' || loaded?.kind === 'take' ? loaded.request.project : null;
+    const id = loaded?.kind === 'handoff' ? loaded.handoff.project : loaded?.kind === 'request' || loaded?.kind === 'take' ? loaded.request.project : loaded?.kind === 'step-approval' ? (loaded.run.project ?? null) : null;
     return id ? this.projects.byId(id) ?? null : null;
   });
   protected readonly projectName = computed(() => this.project()?.name ?? 'the project');
@@ -292,6 +300,8 @@ export class InboxDetail {
       case 'decision':
         return {kind: 'decision', item, decision: await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}))};
       case 'approval':
+        // A run step's approval names its step (ref step:<stp_>), never a result (D115).
+        if (item.ref.startsWith('step:')) return this.readStepApproval(item.ref, item, null);
         return {kind: 'approval', item, result: await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}))};
       case 'team_assignment':
       case 'delegated_item': {
@@ -348,6 +358,7 @@ export class InboxDetail {
     const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: id}}));
     const mine = request.from.member?.id !== this.readerId();
     if (request.kind === 'take') return {kind: 'take', item, request, mine, work: await this.workOf(request, item)};
+    if (request.kind === 'approval' && request.subject?.startsWith('step:')) return this.readStepApproval(request.subject, item, request);
     const claimId = request.kind === 'handoff' && request.subject?.startsWith('claim:') ? request.subject.slice('claim:'.length) : null;
     const [claim, askerSession, policy] = await Promise.all([
       claimId ? firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : Promise.resolve(null),
@@ -359,10 +370,38 @@ export class InboxDetail {
     return {kind: 'request', item, request, mine, claim, askerSession, windowHours: policy?.effective.handoff_window_hours ?? 16, plan: request.kind === 'approval' ? planSubject(request.subject) : null};
   }
 
+  /**
+   * A run step's approval (docs/design/run-view.md, AC-276): the open request; the run read now, for the step and its
+   * marks, which are computed when read (R44.4); the step's results with their checks, the evidence to approve against.
+   */
+  private async readStepApproval(subject: string, item: InboxItem | null, known: Request | null): Promise<Loaded> {
+    const stepId = subject.slice('step:'.length);
+    let request = known;
+    if (!request && item?.project) {
+      const open = await firstValueFrom(this.api.get('/v1/requests', {query: {direction: 'received', state: 'open', project: item.project.id, limit: 100}})).catch(() => null);
+      request = open?.items.find((one) => one.subject === subject) ?? null;
+    }
+    const runId =
+      request?.run ??
+      (await firstValueFrom(this.api.get('/v1/runs', {query: {step: stepId, limit: 1}}))
+        .then((page) => page.items[0]?.id ?? null)
+        .catch(() => null));
+    if (!runId) throw new ApiError(404, null, null);
+    const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId}}));
+    const step = run.steps.find((one) => one.id === stepId);
+    if (!step) throw new ApiError(404, null, null);
+    const [results, playbooks] = await Promise.all([
+      Promise.all((step.results ?? []).map((resultId) => firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId}})).catch(() => null))).then((found) => found.filter((one): one is Result => !!one)),
+      run.playbook ? firstValueFrom(this.api.get('/v1/playbooks', {query: {limit: 200}})).catch(() => null) : Promise.resolve(null),
+    ]);
+    const pinned = playbooks?.items.find((one) => one.ref === run.playbook);
+    return {kind: 'step-approval', item, request, run, step, results, playbook: pinned ? `${pinned.title}, version ${pinned.version}` : null};
+  }
+
   /** The work a take request asks for: an item by its title, a step by the inbox's words ("Asked to take …"). */
   private async workOf(request: Request, item: InboxItem | null): Promise<{title: string; link: readonly string[] | null}> {
     const unit = request.take?.unit ?? request.subject ?? '';
-    const named = item?.summary.replace(/^Asked to take\s+/, '') || null;
+    const named = item?.summary.replace(/^(?:Asked to take|\S+ asks to take)\s+/, '') || null;
     if (unit.startsWith('item:')) {
       const itemId = unit.slice('item:'.length);
       const title = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}}))
@@ -552,6 +591,52 @@ export class InboxDetail {
     );
   }
 
+  /** "step 8 of EU fee benchmarks". */
+  protected readonly stepOfRun = stepOfRun;
+
+  protected async approveStep(evidence: readonly string[]): Promise<void> {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'step-approval' || !loaded.request) return;
+    const request = loaded.request;
+    await this.act(
+      () => firstValueFrom(this.api.post('/v1/requests/{requestId}:answer', {path: {requestId: request.id}, body: {approve: true, evidence: [...evidence]}, idempotencyKey: this.actionKey})),
+      `Approved ${stepOfRun(loaded.step, loaded.run)}.`,
+      'baton did not answer, so nothing was approved. Try again in a moment.',
+      (failure) => this.stepRefusal(failure, loaded),
+    );
+  }
+
+  protected openStepReject(): void {
+    this.dialogError.set(null);
+    this.actionKey = newIdempotencyKey();
+    this.rejectStepDialog()?.open();
+  }
+
+  protected async rejectStep(result: ReasonDialogResult): Promise<void> {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'step-approval' || !loaded.request) return;
+    this.busy.set(true);
+    this.dialogError.set(null);
+    try {
+      await firstValueFrom(this.api.post('/v1/requests/{requestId}:answer', {path: {requestId: loaded.request.id}, body: {approve: false, text: result.reason}, idempotencyKey: this.actionKey}));
+      this.rejectStepDialog()?.close();
+      await this.done(`Rejected ${stepOfRun(loaded.step, loaded.run)}. It closes as Changes requested.`);
+    } catch (error) {
+      const failure = toApiError(error);
+      this.dialogError.set(this.stepRefusal(failure, loaded) ?? this.sentence(failure, 'baton could not record the rejection. Try again in a moment.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** The refusals of a step approval, in the step's words. */
+  private stepRefusal(failure: ApiError, loaded: Extract<Loaded, {kind: 'step-approval'}>): string | null {
+    const slug = failure.problem ? problemSlug(failure.problem) : null;
+    if (slug === 'self-approval') return `You wrote what this step approves, so you cannot approve it. Ask another maintainer of ${this.projectName()}.`;
+    if (slug === 'transition-not-allowed') return `Step ${loaded.step.number} no longer waits for this approval. Nothing changed.`;
+    return null;
+  }
+
   protected openReject(): void {
     this.dialogError.set(null);
     this.actionKey = newIdempotencyKey();
@@ -720,7 +805,7 @@ export class InboxDetail {
   }
 
   /** What the reader can do about a notice: open where it points. */
-  protected noticeLink(item: InboxItem): {link: readonly string[]; fragment?: string; label: string} | null {
+  protected noticeLink(item: InboxItem): {link: readonly string[]; fragment?: string; query?: Record<string, string>; label: string} | null {
     const key = item.project?.key;
     switch (item.kind) {
       case 'mention': {
@@ -729,9 +814,11 @@ export class InboxDetail {
       }
       case 'break':
       case 'contention':
-        return key ? {link: ['/p', ...key.split('/'), 'claims'], label: 'Open the claims map'} : null;
+        return key ? {link: inUseLink(key), label: 'Open In use'} : null;
       case 'notice':
-        return key && item.ref.startsWith('lessons') ? {link: ['/p', ...key.split('/'), 'lessons'], label: 'Open the lessons'} : null;
+        // An import placeholder to merge: its row in People, where Merge… is (admins only).
+        if (item.ref.startsWith('placeholder:')) return {link: ['/org/people'], query: {placeholder: item.ref.slice('placeholder:'.length)}, label: 'Open it in People'};
+        return key && item.ref.startsWith('lessons') ? {link: settingsLink(key, 'lessons'), label: 'Open Agent lessons'} : null;
       default:
         return null;
     }
@@ -761,6 +848,8 @@ export class InboxDetail {
         return 'A conflict in your work';
       case 'change_not_applied':
         return 'A change was not applied';
+      case 'notice':
+        return item.ref.startsWith('placeholder:') ? 'A placeholder waits to be merged' : 'Notice';
       default:
         return 'Notice';
     }

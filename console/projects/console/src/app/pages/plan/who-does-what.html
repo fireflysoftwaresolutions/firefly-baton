@@ -2,48 +2,8 @@
   <bt-banner tone="danger" live="alert" [heading]="error" />
 }
 
-@if (needsYou()) {
-  <section class="region" aria-labelledby="wdw-needs">
-    <div class="region-head"><h2 id="wdw-needs">Needs you</h2></div>
-    <div class="grid queue">
-      @for (request of received(); track request.id) {
-        <section class="card span-4" [attr.aria-labelledby]="'ask-' + request.id">
-          <header>
-            <span class="kind asks"><bt-icon name="hand" /></span>
-            <div class="t">
-              <h3 class="title" [id]="'ask-' + request.id">{{ askTitle(request) }}</h3>
-              <p class="meta">{{ askMeta(request) }}</p>
-            </div>
-          </header>
-          @if (request.text.text) {
-            <p class="clamp-2" dir="auto">“{{ request.text.text }}”</p>
-          } @else {
-            <p class="muted">No note with the request.</p>
-          }
-          <footer>
-            <button class="btn" type="button" [disabled]="busy()" (click)="accept(request)">Accept</button>
-            <button class="btn quiet" type="button" [disabled]="busy()" (click)="openDecline(request)">Decline…</button>
-          </footer>
-        </section>
-      }
-      @for (request of sent(); track request.id) {
-        <section class="card span-4" [attr.aria-labelledby]="'sent-' + request.id">
-          <header>
-            <span class="kind asks"><bt-icon name="hand" /></span>
-            <div class="t">
-              <h3 class="title" [id]="'sent-' + request.id">{{ sentTitle(request) }}</h3>
-              <p class="meta">{{ sentMeta(request) }}</p>
-            </div>
-          </header>
-          <p class="muted">{{ sentUntil(request) }}</p>
-          <footer><button class="btn" type="button" [disabled]="busy()" (click)="withdraw(request)">Withdraw</button></footer>
-        </section>
-      }
-    </div>
-  </section>
-}
 
-<div class="grid plan-grid">
+<div class="grid plan-grid" [class.sheet-open]="!!sheetUnit()">
   <section class="card list units span-8" aria-labelledby="wdw-units">
     <header>
       <div class="t">
@@ -75,48 +35,55 @@
             }
           </span>
           <span class="cell" data-label="Responsible">
-            @if (unit.responsible; as who) {
-              @switch (who.kind) {
-                @case ('team') {
-                  <bt-team-mark [name]="who.team?.name ?? 'Team'" />
+            <span class="values">
+              <!-- Who holds it and Give to… on one line that never wraps, the name cut; the actions go on the next. -->
+              <span class="holder">
+              @if (unit.responsible; as who) {
+                @switch (who.kind) {
+                  @case ('team') {
+                    <bt-team-mark [name]="who.team?.name ?? 'Team'" />
+                  }
+                  @case ('person') {
+                    <bt-avatar size="sm" [name]="who.member?.display_name ?? 'A former member'" />
+                  }
+                  @default {
+                    <bt-agent-mark [person]="who.member?.display_name ?? 'A former member'" [agent]="who.agent?.label ?? 'Agent'" />
+                  }
                 }
-                @case ('person') {
-                  <bt-avatar size="sm" [name]="who.member?.display_name ?? 'A former member'" />
+                <span class="trunc" [attr.data-tip]="words(who)">{{ words(who) }}</span>
+                @if (away(who)) {
+                  <span class="warn-text away-tag"><bt-icon name="plane" /><span>Away<span class="vh"> until {{ who.away_until }}</span></span></span>
                 }
-                @default {
-                  <bt-agent-mark [person]="who.member?.display_name ?? 'A former member'" [agent]="who.agent?.label ?? 'Agent'" />
-                }
-              }
-              <span class="trunc">{{ words(who) }}</span>
-              @if (away(who)) {
-                <span class="warn-text away-tag"><bt-icon name="plane" /><span>Away<span class="vh"> until {{ who.away_until }}</span></span></span>
-              }
-            } @else {
-              <span class="nobody" aria-hidden="true"></span>
-              @if (action(unit) !== 'assign' || askChip(unit)) {
+              } @else {
+                <span class="nobody" aria-hidden="true"></span>
                 <span class="trunc quiet-text">Nobody</span>
               }
-            }
-            @switch (askChip(unit) && action(unit) === 'assign' ? 'decide' : action(unit)) {
-              @case ('assign') {
-                <bt-assignee-picker label="Assign…" [spoken]="unit.title" [options]="options(unit)" [chosen]="chosen(unit)" (picked)="choose(unit, $event)" />
+              <!-- One way to give work, the board's: Give to… on every row, whoever holds it now (D249). -->
+              @if (mayChange(unit)) {
+                <button class="btn quiet icon" type="button" [attr.aria-label]="'Give ' + unit.title + ' to…'" data-tip="Give to…" (click)="openGive(unit)"><bt-icon name="arrow-right-left" /></button>
               }
-              @case ('ask') {
-                <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Ask to take it<span class="vh">: {{ unit.title }}</span></button>
+              </span>
+              @switch (action(unit)) {
+                @case ('ask') {
+                  <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Ask to take it<span class="vh">: {{ unit.title }}</span></button>
+                }
+                @case ('asked') {
+                  <bt-state-chip group="requests" state="open" label="You asked" />
+                }
+                @case ('take') {
+                  <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Take it<span class="vh">: {{ unit.title }}</span></button>
+                }
+                @case ('handback') {
+                  <button class="btn quiet pick-btn" type="button" (click)="menuHandBack(unit)">Hand back…<span class="vh"> {{ unit.title }}</span></button>
+                }
               }
-              @case ('asked') {
-                <bt-state-chip group="requests" state="open" label="You asked" />
+              @if (askChip(unit); as asks) {
+                <bt-state-chip group="requests" state="open" [label]="asks" />
+                @if (action(unit) === 'assign') {
+                  <a class="btn quiet" routerLink="/inbox">Answer in your inbox<span class="vh">: {{ asks }}</span></a>
+                }
               }
-              @case ('take') {
-                <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Take it<span class="vh">: {{ unit.title }}</span></button>
-              }
-              @case ('handback') {
-                <button class="btn quiet pick-btn" type="button" (click)="menuHandBack(unit)">Hand back…<span class="vh"> {{ unit.title }}</span></button>
-              }
-            }
-            @if (askChip(unit); as asks) {
-              <bt-state-chip group="requests" state="open" [label]="asks" />
-            }
+            </span>
           </span>
           <span class="cell" data-label="Accountable"><span class="trunc">{{ unit.accountable?.display_name ?? 'Nobody' }}</span></span>
           <span class="cell end">
@@ -154,7 +121,7 @@
         }
       </div>
       @if (team(); as team) {
-        <footer><a class="btn quiet" [routerLink]="['/teams', team.id]">Open the {{ team.name }} team</a></footer>
+        <footer><a class="btn quiet" [routerLink]="['/org/teams', team.id]">Open the {{ team.name }} team</a></footer>
       }
     </section>
   </div>
@@ -162,14 +129,11 @@
 
 <div #menu id="wdw-menu" class="pop menu" popover role="group" [attr.aria-label]="menuUnit() ? 'More for ' + menuUnit()!.title : 'More'">
   @if (menuUnit(); as unit) {
-    @if (mayChange(unit) && !inProgress(unit)) {
-      <button type="button" (click)="menuReassign(unit)"><bt-icon name="user-plus" />Reassign…</button>
+    @if (mayChange(unit)) {
+      <button type="button" (click)="menuReassign(unit)"><bt-icon name="arrow-right-left" />Give to…</button>
     }
     @if (own(unit)) {
       <button type="button" (click)="menuHandBack(unit)"><bt-icon name="undo-2" />Hand back…</button>
-    }
-    @if (inProgress(unit)) {
-      <p class="menu-note">Someone is doing it: ask for a handoff to take it over.</p>
     }
     <button type="button" (click)="menuSheet(unit)"><bt-icon name="users" />Who else is on it</button>
     <a [routerLink]="itemLink(unit)"><bt-icon name="external-link" />Open the item</a>
@@ -189,23 +153,23 @@
       <h3 id="wdw-roles">Who does what</h3>
       <div class="raci-list">
         <div class="raci-row">
-          <bt-raci role="R" />
+          <bt-raci kind="R" />
           <span class="who">
             @if (unit.responsible; as who) {
-              <span class="name">{{ words(who) }}</span>
+              <span class="name trunc">{{ words(who) }}</span>
             } @else {
-              <span class="name muted">Nobody</span>
+              <span class="name trunc muted">Nobody</span>
             }
           </span>
-          @if (mayChange(unit) && !inProgress(unit)) {
-            <bt-assignee-picker [label]="unit.responsible ? 'Change…' : 'Assign…'" [spoken]="'who does ' + unit.title" [options]="options(unit)" [chosen]="chosen(unit)" (picked)="choose(unit, $event)" />
+          @if (mayChange(unit)) {
+            <button class="btn quiet" type="button" (click)="openGive(unit)">Give to…</button>
           } @else {
             <span></span>
           }
         </div>
         <div class="raci-row">
-          <bt-raci role="A" />
-          <span class="who"><span class="name">{{ unit.accountable?.display_name ?? 'Nobody' }}</span></span>
+          <bt-raci kind="A" />
+          <span class="who"><span class="name trunc" [class.muted]="!unit.accountable">{{ unit.accountable?.display_name ?? 'Nobody' }}</span></span>
           @if (mayChange(unit)) {
             <bt-assignee-picker label="Change…" [spoken]="'who answers for ' + unit.title" heading="Who answers for it" [options]="options(unit, 'A')" [chosen]="unit.accountable ? 'person:' + unit.accountable.id : null" (picked)="chooseAccountable(unit, $event)" />
           } @else {
@@ -213,8 +177,8 @@
           }
         </div>
         <div class="raci-row">
-          <bt-raci role="C" />
-          <span class="who"><span class="name">{{ others(unit.consulted) }}</span></span>
+          <bt-raci kind="C" />
+          <span class="who"><span class="name trunc" [class.muted]="!unit.consulted.length">{{ others(unit.consulted) }}</span></span>
           @if (mayChange(unit)) {
             <bt-assignee-picker label="Add…" [spoken]="'who is asked before ' + unit.title + ' starts'" heading="Who is asked before it starts" [options]="options(unit, 'C')" (picked)="addRole(unit, 'C', $event)" />
           } @else {
@@ -222,8 +186,8 @@
           }
         </div>
         <div class="raci-row">
-          <bt-raci role="I" />
-          <span class="who"><span class="name">{{ others(unit.informed) }}</span></span>
+          <bt-raci kind="I" />
+          <span class="who"><span class="name trunc" [class.muted]="!unit.informed.length">{{ others(unit.informed) }}</span></span>
           @if (mayChange(unit)) {
             <bt-assignee-picker label="Add…" [spoken]="'who is told when ' + unit.title + ' changes'" heading="Who is told when it changes" [options]="options(unit, 'I')" (picked)="addRole(unit, 'I', $event)" />
           } @else {
@@ -231,7 +195,7 @@
           }
         </div>
       </div>
-      <p class="meta raci-note">Consulted hear when it starts; informed hear when it changes. Approval follows the item’s type, not these roles.</p>
+      <p class="meta raci-note">Asked hear when it starts; told hear when it changes. Approval follows the item’s type, not these roles.</p>
     </section>
     <section aria-labelledby="wdw-now">
       <h3 id="wdw-now">Now</h3>
@@ -240,8 +204,12 @@
         <dd>{{ stateWords(unit) }}</dd>
         <dt>Due</dt>
         <dd>{{ unit.due_date ? dateWords(unit.due_date) : 'No due date' }}</dd>
-        <dt>Needs</dt>
+        <dt>Can do</dt>
         <dd>{{ needs(unit) }}</dd>
+        @if (firstNeed(unit); as need) {
+          <dt>{{ need.label }}</dt>
+          <dd dir="auto">{{ need.text }}</dd>
+        }
       </dl>
     </section>
     <section aria-labelledby="wdw-history">
@@ -263,6 +231,9 @@
         <p class="muted" role="status">Loading its history…</p>
       }
     </section>
+  }
+  @if (sheetUnit() && runAt(sheetUnit()!); as at) {
+    <a sheet-actions class="btn quiet" [routerLink]="['/runs', at.run]" [queryParams]="{step: at.step}">Open the run at step {{ at.step }}</a>
   }
   <a sheet-actions class="btn quiet" [routerLink]="sheetUnit() ? itemLink(sheetUnit()!) : []">Open the item</a>
 </bt-sheet>
@@ -289,3 +260,7 @@
 }
 
 <bt-distribute-dialog [plan]="plan()" [project]="project()" [stepNumbers]="stepNumbers()" (applied)="distributed()" />
+
+@if (giving(); as unit) {
+  <bt-give-dialog #give [subject]="giveSubject()" [people]="givePeople()" [teams]="giveTeams()" [place]="project()?.name ?? 'this project'" (given)="onGiven(unit, $event)" (dismissed)="giving.set(null)" />
+}

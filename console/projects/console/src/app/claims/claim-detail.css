@@ -3,6 +3,10 @@
   gap: var(--space-6);
   align-content: start;
 }
+/* system.css gives every .banner a bottom margin for pages in block flow; here the grid's gap already spaces it. */
+:host > bt-banner {
+  margin-block-end: calc(var(--space-6) * -1);
+}
 .who {
   display: flex;
   gap: var(--space-1);

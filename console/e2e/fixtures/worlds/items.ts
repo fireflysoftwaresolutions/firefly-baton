@@ -14,16 +14,25 @@ import type {
   Result,
   WorkItem,
 } from '../../../projects/baton-ui/src/lib/api/index.ts';
-import {at, members, ref, type Person} from '../world.ts';
+import {DEVICES, agentRef, at, members, ref, type Person} from '../world.ts';
 
 /** The board's section of the report, as its item page reads it. */
 export const FEES_SECTION = 'DOC-ii8w0c3fbyxa';
+/** EU fee benchmarks, Ana's research item that follows the market research playbook. */
+export const BENCHMARKS = 'RS-ii8vx2k4m9pq';
 const launch = {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'};
 
 /**
  * A card of the EU fee launch board as a work item, so each card opens its item page; 3 Fees by country carries the
  * description, criteria, roles and lock the design shows.
  */
+/** The launch plan's items with an accountable of their own; the plan's work says the same (plan-work.ts). */
+const OWN_ACCOUNTABLE: Partial<Record<string, Person>> = {'F-ii8w0f5tz7mo': 'raj', 'F-ii8w0fqy8nb2': 'raj'};
+const ownAccountable = (id: string) => {
+  const person = OWN_ACCOUNTABLE[id];
+  return person ? ref(person) : null;
+};
+
 export function launchItem(card: BoardCard): WorkItem {
   const base: WorkItem = {
     id: card.id,
@@ -37,6 +46,8 @@ export function launchItem(card: BoardCard): WorkItem {
     due_date: card.due_date,
     milestone: card.milestone,
     plan: card.plan,
+    // An item of the launch plan answers to the plan's default (Lea) unless it names its own, as Raj's fee caps do.
+    accountable: ownAccountable(card.id),
     criteria: [],
     allowed_transitions: [],
     labels: [...card.labels],
@@ -45,6 +56,18 @@ export function launchItem(card: BoardCard): WorkItem {
     updated_at: at(-60),
     version: card.version,
   };
+  if (card.id === BENCHMARKS) {
+    // The flagship research item says what it is and when it is done (D511): its question, scope and own criterion.
+    return {
+      ...base,
+      description: {
+        context: text('ana', 'Desk research on EU card fees by country, for the Pricing proposal.'),
+        question: text('ana', 'What do card and bank payments cost small merchants in Germany, France, the Netherlands, Italy and Spain?'),
+        scope: text('ana', 'Small merchants, and the 2026 price lists of the largest acquirers.'),
+      },
+      criteria: [{text: text('ana', 'Every finding has at least one citation, and every citation passed a fact check'), checked: false}],
+    };
+  }
   if (card.id !== FEES_SECTION) return base;
   return {
     ...base,
@@ -76,6 +99,13 @@ const attribution = (person: Person, minutes: number, device = `${person}-mbp`) 
   trust: 'device_hook' as const,
   at: at(minutes),
 });
+/** Each person's own agent for the results of EU fee launch: Ben's Codex, Ana's Claude in claude.ai, Lea's Cowork. */
+const RESULT_AGENTS: Partial<Record<Person, ReturnType<typeof agentRef>>> = {
+  ben: agentRef('ben-codex'),
+  ana: agentRef('ana-claude'),
+  lea: agentRef('lea-cowork'),
+  cara: agentRef('cara-code'),
+};
 const inConsole = (person: Person, minutes: number) => ({
   member: ref(person),
   agent: null,
@@ -183,7 +213,7 @@ export function buildItemsWorld(): ItemsWorld {
       id: 'cmt_fees_wait',
       item: FEES_SECTION,
       text: text('lea', 'Thanks. Waiting for your v13 run before I paste the table.'),
-      attribution: {member: ref('lea'), agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}, session: null, trust: 'mcp_connector', at: at(-61)},
+      attribution: {member: ref('lea'), agent: agentRef('lea-cowork'), device: DEVICES['lea-claude'], session: null, trust: 'mcp_connector', at: at(-61)},
       mentions: [],
       created_at: at(-61),
       deleted: false,
@@ -262,7 +292,7 @@ export function buildItemsWorld(): ItemsWorld {
       project: launch.id,
       activity: 'act_fees_de_fr',
       item: FEES_SECTION,
-      attribution: {member: ref('lea'), agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}, session: null, trust: 'mcp_connector', at: at(-44)},
+      attribution: {member: ref('lea'), agent: agentRef('lea-cowork'), device: DEVICES['lea-claude'], session: null, trust: 'mcp_connector', at: at(-44)},
       unattributed: false,
       recorded_at: at(-44),
       version: 1,
@@ -298,6 +328,27 @@ export function buildItemsWorld(): ItemsWorld {
       recorded_at: at(-12),
       version: 2,
     },
+    // What EU fee launch produced in its last days, a mixed team's results (console.md, History).
+    ...([
+      ['res_orders_v13', 'dataset_version', 'sales.orders, version 13', 'ben', -2, 'recorded'],
+      // A recheck of the DE fees after their source changed: named apart from step 5's first DE fees finding.
+      ['res_de_fees', 'finding', 'DE fees recheck, finding', 'ana', -30, 'recorded'],
+      ['res_summary', 'document_version', '1 Summary, EU fee report.docx', 'lea', -90, 'approved'],
+      ['res_volumes', 'analysis', 'EU fee volumes, analysis', 'ben', -120, 'recorded'],
+      ['res_7e8f9a0', 'commit', 'Commit 7e8f9a0, fee caps API docs', 'cara', -200, 'recorded'],
+    ] as const).map(([id, kind, key, who, minutes, state]): Result => ({
+      id,
+      kind,
+      natural_key: key,
+      source: kind === 'commit' ? 'observed' : 'reported',
+      state,
+      details: {},
+      project: launch.id,
+      attribution: {...attribution(who, minutes), agent: RESULT_AGENTS[who] ?? null},
+      unattributed: false,
+      recorded_at: at(minutes),
+      version: 1,
+    })),
   ];
   const labels: Label[] = ['api', 'currency', 'fees', 'refunds'].map((name) => ({id: `lbl_${name}`, name}));
   const minutes = new Map<string, Partial<Record<Person, number>>>([[REFUNDS_ITEM, {ana: 80, ben: 25}]]);

@@ -1,5 +1,5 @@
 import type {ItemType, PlaybookSummary, SchemaVersion} from 'baton-ui';
-import {doneNeeds, fromWords, playbookSteps, playbooksContext, refParts, typeFacts, typesContext, versionRows} from './definitions-model';
+import {doneNeeds, fromWords, playbookSteps, playbooksContext, playbooksInOrder, refParts, typeFacts, typesContext, typesInOrder, versionRows} from './definitions-model';
 
 const type = (key: string, overrides: Partial<ItemType> = {}): ItemType =>
   ({
@@ -29,6 +29,48 @@ describe('definitions model', () => {
     expect(typesContext([type('research'), type('task'), brief], 'Acme')).toBe('3 kinds of work: 2 built in and 1 of Acme’s');
     expect(typesContext([type('research'), type('task')], 'Acme')).toBe('Acme uses the 2 built-in kinds of work');
     expect(playbooksContext([playbook('market-research', 'baton'), playbook('vendor-due-diligence', 'org', 2)], 'Acme')).toBe('2 playbooks: 1 built in and 1 of Acme’s');
+  });
+
+  it('orders playbooks the organization’s own first, then by the kind they serve, non-code first, and those for any work last', () => {
+    const serving = (name: string, title: string, item_type: string | null, capabilities: string[] = [], namespace: 'baton' | 'org' = 'baton') => ({...playbook(name, namespace), title, item_type, capabilities});
+    const listed = [
+      serving('code-change', 'Code change', null, ['code', 'review']),
+      serving('data-analysis', 'Data analysis', 'analysis', ['data', 'review', 'writing']),
+      serving('document-analysis', 'Document analysis', 'analysis', ['research', 'writing']),
+      serving('document-generation', 'Document generation with review', 'document', ['review', 'writing']),
+      serving('market-research', 'Market and desk research', 'research', ['research', 'review', 'writing']),
+      serving('single-step', 'Single-step procedure', null),
+      serving('vendor-due-diligence', 'Vendor due diligence', 'research', ['research', 'review'], 'org'),
+    ];
+    expect(playbooksInOrder(listed).map((one) => one.title)).toEqual([
+      'Vendor due diligence',
+      'Market and desk research',
+      'Document generation with review',
+      'Data analysis',
+      'Document analysis',
+      'Single-step procedure',
+      'Code change',
+    ]);
+  });
+
+  it('orders the kinds of work the organization’s own first, then the built-in ones non-code first, as the playbooks are', () => {
+    // The registry answers in key order, which put Bug second.
+    const byKey = ['analysis', 'bug', 'data', 'decision', 'deliverable', 'document', 'feature', 'research', 'review', 'spike', 'task'].map((key) => type(key));
+    const brief = type('market-brief', {name: 'Market brief', built_in: false, template: 'org:item-type/market-brief@3', version: 3});
+    expect(typesInOrder([...byKey, brief]).map((one) => one.key)).toEqual([
+      'market-brief',
+      'research',
+      'document',
+      'review',
+      'decision',
+      'deliverable',
+      'analysis',
+      'data',
+      'task',
+      'feature',
+      'bug',
+      'spike',
+    ]);
   });
 
   it('says what done needs from the template’s checks and approvals, or its criteria when it asks for none', () => {
@@ -84,7 +126,7 @@ describe('definitions model', () => {
     expect(playbookSteps({})).toEqual([]);
   });
 
-  it('lists versions newest first: the current one, and a withdrawn one with its fix and reason', () => {
+  it('lists versions newest first: the current one, and a withdrawn one with its fix and its reason quoted with who withdrew it', () => {
     const version = (number: number, overrides: Partial<SchemaVersion> = {}) =>
       ({ref: `org:playbook/vendor-due-diligence@${number}`, namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: number, title: 'Vendor due diligence', digest: 'd', published_at: '2026-12-20T09:00:00Z', published_by: {id: 'mbr_omar', display_name: 'Omar Haddad'}, ...overrides}) as SchemaVersion;
     const rows = versionRows(
@@ -95,7 +137,7 @@ describe('definitions model', () => {
     );
     expect(rows).toEqual([
       {version: 2, label: 'Version 2', state: 'current', line: 'Omar Haddad, Dec 20'},
-      {version: 1, label: 'Version 1', state: 'withdrawn', line: 'Fixed by version 2 on Dec 20: “Step 4 asked for a legal review.”'},
+      {version: 1, label: 'Version 1', state: 'withdrawn', line: 'Fixed by version 2 on Dec 20: “Step 4 asked for a legal review.” Omar Haddad'},
     ]);
     expect(versionRows([version(1, {namespace: 'baton', published_by: null})], 1, now, zone)[0].line).toBe('baton, Dec 20');
   });

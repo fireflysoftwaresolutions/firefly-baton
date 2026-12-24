@@ -1,6 +1,6 @@
 import {ChangeDetectionStrategy, Component, computed, inject, input} from '@angular/core';
 import type {Claim} from '../api';
-import {agentOnDevice} from '../attribution/agents';
+import {actingWords} from '../attribution/agents';
 import {Icon} from '../icon/icon';
 import {StateChip} from '../state-chip/state-chip';
 import {count, ordinal} from '../text/words';
@@ -102,7 +102,7 @@ export class ClaimPill {
 
   protected readonly mode = computed(() => pillMode(this.claim()));
   protected readonly icon = computed(() => modeIcon(this.mode()));
-  protected readonly words = computed(() => resourceWords(this.claim().resource));
+  protected readonly words = computed(() => resourceWords(this.claim().resource, this.claim().source));
   protected readonly chipState = computed(() => CHIP_STATE[this.mode()]);
   private readonly mine = computed(() => {
     const member = this.claim().holder.member;
@@ -112,7 +112,7 @@ export class ClaimPill {
   protected readonly holderLine = computed(() => {
     const holder = this.claim().holder;
     const who = this.mine() ? 'You' : this.holderName();
-    return holder.agent ? `${who}, with ${agentOnDevice(holder.agent, holder.device)}` : who;
+    return holder.agent ? `${who}, ${actingWords(holder.agent, holder.device)}` : who;
   });
   protected readonly until = computed(() => {
     const end = this.claim().lease_end?.at;

@@ -1,6 +1,6 @@
 import type {Lesson} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
-import {ARRIVING, IMPORTED_COUNT, agentLessons, importedId, importedLesson} from '../worlds/lessons.ts';
+import {ARRIVING, IMPORTED_COUNT, agentLessons, importedId, importedLesson, launchLessons} from '../worlds/lessons.ts';
 import {members, teams, type Person, type World} from '../world.ts';
 
 interface Confirmation {
@@ -9,6 +9,7 @@ interface Confirmation {
 }
 
 let agents: Lesson[] = agentLessons();
+let launch: Lesson[] = launchLessons();
 let importedTotal = IMPORTED_COUNT;
 let arrived = false;
 let none = false;
@@ -17,6 +18,7 @@ const confirmed = new Map<string, Confirmation>();
 /** Lessons start unconfirmed; the import brings 2,400, and 12 more arrive during the first bulk confirmation. */
 export function reset(_reader: Person, scenario: Scenario, _world: World): void {
   agents = agentLessons();
+  launch = launchLessons();
   importedTotal = IMPORTED_COUNT;
   arrived = false;
   none = scenario === 'empty' || scenario === 'new-org';
@@ -33,26 +35,34 @@ function withConfirmation(lesson: Lesson): Lesson {
 }
 
 function find(id: string): Lesson | null {
-  const agent = agents.find((one) => one.id === id);
+  const agent = agents.find((one) => one.id === id) ?? launch.find((one) => one.id === id);
   if (agent) return withConfirmation(agent);
   const match = /^L-imp([0-9a-z]{8})$/.exec(id);
   const index = match ? parseInt(match[1], 36) : -1;
   return index >= 0 && index < importedTotal && importedId(index) === id ? withConfirmation(importedLesson(index)) : null;
 }
 
-/** Every lesson of Payments in server order, the agents' newest first and then the import, with what selects them. */
+/**
+ * The lessons of a project in server order, with what selects them: EU fee launch's agents' lessons; Payments' agents'
+ * newest first and then the import. Without a project, both.
+ */
 function select(filter: {project: string | null; shared: string | null; trust: string | null; by: string | null; ids?: readonly string[]}): Lesson[] {
-  if (none || (filter.project && filter.project !== 'prj_payments')) return [];
+  if (none) return [];
   const all: Lesson[] = [];
+  if ((!filter.project || filter.project === 'prj_eu_fee_launch') && filter.trust !== 'imported') all.push(...launch.map(withConfirmation));
+  if (filter.project && filter.project !== 'prj_payments') return all.filter((lesson) => matches(lesson, filter));
   if (filter.trust !== 'imported') all.push(...agents.map(withConfirmation));
   if (!filter.trust || filter.trust === 'imported') for (let index = 0; index < importedTotal; index++) all.push(withConfirmation(importedLesson(index)));
-  return all.filter(
-    (lesson) =>
-      (filter.shared !== 'false' || !lesson.shared) &&
-      (filter.shared !== 'true' || lesson.shared) &&
-      (!filter.trust || lesson.recorded_trust === filter.trust) &&
-      (!filter.by || lesson.recorded_by === filter.by) &&
-      (!filter.ids || filter.ids.includes(lesson.id)),
+  return all.filter((lesson) => matches(lesson, filter));
+}
+
+function matches(lesson: Lesson, filter: {shared: string | null; trust: string | null; by: string | null; ids?: readonly string[]}): boolean {
+  return Boolean(
+    (filter.shared !== 'false' || !lesson.shared) &&
+    (filter.shared !== 'true' || lesson.shared) &&
+    (!filter.trust || lesson.recorded_trust === filter.trust) &&
+    (!filter.by || lesson.recorded_by === filter.by) &&
+    (!filter.ids || filter.ids.includes(lesson.id)),
   );
 }
 
@@ -113,7 +123,7 @@ const lessons: RouteModule = async ({path, method, url, json, problem, body, rea
     const current = find(lesson.id)!;
     if (current.shared || Number(input['base_version']) !== current.version) return (problem(412, 'stale-version'), true);
     confirmed.set(lesson.id, {by: members[reader].id, at: new Date().toISOString()});
-    emit('lesson.confirmed', `lesson:${lesson.id}`, 'prj_payments');
+    emit('lesson.confirmed', `lesson:${lesson.id}`, lesson.scope.project ?? 'prj_payments');
     return (json(200, find(lesson.id)), true);
   }
   return false;

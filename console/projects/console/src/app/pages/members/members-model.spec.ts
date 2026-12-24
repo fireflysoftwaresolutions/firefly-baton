@@ -1,6 +1,6 @@
-import type {Member, MemberMergePreview, Team} from 'baton-ui';
-import {ana, claim, lea, session} from 'baton-ui/testing';
-import {devicesAndAgents, membersContext, mergeLines, mergeToast, placeholderLine, removeLines, roleWord, teamsOf} from './members-model';
+import type {Agent, Member, MemberMergePreview, Team} from 'baton-ui';
+import {ana, ben, claim, lea, session} from 'baton-ui/testing';
+import {devicesAndAgents, memberAgents, membersContext, mergeLines, mergeToast, placeholderLine, removeLines, roleWord, teamsOf, workingWords} from './members-model';
 
 const member = (id: string, name: string, extra: Partial<Member> = {}): Member => ({id, kind: 'person', status: 'active', org_role: 'member', display_name: name, version: 1, ...extra});
 const teams: Team[] = [
@@ -9,11 +9,10 @@ const teams: Team[] = [
 ];
 
 describe('members model', () => {
-  it('counts the people of the organization, and for admins the placeholders waiting to be merged', () => {
+  it('counts the people of the organization only: a placeholder from an import is its own row, not the page’s first line', () => {
     const all = [member('mem_ana', 'Ana Ruiz'), member('mem_lea', 'Lea Park'), member('p', 'ana@old-mac', {kind: 'placeholder'}), member('x', 'Former member 7', {status: 'erased'})];
-    expect(membersContext('Acme', all, true)).toBe('2 people in Acme; 1 placeholder from the devkit import waits to be merged');
-    expect(membersContext('Acme', all, false)).toBe('2 people in Acme');
-    expect(membersContext('Acme', [member('mem_ana', 'Ana Ruiz')], true)).toBe('1 person in Acme');
+    expect(membersContext('Acme', all)).toBe('2 people in Acme');
+    expect(membersContext('Acme', [member('mem_ana', 'Ana Ruiz')])).toBe('1 person in Acme');
   });
 
   it('names each person’s teams with their role, and says when there is none', () => {
@@ -32,9 +31,35 @@ describe('members model', () => {
     expect(devicesAndAgents(1, {agents: 0, cloud: 0})).toBe('1 device, no agent');
     expect(devicesAndAgents(0, {agents: 1, cloud: 1})).toBe('1 cloud agent');
     expect(devicesAndAgents(0, {agents: 2, cloud: 1})).toBe('2 agents');
-    expect(devicesAndAgents(0, {agents: 0, cloud: 0})).toBe('No devices');
+    expect(devicesAndAgents(0, {agents: 0, cloud: 0})).toBe('No device, no agent');
     expect(devicesAndAgents(null, {agents: 1, cloud: 0})).toBe('1 agent');
     expect(devicesAndAgents(null, {agents: 0, cloud: 0})).toBe('No agent');
+  });
+
+  it('counts a person’s agents, never their devices or sessions, names them as My agents does, and counts those working now (R46.9, AC-435)', () => {
+    const agent = (id: string, member: typeof lea, host_kind: string, label: string, device: Agent['device']): Agent => ({id, member, host_kind, label, device, version: 1});
+    const mbp = {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local' as const};
+    const chats = {id: 'dev_claude_lea', name: 'Claude', kind: 'connector' as const};
+    const code = agent('agt_code', lea, 'claude_code', 'Claude Code', mbp);
+    const cowork = agent('agt_cowork', lea, 'claude', 'Claude Cowork', chats);
+    const codex = agent('agt_codex', ben, 'codex', 'Codex', {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local'});
+    const ran = (id: string, of: Agent, state: 'active' | 'idle' | 'ended') => session({id, member: lea, agent: {id: of.id, host_kind: of.host_kind, label: of.label}, device: of.device!, state});
+    // Claude Cowork has two live sessions, in claude.ai and in Cowork: one agent working now.
+    const sessions = [ran('s1', cowork, 'active'), ran('s2', cowork, 'idle'), ran('s3', code, 'ended')];
+    expect(memberAgents('mem_lea', [code, cowork, codex], sessions)).toEqual({count: {agents: 2, cloud: 0}, names: ['Claude Code on lea-mbp', 'Claude Cowork'], working: 1});
+    expect(memberAgents('mem_tom', [code, cowork, codex], sessions)).toEqual({count: {agents: 0, cloud: 0}, names: [], working: 0});
+    // Without the agent list, the agents that ran the person's sessions.
+    expect(memberAgents('mem_lea', null, sessions)).toEqual({count: {agents: 2, cloud: 0}, names: ['Claude Code on lea-mbp', 'Claude Cowork'], working: 1});
+    // The person herself in the console or a terminal (host_kind direct) is never one of her agents (D726).
+    const direct = agent('agt_direct', lea, 'direct', '', mbp);
+    const inTerminal = session({id: 's4', member: lea, agent: {id: direct.id, host_kind: 'direct', label: ''}, host_kind: 'direct', device: mbp, state: 'active'});
+    expect(memberAgents('mem_lea', [code, cowork, direct], [...sessions, inTerminal])).toEqual({count: {agents: 2, cloud: 0}, names: ['Claude Code on lea-mbp', 'Claude Cowork'], working: 1});
+    expect(memberAgents('mem_lea', null, [...sessions, inTerminal])).toEqual({count: {agents: 2, cloud: 0}, names: ['Claude Code on lea-mbp', 'Claude Cowork'], working: 1});
+    // An idle session is live: its agent works now (R46.9).
+    expect(memberAgents('mem_lea', [code], [ran('s4', code, 'idle')]).working).toBe(1);
+    expect(workingWords(2)).toBe('2 agents');
+    expect(workingWords(1)).toBe('1 agent');
+    expect(workingWords(0)).toBe('none');
   });
 
   it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {
@@ -64,11 +89,11 @@ describe('members model', () => {
     const code = claim({id: 'code', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
     const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};
     expect(removeLines(facts).slice(1, 3)).toEqual([
-      'Ana’s claim on Rollout/Plan in rollout.docx moves to Lea Park’s claude.ai chat with a new token.',
+      'Ana’s claim on rollout.docx › Rollout/Plan moves to Lea Park’s claude.ai chat with a new token.',
       'Ana’s claim on src/api/users.py is parked for Lea Park’s next coding session in Payments, until 18:42.',
     ]);
     expect(removeLines({...facts, successorSessions: []})[1]).toBe(
-      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and Rollout/Plan in rollout.docx for the next session there, a chat or Cowork session included, until 18:42.',
+      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and rollout.docx › Rollout/Plan for the next session there, a chat or Cowork session included, until 18:42.',
     );
   });
 

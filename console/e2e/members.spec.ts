@@ -5,12 +5,20 @@ test.describe('Members', () => {
 
   test('removes a member, naming where the work goes', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/members');
-    await expect(page.locator('.page-head .context')).toHaveText('8 people in Acme; 1 placeholder from the devkit import waits to be merged');
-    await expect(page.getByRole('status').filter({hasText: 'came from the devkit import'})).toContainText('It names 1,204 imported records that could not be matched to a member.');
+    await signIn(page, '/org/people');
+    // The page opens on its people; an import's placeholder is a row of the list, with Merge… (D511).
+    await expect(page.locator('.page-head .context')).toHaveText('8 people in Acme');
+    await expect(page.locator('bt-banner')).toHaveCount(0);
+    await expect(page.locator('.org-members .row-item').filter({hasText: 'ana@old-mac'})).toContainText('1,204 imported records');
+    // Lea's console sign-in and Lea in a terminal on lea-mbp are Lea herself: no device, no agent, not working (D726).
+    const lea = page.locator('.org-members .row-item').filter({hasText: 'Lea Park'});
+    await expect(lea.locator('[data-label="Devices and agents"]')).toHaveText('2 devices, 2 agents: Claude Code on lea-mbp, Claude Cowork');
+    await expect(lea.locator('[data-label="Working now"]')).toHaveText('2 agents');
     const raj = page.locator('.org-members .row-item').filter({hasText: 'Raj Mehta'});
     await expect(raj).toContainText('Away until Jan 6');
     await expect(raj).toContainText('Ledger');
+    await expect(page.getByRole('button', {name: 'Invite people'})).toHaveCount(0);
+    await expect(page.getByRole('region', {name: 'Invite people'}).locator('bt-command code')).toHaveText(['baton login --admin', 'baton invite add <email>']);
     await expectAccessible(page);
     await page.getByRole('button', {name: 'More for Ana Ruiz'}).click();
     await page.getByRole('button', {name: 'Remove from Acme…'}).click();
@@ -29,7 +37,7 @@ test.describe('Members', () => {
   test('merges the import placeholder after a fresh sign-in', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');
-    await signIn(page, '/members');
+    await signIn(page, '/org/people');
     await page.getByRole('button', {name: 'Merge… ana@old-mac'}).first().click();
     const dialog = page.getByRole('dialog', {name: 'Merge ana@old-mac into a member?'});
     await dialog.getByLabel('Member').selectOption({label: 'Ana Ruiz'});
@@ -44,16 +52,52 @@ test.describe('Members', () => {
     await expect(page.getByRole('status').filter({hasText: 'Merged.'})).toHaveText('Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons.');
     await expect(page.locator('.page-head .context')).toHaveText('8 people in Acme');
     await expect(page.locator('.org-members')).not.toContainText('ana@old-mac');
-    await expect(page.getByRole('status').filter({hasText: 'came from the devkit import'})).toHaveCount(0);
   });
 
-  test('lists the organization’s people read-only for someone who is not an admin', async ({page, world}) => {
+  test('lists the organization’s people read-only for someone who is not an admin', async ({page, world, consoleErrors}) => {
     await world('full', 'ben');
-    await signIn(page, '/members');
+    await signIn(page, '/org/people');
     await expect(page.locator('.page-head .context')).toHaveText('8 people in Acme');
-    await expect(page.locator('.org-members .row-item').filter({hasText: 'Ben Okafor'})).toContainText('(you)');
+    const ben = page.locator('.org-members .row-item').filter({hasText: 'Ben Okafor'});
+    await expect(ben).toContainText('(you)');
+    // Ben is given only his own devices and agents (D703): his row counts them, anyone else's two cells stay empty.
+    await expect(ben.locator('[data-label="Devices and agents"]')).not.toBeEmpty();
+    const ana = page.locator('.org-members .row-item').filter({hasText: 'Ana Ruiz'});
+    await expect(ana.locator('[data-label="Devices and agents"]')).toHaveText('');
+    await expect(ana.locator('[data-label="Working now"]')).toHaveText('');
+    expect(consoleErrors).toEqual([]);
     await expect(page.getByRole('button', {name: /^More for/})).toHaveCount(0);
     await expect(page.getByRole('button', {name: 'Invite people'})).toHaveCount(0);
     await expect(page.getByText('ana@old-mac')).toHaveCount(0);
+  });
+
+  test('gives a member who is not an admin only their own agents and devices, and refuses another member’s, as the server does', async ({page, world}) => {
+    await world('full', 'ana');
+    await signIn(page, '/org/people');
+    const agents = await page.request.get('/v1/agents?limit=500');
+    expect(agents.status()).toBe(200);
+    const owners = ((await agents.json()) as {items: {member: {id: string}}[]}).items.map((agent) => agent.member.id);
+    expect(new Set(owners)).toEqual(new Set(['mbr_ana']));
+    for (const read of ['/v1/agents?member=mbr_lea', '/v1/devices?member=mbr_lea']) {
+      const refused = await page.request.get(read);
+      expect(refused.status(), read).toBe(403);
+    }
+  });
+
+  test('refuses member=me on listDevices and listAgents with the server’s 422, to an admin and a member alike (D702)', async ({page, world}) => {
+    for (const reader of ['lea', 'ana'] as const) {
+      await world('full', reader);
+      await signIn(page, '/org/people');
+      for (const read of ['/v1/devices?member=me', '/v1/agents?member=me']) {
+        const refused = await page.request.get(read);
+        expect(refused.status(), `${reader}: ${read}`).toBe(422);
+        expect(await refused.json(), `${reader}: ${read}`).toMatchObject({
+          type: 'https://baton.firefly.dev/problems/validation',
+          title: 'Validation failed',
+          detail: 'member is not a mbr_ id.',
+          errors: [{pointer: '/query/member', message: 'not a mbr_ id'}],
+        });
+      }
+    }
   });
 });

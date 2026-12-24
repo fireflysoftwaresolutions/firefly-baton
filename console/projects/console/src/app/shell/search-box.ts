@@ -25,7 +25,7 @@ export function hitLink(hit: SearchHit, projectKey: string | null): string | nul
     case 'comment':
       return anchor && /^T-/.test(base) ? `/items/${encodeURIComponent(base)}#${anchor}` : null;
     case 'note_section':
-      return projectKey ? `/p/${projectKey}${anchor ? '#' + anchor : ''}` : null;
+      return projectKey ? `/projects/${projectKey}${anchor ? '#' + anchor : ''}` : null;
     default:
       return null;
   }

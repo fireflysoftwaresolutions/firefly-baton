@@ -1,7 +1,7 @@
 import {Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, viewChild} from '@angular/core';
 import {NavigationEnd, Router, RouterLink, RouterOutlet} from '@angular/router';
 import {filter} from 'rxjs';
-import {Banner, Icon, SheetHost, Sidebar, Tips, clockWithSeconds, READER_TIME_ZONE} from 'baton-ui/core';
+import {Banner, Clock, Icon, SheetHost, Sidebar, Tips, absoluteTime, clockWithSeconds, READER_TIME_ZONE} from 'baton-ui/core';
 
 import {InboxCount} from '../core/inbox-count';
 import {LiveStream} from '../core/live-stream';
@@ -11,21 +11,22 @@ import {ReadOnlyState} from '../core/read-only';
 import {TimeControl} from '../core/time-control';
 import {LiveStatus} from './live-status';
 import {ConsoleNav} from './nav';
-import {CommandPalette} from './command-palette';
+import {CommandPalette} from '../ui/command-palette';
 import {PALETTE_REQUESTS} from './palette-requests';
 import {TimeControlPanel} from '../ui/time-control';
 import {PersonMenu} from './person-menu';
-import {ProjectSwitcher} from './project-switcher';
+import {PlaceSwitcher} from './place-switcher';
 import {SessionExpiry} from './session-expiry';
 import {ShortcutList, Shortcuts} from './shortcuts';
 
 /**
- * The console shell (console.md, the shell): header with the lockup, project switcher, search, live status, inbox
- * and person menu; the sidebar of three groups; the content; and on phones a menu sheet from the left.
+ * The console shell (console.md, the shell): the header with the lockup (to the Inbox, the console's home), search,
+ * the connection status, the inbox and the person menu; the sidebar in three zones, whose place block is the only
+ * scope control; the content; and on phones the same sidebar as a menu sheet from the left.
  */
 @Component({
   selector: 'bt-shell',
-  imports: [Banner, CommandPalette, Icon, LiveStatus, PersonMenu, ProjectSwitcher, RouterLink, RouterOutlet, SessionExpiry, ShortcutList, Sidebar, TimeControlPanel],
+  imports: [Banner, CommandPalette, Icon, LiveStatus, PersonMenu, PlaceSwitcher, RouterLink, RouterOutlet, SessionExpiry, ShortcutList, Sidebar, TimeControlPanel],
   templateUrl: './shell.html',
   styleUrl: './shell.css',
 })
@@ -33,6 +34,14 @@ export class Shell {
   protected readonly inbox = inject(InboxCount);
   protected readonly live = inject(LiveStream);
   protected readonly readOnly = inject(ReadOnlyState);
+  private readonly shellClock = inject(Clock);
+  /** A break-glass sign-in (R61.8): 1 hour, reaching only sign-in, people and reads; every admin was told. */
+  protected readonly breakGlass = computed(() => {
+    const me = this.session.me();
+    if (!me?.principal.break_glass) return null;
+    const ends = me.principal.session_expires_at;
+    return {ends: ends ? absoluteTime(new Date(ends), this.shellClock.now(), this.zone) : 'the end of the hour', organization: me.organization.name};
+  });
   protected readonly sheets = inject(SheetHost);
   protected readonly time = inject(TimeControl);
   protected readonly nav = inject(ConsoleNav);
@@ -53,11 +62,6 @@ export class Shell {
   });
   /** What the past moment shows: "Payments", or the organization on screens across projects. */
   protected readonly pastNoun = computed(() => this.projects.current()?.name ?? this.session.me()?.organization.name ?? 'the organization');
-  /** The lockup opens the board at the same past moment. */
-  protected readonly pastLink = computed(() => {
-    const past = this.time.param();
-    return past ? {as_of: past} : null;
-  });
   protected readonly inboxLabel = computed(() =>
     this.inbox.known() && this.inbox.waiting() > 0 ? `Inbox, ${this.inbox.label()} waiting` : 'Inbox',
   );
@@ -68,6 +72,10 @@ export class Shell {
     shortcuts.attach({
       focusSearch: () => this.openPalette(),
       showList: () => this.shortcutList().open(),
+      openMenu: async () => {
+        this.openDrawer();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      },
     });
     this.live.connect();
     // Service information: the server clock for relative times and lease ends, and the organization's name.
@@ -124,7 +132,8 @@ export class Shell {
 
 const RAIL_KEY = 'baton.nav.rail';
 
-function railByDefault(): boolean {
+/** Icons only: the reader's stored choice, else from 760 to 1099 px. The shell and its first-paint frame agree. */
+export function railByDefault(): boolean {
   try {
     const stored = localStorage.getItem(RAIL_KEY);
     if (stored !== null) return stored === 'rail';

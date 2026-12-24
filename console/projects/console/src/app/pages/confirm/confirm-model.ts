@@ -14,6 +14,11 @@ const OPERATIONS: Record<string, string> = {
   addSteps: 'Add steps to a run',
   answerRequest: 'Answer a request to take work',
   applyDistribution: 'Apply a plan’s distribution',
+  approvePlan: 'Approve a plan',
+  approveResult: 'Approve a result',
+  approveStep: 'Approve a step',
+  deleteProjectGrant: 'Remove someone’s role in a project',
+  rejectResult: 'Reject a result',
   archiveProject: 'Archive a project',
   assignItem: 'Assign a work item',
   assignStep: 'Assign a step',
@@ -62,4 +67,25 @@ export function visibleState(view: Pick<PersonConfirmationView, 'state' | 'expir
  */
 export function askedBy(person: string, device: DeviceRef): string {
   return `${person} · ${agentOnDevice({host_kind: 'cli'}, device)}`;
+}
+
+export interface ConfirmWords {
+  readonly question: string;
+  /** What the device asks, then the action: "…asks to give this verdict as you. Confirm only if you ran the command." */
+  readonly asks: string;
+  readonly approve: string;
+  readonly approving: string;
+  readonly approved: string;
+}
+
+/** The verdicts a device asks its person to give (M1824): the request itself approves or rejects. */
+const VERDICTS = new Set(['approvePlan', 'approveStep', 'approveResult', 'rejectResult']);
+
+/**
+ * The page's question and buttons for one request. A verdict is confirmed, not approved, so that answering a request
+ * to reject a result never reads as approving it.
+ */
+export function confirmWords(operation: string): ConfirmWords {
+  if (VERDICTS.has(operation)) return {question: 'Give this verdict as you?', asks: 'asks to give this verdict as you. Confirm', approve: 'Confirm', approving: 'Confirming…', approved: 'Verdict confirmed'};
+  return {question: 'Approve this change?', asks: 'asks to make this change as you. Approve', approve: 'Approve', approving: 'Approving…', approved: 'Change approved'};
 }

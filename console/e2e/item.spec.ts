@@ -7,7 +7,7 @@ test.describe('A work item', () => {
     await world('full', 'lea');
     await signIn(page, '/items/DOC-ii8w0c3fbyxa');
     await expect(page.getByRole('heading', {level: 1, name: '3 Fees by country'})).toBeVisible();
-    await expect(page.locator('.answer')).toHaveText('You hold the lock. It renews while you work on it and lapses at 18:12 if no session works there.');
+    await expect(page.locator('.answer')).toHaveText('You hold the lock; it lapses at 18:12 unless you keep working');
     const who = page.getByRole('region', {name: 'Who does what'});
     await expect(who.locator('.raci-row .name')).toHaveText(['Lea Park · Claude Cowork', 'Lea Park', 'Ben Okafor', 'Raj Mehta']);
     await expect(who.locator('.meta')).toHaveText('From EU fee launch plan');
@@ -16,10 +16,30 @@ test.describe('A work item', () => {
     await expect(details.locator('dd').filter({hasText: 'Pricing proposal'})).toHaveText('Pricing proposal');
     const work = page.getByRole('region', {name: 'Work and results'});
     await expect(work.locator('.row-item').first()).toContainText('Drafting the NL row');
-    await expect(work).toContainText('Document version EU fee report.docx v4');
+    // A result reads by its name, then its kind (as the Run view names it); its key stays in the Trace link's name.
+    await expect(work.locator('.row-item.result .cell').first()).toHaveText('EU fee report.docx v4 · Document version');
     await expect(page.locator('.criteria li')).toHaveText(['Done: Every fee cites a source from 2025 or later', 'Not done: The volume table uses sales.orders v13']);
     await expect(page.getByRole('region', {name: 'Comments'}).locator('.comment')).toHaveCount(2);
     await expectAccessible(page);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('keeps an activity title too long for its cell inside a phone screen', async ({page, world, consoleErrors}) => {
+    // Only a phone's Work and results cell is narrower than a long activity title: both projects run it at 390 px.
+    await page.setViewportSize({width: 390, height: 844});
+    await world('full', 'lea');
+    // An agent names its activity in its own words, longer than the cell at 390 px.
+    await page.route('**/v1/activities*', async (route) => {
+      const response = await route.fetch();
+      const answer = (await response.json()) as {items: {id: string; title: string}[]};
+      const nl = answer.items.find((activity) => activity.id === 'act_fees_nl')!;
+      nl.title = 'Drafting the NL row of the fees table with every footnote and source the reviewers asked for';
+      await route.fulfill({response, json: answer});
+    });
+    await signIn(page, '/items/DOC-ii8w0c3fbyxa');
+    const work = page.getByRole('region', {name: 'Work and results'});
+    await expect(work.locator('.row-item').first()).toContainText('Drafting the NL row of the fees table');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
     expect(consoleErrors).toEqual([]);
   });
 
@@ -27,13 +47,13 @@ test.describe('A work item', () => {
     await world('full', 'lea');
     await signIn(page, '/items/T-ihu5cyodam75');
     await expect(page.getByRole('heading', {level: 1, name: 'Refunds API'})).toBeVisible();
-    await expect(page).toHaveTitle('Refunds API · baton');
+    await expect(page).toHaveTitle('Refunds API · Payments · baton');
     // Who does what and the details sit beside the work from 1100 px, and follow it on narrower screens.
     const details = (await page.getByRole('complementary', {name: 'Item details'}).boundingBox())!;
     const description = (await page.getByRole('region', {name: 'What it is'}).boundingBox())!;
     if (page.viewportSize()!.width < 1100) expect(details.y).toBeGreaterThan(description.y);
     else expect(details.x).toBeGreaterThan(description.x);
-    await expect(page.locator('.answer')).toHaveText('Locked by Ana Ruiz on feat/refunds. It renews while Ana works on it and lapses at 18:02 if no session works there.');
+    await expect(page.locator('.answer')).toHaveText('Locked by Ana Ruiz on feat/refunds; it lapses at 18:02 unless Ana keeps working');
     await expect(page.locator('.criteria li').first()).toContainText('Refund amounts keep the original currency');
     const comments = page.getByRole('region', {name: 'Comments'});
     await expect(comments.locator('.comment').first()).toContainText('rounding differs for JPY, Ana Ruiz can you check?');
@@ -73,11 +93,13 @@ test.describe('A work item', () => {
     await signIn(page, '/items/T-ihu5cyodam75');
     await page.getByRole('button', {name: 'Watch'}).click();
     await expect(page.getByRole('button', {name: 'Stop watching'})).toHaveAttribute('aria-pressed', 'true');
+    // Its changes are the item's Changes tab (D421), also reached from the More menu.
     await page.getByRole('button', {name: 'More for this item'}).click();
-    await page.getByRole('button', {name: 'See its changes'}).click();
-    const changes = page.getByRole('dialog', {name: 'Changes to Refunds API'});
-    await expect(changes).toContainText('Moved from Ready to In progress');
-    await page.keyboard.press('Escape');
-    await expect(changes).toBeHidden();
+    await page.getByRole('link', {name: 'See its changes'}).click();
+    await expect(page).toHaveURL(/\/items\/T-ihu5cyodam75\/changes$/);
+    await expect(page.getByRole('navigation', {name: 'Views of the item'}).getByRole('link', {name: 'Changes'})).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('region', {name: 'Changes to Refunds API'})).toContainText('Moved from Ready to In progress');
+    await page.getByRole('navigation', {name: 'Views of the item'}).getByRole('link', {name: 'Details'}).click();
+    await expect(page.getByRole('region', {name: 'What it is'})).toBeVisible();
   });
 });

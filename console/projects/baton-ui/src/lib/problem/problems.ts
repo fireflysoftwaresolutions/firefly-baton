@@ -1,4 +1,4 @@
-import type {Problem, ProblemType} from '../api';
+import type {Claim, Problem, ProblemType} from '../api';
 import {agentOnDevice} from '../attribution/agents';
 import {absoluteTime} from '../time/format';
 import {firstName} from '../text/words';
@@ -9,6 +9,8 @@ export interface ProblemContext {
   readonly project?: string;
   /** The organization's name: "Acme". */
   readonly organization?: string;
+  /** The kind of source the claim is in: a watched folder's root reads "the whole folder", a git source's "the whole repository". */
+  readonly sourceKind?: NonNullable<Claim['source']>['kind'];
   readonly now?: Date;
   readonly zone?: string;
 }
@@ -72,7 +74,7 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
     case 'archived-project':
       return `${project} is archived: it takes no new claims or changes.`;
     case 'root-claim-needs-maintainer':
-      return 'Claiming the whole repository needs a maintainer in an enforce project.';
+      return `Claiming the whole ${context.sourceKind === 'folder' ? 'folder' : 'repository'} needs a maintainer in an enforce project.`;
     case 'carried-elsewhere':
       return 'This claim is already in another handoff.';
     case 'already-accepted':

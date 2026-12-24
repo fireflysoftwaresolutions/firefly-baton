@@ -43,18 +43,43 @@ describe('resourceWords', () => {
   it('names each kind of resource the way a person does', () => {
     expect(resourceWords(section.resource)).toMatchObject({label: '3 Fees by country', key: false, where: 'Section of EU fee report.docx'});
     expect(resourceWords({kind: 'dataset', dataset: {namespace: 'sales', name: 'orders', partition: [{key: 'region', value: 'EU'}]}, branches: '**'})).toMatchObject({
-      label: 'sales.orders',
-      key: true,
+      // Plain words, the kind first; code type only for git paths and commits (D266).
+      label: 'Dataset: sales.orders',
+      key: false,
       where: 'Dataset, partition region=EU',
     });
-    expect(resourceWords({kind: 'named', named: 'question:eu-fees-de', branches: '**'})).toMatchObject({label: 'question:eu-fees-de', where: 'Question', icon: 'circle-question-mark'});
-    expect(resourceWords({kind: 'named', named: 'topic:interchange-caps', branches: '**'})).toMatchObject({where: 'Topic', icon: 'hash'});
+    expect(resourceWords({kind: 'named', named: 'question:eu-fees-de', branches: '**'})).toMatchObject({label: 'Question: eu-fees-de', key: false, where: 'Question', icon: 'circle-question-mark'});
+    expect(resourceWords({kind: 'named', named: 'topic:interchange-caps', branches: '**'})).toMatchObject({label: 'Topic: interchange-caps', where: 'Topic', icon: 'hash'});
     expect(resourceWords({kind: 'path', patterns: ['src/fees/caps/**'], source: 'github.com/acme/fee-engine', branches: '**'})).toMatchObject({
       label: 'src/fees/caps/**',
       key: true,
       where: 'Path in the repository acme/fee-engine',
     });
     expect(resourceWords({kind: 'doc', uri: `${pricing}/Pricing%20deck.pptx`, branches: '**'})).toMatchObject({label: 'Pricing deck.pptx', where: 'Presentation'});
+  });
+
+  it('names a path in a watched folder as files in that folder, never as a repository', () => {
+    const share = {id: 'src_share', kind: 'folder', name: 'Pricing share'} as const;
+    expect(resourceWords({kind: 'path', patterns: ['drafts/**'], source: 'src_share', branches: '**'}, share)).toEqual({
+      label: 'drafts/**',
+      key: true,
+      where: 'Files in the folder Pricing share',
+      phrase: 'in the folder Pricing share',
+      icon: 'folder-sync',
+    });
+    expect(resourceWords({kind: 'path', patterns: [], source: 'src_share', branches: '**'}, share).label).toBe('the whole folder');
+  });
+
+  it('keeps the repository words for a path in a git source, named by the claim’s source', () => {
+    const engine = {id: 'src_engine', kind: 'git', name: 'github.com/acme/fee-engine'} as const;
+    expect(resourceWords({kind: 'path', patterns: ['src/fees/caps/**'], source: 'src_engine', branches: '**'}, engine)).toEqual({
+      label: 'src/fees/caps/**',
+      key: true,
+      where: 'Path in the repository acme/fee-engine',
+      phrase: 'in acme/fee-engine',
+      icon: 'folder-git-2',
+    });
+    expect(resourceWords({kind: 'path', patterns: [], source: 'src_engine', branches: '**'}, engine).label).toBe('the whole repository');
   });
 });
 
@@ -78,7 +103,7 @@ describe('ClaimPill', () => {
     const facts = [...pop.querySelectorAll('dt')].map((term) => `${term.textContent}: ${visibleText(term.nextElementSibling)}`);
     expect(facts).toEqual([
       'Claim: Exclusive advisory',
-      'Held by: You, with Claude Cowork (connector)',
+      'Held by: You, with Claude Cowork',
       'Until: 11:41 (in 59 min)',
       'Waiting: Ben Okafor, 1st, since 10:31',
     ]);
@@ -111,6 +136,36 @@ describe('ClaimPill', () => {
     expect(getComputedStyle(pill.querySelector('.lbl')!).textDecorationLine).toBe('line-through');
     pill.click();
     expect(visibleText([...pop.querySelectorAll('dd')].at(-1)!)).toBe('2 people waiting');
+    pop.hidePopover();
+  });
+
+  it('names a claim in a watched folder by the folder, in its name and its popover', async () => {
+    const {fixture, pill, pop} = await render();
+    fixture.componentInstance.waiting.set(null);
+    fixture.componentInstance.record.set(
+      claim({
+        id: 'clm_ana_drafts',
+        resource: {kind: 'path', patterns: ['drafts/**'], source: 'src_share', branches: '**'},
+        source: {id: 'src_share', kind: 'folder', name: 'Pricing share'},
+        queue_length: 0,
+      }),
+    );
+    await fixture.whenStable();
+    expect(pill.getAttribute('aria-label')).toBe('drafts/**, in the folder Pricing share, exclusive, held by Ana Ruiz, until 10:52');
+    pill.click();
+    expect(visibleText(pop.querySelector('header .meta'))).toBe('Files in the folder Pricing share');
+    await expectNoAxeViolations(pop);
+    pop.hidePopover();
+  });
+
+  it('shows the advisory caveat whole when the pill sits in a card, whose meta lines are cut to one', async () => {
+    const {fixture, pill, pop} = await render();
+    (fixture.nativeElement.querySelector('.chips') as HTMLElement).classList.add('card');
+    pill.click();
+    await fixture.whenStable();
+    const caveat = [...pop.querySelectorAll('p.meta')].find((line) => line.textContent?.startsWith('Advisory')) as HTMLElement;
+    expect(caveat.scrollWidth).toBeLessThanOrEqual(caveat.clientWidth);
+    expect(getComputedStyle(caveat).whiteSpace).toBe('normal');
     pop.hidePopover();
   });
 

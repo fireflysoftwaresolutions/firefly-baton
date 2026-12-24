@@ -3,7 +3,9 @@ import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Command, Icon, Meter, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, StateChip, Toasts, count, problemSentence, type Milestone, type ReasonDialogResult} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
-import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {ProjectPageBase} from './project-tabs';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
+import {WorkTabs} from '../work/work-tabs';
 import {dateWords, dueWords, milestonesContext, zoneWord} from './tabs-model';
 
 const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: 'ready', in_progress: 'in progress', blocked: 'blocked', in_review: 'in review'};
@@ -15,17 +17,21 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
  */
 @Component({
   selector: 'bt-project-milestones',
-  imports: [Banner, Command, Icon, Meter, PageHeader, ProjectTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
+  imports: [Banner, Command, Icon, Meter, PageHeader, ProjectUnavailable, WorkTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
-    <header bt-page-header [heading]="name()" [context]="context()" [busy]="!list() && !failure()">
+    <header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !list() && !failure()">
       @if (maintainer() && !archived() && list()) {
         <button class="btn primary" type="button" (click)="openAdd()">Add a milestone</button>
       }
     </header>
-    <bt-project-tabs [base]="base()" current="milestones" />
+    @if (!unavailable()) {
+      <bt-work-tabs [project]="key()" current="milestones" />
+    }
 
-    @if (failure(); as failure) {
+    @if (unavailable(); as gone) {
+      <bt-project-unavailable [state]="gone" [name]="name()" />
+    } @else if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load the milestones of ' + name()">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Retry</button>
@@ -102,7 +108,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
           }
         </section>
       }
-      <a sheet-actions class="btn quiet" [routerLink]="[...base(), 'work']" [queryParams]="{milestone: open()?.id}">Its work on the board</a>
+      <a sheet-actions class="btn quiet" [routerLink]="link('work')" [queryParams]="{milestone: open()?.id}">Its work on the board</a>
       @if (maintainer() && !archived() && open()?.state === 'open') {
         <button sheet-actions class="btn" type="button" (click)="askClose(open()!)">Close milestone…</button>
       }
@@ -166,7 +172,8 @@ export class ProjectMilestonesPage extends ProjectPageBase {
   protected readonly zoneWord = zoneWord;
 
   protected readonly context = computed(() => {
-    if (this.missing()) return `No project ${this.key()} that you can see`;
+    const gone = this.unavailableContext();
+    if (gone) return gone;
     const list = this.list();
     if (this.failure()) return 'The milestones could not load';
     if (!list) return 'Loading the milestones…';
@@ -176,13 +183,13 @@ export class ProjectMilestonesPage extends ProjectPageBase {
   constructor() {
     super();
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project.id));
     });
   }
 
   protected reload(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id);
   }
 
@@ -224,7 +231,7 @@ export class ProjectMilestonesPage extends ProjectPageBase {
 
   protected async create(event: Event): Promise<void> {
     event.preventDefault();
-    const project = this.project();
+    const project = this.record();
     const name = this.nameField().nativeElement.value.trim();
     if (!project) return;
     if (!name) {

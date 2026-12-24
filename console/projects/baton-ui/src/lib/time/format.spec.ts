@@ -1,4 +1,4 @@
-import {absoluteTime, durationWords, fullTime, relativeTime, timePhrase} from './format';
+import {absoluteTime, dayWords, durationWords, fullTime, relativeTime, timePhrase} from './format';
 
 const zone = 'Europe/Madrid';
 const now = new Date('2026-12-21T10:42:00+01:00');
@@ -15,6 +15,19 @@ describe('absoluteTime', () => {
 
   it('treats tomorrow early hours as another day', () => {
     expect(absoluteTime(new Date('2026-12-22T02:00:00+01:00'), now, zone)).toBe('Dec 22, 02:00');
+  });
+});
+
+describe('dayWords', () => {
+  it('says the day of a fact: the clock time today, yesterday, the month and day before, and the year beyond a year', () => {
+    expect(dayWords(new Date('2026-12-21T09:40:00+01:00'), now, zone)).toBe('today at 09:40');
+    expect(dayWords(new Date('2026-12-20T16:40:00+01:00'), now, zone)).toBe('yesterday');
+    expect(dayWords(new Date('2026-12-19T16:40:00+01:00'), now, zone)).toBe('Dec 19');
+    expect(dayWords(new Date('2025-12-19T16:40:00+01:00'), now, zone)).toBe('Dec 19, 2025');
+  });
+
+  it('reads the day in the reader zone, not the server’s', () => {
+    expect(dayWords(new Date('2026-12-20T23:30:00Z'), now, zone)).toBe('today at 00:30');
   });
 });
 

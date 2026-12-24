@@ -1,8 +1,9 @@
-<bt-page-head heading="Lessons to confirm" [answer]="headAnswer()" [busy]="loading()">
+<bt-page-head heading="Project settings" [trail]="trail()" [answer]="headAnswer()" [busy]="loading()" [phoneLines]="2">
   @if (setLine() && canConfirm()) {
     <button type="button" class="btn primary" (click)="openSet()">Confirm all {{ matching()!.toLocaleString('en-US') }}…</button>
   }
 </bt-page-head>
+<bt-settings-tabs [project]="key()" current="lessons" />
 
 @if (missing()) {
   <bt-empty heading="No project has that key">
@@ -10,7 +11,7 @@
   </bt-empty>
 } @else if (failure()?.status === 403) {
   <bt-empty [heading]="projectName() + ' is visible to its team only'">
-    <p>Ask its lead, or an admin, for access. Projects you can see are in the project switcher.</p>
+    <p>Ask its lead, or an admin, for access. Projects you can see are in the place menu at the top of the sidebar.</p>
   </bt-empty>
 } @else if (failure() && !lessons()) {
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the lessons.">
@@ -49,6 +50,16 @@
     }
   }
 
+  @if (importNote(); as note) {
+    <div class="import-line">
+      <p>{{ note.text }}</p>
+      <button type="button" class="btn quiet" (click)="seeImport()">{{ note.see }}</button>
+      @if (note.merge) {
+        <a class="btn quiet" routerLink="/org/people">Merge in People</a>
+      }
+    </div>
+  }
+
   @if (!lessons()) {
     <section class="card list lessons skeleton" aria-busy="true" inert aria-hidden="true">
       <div class="row-list lined">
@@ -72,14 +83,17 @@
       </bt-empty>
     }
   } @else {
-    <section class="card list lessons" [attr.aria-labelledby]="setLine() ? 'set-title' : null" [attr.aria-label]="setLine() ? null : 'Lessons waiting for confirmation'">
+    <section class="card list lessons" [attr.aria-labelledby]="setLine() ? 'set-title' : 'waiting-title'">
       @if (setLine(); as line) {
         <header class="setbar"><div class="t"><h2 class="title" id="set-title">{{ line.count }}{{ line.rest }}</h2></div></header>
+      } @else {
+        <!-- Headed as the card under it is, so the two lists read as two groups (DESIGN.md, the inside is smaller). -->
+        <header><div class="t"><h2 class="title" id="waiting-title">Waiting for you to confirm</h2><p class="meta">{{ count(matching() || rows().length, 'lesson') }}</p></div></header>
       }
       <div class="row-head" aria-hidden="true"><span>Lesson</span><span>Its agents get it when</span><span></span></div>
       <div class="row-list lined">
         @for (row of rows(); track row.lesson.id) {
-          <article class="row-item" [attr.aria-labelledby]="'by-' + row.lesson.id">
+          <article class="row-item" [attr.aria-labelledby]="'by-' + row.lesson.id" [attr.aria-describedby]="row.placeholder ? 'reach-' + row.lesson.id : null">
             <span class="cell said">
               <span class="text clamp-2" dir="auto">{{ row.lesson.title }}@if (row.lesson.prevention?.text; as prevention) {<span class="quiet-text"> {{ prevention }}</span>}</span>
               <span class="byline">
@@ -88,16 +102,14 @@
                 } @else {
                   <bt-avatar size="sm" [name]="row.author.name" />
                 }
-                <span class="by" [id]="'by-' + row.lesson.id">{{ row.byLine }}</span>
+                <!-- An imported lesson says on its author line that it reaches no one yet; its description holds the sentence. -->
+                <span class="by" [id]="'by-' + row.lesson.id">{{ row.byLine }}@if (row.placeholder) {<span class="quiet-text"> · reaches no one yet</span>}</span>
               </span>
               <span class="vh reach" [id]="'reach-' + row.lesson.id">
                 @for (part of row.reach; track $index) {
                   <span>{{ part.text }}</span>
                 }
               </span>
-              @if (row.placeholder) {
-                <span class="quiet-text">Its author is a placeholder from the devkit import, so it reaches no one yet.</span>
-              }
               @if (rowError()?.id === row.lesson.id) {
                 <span class="row-error" role="alert">{{ rowError()!.text }}</span>
               }
@@ -119,9 +131,6 @@
                 <button type="button" class="btn" [attr.aria-describedby]="'reach-' + row.lesson.id" [disabled]="busy() === row.lesson.id" (click)="confirmOne(row.lesson)">
                   {{ busy() === row.lesson.id ? 'Confirming…' : 'Confirm' }}<span class="vh"> lesson</span>
                 </button>
-              }
-              @if (row.importTotal && !(current() === 'imported' && author())) {
-                <button type="button" class="btn quiet" (click)="seeImport(row.lesson)">See all {{ row.importTotal.toLocaleString('en-US') }} from this import</button>
               }
             </span>
           </article>
@@ -167,4 +176,20 @@
       }
     </ul>
   </bt-reason-dialog>
+}
+
+<!-- Under the list, once it shows: painted earlier, it would sit under the skeleton and be pushed down. -->
+@if (lessons() && followed(); as followed) {
+  <section class="card list region lessons-followed" aria-labelledby="followed-t">
+    <header><div class="t"><h2 class="title" id="followed-t">What its agents follow</h2><p class="meta">{{ followedMeta() }}</p></div></header>
+    @if (followed.length) {
+      <ul class="row-list lined">
+        @for (lesson of followed; track lesson.id) {
+          <li class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">{{ lesson.title }}</span></span></li>
+        }
+      </ul>
+    } @else {
+      <p class="muted">No lesson of {{ projectName() }} is confirmed yet: its agents follow a lesson once a contributor or maintainer confirms it for the team.</p>
+    }
+  </section>
 }

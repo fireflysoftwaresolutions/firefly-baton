@@ -1,5 +1,6 @@
-import {Component, signal} from '@angular/core';
+import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {page} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
 import {WorkBoard} from './board';
 import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, moveMenu, moveMessage, stepFrom} from './board-model';
@@ -37,7 +38,7 @@ const CARDS: WorkCard[] = [
 
 @Component({
   imports: [WorkBoard],
-  template: `<bt-work-board [columns]="columns" [lanes]="lanes" [cards]="cards()" [readOnly]="readOnly()" (moved)="onMove($event)" (opened)="openedIds.push($event.id)" />`,
+  template: `<bt-work-board [columns]="columns" [lanes]="lanes" [cards]="cards()" [readOnly]="readOnly()" (moved)="onMove($event)" (opened)="openedIds.push($event.id)" (give)="gives.push([$event.card.id, $event.to])" />`,
 })
 class Host {
   readonly columns = COLUMNS;
@@ -46,6 +47,8 @@ class Host {
   readonly readOnly = signal(false);
   readonly moves: WorkMove[] = [];
   readonly openedIds: string[] = [];
+  readonly gives: [string, string | null][] = [];
+  readonly board = viewChild.required(WorkBoard);
   onMove(move: WorkMove): void {
     this.moves.push(move);
     this.cards.update((all) => all.map((one) => (one.id === move.card.id ? {...one, column: move.to.column, lane: move.to.lane} : one)));
@@ -176,18 +179,55 @@ describe('WorkBoard', () => {
     expect(host.openedIds).toEqual(['T-3', 'T-1']);
   });
 
-  it('moves with the Move to menu, the one-pointer alternative to a drag', async () => {
+  it('opens from anywhere on the card on a phone, as a row does, while Give to… keeps its own tap', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {cardEl, host} = await render();
+      const card = cardEl('T-1');
+      const link = card.querySelector('.wlink') as HTMLElement;
+      const meta = card.querySelector('.meta')!.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      // The meta line, and the empty corner at the bottom right, both open the card.
+      expect(document.elementFromPoint(meta.left + 4, meta.top + meta.height / 2)).toBe(link);
+      expect(document.elementFromPoint(box.right - 4, box.bottom - 4)).toBe(link);
+      (document.elementFromPoint(meta.left + 4, meta.top + meta.height / 2) as HTMLElement).click();
+      expect(host.openedIds).toEqual(['T-1']);
+      const give = card.querySelector('.grab button') as HTMLElement;
+      const at = give.getBoundingClientRect();
+      expect(give.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2))).toBe(true);
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('has Give to… on every card, always shown, named for its card', async () => {
+    const {fixture, cardEl, host} = await render();
+    const give = cardEl('T-1').querySelector('.grab button') as HTMLButtonElement;
+    expect(give.getAttribute('aria-label')).toBe('Give Interview two DE acquirers to…');
+    expect(give.getAttribute('data-tip')).toBe('Give to…');
+    expect(getComputedStyle(give).opacity).toBe('1');
+    give.click();
+    await fixture.whenStable();
+    expect(host.gives).toEqual([['T-1', null]]);
+  });
+
+  it('moves with the Move to menu, the one-pointer alternative to a drag, and its Give to opens Give to… with that person chosen', async () => {
     const {fixture, board, cardEl, host} = await render();
-    (cardEl('T-1').querySelector('.grab button') as HTMLButtonElement).click();
+    host.board().openMoveMenu(host.cards()[0], cardEl('T-1'));
     await fixture.whenStable();
     const menu = board.querySelector('.pop.menu') as HTMLElement;
     expect(menu.matches(':popover-open')).toBe(true);
     expect([...menu.querySelectorAll('.pick-group')].map((group) => group.textContent)).toEqual(['Column', 'Give to', 'Place']);
-    const give = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Ben Okafor')!;
-    give.click();
+    [...menu.querySelectorAll('button')].find((button) => button.textContent === 'In progress')!.click();
     await fixture.whenStable();
     expect(menu.matches(':popover-open')).toBe(false);
-    expect(host.moves.map((move) => [move.to.column, move.to.lane, move.how])).toEqual([['ready', 'ben', 'menu']]);
+    expect(host.moves.map((move) => [move.to.column, move.to.lane, move.how])).toEqual([['in_progress', 'ana', 'menu']]);
+    host.board().openMoveMenu(host.cards()[0], cardEl('T-1'));
+    await fixture.whenStable();
+    [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Ben Okafor')!.click();
+    await fixture.whenStable();
+    expect(host.gives).toEqual([['T-1', 'ben']]);
+    expect(host.moves).toHaveLength(1);
   });
 
   it('marks where a dragged card can drop, and moves it on drop', async () => {

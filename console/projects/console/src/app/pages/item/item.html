@@ -1,4 +1,21 @@
-<bt-page-head [heading]="heading()" [answer]="answer()" [busy]="loading() && !loaded()">
+<bt-page-head [heading]="heading()" [trail]="trail()" [answer]="answer()" [busy]="loading() && !loaded()">
+  @if (item(); as item) {
+    <!-- The identity line (console.md, Screen anatomy): kind, id, state, who has it and when it is due; on a phone,
+         who and the due date take the second line. -->
+    <p identity class="idline item-idline">
+      <span class="id-what">
+        <bt-icon [name]="typeIcon()" />
+        <span>{{ typeWord() }}</span>
+        <span>·</span>
+        <span class="key">{{ item.id }}</span>
+        @if (stateChip(); as chip) {
+          <span>·</span>
+          <bt-state-chip [group]="chip.group" [state]="chip.state" />
+        }
+      </span>
+      <span class="id-who"><span class="sep">· </span><bdi>{{ holderWords() }}</bdi>@if (due(); as due) {<span> · due <time [attr.datetime]="item.due_date">{{ due }}</time></span>}</span>
+    </p>
+  }
   <bt-time-control-button />
   @if (item(); as item) {
     @if (!time.active()) {
@@ -10,14 +27,18 @@
     <button type="button" class="btn icon" popovertarget="item-more" aria-label="More for this item" data-tip="More for this item"><bt-icon name="ellipsis" /></button>
     <div id="item-more" class="pop menu" popover>
       @if (item.project; as project) {
-        <a [routerLink]="['/p', ...project.key.split('/'), 'work']"><bt-icon name="square-kanban" />Show on the work board</a>
+        <a [routerLink]="workOf(project.key)"><bt-icon name="square-kanban" />Show on the work board</a>
       }
-      <a routerLink="/trace" [queryParams]="{from: 'item:' + item.id}"><bt-icon name="waypoints" />Trace its results</a>
-      <button type="button" popovertarget="item-more" popovertargetaction="hide" (click)="openChanges()"><bt-icon name="history" />See its changes</button>
+      <a [routerLink]="historyOf(item.project?.key ?? null)" [queryParams]="{from: 'item:' + item.id}"><bt-icon name="waypoints" />Trace its results</a>
+      <a [routerLink]="['/items', item.id, 'changes']" popovertarget="item-more" popovertargetaction="hide"><bt-icon name="history" />See its changes</a>
       <button type="button" popovertarget="item-more" popovertargetaction="hide" (click)="copyEditCommand()"><bt-icon name="copy" />Copy the command to change it</button>
     </div>
   }
 </bt-page-head>
+
+@if (!notFound() && !denied()) {
+  <bt-page-tabs label="Views of the item" [tabs]="tabs()" [current]="tab()" />
+}
 
 @if (watchError(); as error) {
   <bt-banner tone="danger" live="alert">{{ error }}</bt-banner>
@@ -25,8 +46,8 @@
 
 @if (notFound()) {
   <bt-empty heading="Where to look instead">
-    <p>The work board and each project’s work list every item you can see.</p>
-    <a class="btn" routerLink="/board">Open the board</a>
+    <p>My work lists what you are responsible for, and each project’s Work lists every item you can see there.</p>
+    <a class="btn" routerLink="/my-work">Open My work</a>
   </bt-empty>
 } @else if (denied()) {
   <bt-empty heading="This item’s project is visible to its team only">
@@ -46,6 +67,33 @@
     <div class="span-4 aside-stack"><section class="card"><header><div class="t"><h3>Details</h3><p class="meta">Loading</p></div></header></section></div>
   </div>
 } @else if (loaded(); as loaded) {
+  @if (tab() === 'run') {
+    <bt-item-run [item]="loaded.item" [runId]="run()" [step]="stepNumber()" />
+  } @else if (tab() === 'changes') {
+    <section class="card changes" aria-labelledby="changes-title">
+      <header><div class="t"><h2 class="title" id="changes-title">Changes to {{ loaded.item.title }}</h2><p class="meta">Newest first, each with its reason</p></div></header>
+      @if (changelog(); as entries) {
+        @if (entries.length) {
+          <ol class="changelog">
+            @for (entry of entries; track entry.entry) {
+              <li>
+                <p class="change"><b>{{ changeWords(entry) }}</b>@if (entry.version) {<span class="quiet-text">, version {{ entry.version }}</span>}</p>
+                <p class="quiet-text"><bt-attribution [chain]="entry.attribution" />, <bt-time [at]="entry.at" /></p>
+                @if (entry.reason; as reason) {
+                  <p dir="auto">“{{ reason.text }}”</p>
+                }
+              </li>
+            }
+          </ol>
+        } @else {
+          <p class="quiet-text">No changes recorded yet.</p>
+        }
+      } @else {
+        <p class="quiet-text" role="status">Loading its changes…</p>
+      }
+    </section>
+  } @else {
+  <bt-item-lines [item]="loaded.item" [ruleInDoneWhen]="!criteria().length && !!runRule().length" (rule)="setRule($event)" />
   <div class="grid item-grid">
     <div class="span-8 aside-stack main">
       <section class="card" aria-labelledby="desc-title">
@@ -78,6 +126,14 @@
                 }
               </ul>
               <p class="criteria-done">{{ criteriaDone() }}</p>
+            } @else if (runRule().length) {
+              <!-- No criteria of its own: its run's close rule, with its progress, is when it is done (one place for done). -->
+              <ul class="criteria">
+                @for (need of runRule(); track need) {
+                  <li><bt-icon name="circle" /><span dir="auto"><span class="vh">Not done: </span>{{ need }}</span></li>
+                }
+              </ul>
+              <p class="criteria-done">From its run’s playbook{{ rulePlaybook() ? ', ' + rulePlaybook() : '' }}</p>
             } @else {
               <p class="quiet-text">No criteria written yet.</p>
             }
@@ -113,7 +169,7 @@
                 <div class="row-item result">
                   <span class="cell">
                     <bt-icon [name]="result.kind === 'commit' ? 'git-commit-horizontal' : 'file-check'" />
-                    <span class="trunc">{{ resultLabel(result) }} <span class="key">{{ result.natural_key }}</span>@if (checksLine(result); as checks) {<span class="quiet-text">, {{ checks }}</span>}</span>
+                    <span class="trunc"><span dir="auto">{{ resultName(result) }}</span><span class="quiet-text"> · {{ resultLabel(result) }}</span>@if (checksLine(result); as checks) {<span class="quiet-text">, {{ checks }}</span>}</span>
                   </span>
                   <span class="cell" data-label="Result">
                     @if (resultChip(result); as chip) {
@@ -125,7 +181,7 @@
                       <bt-state-chip group="sources" [state]="result.source" />
                     }
                   </span>
-                  <span class="cell end" data-label="Trace"><a class="btn quiet" [routerLink]="['/trace']" [queryParams]="{from: 'result:' + result.id}">Trace<span class="vh"> {{ resultLabel(result) }} {{ result.natural_key }}</span></a></span>
+                  <span class="cell end" data-label="Trace"><a class="btn quiet" [routerLink]="historyOf(item()?.project?.key ?? null)" [queryParams]="{from: 'result:' + result.id}">Trace<span class="vh"> {{ resultName(result) }}, {{ resultLabel(result).toLowerCase() }} {{ result.natural_key }}</span></a></span>
                 </div>
               }
             }
@@ -219,10 +275,10 @@
             <span class="name">{{ responsible() }}</span>
           </span></div>
           <div class="raci-row"><span class="raci" data-role="A"><b aria-hidden="true">A</b><span>Answers for it</span></span><span class="who">
-            @if (loaded.item.accountable; as accountable) {
+            @if (loaded.item.accountable ?? loaded.planDefault; as accountable) {
               <bt-avatar size="sm" [name]="accountable.display_name" />
             }
-            <span class="name">{{ loaded.item.accountable?.display_name ?? 'Nobody yet' }}</span>
+            <span class="name">{{ loaded.item.accountable?.display_name ?? (loaded.planDefault ? loaded.planDefault.display_name + ', the plan’s default' : 'Nobody yet') }}</span>
           </span></div>
           <div class="raci-row"><span class="raci" data-role="C"><b aria-hidden="true">C</b><span>Asked</span></span><span class="who"><span class="name">{{ roleNames(loaded.item.consulted) }}</span></span></div>
           <div class="raci-row"><span class="raci" data-role="I"><b aria-hidden="true">I</b><span>Told</span></span><span class="who"><span class="name">{{ roleNames(loaded.item.informed) }}</span></span></div>
@@ -321,32 +377,9 @@
       </section>
     </aside>
   </div>
+  }
 }
 
-<bt-sheet [open]="changesOpen()" (closed)="changesOpen.set(false)">
-  <span sheet-mark class="kind-tile" aria-hidden="true"><bt-icon name="history" /></span>
-  <span sheet-title>Changes to {{ item()?.title ?? 'this item' }}</span>
-  <p sheet-context class="context">Newest first, each with its reason</p>
-  @if (changelog(); as entries) {
-    @if (entries.length) {
-      <ol class="changelog">
-        @for (entry of entries; track entry.entry) {
-          <li>
-            <p class="change"><b>{{ changeWords(entry) }}</b>@if (entry.version) {<span class="quiet-text">, version {{ entry.version }}</span>}</p>
-            <p class="quiet-text"><bt-attribution [chain]="entry.attribution" />, <bt-time [at]="entry.at" /></p>
-            @if (entry.reason; as reason) {
-              <p dir="auto">“{{ reason.text }}”</p>
-            }
-          </li>
-        }
-      </ol>
-    } @else {
-      <p class="quiet-text">No changes recorded yet.</p>
-    }
-  } @else {
-    <p class="quiet-text" role="status">Loading its changes…</p>
-  }
-</bt-sheet>
 
 @if (deleting(); as comment) {
   <bt-reason-dialog

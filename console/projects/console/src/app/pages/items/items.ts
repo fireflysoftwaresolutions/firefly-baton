@@ -1,10 +1,12 @@
 import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Clock, Icon, LiveAnnouncer, PageHeader, StateChip, TeamMark, Toasts, chipFor, type Board, type BoardCard} from 'baton-ui';
+import {AgentMark, Avatar, Banner, Clock, Icon, LiveAnnouncer, PageHeader, StateChip, TeamMark, Toasts, chipFor, type Board, type BoardCard, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
+import {workLink} from '../../core/routes';
+import {WorkTabs} from '../work/work-tabs';
 import {AddItemDialog, type AddedItem} from '../../ui/add-item/add-item-dialog';
 import {assigneeWords, kindOf, listContext} from '../work/work-model';
 import {COLUMNS, PRIORITY_WORDS, dateLabel, listRows, matches, partialCells, sortRows, type SortDirection, type SortKey} from './items-model';
@@ -18,13 +20,13 @@ const PER_CELL = 100;
  */
 @Component({
   selector: 'bt-items-page',
-  imports: [AddItemDialog, AgentMark, Avatar, Banner, Icon, PageHeader, RouterLink, StateChip, TeamMark],
+  imports: [AddItemDialog, AgentMark, Avatar, Banner, Icon, PageHeader, RouterLink, StateChip, TeamMark, WorkTabs],
   templateUrl: './items.html',
   styleUrl: './items.css',
 })
 export class ItemsPage {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
   readonly milestone = input<string | undefined>(undefined);
   readonly responsible = input<string | undefined>(undefined);
   readonly overdue = input<string | undefined>(undefined);
@@ -42,11 +44,12 @@ export class ItemsPage {
   private readonly addDialog = viewChild<AddItemDialog>('addDialog');
 
   protected readonly columns = COLUMNS;
-  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
-  protected readonly project = computed(() => this.projects.byKey(this.key()) ?? null);
-  protected readonly name = computed(() => this.project()?.name ?? this.key());
-  protected readonly boardLink = computed(() => ['/p', this.owner(), this.repo(), 'work']);
-  protected readonly plansLink = computed(() => ['/p', this.owner(), this.repo(), 'plans']);
+  protected readonly key = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly record = computed(() => this.projects.byKey(this.key()) ?? null);
+  protected readonly name = computed(() => this.record()?.name ?? this.key());
+  protected readonly boardLink = computed(() => workLink(this.key()));
+  protected readonly plansLink = computed(() => workLink(this.key(), 'plans'));
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.key())]);
   protected readonly filtered = computed(() => !!(this.milestone() || this.responsible() || this.overdue() || this.blocked()));
 
   protected readonly board = signal<Board | null>(null);
@@ -62,7 +65,7 @@ export class ItemsPage {
 
   protected readonly denied = computed(() => this.failure()?.status === 403);
   protected readonly canAdd = computed(() => {
-    const project = this.project();
+    const project = this.record();
     return !!project && project.your_role !== 'viewer' && project.status !== 'archived' && !project.archived && !this.board()?.read_only;
   });
   private readonly listed = computed(() => {
@@ -86,7 +89,7 @@ export class ItemsPage {
   });
   protected readonly empty = computed(() => !!this.board() && this.listed().length === 0);
   protected readonly context = computed(() => {
-    if (this.projects.loaded() && !this.project()) return `No project ${this.key()} that you can see`;
+    if (this.projects.loaded() && !this.record()) return `No project ${this.key()} that you can see`;
     if (this.denied()) return `${this.name()} is visible to its team only`;
     if (this.failure() && !this.board()) return 'The work list could not load';
     if (!this.board()) return 'Loading the work…';
@@ -129,7 +132,7 @@ export class ItemsPage {
     });
     effect(() => this.search.set(this.q() ?? ''));
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       this.milestone();
       this.responsible();
       this.overdue();
@@ -144,7 +147,7 @@ export class ItemsPage {
       .on('item.', 'assignment.')
       .pipe(debounceTime(400))
       .subscribe(() => {
-        const project = this.project();
+        const project = this.record();
         if (project) void this.load(project.id, true);
       });
     inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
@@ -184,13 +187,13 @@ export class ItemsPage {
   }
 
   protected retry(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id);
   }
 
   /** Reads the cards the board did not send, cell by cell, page by page (listBoardCards). */
   protected async showRest(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     const rest = this.rest();
     if (!project || !rest) return;
     this.loadingRest.set(true);
@@ -268,7 +271,7 @@ export class ItemsPage {
   /** The item is added: the toast says where it went, the list shows it, and focus moves to its row. */
   protected async onAdded(added: AddedItem): Promise<void> {
     this.toasts.show(added.toast);
-    const project = this.project();
+    const project = this.record();
     if (project) await this.load(project.id, true);
     afterNextRender(() => document.querySelector<HTMLElement>(`.work-table [data-item="${added.item.id}"] .row-link`)?.focus(), {injector: this.injector});
   }

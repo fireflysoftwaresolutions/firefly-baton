@@ -2,19 +2,21 @@ import {Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
-import {answer, consoleProviders, http, me} from '../../testing/console-testing';
+import {answer, consoleProviders, http, leftTo, me} from '../../testing/console-testing';
 import {ChooseOrganization} from './choose-organization';
 import {SIGN_IN_CSRF} from './sign-in-csrf';
 
-@Component({template: '<h1>Board</h1>'})
-class Board {}
+@Component({template: '<h1>Work</h1>'})
+class Work {}
+
+const WORK = '/projects/acme/eu-fee-launch/work';
 
 const ORGANIZATIONS = {items: [{slug: 'acme', name: 'Acme'}, {slug: 'firefly-studio', name: 'Firefly Studio'}, {slug: 'northwind', name: 'Northwind'}], email: 'lea@acme.example'};
 
 async function render(list: unknown = ORGANIZATIONS, status = 200) {
   // The pending sign-in's CSRF cookie, as the callback set it next to __Host-baton_signin (D180).
-  TestBed.configureTestingModule({providers: [...consoleProviders([{path: 'choose-organization', component: ChooseOrganization}, {path: 'board', component: Board}]), {provide: SIGN_IN_CSRF, useValue: () => 'csrf-signin-7Hq'}]});
-  await TestBed.inject(Router).navigateByUrl('/choose-organization?return_to=%2Fboard');
+  TestBed.configureTestingModule({providers: [...consoleProviders([{path: 'choose-organization', component: ChooseOrganization}, {path: 'projects/:org/:project/work', component: Work}]), {provide: SIGN_IN_CSRF, useValue: () => 'csrf-signin-7Hq'}]});
+  await TestBed.inject(Router).navigateByUrl(`/choose-organization?return_to=${encodeURIComponent(WORK)}`);
   const fixture = TestBed.createComponent(ChooseOrganization);
   answer('/auth/organizations', list, status);
   await fixture.whenStable();
@@ -51,11 +53,37 @@ describe('ChooseOrganization', () => {
     const choose = http().expectOne('/auth/organizations/acme:choose');
     expect(choose.request.method).toBe('POST');
     expect(choose.request.headers.get('X-Baton-CSRF')).toBe('csrf-signin-7Hq');
-    choose.flush({organization: {slug: 'acme', name: 'Acme'}, return_to: '/board'});
+    choose.flush({organization: {slug: 'acme', name: 'Acme'}, return_to: WORK});
     await settle();
     answer('/v1/me', me());
     await settle();
-    expect(TestBed.inject(Router).url).toBe('/board');
+    expect(TestBed.inject(Router).url).toBe(WORK);
+  });
+
+  it('finishes a broker sign-in on the server with a full page load, and sends any other server path to the inbox', async () => {
+    leftTo.length = 0;
+    const {element, settle} = await render();
+    row(element, 'Acme').click();
+    await settle();
+    http().expectOne('/auth/organizations/acme:choose').flush({organization: {slug: 'acme', name: 'Acme'}, return_to: '/auth/broker/authorize'});
+    await settle();
+    answer('/v1/me', me());
+    await settle();
+    expect(leftTo).toEqual(['/auth/broker/authorize']);
+    expect(TestBed.inject(Router).url).not.toBe('/inbox');
+
+    TestBed.resetTestingModule();
+    leftTo.length = 0;
+    const other = await render();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl');
+    row(other.element, 'Acme').click();
+    await other.settle();
+    http().expectOne('/auth/organizations/acme:choose').flush({organization: {slug: 'acme', name: 'Acme'}, return_to: '/auth/logout'});
+    await other.settle();
+    answer('/v1/me', me());
+    await other.settle();
+    expect(leftTo).toEqual([]);
+    expect(navigate).toHaveBeenCalledWith('/inbox');
   });
 
   it('says a membership is not active and keeps the list to choose another', async () => {
@@ -79,12 +107,12 @@ describe('ChooseOrganization', () => {
       .flush({type: 'https://baton.firefly.dev/problems/forbidden', title: 'forbidden', status: 403, slug: 'forbidden'}, {status: 403, statusText: 'Forbidden'});
     await settle();
     expect(visibleText(element.querySelector('bt-banner'))).toBe('baton could not finish this sign-in Nothing was chosen. Sign in again to choose an organization.');
-    expect(element.querySelector('a.btn.primary')?.getAttribute('href')).toBe('/auth/login?return_to=%2Fboard');
+    expect(element.querySelector('a.btn.primary')?.getAttribute('href')).toBe(`/auth/login?return_to=${encodeURIComponent(WORK)}`);
   });
 
   it('asks to sign in again once the pending sign-in ran out', async () => {
     const {element} = await render({type: 'x/unauthorized', title: 'unauthorized', status: 401}, 401);
     expect(visibleText(element.querySelector('.lead'))).toBe('Your sign-in waited more than 5 minutes for a choice.');
-    expect(element.querySelector('a.btn.primary')?.getAttribute('href')).toBe('/auth/login?return_to=%2Fboard');
+    expect(element.querySelector('a.btn.primary')?.getAttribute('href')).toBe(`/auth/login?return_to=${encodeURIComponent(WORK)}`);
   });
 });

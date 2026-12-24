@@ -7,6 +7,7 @@ import {
   Avatar,
   Banner,
   Clock,
+  GiveDialog,
   Icon,
   READER_TIME_ZONE,
   Raci,
@@ -24,12 +25,18 @@ import {
   timePhrase,
   type AssigneeRef,
   type AssigneeWrite,
+  type BoardLane,
   type ChangelogEntry,
   type DistributionPreview,
+  type GivePerson,
+  type GiveSubject,
+  type GiveTeam,
+  type Given,
   type PickOption,
   type Plan,
   type PlanWork,
   type Project,
+  type ProjectGrant,
   type ReasonDialogResult,
   type Request,
   type WorkUnit,
@@ -37,9 +44,10 @@ import {
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {ConsoleSession} from '../../core/session';
-import {kindOf} from '../work/work-model';
+import {givePeople, giveTeams, type GiveSources} from '../work/give-choices';
+import {kindOf, shortDate} from '../work/work-model';
 import {DistributeDialog} from './distribute-dialog';
-import {changeSentence, holderKey, holderWords, peopleOnPlan, pickOptions, readerAction, unitRows, unitsMeta, type Reader} from './plan-model';
+import {changeSentence, holderWords, peopleOnPlan, pickOptions, readerAction, unitRows, unitsMeta, type Reader} from './plan-model';
 
 type Role = 'R' | 'A' | 'C' | 'I';
 const NOT_STARTED = new Set(['backlog', 'ready', 'pending']);
@@ -49,7 +57,6 @@ const NEEDS: Record<string, string> = {research: 'Research', writing: 'Writing',
 
 /** A change that waits for its reason in a dialog. */
 type Pending =
-  | {readonly kind: 'reassign'; readonly unit: WorkUnit; readonly to: PickOption}
   | {readonly kind: 'accountable'; readonly unit: WorkUnit; readonly to: PickOption}
   | {readonly kind: 'handback'; readonly unit: WorkUnit}
   | {readonly kind: 'decline'; readonly request: Request; readonly unit: WorkUnit | null};
@@ -61,7 +68,7 @@ type Pending =
  */
 @Component({
   selector: 'bt-who-does-what',
-  imports: [AgentMark, AssigneePicker, Avatar, Banner, DistributeDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
+  imports: [AgentMark, AssigneePicker, Avatar, Banner, DistributeDialog, GiveDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
   templateUrl: './who-does-what.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
 })
@@ -83,6 +90,8 @@ export class WhoDoesWhat {
   private readonly injector = inject(Injector);
 
   protected readonly stepNumbers = signal<ReadonlyMap<string, number>>(new Map());
+  /** Each step's first need, in words, with what it is for: "To close" while the step runs, "To start" before. */
+  private readonly stepNeeds = signal<ReadonlyMap<string, {readonly label: string; readonly text: string}>>(new Map());
   /** The item each run belongs to, for "Open the item" from a step. */
   private readonly runItems = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly received = signal<readonly Request[]>([]);
@@ -100,6 +109,39 @@ export class WhoDoesWhat {
   private readonly reasonDialog = viewChild<ReasonDialog>('reason');
   private readonly distribute = viewChild.required(DistributeDialog);
   private readonly menu = viewChild<ElementRef<HTMLElement>>('menu');
+  private readonly giveDialog = viewChild<GiveDialog>('give');
+  /** The step or item Give to… is open for (console.md, Plans: Reassign… is Give to…, the board's dialog). */
+  protected readonly giving = signal<WorkUnit | null>(null);
+  protected readonly giveSubject = computed<GiveSubject>(() => {
+    const unit = this.giving();
+    const who = unit?.responsible;
+    const holder: GiveSubject['holder'] = !who
+      ? null
+      : who.kind === 'team' && who.team
+        ? {kind: 'team', id: who.team.id, name: `${who.team.name} team`}
+        : who.member
+          ? {kind: 'person', id: who.member.id, name: who.member.display_name, away: who.away_until ? shortDate(who.away_until) : null}
+          : null;
+    return {title: unit?.title ?? '', holder};
+  });
+  /** The project's board lanes by person and its grants: where the board's Give to… takes its people from. */
+  private readonly lanes = signal<readonly BoardLane[]>([]);
+  private readonly grants = signal<readonly ProjectGrant[]>([]);
+  /** Who Give to… offers: the project's people and teams, the same as on the board (give-choices.ts). */
+  private readonly giveSources = computed<GiveSources>(() => {
+    const who = this.giving()?.responsible;
+    return {
+      lanes: this.lanes(),
+      team: this.team(),
+      teams: this.directory.teams(),
+      grants: this.grants(),
+      members: this.directory.memberById(),
+      holder: who && who.kind !== 'team' ? (who.member ?? null) : null,
+      readerId: this.readerId(),
+    };
+  });
+  protected readonly givePeople = computed<GivePerson[]>(() => givePeople(this.giveSources()));
+  protected readonly giveTeams = computed<GiveTeam[]>(() => giveTeams(this.giveSources()));
 
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
   protected readonly isOwner = computed(() => !!this.readerId() && this.plan().owner?.id === this.readerId());
@@ -139,22 +181,35 @@ export class WhoDoesWhat {
     const runs = await Promise.all(work.runs.map((run) => firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId: run}})).catch(() => null)));
     const numbers = new Map<string, number>();
     const items = new Map<string, string>();
+    const needs = new Map<string, {label: string; text: string}>();
     for (const run of runs) {
       if (!run) continue;
       if (run.item) items.set(run.id, run.item);
-      for (const step of run.steps) numbers.set(step.id, step.number);
+      for (const step of run.steps) {
+        numbers.set(step.id, step.number);
+        const first = step.needs?.[0]?.detail;
+        if (first && step.state === 'pending') needs.set(step.id, {label: 'To start', text: first});
+        else if (first && step.state !== 'done' && step.state !== 'skipped') needs.set(step.id, {label: 'To close', text: first});
+      }
     }
     this.stepNumbers.set(numbers);
+    this.stepNeeds.set(needs);
     this.runItems.set(items);
     const takes = (page: {items: Request[]}) => page.items.filter((request) => request.kind === 'take' && work.units.some((unit) => unit.unit === (request.take?.unit ?? request.subject)));
-    const [received, sent, byHand] = await Promise.all([
+    const giving = !this.readOnly() && !!projectId;
+    const [received, sent, byHand, lanes, grants] = await Promise.all([
       firstValueFrom(this.api.get('/v1/requests', {query: {direction: 'received', state: 'open', project: projectId}})).then(takes).catch(() => [] as Request[]),
       firstValueFrom(this.api.get('/v1/requests', {query: {direction: 'sent', state: 'open', project: projectId}})).then(takes).catch(() => [] as Request[]),
       this.readOnly() ? Promise.resolve(null) : firstValueFrom(this.api.get('/v1/plans/{planId}/distribution', {path: {planId: this.plan().id}, query: {by: 'hand', reassign_not_started: true}})).catch(() => null),
+      // Give to… offers what the board's does: its lanes by person give people's open work and the team's lane.
+      giving ? firstValueFrom(this.api.get('/v1/board', {query: {project: projectId!, by: 'person'}})).then((board) => board.lanes).catch(() => [] as BoardLane[]) : Promise.resolve([] as BoardLane[]),
+      giving ? firstValueFrom(this.api.get('/v1/projects/{projectId}/grants', {path: {projectId: projectId!}})).catch(() => [] as ProjectGrant[]) : Promise.resolve([] as ProjectGrant[]),
     ]);
     this.received.set(received);
     this.sent.set(sent);
     this.byHand.set(byHand);
+    this.lanes.set(lanes);
+    this.grants.set(grants);
     const open = this.sheetUnit();
     if (open) this.sheetUnit.set(work.units.find((unit) => unit.unit === open.unit) ?? null);
   }
@@ -174,11 +229,12 @@ export class WhoDoesWhat {
     return this.readOnly() ? null : readerAction(unit, this.reader());
   }
 
-  /** "Ana asks" on nobody's work the reader decides; "Asked to take" when someone else asked. */
+  /** "Ana asks to take" on nobody's work the reader decides; "Someone asks to take" when the asker is not known. */
   protected askChip(unit: WorkUnit): string | null {
     if (unit.responsible || !unit.take_requests_open || this.reader().asked.has(unit.unit)) return null;
     const request = this.askedBy().get(unit.unit);
-    return request ? `${firstName(request.from.member?.display_name ?? 'Someone')} asks` : 'Asked to take';
+    // One name for a request to take work (console.md, Names): "Ana asks to take".
+    return request ? `${firstName(request.from.member?.display_name ?? 'Someone')} asks to take` : 'Someone asks to take';
   }
 
   protected away(who: AssigneeRef | null | undefined): boolean {
@@ -195,10 +251,6 @@ export class WhoDoesWhat {
     });
     // The accountable is one person (R54.2); consulted and informed take people and teams.
     return role === 'A' ? all.filter((option) => option.group === 'person') : all;
-  }
-
-  protected chosen(unit: WorkUnit): string | null {
-    return holderKey(unit.responsible);
   }
 
   protected stepLabel(unit: WorkUnit): string | null {
@@ -273,6 +325,11 @@ export class WhoDoesWhat {
     return NEEDS[unit.capability ?? ''] ?? 'Nothing named';
   }
 
+  /** What a step still needs first, as its run says (Step.needs); null for an item or a step that needs nothing. */
+  protected firstNeed(unit: WorkUnit): {readonly label: string; readonly text: string} | null {
+    return unit.kind === 'step' ? (this.stepNeeds().get(unit.id) ?? null) : null;
+  }
+
   protected others(list: readonly AssigneeRef[]): string {
     return list.length ? list.map(holderWords).join(', ') : 'Nobody';
   }
@@ -290,9 +347,29 @@ export class WhoDoesWhat {
     this.menuUnit.set(unit);
   }
 
+  /** Give to…: the board's dialog, with the people who may take this step or item. */
   protected menuReassign(unit: WorkUnit): void {
     this.hideMenu();
-    this.openSheet(unit);
+    this.openGive(unit);
+  }
+
+  /** Give to… from a row or the sheet: the one dialog that changes who does a step or an item (D249). */
+  protected openGive(unit: WorkUnit): void {
+    this.giving.set(unit);
+    afterNextRender(() => this.giveDialog()?.open(), {injector: this.injector});
+  }
+
+  /** A step's run and its number, for Open the run at step n (docs/design/run-view.md); null for an item. */
+  protected runAt(unit: WorkUnit): {readonly run: string; readonly step: number} | null {
+    const step = unit.number ?? this.stepNumbers().get(unit.id);
+    return unit.kind === 'step' && unit.run && step ? {run: unit.run, step} : null;
+  }
+
+  protected async onGiven(unit: WorkUnit, given: Given): Promise<void> {
+    this.giveDialog()?.close();
+    this.giving.set(null);
+    const write: AssigneeWrite = given.to.kind === 'team' ? {team: given.to.id} : {member: given.to.id};
+    await this.assign(unit, {responsible: write, reason: given.reason || undefined}, given.toast);
   }
 
   protected menuHandBack(unit: WorkUnit): void {
@@ -324,16 +401,6 @@ export class WhoDoesWhat {
 
   // ------------------------------------------------------------ changing who does what
 
-  /** A pick in the Responsible cell or the sheet: given at once to nobody's work, with a reason when it replaces someone. */
-  protected choose(unit: WorkUnit, to: PickOption): void {
-    if (unit.responsible && holderKey(unit.responsible) !== to.key) {
-      this.ask({kind: 'reassign', unit, to});
-      return;
-    }
-    if (holderKey(unit.responsible) === to.key) return;
-    void this.assign(unit, {responsible: to.write}, this.assignedToast(to));
-  }
-
   protected chooseAccountable(unit: WorkUnit, to: PickOption): void {
     if (unit.accountable?.id === (to.write.member ?? '')) return;
     if (unit.accountable) this.ask({kind: 'accountable', unit, to});
@@ -343,12 +410,6 @@ export class WhoDoesWhat {
   protected addRole(unit: WorkUnit, role: 'C' | 'I', to: PickOption): void {
     const change = role === 'C' ? {consulted_add: [to.write]} : {informed_add: [to.write]};
     void this.assign(unit, change, role === 'C' ? `${to.name} is asked before ${unit.title} starts.` : `${to.name} is told when ${unit.title} changes.`);
-  }
-
-  private assignedToast(to: PickOption): string {
-    if (to.group === 'team') return `Assigned to the ${to.name}. The first member to take it holds it.`;
-    if (to.group === 'agent') return `Assigned to ${possessive(to.person ?? to.name)} ${to.agent ?? 'agent'}. ${firstName(to.person ?? to.name)} is told.`;
-    return `Assigned to ${to.name}. ${firstName(to.name)} is told.`;
   }
 
   private ask(pending: Pending): void {
@@ -362,20 +423,6 @@ export class WhoDoesWhat {
     if (!pending) return null;
     const projectName = this.project()?.name ?? 'the project';
     switch (pending.kind) {
-      case 'reassign': {
-        const from = holderWords(pending.unit.responsible);
-        const fromFirst = firstName(pending.unit.responsible?.member?.display_name ?? from);
-        const toPerson = pending.to.person ?? pending.to.name;
-        const away = pending.unit.responsible?.away_until ? `, when back on ${this.dateWords(pending.unit.responsible.away_until)}` : '';
-        return {
-          heading: `Give ${pending.unit.title} to ${pending.to.name}?`,
-          lines: [`${from} is told, with your reason${away}.`, `${toPerson} finds it in the inbox${pending.to.sub ? `: ${pending.to.sub.split('; ').at(-1)} now` : ''}.`],
-          label: `Why, shown to ${fromFirst} and ${firstName(toPerson)}`,
-          action: `Give it to ${firstName(toPerson)}`,
-          safe: `Keep it with ${fromFirst}`,
-          tone: 'primary' as const,
-        };
-      }
       case 'accountable': {
         const from = pending.unit.accountable?.display_name ?? 'Nobody';
         return {
@@ -421,11 +468,6 @@ export class WhoDoesWhat {
     const pending = this.pending();
     if (!pending) return;
     switch (pending.kind) {
-      case 'reassign': {
-        const from = holderWords(pending.unit.responsible);
-        await this.assign(pending.unit, {responsible: pending.to.write, reason: result.reason}, `Given to ${pending.to.name}. ${from} and ${pending.to.person ?? pending.to.name} are told.`, true);
-        return;
-      }
       case 'accountable':
         await this.assign(pending.unit, {accountable: pending.to.write.member ?? null, reason: result.reason}, `${pending.to.name} answers for ${pending.unit.title} now. ${pending.unit.accountable?.display_name ?? 'The old accountable'} is told.`, true);
         return;

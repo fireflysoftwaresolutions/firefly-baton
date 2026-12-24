@@ -105,7 +105,9 @@ export function cardOf(card: BoardCard, lane: string, titles: ReadonlyMap<string
   }
   if (who?.away_until && who.member) notes.push({icon: 'plane', text: `${firstName(who.member.display_name)} is away until ${shortDate(who.away_until)}`, warn: true});
   const chips: CardChip[] = [];
-  if (card.take_requested) chips.push({kind: 'state', group: 'requests', state: 'open', label: 'Take requested'});
+  // One name for a request to take work (console.md, Names): "Ana asks to take", Someone only when the asker is unknown.
+  const asker = card.take_requested_by;
+  if (asker || card.take_requested) chips.push({kind: 'state', group: 'requests', state: 'open', label: `${asker ? firstName(asker.display_name) : 'Someone'} asks to take`});
   for (const mark of card.marks) if (MARKS[mark.mark]) chips.push(MARKS[mark.mark]);
   const due = card.due_date ? {text: card.overdue ? `Overdue, due ${shortDate(card.due_date)}` : `Due ${shortDate(card.due_date)}`, overdue: card.overdue} : null;
   const source = card.source;

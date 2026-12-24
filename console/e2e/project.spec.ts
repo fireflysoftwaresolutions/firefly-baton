@@ -1,21 +1,25 @@
 import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
-const BASE = '/p/acme/eu-fee-launch';
+const BASE = '/projects/acme/eu-fee-launch';
 
 test.describe('Project pages', () => {
   test.skip(realServer, 'The project flows run on the fixture world until the server seeds the same moment.');
 
-  test('the overview answers where EU fee launch stands, with no branch and no primary action', async ({page, world, consoleErrors}) => {
+  test('the overview is the project’s front page: who owns it and three answers that lead into Work and Live', async ({page, world, consoleErrors}) => {
     void consoleErrors;
     await world('full', 'lea');
     await signIn(page, BASE);
     await expect(page.getByRole('heading', {level: 1, name: 'EU fee launch'})).toBeVisible();
-    await expect(page.locator('.page-head .context')).toHaveText('The Payments team’s project, active, due dates in Madrid time');
-    await expect(page.getByRole('navigation', {name: 'Project'}).getByRole('link', {name: 'Overview'})).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('.milestones .row-item').first()).toContainText('2 of 10 done');
-    await expect(page.locator('.who-list .row-item').first()).toContainText('Nobody yet');
-    await expect(page.getByRole('region', {name: 'At risk'})).toContainText('In progress holds 4, over its limit of 3.');
-    await expect(page.getByRole('region', {name: 'Where the work lives'})).toContainText('SharePoint library');
+    await expect(page).toHaveTitle('Overview · EU fee launch · baton');
+    await expect(page.locator('.page-head .trail')).toHaveText('Project overview');
+    // The state chip and the sentence are items of one flex line: read as rendered, each apart.
+    await expect(page.locator('.page-head .idline')).toHaveText('Active Owned by the Payments team · Maintained by Lea Park · Due dates in Madrid time', {useInnerText: true});
+    await expect(page.getByRole('navigation', {name: 'Project'})).toHaveCount(0);
+    await expect(page.getByRole('region', {name: 'Where it stands'})).toContainText('2 of 10 done');
+    await expect(page.getByRole('region', {name: 'Right now'})).toContainText('4 people and 6 agents');
+    await expect(page.getByRole('region', {name: 'In the way'})).toContainText('In progress holds 4, over its limit of 3.');
+    await expect(page.getByRole('link', {name: 'Open Live'})).toHaveAttribute('href', '/projects/acme/eu-fee-launch/live');
+    await expect(page.locator('.who-list')).toHaveCount(0);
     await expect(page.locator('main')).not.toContainText(/branch/i);
     await expect(page.locator('.page-head .btn.primary')).toHaveCount(0);
     await expectAccessible(page);
@@ -23,7 +27,7 @@ test.describe('Project pages', () => {
 
   test('a maintainer adds a milestone and is asked why before closing one with open items', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, `${BASE}/milestones`);
+    await signIn(page, `${BASE}/work/milestones`);
     await expect(page.locator('.page-head .context')).toHaveText('2 open milestones, the next due Jan 15 in Madrid time');
     await page.getByRole('button', {name: 'Add a milestone'}).click();
     const add = page.getByRole('dialog', {name: 'Add a milestone to EU fee launch'});
@@ -42,7 +46,7 @@ test.describe('Project pages', () => {
 
   test('members say where each role comes from, and a maintainer grants one with a reason', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, `${BASE}/members`);
+    await signIn(page, `${BASE}/settings/members`);
     const rows = page.locator('.members-list .row-item');
     await expect(rows.filter({hasText: 'Cara Lind'})).toContainText('Grant by Lea Park on Dec 3');
     await expect(rows.filter({hasText: 'Lea Park (you)'})).toContainText('Lead of the Payments team');
@@ -57,7 +61,7 @@ test.describe('Project pages', () => {
 
   test('sources say what each is and what in it is claimed now, and how to add one', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, `${BASE}/sources`);
+    await signIn(page, `${BASE}/settings/sources`);
     const rows = page.locator('.sources-list .row-item');
     await expect(rows.filter({hasText: 'Pricing'}).first()).toContainText('2 sections of EU fee report.docx');
     await expect(rows.filter({hasText: 'EU fee benchmarks'})).toContainText('Research corpus, version 3');
@@ -65,7 +69,7 @@ test.describe('Project pages', () => {
     await page.getByRole('button', {name: 'Add a source'}).click();
     const sheet = page.getByRole('dialog', {name: 'Add a source'});
     await sheet.getByText('A dataset').click();
-    await expect(sheet.locator('bt-command')).toContainText('baton source bind --project acme/eu-fee-launch bigquery://acme-analytics/sales');
+    await expect(sheet.locator('bt-command code')).toHaveText('baton source bind bigquery://acme-analytics/sales --kind dataset --project acme/eu-fee-launch');
     await expectAccessible(page);
   });
 
@@ -89,9 +93,10 @@ test.describe('Project pages', () => {
     await dialog.getByLabel('Why').fill('Launch moved to Q2; keeping the study as it was.');
     await dialog.getByRole('button', {name: 'Archive the project'}).click();
     await expect(dialog.getByRole('alert')).toContainText(/Not yet: \d+ things are live here/);
-    await expect(dialog).toContainText('Lea Park’s claims on 2 Market size and 3 Fees by country');
+    // Lea's launch checklist, held from a terminal outside any agent, is hers like the others (D726).
+    await expect(dialog).toContainText('Lea Park’s claims on 2 Market size, 3 Fees by country and Launch checklist.docx');
     await expect(dialog).toContainText('The lock on EU fee benchmarks');
-    await expect(dialog.getByRole('link', {name: 'Open the live board'})).toBeVisible();
+    await expect(dialog.getByRole('link', {name: 'Open Live'})).toBeVisible();
   });
 
   test('a contributor reads the settings without changing them', async ({page, world}) => {

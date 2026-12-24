@@ -1,6 +1,6 @@
 import {Injectable, computed, inject, signal} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import type {Agent, Member, Team} from 'baton-ui/core';
+import {isDirect, type Agent, type Member, type Team} from 'baton-ui/core';
 import {BatonApi} from './api';
 
 /**
@@ -26,7 +26,8 @@ export class Directory {
   load(): Promise<void> {
     this.loading ??= Promise.all([
       firstValueFrom(this.api.get('/v1/members', {query: {limit: 200}})).then((page) => this.memberList.set(page.items)).catch(() => undefined),
-      firstValueFrom(this.api.get('/v1/agents', {query: {limit: 200}})).then((page) => this.agentList.set(page.items)).catch(() => undefined),
+      // The person herself (host_kind direct) is never an agent, so no picker offers her as one (D726).
+      firstValueFrom(this.api.get('/v1/agents', {query: {limit: 200}})).then((page) => this.agentList.set(page.items.filter((agent) => !isDirect(agent)))).catch(() => undefined),
       firstValueFrom(this.api.get('/v1/teams', {query: {limit: 200}})).then((page) => this.teamList.set(page.items)).catch(() => undefined),
     ]).then(() => undefined);
     return this.loading;

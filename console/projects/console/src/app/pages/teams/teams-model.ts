@@ -1,4 +1,4 @@
-import {capitalize, count, listOf, type Project, type Team, type TeamView} from 'baton-ui';
+import {capitalize, count, isDirect, listOf, type Project, type Team, type TeamView} from 'baton-ui';
 
 const WORK: Record<string, string> = {data: 'data analysis', research: 'research', writing: 'writing', review: 'review', software: 'software', code: 'software', design: 'design'};
 
@@ -31,11 +31,25 @@ export function teamsContext(teams: readonly Team[], organization: string): stri
   return `${count(live.length, 'team')} in ${organization}; every project belongs to one`;
 }
 
-/** "Led by Lea Park; 4 people and 4 agents, working in 3 projects". */
+/**
+ * The team's view with the person herself (host_kind direct: her console sign-in or her CLI outside an agent) taken
+ * out of every row's agents: she is never one of them, so the page neither lists nor counts her (D726).
+ */
+export function withoutDirect(view: TeamView): TeamView {
+  return {...view, rows: view.rows.map((row) => (row.agents.some((one) => isDirect(one.agent)) ? {...row, agents: row.agents.filter((one) => !isDirect(one.agent))} : row))};
+}
+
+/**
+ * "Led by Lea Park; 4 people and 7 agents in its 3 projects" (R46.9, D530): the team's members, and only their agents
+ * that ran a session in, or have open work in, the team's projects, each once; "in its projects" is part of the count.
+ * With none: "Led by Cara Lind; 2 people and no agents in its projects".
+ */
 export function teamContext(view: TeamView, projects: readonly Project[]): string {
   const leads = view.rows.filter((row) => row.role === 'lead').map((row) => row.member.display_name);
-  const agents = view.rows.reduce((sum, row) => sum + row.agents.length, 0);
+  const agents = new Set(view.rows.flatMap((row) => row.agents.map((one) => one.agent.id))).size;
   const owned = projects.filter((project) => project.team?.id === view.team.id && project.status !== 'archived').length;
   const led = leads.length ? `Led by ${listOf(leads)}; ` : '';
-  return `${led}${count(view.rows.length, 'person', 'people')} and ${count(agents, 'agent')}, working in ${count(owned, 'project')}`;
+  const people = count(view.rows.length, 'person', 'people');
+  if (!agents) return `${led}${people} and no agents in its projects`;
+  return `${led}${people} and ${count(agents, 'agent')} in its ${owned === 1 ? 'project' : `${owned} projects`}`;
 }

@@ -1,11 +1,11 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, Rows, Skeleton, type ItemType, type PlaybookSummary} from 'baton-ui';
+import {Banner, Icon, PageHeader, Rows, Skeleton, type ItemType, type PlaybookSummary, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {DefinitionTabs} from './definition-tabs';
-import {doneNeeds, fromWords, playbooksContext, typeIcon, typesContext} from './definitions-model';
+import {doneNeeds, fromWords, playbooksContext, playbooksInOrder, typeIcon, typesContext, typesInOrder} from './definitions-model';
 
 /**
  * Types and playbooks (console.md, R16.14): which kinds of work and which procedures the organization has, and what
@@ -18,6 +18,7 @@ import {doneNeeds, fromWords, playbooksContext, typeIcon, typesContext} from './
   styleUrl: '../../../../../baton-ui/src/styles/screens/definitions.css',
 })
 export class DefinitionsPage {
+  protected readonly orgTrail = computed<Trail>(() => [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, icon: 'building-2'}]);
   /** Route data: the tab. */
   readonly tab = input<'types' | 'playbooks'>('types');
 
@@ -57,8 +58,8 @@ export class DefinitionsPage {
     this.failure.set(null);
     try {
       const [types, playbooks] = await Promise.all([firstValueFrom(this.api.get('/v1/item-types', {})), firstValueFrom(this.api.get('/v1/playbooks', {query: {limit: 200}}))]);
-      this.types.set(types);
-      this.playbooks.set(playbooks.items);
+      this.types.set(typesInOrder(types));
+      this.playbooks.set(playbooksInOrder(playbooks.items));
     } catch (error) {
       this.failure.set(toApiError(error));
     }

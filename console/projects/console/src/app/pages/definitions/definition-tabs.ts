@@ -7,8 +7,8 @@ import {RouterLink} from '@angular/router';
   imports: [RouterLink],
   template: `
     <nav class="tabs" aria-label="Types and playbooks">
-      <a routerLink="/definitions" [attr.aria-current]="current() === 'types' ? 'page' : null">Work item types@if (types() !== null) {<span class="count">{{ types() }}</span>}</a>
-      <a routerLink="/definitions/playbooks" [attr.aria-current]="current() === 'playbooks' ? 'page' : null">Playbooks@if (playbooks() !== null) {<span class="count">{{ playbooks() }}</span>}</a>
+      <a routerLink="/org/work-types" [attr.aria-current]="current() === 'types' ? 'page' : null">Work item types@if (types() !== null) {<span class="count">{{ types() }}</span>}</a>
+      <a routerLink="/org/work-types/playbooks" [attr.aria-current]="current() === 'playbooks' ? 'page' : null">Playbooks@if (playbooks() !== null) {<span class="count">{{ playbooks() }}</span>}</a>
     </nav>
   `,
   styles: `

@@ -3,17 +3,19 @@ import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, ClaimPill, Command, Icon, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, Time, Toasts, problemSentence, type Claim, type IconName, type SourceBinding} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
-import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {ProjectPageBase} from './project-tabs';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
+import {SettingsTabs} from './settings-tabs';
 import {claimInSource, claimedNowWords, sourceKindWords, sourcesContext} from './tabs-model';
 
 const KIND_ICON: Record<string, IconName> = {documents: 'library-big', corpus: 'book-marked', dataset: 'database', folder: 'folder-sync', git: 'folder-git-2', uri: 'link'};
 
 const KINDS = [
-  {kind: 'documents', label: 'A document library', explain: 'SharePoint, Google Drive or Box: sections of its documents can be claimed', scheme: 'sharepoint://acme.sharepoint.com/sites/pricing', ask: 'the Pricing library'},
-  {kind: 'folder', label: 'A folder on your devices', explain: 'baton watch records each save, on every device that watches it', scheme: 'folder://"Pricing share"', ask: 'the Pricing share folder'},
-  {kind: 'dataset', label: 'A dataset', explain: 'Its tables and partitions can be claimed, and each version is kept', scheme: 'bigquery://acme-analytics/sales', ask: 'the sales dataset'},
-  {kind: 'corpus', label: 'A research corpus', explain: 'Questions and topics can be claimed; findings cite its entries', scheme: 'corpus://"EU fee benchmarks"', ask: 'the EU fee benchmarks corpus'},
-  {kind: 'git', label: 'A repository', explain: 'Paths and branches can be claimed by coding agents', scheme: 'https://github.com/acme/fee-engine', ask: 'the fee engine repository'},
+  {kind: 'documents', label: 'A document library', explain: 'SharePoint, Google Drive or Box: sections of its documents can be claimed', address: 'https://acme.sharepoint.com/sites/pricing', ask: 'the Pricing library'},
+  {kind: 'folder', label: 'A folder on your devices', explain: 'baton watch records each save, on every device that watches it', address: 'urn:baton:folder:pricing-share', name: 'Pricing share', ask: 'the Pricing share folder'},
+  {kind: 'dataset', label: 'A dataset', explain: 'Its tables and partitions can be claimed, and each version is kept', address: 'bigquery://acme-analytics/sales', ask: 'the sales dataset'},
+  {kind: 'corpus', label: 'A research corpus', explain: 'Questions and topics can be claimed; findings cite its entries', address: 'urn:baton:corpus:eu-fee-benchmarks', name: 'EU fee benchmarks', ask: 'the EU fee benchmarks corpus'},
+  {kind: 'git', label: 'A repository', explain: 'Paths and branches can be claimed by coding agents', address: 'https://github.com/acme/fee-engine', ask: 'the fee engine repository'},
 ] as const;
 
 /**
@@ -23,17 +25,21 @@ const KINDS = [
  */
 @Component({
   selector: 'bt-project-sources',
-  imports: [Banner, ClaimPill, Command, Icon, PageHeader, ProjectTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, Time],
+  imports: [Banner, ClaimPill, Command, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, Time],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
-    <header bt-page-header [heading]="name()" [context]="context()" [busy]="!bindings() && !failure()">
+    <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !bindings() && !failure()">
       @if (maintainer() && !archived() && bindings()) {
         <button class="btn primary" type="button" (click)="adding.set(true)">Add a source</button>
       }
     </header>
-    <bt-project-tabs [base]="base()" current="sources" />
+    @if (!unavailable()) {
+      <bt-settings-tabs [project]="key()" current="sources" />
+    }
 
-    @if (failure(); as failure) {
+    @if (unavailable(); as gone) {
+      <bt-project-unavailable [state]="gone" [name]="name()" />
+    } @else if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load the sources of ' + name()">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Retry</button>
@@ -113,7 +119,7 @@ const KINDS = [
           }
         </section>
       }
-      <a sheet-actions class="btn quiet" [routerLink]="[...base(), 'claims']">Open in the claims map</a>
+      <a sheet-actions class="btn quiet" [routerLink]="link('live', 'in-use')">Open in In use</a>
       @if (maintainer() && !archived() && open()) {
         <button sheet-actions class="btn" type="button" (click)="askRemove(open()!)">Remove…</button>
       }
@@ -172,11 +178,17 @@ export class ProjectSourcesPage extends ProjectPageBase {
   protected readonly kinds = KINDS;
 
   protected readonly chosenKind = computed(() => KINDS.find((one) => one.kind === this.chosen()) ?? KINDS[0]);
-  protected readonly bindCommand = computed(() => `baton source bind --project ${this.key()} ${this.chosenKind().scheme}`);
+  /** baton source bind as the CLI takes it: the address, its --kind, a folder's or corpus's --name, then the project. */
+  protected readonly bindCommand = computed(() => {
+    const kind: {readonly address: string; readonly name?: string} = this.chosenKind();
+    const name = kind.name ? ['--name', `"${kind.name}"`] : [];
+    return ['baton source bind', kind.address, '--kind', this.chosen(), ...name, '--project', this.key()].join(' ');
+  });
   /** Claimed parts in all the sources: one per claimed resource. */
   private readonly claimedParts = computed(() => (this.bindings() ?? []).reduce((sum, binding) => sum + new Set(this.claimsOf(binding).map((claim) => JSON.stringify(claim.resource))).size, 0));
   protected readonly context = computed(() => {
-    if (this.missing()) return `No project ${this.key()} that you can see`;
+    const gone = this.unavailableContext();
+    if (gone) return gone;
     if (this.failure()) return 'The sources could not load';
     const bindings = this.bindings();
     return bindings ? sourcesContext(bindings.length, this.claimedParts()) : 'Loading the sources…';
@@ -185,13 +197,13 @@ export class ProjectSourcesPage extends ProjectPageBase {
   constructor() {
     super();
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project.id));
     });
   }
 
   protected reload(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id);
   }
 
@@ -234,7 +246,7 @@ export class ProjectSourcesPage extends ProjectPageBase {
   }
 
   protected async removeSource(binding: SourceBinding): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.busy.set(true);
     try {

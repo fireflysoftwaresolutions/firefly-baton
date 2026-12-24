@@ -1,23 +1,33 @@
 // The inbox area of the fixture world: what waits for each reader beyond the core items, the results to approve,
 // the requests they sent and the handoffs they sent. Test data only.
 import type {Claim, Handoff, InboxItem, Request, Result} from '../../../projects/baton-ui/src/lib/api/index.ts';
-import {at, ref, type Person, type World} from '../world.ts';
+import {DEVICES, agentRef, at, ref, type Person, type World} from '../world.ts';
 
 const payments = {id: 'prj_payments', key: 'acme/payments'};
+const launch = {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'};
+
+/** Every active admin is asked to merge the devkit import's placeholder; baton refuses Done while it waits. */
+const placeholderAsk: InboxItem = {id: 'inb_placeholder', kind: 'notice', ref: 'placeholder:mbr_placeholder_ana', project: null, summary: 'A placeholder from an import waits to be merged', created_at: '2026-12-21T08:00:00Z', actions: ['open']};
 
 export function inboxItems(reader: Person): InboxItem[] {
+  if (reader === 'omar') return [placeholderAsk];
   if (reader === 'lea') {
     return [
+      placeholderAsk,
       {id: 'inb_approval', kind: 'approval', ref: 'res_7e8f9a0', project: payments, summary: 'Commit 7e8f9a0, 2 checks passed', created_at: at(-50), actions: ['open', 'approve', 'reject']},
       {id: 'inb_plan', kind: 'request', ref: 'req_plan_v5', project: payments, summary: 'Version 5 of Refunds redesign', created_at: at(-88), actions: ['open', 'decline']},
-      {id: 'inb_lessons', kind: 'notice', ref: 'lessons:prj_payments', project: payments, summary: '2,403 lessons in Payments wait for someone in Payments to confirm them.', created_at: at(-30), actions: ['open', 'done']},
+      // Lessons to confirm (D69): one ask per project for those who may confirm them, kept current while any wait;
+      // viewers and auditors get none.
+      {id: 'inb_lessons', kind: 'notice', ref: 'lessons:prj_payments', project: payments, summary: 'Confirm 2,403 agent lessons for Payments', created_at: at(-30), actions: ['open']},
+      {id: 'inb_eu_lessons', kind: 'notice', ref: 'lessons:prj_eu_fee_launch', project: launch, summary: 'Confirm 4 agent lessons for EU fee launch', created_at: at(-95), actions: ['open']},
       {id: 'inb_break', kind: 'break', ref: 'claim:clm_lea_fees', project: payments, summary: 'Omar Haddad broke your claim on src/ledger/fees.py: “You were away and Cara needed it for the hotfix.”', created_at: '2026-12-20T15:40:00Z', actions: ['open', 'done']},
       {id: 'inb_done_old', kind: 'mention', ref: 'T-ihu5cyodam75#cmt_old', project: payments, summary: 'Ana Ruiz mentioned you in Refunds API.', created_at: '2026-12-19T10:00:00Z', done_at: '2026-12-19T11:00:00Z', actions: ['open']},
     ];
   }
   if (reader === 'ben') {
     return [
-      {id: 'inb_study', kind: 'handoff', ref: 'hof_study', project: {id: 'prj_fee_study', key: 'acme/fee-pricing'}, summary: 'Market sizing/Europe in EU fee study.docx and question:eu-fees-de', created_at: at(-75), actions: ['open', 'accept', 'decline']},
+      // The server's own words for a handoff notice name no claim (handoffs/application/services.py).
+      {id: 'inb_study', kind: 'handoff', ref: 'hof_study', project: {id: 'prj_fee_study', key: 'acme/fee-pricing'}, summary: 'A handoff waits for you: open it to accept or decline.', created_at: at(-75), actions: ['open', 'accept', 'decline']},
       {id: 'inb_team', kind: 'team_assignment', ref: 'T-ihu5d1partial', project: payments, summary: 'Partial refunds is assigned to the Payments team.', created_at: at(-25), actions: ['open', 'take']},
     ];
   }
@@ -60,7 +70,7 @@ export function planRequest(): Request {
 }
 
 export function results(): Result[] {
-  const ben = {member: ref('ben'), agent: {id: 'agt_codex', host_kind: 'codex', label: 'Codex'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local' as const}, session: {id: 'ses_ben', host_kind: 'codex', started_at: at(-30)}, trust: 'git_hook' as const, at: at(-52)};
+  const ben = {member: ref('ben'), agent: agentRef('ben-codex'), device: DEVICES['ben-xps'], session: {id: 'ses_ben', host_kind: 'codex', started_at: at(-30)}, trust: 'git_hook' as const, at: at(-52)};
   return [
     {
       id: 'res_7e8f9a0',
@@ -89,7 +99,7 @@ export function results(): Result[] {
       state: 'recorded',
       details: {title: 'Desk research, EU fee benchmarks'} as Result['details'],
       project: 'prj_eu_fee_launch',
-      attribution: {member: ref('ana'), agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}, device: {id: 'dev_Claude', name: 'Claude', kind: 'connector' as const}, session: {id: 'ses_ana_claude', host_kind: 'claude', started_at: at(-70)}, trust: 'mcp_connector' as const, at: at(-24)},
+      attribution: {member: ref('ana'), agent: agentRef('ana-claude'), device: DEVICES['ana-claude'], session: {id: 'ses_ana_claude', host_kind: 'claude', started_at: at(-70)}, trust: 'mcp_connector' as const, at: at(-24)},
       unattributed: false,
       checks: [],
       approvals: [],

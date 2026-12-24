@@ -21,3 +21,20 @@
 .aside-stack{display:grid;gap:var(--space-6);align-content:start}
 /* On a phone the name keeps the first line with the open count; what they are on takes its own line. */
 @media (max-width:759px){.who-list .row-item > .cell[data-label="Now"]{grid-column:1/-1;grid-row:2}.who-list .row-item > .cell.end{grid-row:1;grid-column:2}}
+
+/* The Overview's three answers side by side, then the handoff note (console.md, Overview). */
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter);margin-bottom:var(--gutter)}
+.ov .card{display:grid;align-content:start;gap:var(--space-3)}
+.ov .card > footer{margin-top:auto}
+.ov .big{font:var(--type-page)}
+.ov li{text-wrap:pretty}
+.ov-note{max-width:calc(var(--layout-reading-max) + 2 * var(--space-6))}
+@media (max-width:1099px){.ov{grid-template-columns:minmax(0,1fr)}}
+
+/* Work board limits: a group inside the settings form, its legend and hint smaller than the form's own legends, the four
+   fields in one row with each label above its field (two rows on a phone). */
+.limits-set{display:grid;gap:var(--space-1);margin:0;padding:0;border:0;min-width:0}
+.limits-set legend{margin-bottom:var(--space-1);padding:0;font:var(--type-label)}
+.limits-set .hint{font:var(--type-caption);color:var(--muted)}
+.limits{display:grid;grid-template-columns:repeat(4,minmax(6rem,8rem));gap:var(--space-4);margin-top:var(--space-2)}
+@media (max-width:759px){.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}

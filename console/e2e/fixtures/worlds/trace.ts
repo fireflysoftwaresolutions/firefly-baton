@@ -63,6 +63,8 @@ export function buildTraceGraph(): TraceGraph {
     node('finding:fnd_eu_fees_fr', 'finding', 'FR fees, by Ana Ruiz · Claude', {state: 'source_missing', attribution: connectorChain('ana', 'Claude', at(-80))}),
     node('finding:fnd_eu_fees_nl', 'finding', 'NL fees, by Ana Ruiz · Claude', {state: 'passed', attribution: connectorChain('ana', 'Claude', at(-78))}),
     node('result:res_eu_volumes', 'result', 'Analysis EU fee volumes, by Ben Okafor · Codex', {state: 'input_changed', attribution: connectorChain('ben', 'Codex', at(-11))}),
+    // The DE fees finding the benchmarks run recorded in its step 5 (worlds/runs.ts), traced from History's home.
+    node('result:res_01jfb0q4z6x8n2m4k6h8g0f2de', 'result', 'DE fees, by Ana Ruiz · Claude Code', {state: 'recorded', attribution: anaChain('mcp_device', at(-82))}),
     node('dataset:sales.orders@12', 'dataset', 'sales.orders v12, 1,180,442 rows', {attribution: null}),
     node('dataset:sales.orders@13', 'dataset', 'sales.orders v13, today at 10:40', {attribution: null}),
     node('uri:example.org/eu-fees/de', 'uri', 'example.org/eu-fees/de, retrieved Dec 19'),
@@ -100,6 +102,7 @@ export function buildTraceGraph(): TraceGraph {
     edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:fnd_eu_fees_nl', 0),
     edge('item:DLV-ii8vx3n5p7rs', 'used', 'result:res_eu_volumes', 0),
     edge('finding:fnd_eu_fees_de', 'baton:cites', 'uri:example.org/eu-fees/de', 0),
+    edge('result:res_01jfb0q4z6x8n2m4k6h8g0f2de', 'baton:cites', 'uri:example.org/eu-fees/de', 0),
     edge('result:res_eu_volumes', 'used', 'dataset:sales.orders@12', 0),
     edge('dataset:sales.orders@13', 'wasDerivedFrom', 'dataset:sales.orders@12', 0),
     edge('commit:c3d4e5f', 'wasAssociatedWith', 'session:ses_ana_cc', 1),

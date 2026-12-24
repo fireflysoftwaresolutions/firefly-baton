@@ -38,6 +38,9 @@
         }
         <section aria-labelledby="carries-title">
           <h3 id="carries-title">It carries</h3>
+          @if (released(loaded.handoff.claims); as line) {
+            <p class="released">{{ line }}</p>
+          }
           <ul class="carries">
             @for (title of loaded.items; track $index) {
               <li class="line"><code>{{ loaded.handoff.items[$index] }}</code> {{ title === loaded.handoff.items[$index] ? '' : title }}</li>
@@ -123,7 +126,7 @@
             @if (loaded.plan; as plan) {
               Approve {{ plan.version ? 'version ' + plan.version + ' of ' : '' }}<code>{{ plan.id }}</code>?
             } @else if (loaded.claim) {
-              {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks for ' : 'You asked for ' }}<code>{{ claimPattern(loaded.claim) }}</code>
+              {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks for ' : 'You asked for ' }}@if (claimIsKey(loaded.claim)) {<code>{{ claimPattern(loaded.claim) }}</code>} @else {{{ claimPattern(loaded.claim) }}}
             } @else {
               {{ loaded.mine ? (loaded.request.kind === 'review' ? 'Review for you' : 'Question for you') : 'Your request to ' + (loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone') }}
             }
@@ -207,7 +210,7 @@
       >
         <ul class="consequences">
           @if (loaded.claim) {
-            <li>You keep <code>{{ claimPattern(loaded.claim) }}</code>. {{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
+            <li>You keep @if (claimIsKey(loaded.claim)) {<code>{{ claimPattern(loaded.claim) }}</code>} @else {{{ claimPattern(loaded.claim) }}}. {{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
           } @else {
             <li>{{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
           }
@@ -259,7 +262,7 @@
           }
         </div>
         <p class="sub">
-          Request to take work · {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
+          Request to take · {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
           sent <bt-time [at]="loaded.request.created_at" /> · open until <bt-time [at]="loaded.request.due_at" />
         </p>
         @if (loaded.request.text.text) {
@@ -358,9 +361,12 @@
               @for (option of loaded.decision.options; track option.letter) {
                 <label class="check">
                   <input type="radio" name="decision-option" [value]="option.letter" [checked]="chosenOption() === option.letter" (change)="chosenOption.set(option.letter)" />
-                  <span><b>{{ option.letter }}.</b> <span dir="auto">{{ option.text }}</span>
+                  <span><b>{{ option.letter }}.</b>&nbsp;<span dir="auto">{{ option.text }}</span>
                     @if (option.letter === loaded.decision.recommended) {
                       <span class="chip recommended">Recommended</span>
+                    }
+                    @if (option.author; as author) {
+                      <span class="option-by">Written by <bdi>{{ author.id === readerId() ? 'you' : author.display_name }}</bdi></span>
                     }
                   </span>
                 </label>
@@ -426,6 +432,44 @@
         <ul class="consequences"><li>The result is marked rejected, with your reason, in the journal.</li></ul>
       </bt-reason-dialog>
     }
+    @case ('step-approval') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">Approve {{ stepOfRun(loaded.step, loaded.run) }}?</h2>
+          <bt-state-chip group="steps" [state]="loaded.step.state" />
+        </div>
+        @if (!loaded.request || loaded.request.state !== 'open') {
+          <bt-banner tone="info">Step {{ loaded.step.number }} no longer waits for this approval.</bt-banner>
+        }
+        <bt-step-approval
+          [run]="loaded.run"
+          [step]="loaded.step"
+          [request]="loaded.request?.state === 'open' ? loaded.request : null"
+          [marks]="loaded.step.marks ?? loaded.item?.marks ?? []"
+          [results]="loaded.results"
+          [playbook]="loaded.playbook"
+          [busy]="busy()"
+          [error]="actionError()"
+          (approve)="approveStep($event)"
+          (reject)="openStepReject()"
+        />
+      </section>
+      <bt-reason-dialog
+        #rejectStepDialog
+        [heading]="'Reject step ' + loaded.step.number + '?'"
+        reasonLabel="What should change? The run’s owner and its agent read this."
+        [reasonMax]="2000"
+        shortMessage="Write at least 10 characters, so the writer knows what to change."
+        safeLabel="Keep it waiting"
+        actionLabel="Reject"
+        busyLabel="Rejecting…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="rejectStep($event)"
+      >
+        <ul class="consequences"><li>Step {{ loaded.step.number }} closes as Changes requested, and the run goes back as its playbook says. {{ loaded.run.owner.display_name }}, the run’s owner, sees your reason.</li></ul>
+      </bt-reason-dialog>
+    }
     @case ('team') {
       <section class="detail" aria-labelledby="detail-title">
         <div class="head"><h2 #heading id="detail-title" tabindex="-1">{{ loaded.item.kind === 'team_assignment' ? 'Team assignment' : 'Delegated item' }}</h2></div>
@@ -456,9 +500,10 @@
         }
         <div class="actions">
           @if (noticeLink(loaded.item); as link) {
-            <a class="btn quiet" [routerLink]="link.link" [fragment]="link.fragment">{{ link.label }}</a>
+            <a class="btn quiet" [routerLink]="link.link" [fragment]="link.fragment" [queryParams]="link.query ?? null">{{ link.label }}</a>
           }
-          @if (!loaded.item.done_at) {
+          <!-- Only what baton marks done: an ask that stays while its work waits (lessons, a placeholder) has no Done. -->
+          @if (!loaded.item.done_at && loaded.item.actions.includes('done')) {
             <button type="button" class="btn" [disabled]="busy()" (click)="markDone()">Mark done</button>
           }
         </div>

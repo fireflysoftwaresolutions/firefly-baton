@@ -5,6 +5,7 @@ import {Icon, Toasts, listOf, type ItemType, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {Projects} from '../../core/projects';
+import {projectLink} from '../../core/routes';
 import {ConsoleSession} from '../../core/session';
 import {creatableTeams, keyFromName, keyProblem, maintainersLine, timeZoneChoices} from './new-project-model';
 
@@ -154,9 +155,8 @@ export class NewProjectDialog {
       this.close();
       await this.projects.load(true);
       this.toasts.show(`Created ${project.name}. Add its sources next, on its Sources page.`);
-      const parts = project.key.split('/');
-      // The console's project pages are named by an owner and a name; a deeper key opens the board of the project.
-      await this.router.navigate(parts.length === 2 ? ['/p', ...parts] : ['/board'], parts.length === 2 ? {} : {queryParams: {project: project.key}});
+      // A project's pages carry its whole key, however many segments it has (D351).
+      await this.router.navigate(projectLink(project.key));
     } catch (error) {
       this.busy.set(false);
       const failure = toApiError(error);

@@ -15,14 +15,18 @@ const device = (id: string, name: string, owner: Person, extra: Partial<Device> 
   ...extra,
 });
 
-/** Devices at the moment: 7 machines and 2 connectors; their ids match the sessions of world.ts. */
+/**
+ * Devices at the moment: 7 machines and 3 connectors, each person's own (R46.9); their ids match DEVICES in world.ts.
+ * lea-studio and ana-studio have run only their owners' own CLI, so no agent runs on them.
+ */
 export function buildDevices(): Device[] {
   return [
     device('dev_lea_mbp', 'lea-mbp', 'lea'),
     device('dev_lea_studio', 'lea-studio', 'lea', {last_seen_at: '2026-12-18T16:00:00Z'}),
-    device('dev_Claude', 'Claude', 'lea', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-20T09:00:00Z'}),
+    device('dev_claude_lea', 'Claude', 'lea', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-20T09:00:00Z'}),
     device('dev_ana_mbp', 'ana-mbp', 'ana'),
     device('dev_ana_studio', 'ana-studio', 'ana', {last_seen_at: '2026-12-18T12:00:00Z'}),
+    device('dev_claude_ana', 'Claude', 'ana', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-17T09:00:00Z'}),
     device('dev_ben_xps', 'ben-xps', 'ben', {platform: 'windows', os_version: '11'}),
     device('dev_claude_ben', 'Claude', 'ben', {kind: 'connector', platform: 'connector', os_version: null, connector_host: 'Claude Desktop', created_at: '2026-12-15T09:00:00Z'}),
     device('dev_cara_web', 'cara-web', 'cara', {kind: 'cloud', platform: 'cloud', os_version: null}),

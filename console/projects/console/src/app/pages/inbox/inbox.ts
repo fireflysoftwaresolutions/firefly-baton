@@ -17,15 +17,17 @@ import {
   type Handoff,
   type InboxItem,
   type Request,
+  type Trail,
 } from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {InboxCount} from '../../core/inbox-count';
 import {LiveStream} from '../../core/live-stream';
+import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {Shortcuts} from '../../shell/shortcuts';
 import {PageHead} from '../../ui/page-head';
 import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
-import {type InboxRowView, type RowFacts, inboxAnswer, isWaiting, sortRows} from './inbox-model';
+import {type InboxRowView, type RowFacts, askedToTake, inboxAnswer, isWaiting, lessonsLine, sortRows} from './inbox-model';
 
 const RETRY_MS = 10_000;
 /** Navigation state: the list takes focus once it loads, after the last waiting item was answered (D167). */
@@ -66,6 +68,7 @@ export class InboxPage {
 
   private readonly api = inject(BatonApi);
   private readonly reader = inject(ConsoleSession);
+  private readonly projects = inject(Projects);
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly router = inject(Router);
@@ -90,9 +93,15 @@ export class InboxPage {
 
   protected readonly current = computed<Tab>(() => (this.tab() === 'sent' ? 'sent' : this.tab() === 'done' ? 'done' : 'to-you'));
   protected readonly rows = computed<InboxRowView[]>(() =>
-    (this.items() ?? []).map((item) => ({item, waiting: isWaiting(item), facts: this.facts().get(item.id) ?? fallbackFacts(item)})),
+    (this.items() ?? []).map((item) => {
+      const facts = this.facts().get(item.id) ?? fallbackFacts(item);
+      return {item: {...item, summary: askedToTake(item.summary, facts.who)}, waiting: isWaiting(item), facts};
+    }),
   );
   protected readonly sorted = computed(() => sortRows(this.rows()));
+  /** The server orders the inbox by who waits now, then what ends first, once its items carry those times (D196). */
+  protected readonly serverOrder = computed(() => this.rows().some((row) => row.item.waiting_since || row.item.ends_at));
+  protected readonly trail: Trail = [{label: 'You', icon: 'user'}];
   protected readonly answer = computed(() => {
     if (this.failure() && !this.items()) return 'Your inbox could not load';
     if (!this.items()) return 'Loading your inbox…';
@@ -126,7 +135,7 @@ export class InboxPage {
     if (selection.kind === 'sent-handoff') return 'Handoff you sent';
     if (selection.kind === 'sent-request') return 'Request you sent';
     const facts = this.facts().get(selection.item.id);
-    return facts?.label ?? inboxKind(selection.item.kind).label;
+    return facts?.label ?? inboxKind(selection.item.kind, selection.item.ref).label;
   });
 
   constructor() {
@@ -206,16 +215,32 @@ export class InboxPage {
       case 'request': {
         const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
         const noun = request.kind === 'handoff' ? 'request' : request.kind === 'take' ? 'request to take work' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
-        const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take work' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
+        const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
         return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun};
       }
       case 'decision': {
         const decision = await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}));
-        return {who: decision.question.author?.display_name ?? null, due: null, dueWord: 'due', label: 'Decision', noun: 'decision'};
+        // When it is due comes with the item (ends_at, D196), shown once on the row's line.
+        return {who: decision.question.author?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Decision', noun: 'decision'};
       }
       case 'approval': {
+        // A run step's approval names its step (ref step:<stp_>): the run's owner asks it (approveStep, D115).
+        if (item.ref.startsWith('step:')) {
+          const run = await firstValueFrom(this.api.get('/v1/runs', {query: {step: item.ref.slice('step:'.length), limit: 1}})).then((page) => page.items[0] ?? null);
+          return {who: run?.owner.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Approval of a step', noun: 'step approval'};
+        }
         const result = await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}));
-        return {who: result.attribution?.member?.display_name ?? null, due: null, dueWord: 'due', label: 'Approval', noun: 'approval'};
+        return {who: result.attribution?.member?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Approval', noun: 'approval'};
+      }
+      case 'notice': {
+        // Lessons a project's agents wait to have confirmed (D69): who wrote them, from the lessons that wait.
+        if (!item.ref.startsWith('lessons') || !item.project) return fallbackFacts(item);
+        const project = item.project.id;
+        const [written, imported] = await Promise.all([
+          firstValueFrom(this.api.get('/v1/lessons', {query: {project, shared: false, limit: 50}})).then((page) => page.items),
+          firstValueFrom(this.api.get('/v1/lessons', {query: {project, shared: false, recorded_trust: 'imported', limit: 1}})).then((page) => page.items),
+        ]);
+        return {who: null, due: null, dueWord: 'due', label: 'Lessons to confirm', noun: 'lessons to confirm', line: lessonsLine(written, imported, this.reader.me()?.member.id ?? null)};
       }
       default:
         return fallbackFacts(item);
@@ -250,6 +275,11 @@ export class InboxPage {
     const next = new Map(this.known());
     for (const item of items) next.set(item.id, item);
     this.known.set(next);
+  }
+
+  /** The project of an item by its name, as the place block names it. */
+  protected projectName(item: InboxItem): string | null {
+    return item.project ? this.projects.knownName(item.project.key) : null;
   }
 
   protected href(id: string): string {
@@ -310,7 +340,7 @@ export class InboxPage {
 }
 
 function fallbackFacts(item: InboxItem): RowFacts {
-  return {who: null, due: null, dueWord: 'due', label: inboxKind(item.kind).label, noun: item.kind.replace(/_/g, ' ')};
+  return {who: null, due: null, dueWord: 'due', label: inboxKind(item.kind, item.ref).label, noun: item.kind.replace(/_/g, ' ')};
 }
 
 function sentHandoff(handoff: Handoff): SentRow {

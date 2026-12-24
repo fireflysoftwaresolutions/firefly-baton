@@ -3,30 +3,45 @@ import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
   Banner,
+  GiveDialog,
   Icon,
   PageHeader,
   ReasonDialog,
+  Sheet,
   Skeleton,
+  StateChip,
   Toasts,
   WorkBoard,
+  chipFor,
   moveMessage,
   problemSentence,
   type AssigneeWrite,
   type Board,
+  type GivePerson,
+  type ProjectGrant,
+  type GiveSubject,
+  type GiveTeam,
+  type Given,
+  type Trail,
   type BoardMove as MoveRequest,
   type ReasonDialogResult,
   type WorkCard,
   type WorkMove,
 } from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
+import {Directory} from '../../core/directory';
 import {LiveStream} from '../../core/live-stream';
+import {liveLink, workLink} from '../../core/routes';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {TimeControl} from '../../core/time-control';
 import {AddItemDialog, type AddedItem} from '../../ui/add-item/add-item-dialog';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
 import {TimeControlButton} from '../../ui/time-control';
 import {rememberColumns, rememberedColumns} from './board-columns';
-import {DEFAULT_COLUMNS, allCards, cardsOf, columnsFrom, columnsOf, columnsParam, hiddenColumns, hiddenNote, lanesOf, workContext} from './work-model';
+import {DEFAULT_COLUMNS, allCards, cardsOf, columnsFrom, columnsOf, columnsParam, hiddenColumns, hiddenNote, kindOf, lanesOf, shortDate, workContext} from './work-model';
+import {givePeople, giveTeams, type GiveSources} from './give-choices';
+import {WorkTabs} from './work-tabs';
 
 type GroupBy = 'person' | 'team' | 'plan' | 'milestone' | 'none';
 const GROUP_WORDS: Record<GroupBy, string> = {person: 'Person', team: 'Team', plan: 'Plan', milestone: 'Milestone', none: 'No lanes'};
@@ -42,13 +57,14 @@ interface PendingMove {
 }
 
 /**
- * The work board (console.md, Work): what is open, who has it, and what is in the way. Columns by item state, a
- * lane per person, cards moved by drag, keyboard or Move to; each move is sent to baton at once, shown in place and
- * confirmed with Undo, and a refusal puts the card back and says why.
+ * Work, Board (console.md, Work): what is open in the project, who has it, and what is in the way. Columns by item
+ * state, a lane per person, cards moved by drag, keyboard or Move to; Give to… on every card and in its sheet is the
+ * one way to change who does it (D249). Each move is sent to baton at once, shown in place and confirmed with Undo,
+ * and a refusal puts the card back and says why.
  */
 @Component({
   selector: 'bt-work-page',
-  imports: [AddItemDialog, Banner, Icon, PageHeader, ReasonDialog, RouterLink, Skeleton, TimeControlButton, WorkBoard],
+  imports: [AddItemDialog, Banner, GiveDialog, Icon, PageHeader, ProjectUnavailable, ReasonDialog, RouterLink, Sheet, Skeleton, StateChip, TimeControlButton, WorkBoard, WorkTabs],
   templateUrl: './work.html',
   // The loading board draws with the work board's classes before the first board is created.
   styleUrls: ['./work.css', '../../../../../baton-ui/src/lib/board/board.css'],
@@ -56,8 +72,8 @@ interface PendingMove {
 })
 export class WorkPage {
   /** Route parameters and query parameters (router input binding). */
-  readonly owner = input<string | undefined>(undefined);
-  readonly repo = input<string | undefined>(undefined);
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
   readonly by = input<string | undefined>(undefined);
   /** The shown columns, `columns=backlog,ready,…` (D165). */
   readonly columns = input<string | undefined>(undefined);
@@ -76,6 +92,9 @@ export class WorkPage {
   protected readonly time = inject(TimeControl);
   private readonly reasonDialog = viewChild<ReasonDialog>('reason');
   private readonly addDialog = viewChild<AddItemDialog>('addItem');
+  private readonly giveDialog = viewChild<GiveDialog>('give');
+  private readonly workBoard = viewChild(WorkBoard);
+  private readonly directory = inject(Directory);
   private readonly injector = inject(Injector);
 
   protected readonly board = signal<Board | null>(null);
@@ -86,21 +105,24 @@ export class WorkPage {
   protected readonly busy = signal(false);
   private generation = 0;
 
-  protected readonly mine = computed(() => !this.owner());
-  protected readonly project = computed(() => {
-    const owner = this.owner();
-    return owner ? (this.projects.byKey(`${owner}/${this.repo()}`) ?? null) : null;
+  protected readonly projectKey = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly record = computed(() => this.projects.byKey(this.projectKey()) ?? null);
+  /** An address naming no project the reader can see, or a project list that did not load: Work reads nothing. */
+  protected readonly unavailable = computed(() => {
+    const kind = this.projects.scopeOf(this.projectKey()).kind;
+    return kind === 'missing' || kind === 'failed' ? kind : null;
   });
-  protected readonly projectKey = computed(() => (this.owner() ? `${this.owner()}/${this.repo()}` : null));
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.projectKey())]);
+  protected readonly liveLink = computed(() => liveLink(this.projectKey()));
   protected readonly groupBy = computed<GroupBy>(() => {
     const by = this.by();
-    return by === 'team' || by === 'plan' || by === 'milestone' || by === 'none' ? by : this.mine() ? 'none' : 'person';
+    return by === 'team' || by === 'plan' || by === 'milestone' || by === 'none' ? by : 'person';
   });
   protected readonly groupWords = computed(() => GROUP_WORDS[this.groupBy()]);
   protected readonly groupOptions = (Object.keys(GROUP_WORDS) as GroupBy[]).map((key) => ({key, label: GROUP_WORDS[key]}));
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
   /** Whose board and which: the reader's columns are remembered per person and project. */
-  private readonly scopeKey = computed(() => (this.mine() ? 'mine' : this.projectKey()));
+  private readonly scopeKey = computed(() => this.projectKey());
   private readonly rememberedVersion = signal(0);
   private readonly remembered = computed(() => {
     this.rememberedVersion();
@@ -111,16 +133,15 @@ export class WorkPage {
   protected readonly hidden = computed(() => hiddenColumns(this.shown()));
   private readonly shownCanceled = computed(() => this.shown().has('canceled'));
   protected readonly filtered = computed(() => !!(this.milestone() || this.responsible() || this.overdue() || this.blocked()));
-  protected readonly scopeName = computed(() => (this.mine() ? 'your work' : (this.project()?.name ?? this.projectKey() ?? 'this project')));
+  protected readonly scopeName = computed(() => this.projects.knownName(this.projectKey()) ?? 'this project');
   /** Contributors, maintainers and admins add work; not at a past moment, and not to an archived project. */
   protected readonly canAdd = computed(() => {
     if (this.time.moment() || this.board()?.read_only) return false;
     const writable = (one: {your_role: string; status: string; archived?: unknown}) => one.your_role !== 'viewer' && one.status !== 'archived' && !one.archived;
-    if (this.mine()) return this.projects.all().some(writable);
-    const project = this.project();
+    const project = this.record();
     return !!project && writable(project);
   });
-  protected readonly plansLink = computed(() => (this.projectKey() ? ['/p', ...this.projectKey()!.split('/'), 'plans'] : null));
+  protected readonly plansLink = computed(() => workLink(this.projectKey(), 'plans'));
 
   protected readonly boardColumns = computed(() => {
     const board = this.board();
@@ -139,12 +160,14 @@ export class WorkPage {
     return !!board && allCards(board).length === 0;
   });
   protected readonly context = computed(() => {
+    if (this.unavailable() === 'missing') return `No project ${this.projectKey()} that you can see`;
+    if (this.unavailable() === 'failed') return 'baton could not load your projects';
     const board = this.board();
     if (this.loading() && !board) return 'Loading the work board…';
     if (this.failure() && !board) return 'The work board could not load';
     if (!board) return '';
     if (board.read_only_reason === 'archived_project') return `${this.scopeName()} is archived: its board is read-only`;
-    return workContext(board, this.mine() ? 'your work' : this.scopeName(), this.mine(), this.filtered(), this.time.moment());
+    return workContext(board, this.scopeName(), false, this.filtered(), this.time.moment());
   });
   protected readonly hiddenLine = computed(() => {
     const board = this.board();
@@ -168,7 +191,60 @@ export class WorkPage {
     if (this.blocked()) chips.push({label: 'Blocked', param: 'blocked'});
     return chips;
   });
-  protected readonly listLink = computed(() => (this.projectKey() ? ['/p', ...this.projectKey()!.split('/'), 'items'] : null));
+  protected readonly listLink = computed(() => workLink(this.projectKey(), 'list'));
+
+  // ------------------------------------------------------------ the card's sheet and Give to…
+
+  /** The card whose sheet is open beside the board. */
+  protected readonly sheetCard = signal<WorkCard | null>(null);
+  /** The card Give to… is open for, and the person or team the Move to menu chose. */
+  protected readonly giving = signal<{readonly card: WorkCard; readonly to: string | null} | null>(null);
+  protected readonly sheetFacts = computed(() => {
+    const card = this.sheetCard();
+    const api = card ? this.apiCard(card.id) : undefined;
+    if (!card || !api) return null;
+    const kind = kindOf(api.type);
+    return {
+      id: api.id,
+      kind: kind.word,
+      icon: kind.icon,
+      chip: chipFor('item', api.state),
+      who: this.holderOf(api)?.name ?? 'Nobody yet',
+      due: api.due_date ? shortDate(api.due_date) : 'No due date',
+      /** The item has a run: its sheet opens it too. */
+      run: !!api.steps,
+    };
+  });
+  protected readonly giveSubject = computed<GiveSubject>(() => {
+    const giving = this.giving();
+    const api = giving ? this.apiCard(giving.card.id) : undefined;
+    return {title: giving?.card.title ?? '', holder: api ? this.holderOf(api) : null};
+  });
+  /** Who Give to… offers: the same people and teams as on a plan (give-choices.ts). */
+  private readonly giveSources = computed<GiveSources>(() => {
+    const giving = this.giving();
+    return {
+      lanes: this.board()?.lanes ?? [],
+      team: this.record()?.team ?? null,
+      teams: this.directory.teams(),
+      grants: this.grants(),
+      members: this.directory.memberById(),
+      holder: giving ? (this.apiCard(giving.card.id)?.responsible?.member ?? null) : null,
+      readerId: this.readerId(),
+    };
+  });
+  protected readonly givePeople = computed<GivePerson[]>(() => givePeople(this.giveSources()));
+  /** The project's grants, for the people Give to… offers. */
+  private readonly grants = signal<readonly ProjectGrant[]>([]);
+  protected readonly giveTeams = computed<GiveTeam[]>(() => giveTeams(this.giveSources()));
+  protected readonly givePreselected = computed(() => {
+    const to = this.giving()?.to;
+    if (!to) return null;
+    const lane = this.board()?.lanes.find((one) => one.key === to);
+    if (lane?.kind === 'team' && lane.holder?.team) return `team:${lane.holder.team.id}`;
+    if (lane?.holder?.member) return `person:${lane.holder.member.id}`;
+    return null;
+  });
 
   constructor() {
     effect(() => {
@@ -180,7 +256,8 @@ export class WorkPage {
       this.overdue();
       this.blocked();
       this.time.param();
-      if (!this.mine() && !this.projects.loaded()) return;
+      if (this.unavailable()) untracked(() => this.loading.set(false));
+      if (!this.record()) return;
       untracked(() => void this.load());
     });
     // A remembered choice goes into the address, so a link to this board opens the same columns.
@@ -189,11 +266,17 @@ export class WorkPage {
       if (this.columns() || !remembered || !columnsFrom(remembered) || remembered === columnsParam(DEFAULT_COLUMNS)) return;
       untracked(() => void this.router.navigate([], {queryParams: {columns: columnsParam(columnsFrom(remembered)!)}, queryParamsHandling: 'merge', replaceUrl: true}));
     });
-    // The list is its own page: /work?view=list opens it with the same filters.
+    // The list is its own view: …/work?view=list opens it with the same filters.
     effect(() => {
       const key = this.projectKey();
-      if (this.view() !== 'list' || !key) return;
-      untracked(() => void this.router.navigate(['/p', ...key.split('/'), 'items'], {queryParams: {view: null, by: null, columns: null}, queryParamsHandling: 'merge', replaceUrl: true}));
+      if (this.view() !== 'list') return;
+      untracked(() => void this.router.navigate(workLink(key, 'list'), {queryParams: {view: null, by: null, columns: null}, queryParamsHandling: 'merge', replaceUrl: true}));
+    });
+    void this.directory.load();
+    effect(() => {
+      const project = this.record();
+      if (!project) return;
+      untracked(() => void this.loadGrants(project.id));
     });
     const live = inject(LiveStream)
       .on('item.', 'assignment.')
@@ -202,13 +285,24 @@ export class WorkPage {
     inject(DestroyRef).onDestroy(() => live.unsubscribe());
   }
 
+  private async loadGrants(projectId: string): Promise<void> {
+    try {
+      this.grants.set(await firstValueFrom(this.api.get('/v1/projects/{projectId}/grants', {path: {projectId}})));
+    } catch {
+      // Give to… then offers the team and the board's people only.
+      this.grants.set([]);
+    }
+  }
+
   private async load(quiet = false): Promise<void> {
+    // Never a read without the project the address names: it would answer for the whole organization.
+    const project = this.record();
+    if (!project) return;
     const generation = ++this.generation;
     if (!quiet) this.loading.set(true);
-    const project = this.project();
     const shownCanceled = this.shownCanceled();
     const query = {
-      ...(this.mine() ? {mine: true} : {project: project?.id ?? undefined}),
+      project: project.id,
       by: this.groupBy(),
       columns: shownCanceled ? '' : 'canceled',
       show_canceled: shownCanceled || undefined,
@@ -268,8 +362,56 @@ export class WorkPage {
     void this.router.navigate([], {queryParams: {milestone: null, responsible: null, overdue: null, blocked: null}, queryParamsHandling: 'merge'});
   }
 
+  /** A card's title opens its sheet beside the board (D167): Open the item, Move to… and Give to…. */
   protected openCard(card: WorkCard): void {
-    void this.router.navigate(['/items', card.id]);
+    this.sheetCard.set(card);
+  }
+
+  protected closeSheet(): void {
+    const card = this.sheetCard();
+    this.sheetCard.set(null);
+    if (card) afterNextRender(() => document.querySelector<HTMLElement>(`bt-work-board [id$="-t-${CSS.escape(card.id)}"]`)?.focus(), {injector: this.injector});
+  }
+
+  protected moveFromSheet(trigger: HTMLElement): void {
+    const card = this.sheetCard();
+    if (card) this.workBoard()?.openMoveMenu(card, trigger);
+  }
+
+  protected openGive(card: WorkCard, to: string | null = null): void {
+    this.giving.set({card, to});
+    afterNextRender(() => this.giveDialog()?.open(), {injector: this.injector});
+  }
+
+  /** Give to… chose someone: the card moves to their lane at once, with the reason, and the toast says so. */
+  protected onGiven(given: Given): void {
+    const giving = this.giving();
+    const card = giving ? this.apiCard(giving.card.id) : undefined;
+    this.giveDialog()?.close();
+    if (!giving || !card) return;
+    const write: AssigneeWrite = given.to.kind === 'team' ? {team: given.to.id} : {member: given.to.id};
+    // Lanes by plan, milestone or priority only group (lane_moves false): the card stays in its lane.
+    const lanesMove = this.board()?.lane_moves ?? false;
+    const lane = lanesMove
+      ? this.board()?.lanes.find((one) => (given.to.kind === 'team' ? one.holder?.team?.id === given.to.id && one.kind === 'team' : one.kind === 'person' && one.holder?.member?.id === given.to.id))
+      : undefined;
+    const move: WorkMove = {card: giving.card, from: {column: giving.card.column, lane: giving.card.lane}, to: {column: giving.card.column, lane: lane?.key ?? giving.card.lane}, how: 'menu'};
+    this.sheetCard.set(null);
+    void this.send(move, {base_version: card.version, responsible: write, assignment_reason: given.reason || undefined}, given.toast);
+  }
+
+  /** Who has a card now: a person (with an away date) or a team. */
+  private holderOf(card: Board['lanes'][number]['cells'][number]['cards'][number]): GiveSubject['holder'] {
+    const who = card.responsible;
+    if (!who) return null;
+    if (who.team) return {kind: 'team', id: who.team.id, name: /team$/i.test(who.team.name) ? who.team.name : `${who.team.name} team`};
+    if (who.member) {
+      // A card may not repeat the away date its person's lane carries.
+      const lane = this.board()?.lanes.find((one) => one.kind === 'person' && one.holder?.member?.id === who.member!.id);
+      const away = who.away_until ?? lane?.holder?.away_until ?? null;
+      return {kind: 'person', id: who.member.id, name: who.member.display_name, away: away ? shortDate(away) : null};
+    }
+    return null;
   }
 
   // ------------------------------------------------------------ moving a card
@@ -335,7 +477,7 @@ export class WorkPage {
   }
 
   /** Shows the move at once, sends it, and confirms it with Undo; a refusal puts the card back and says why. */
-  private async send(move: WorkMove, request: MoveRequest): Promise<void> {
+  private async send(move: WorkMove, request: MoveRequest, toast?: string): Promise<void> {
     const before = this.board();
     if (!before) return;
     this.board.set(this.moved(before, move));
@@ -349,7 +491,7 @@ export class WorkPage {
       const after = this.board();
       if (after) this.board.set(this.replace(after, answer.card));
       const warning = answer.warnings.find((one) => one.code === 'over_wip_limit')?.text;
-      const message = moveMessage(move, this.boardColumns(), this.lanes(), this.cards());
+      const message = toast ?? moveMessage(move, this.boardColumns(), this.lanes(), this.cards());
       const words = warning && !message.includes(warning) ? `${message} ${warning}` : message;
       const undo = this.undoOf(move, answer.card.moves);
       if (undo) this.toasts.undoable(words, () => this.onMove(undo));

@@ -3,7 +3,9 @@ import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Icon, PageHeader, ReasonDialog, Toasts, listOf, problemSentence, type Board, type Claim, type Problem, type Project, type ReasonDialogResult} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
-import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {ProjectPageBase} from './project-tabs';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
+import {SettingsTabs} from './settings-tabs';
 import {archiveBlockers, settingsChange, zoneWord} from './tabs-model';
 
 type Form = Record<'name' | 'status' | 'priority' | 'tags' | 'time_zone' | 'default_item_type' | 'open_to_take' | 'visibility' | 'ready' | 'in_progress' | 'blocked' | 'in_review', string>;
@@ -39,13 +41,17 @@ const TYPES = [
  */
 @Component({
   selector: 'bt-project-settings',
-  imports: [Banner, Icon, PageHeader, ProjectTabs, ReasonDialog, RouterLink],
+  imports: [Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
-    <header bt-page-header [heading]="name()" [context]="context()" [busy]="!loaded()"></header>
-    <bt-project-tabs [base]="base()" current="settings" />
+    <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !loaded()"></header>
+    @if (!unavailable()) {
+      <bt-settings-tabs [project]="key()" current="general" />
+    }
 
-    @if (project(); as project) {
+    @if (unavailable(); as gone) {
+      <bt-project-unavailable [state]="gone" [name]="name()" />
+    } @else if (record(); as project) {
       @if (project.archived; as archived) {
         <bt-banner tone="info" icon="archive" [heading]="project.name + ' is archived'">
           “{{ archived.reason.text }}” Unarchiving brings it back as {{ archived.from_status }}, the status it had.
@@ -99,15 +105,15 @@ const TYPES = [
             </select>
           </label>
           <label class="check"><input type="checkbox" [checked]="form().open_to_take === 'yes'" (change)="set('open_to_take', $any($event.target).checked ? 'yes' : 'no')" />New plans start open to take: anyone here takes their unassigned work at once</label>
-          <div class="field" role="group" aria-labelledby="st-limits">
-            <span id="st-limits">Work board limits</span>
-            <span class="hint">A column over its limit warns; it never stops a move.</span>
+          <fieldset class="limits-set" [disabled]="readOnly()">
+            <legend>Work board limits</legend>
+            <p class="hint">A column over its limit warns; it never stops a move.</p>
             <div class="limits">
               @for (state of limitStates; track state) {
-                <label>{{ limitLabels[state] }}<input type="number" min="1" max="999" placeholder="None" [value]="form()[state]" (input)="set(state, $any($event.target).value)" /></label>
+                <label class="field">{{ limitLabels[state] }}<input type="number" min="1" max="999" placeholder="None" [value]="form()[state]" (input)="set(state, $any($event.target).value)" /></label>
               }
             </div>
-          </div>
+          </fieldset>
         </fieldset>
 
         <fieldset [disabled]="readOnly()">
@@ -123,7 +129,7 @@ const TYPES = [
             <dt>Owning team</dt>
             <dd>{{ project.team.name }}{{ leads() ? ', led by ' + leads() : '' }}</dd>
             <dt>Project policy</dt>
-            <dd><a [routerLink]="[...base(), 'policy']">Open the policy</a>; changing it asks you to sign in again</dd>
+            <dd><a [routerLink]="link('settings', 'claim-rules')">Open the claim rules</a>; changing it asks you to sign in again</dd>
           </dl>
         </fieldset>
 
@@ -161,7 +167,7 @@ const TYPES = [
           <p class="muted">Ask them to finish or hand over, or end the run from its page. Then archive with a reason.</p>
           <div class="actions">
             <button class="btn" type="button" (click)="archiveDialog().nativeElement.close()">Close</button>
-            <a class="btn" routerLink="/board" [queryParams]="{project: key()}">Open the live board</a>
+            <a class="btn" [routerLink]="link('live')">Open Live</a>
           </div>
         } @else {
           <ul class="consequences">
@@ -230,18 +236,19 @@ export class ProjectSettingsPage extends ProjectPageBase {
   ];
 
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'the organization');
-  protected readonly leads = computed(() => listOf((this.project()?.team_leads ?? []).map((one) => one.display_name)));
-  protected readonly readOnly = computed(() => !this.maintainer() || !!this.project()?.archived);
+  protected readonly leads = computed(() => listOf((this.record()?.team_leads ?? []).map((one) => one.display_name)));
+  protected readonly readOnly = computed(() => !this.maintainer() || !!this.record()?.archived);
   protected readonly change = computed(() => {
     const saved = this.saved();
     return saved && !this.readOnly() ? settingsChange(saved, this.form(), LABELS) : null;
   });
   protected readonly context = computed(() => {
-    const project = this.project();
-    if (this.missing()) return `No project ${this.key()} that you can see`;
+    const project = this.record();
+    const gone = this.unavailableContext();
+    if (gone) return gone;
     if (!project) return 'Loading the settings…';
     if (project.archived) return `Archived on ${new Date(project.archived.at).toLocaleDateString('en-US', {month: 'short', day: 'numeric'})} by ${project.archived.by.member?.display_name ?? 'someone'}; settings are read-only`;
-    const leads = this.project()?.team_leads ?? [];
+    const leads = this.record()?.team_leads ?? [];
     if (!this.maintainer()) return leads.length === 1 ? `${this.leads()}, its maintainer, changes these` : leads.length ? `${this.leads()}, its maintainers, change these` : 'Its maintainers change these';
     return 'Maintainers change these; every change is kept with its previous value';
   });
@@ -249,7 +256,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
   constructor() {
     super();
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project));
     });
   }
@@ -294,7 +301,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
   }
 
   protected async save(): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     const saved = this.saved();
     if (!project || !saved) return;
     const form = this.form();
@@ -339,7 +346,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
   /** Archiving answers 409 work-in-flight while claims, locks or runs are live: the dialog names each of them. */
   protected async sendArchive(event: Event): Promise<void> {
     event.preventDefault();
-    const project = this.project();
+    const project = this.record();
     if (!project || this.archiveReason().trim().length < 10) return;
     this.busy.set(true);
     try {
@@ -386,7 +393,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
   }
 
   protected async sendUnarchive(result: ReasonDialogResult): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.busy.set(true);
     try {

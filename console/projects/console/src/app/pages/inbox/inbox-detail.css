@@ -76,3 +76,14 @@ legend {
   }
 }
 .line{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:baseline}
+/* Who wrote a decision's option (R6.3): one quiet line under its text. */
+.option-by {
+  display: block;
+  font: var(--type-caption);
+  color: var(--muted);
+}
+/* Claims of a waiting handoff released before it was answered (D356). */
+.released {
+  font: var(--type-caption);
+  color: var(--warning-ink);
+}

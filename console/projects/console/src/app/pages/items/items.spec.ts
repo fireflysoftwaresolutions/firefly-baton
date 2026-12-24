@@ -91,7 +91,7 @@ describe('work list model', () => {
   });
 });
 
-@Component({imports: [ItemsPage], template: `<bt-items-page owner="acme" repo="eu-fee-launch" [q]="q()" />`})
+@Component({imports: [ItemsPage], template: `<bt-items-page org="acme" project="eu-fee-launch" [q]="q()" />`})
 class Host {
   readonly q = input<string | undefined>(undefined);
 }
@@ -126,11 +126,32 @@ async function render(board: Board | {status: number}, options: {role?: Project[
 }
 
 describe('ItemsPage', () => {
+  it('shows who is responsible, with their agent, and when work is due whole at 1440 px, as My work does', async () => {
+    const agent = (id: string, label: string) => ({id, host_kind: 'claude', label});
+    const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
+    const cara = {id: 'mbr_cara', display_name: 'Cara Lind'};
+    const {fixture, element} = await render(
+      boardOf([
+        card('DOC-1', '3 Fees by country', 'in_progress', {responsible: {kind: 'agent', member: lea, team: null, agent: agent('agt_lea', 'Claude Cowork')}, milestone: pricing}),
+        card('F-1', 'Cap EU fees', 'in_progress', {responsible: {kind: 'agent', member: cara, team: null, agent: agent('agt_cara', 'Claude Code')}, milestone: pricing}),
+        card('RS-1', 'Interview two DE acquirers', 'ready', {due_date: '2026-12-20', overdue: true, milestone: pricing}),
+      ]),
+    );
+    // The list as wide as it is beside the sidebar in a window 1440 px wide.
+    (fixture.nativeElement as HTMLElement).style.cssText = 'display:block;width:1134px';
+    await fixture.whenStable();
+    const cut = [...element.querySelectorAll<HTMLElement>('td[data-label=Responsible] .trunc, td[data-label=Due] .overdue, td[data-label=Milestone] .trunc')]
+      .filter((one) => one.scrollWidth > one.clientWidth)
+      .map((one) => one.textContent?.trim());
+    expect(cut).toEqual([]);
+    expect(visibleText(element.querySelector('tr[data-item="F-1"] td[data-label=Responsible]'))).toBe('CL Cara Lind · Claude Code');
+  });
+
   it('answers what is open as one list: the context line, Work to Milestone with Priority, by state then the board’s order', async () => {
     const {fixture, element, rows, requests} = await render(boardOf(CARDS));
     expect(element.querySelector('h1')?.textContent).toBe('Work');
     expect(element.querySelector('.page-head .context')?.textContent).toBe('4 open items and 1 in the backlog in EU fee launch; 1 has nobody on it');
-    expect(element.querySelector('.seg [aria-current=page]')?.textContent?.trim()).toBe('List');
+    expect(element.querySelector('nav.tabs[aria-label="Views of the work"] [aria-current=page]')?.textContent?.trim()).toBe('List');
     expect([...element.querySelectorAll('th')].map((one) => one.textContent?.trim())).toEqual(['Work', 'State', 'Responsible', 'Priority', 'Due', 'Milestone']);
     expect(rows()).toEqual(['RS-1', 'RS-3', 'RS-2', 'DAT-1', 'DAT-2']);
     const benchmarks = element.querySelector('tr[data-item="RS-2"]')!;

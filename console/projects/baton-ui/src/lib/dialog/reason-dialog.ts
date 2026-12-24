@@ -61,13 +61,13 @@ export interface ReasonDialogResult {
           <section class="step-up" [attr.aria-labelledby]="stepUpId">
             <h2 #stepUpHeading [id]="stepUpId" tabindex="-1"><bt-icon name="log-in" /> Sign in again to confirm it is you</h2>
             <p>
-              baton asks for this before actions that affect other people.
+              baton asks for this before {{ stepUpWhy() }}.
               @if (lastSignIn(); as last) {
                 Your last sign-in was at {{ last }}; this needs one from the last 15 minutes.
               } @else {
                 This needs a sign-in from the last 15 minutes.
               }
-              Your reason is kept, and you come back here.
+              {{ stepUpKept() }}, and you come back here.
             </p>
             <div class="actions">
               <button type="button" class="btn" (click)="stepUpShown.set(false)">Back</button>
@@ -165,6 +165,10 @@ export class ReasonDialog {
   readonly lastSignIn = input<string | null>(null);
   /** The identity provider's name for the step-up button: "Acme ID". */
   readonly provider = input<string | null>(null);
+  /** What the step-up panel says the sign-in is asked before: "changes that reach every member’s agent". */
+  readonly stepUpWhy = input('actions that affect other people');
+  /** What the step-up panel says is kept: "Your choice and reason are kept". */
+  readonly stepUpKept = input('Your reason is kept');
   readonly confirmed = output<ReasonDialogResult>();
   /** The reader chose to sign in again; the dialog stays open with everything typed. */
   readonly stepUp = output<void>();
@@ -209,8 +213,9 @@ export class ReasonDialog {
     return this.dialog().nativeElement.open;
   }
 
-  open(): void {
-    this.value.set({reason: '', confirmed: false});
+  /** Opens it empty, or with the reason of the reader's last try when the page kept it (a refusal they went back to fix). */
+  open(kept: {readonly reason?: string} = {}): void {
+    this.value.set({reason: kept.reason ?? '', confirmed: false});
     this.touched.set(false);
     this.stepUpShown.set(false);
     this.dialog().nativeElement.showModal();

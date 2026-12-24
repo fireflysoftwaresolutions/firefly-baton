@@ -20,23 +20,28 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(violations).toEqual([]);
 }
 
-test.describe('Claims map', () => {
-  test.skip(realServer, 'The claims map flows run on the fixture world until the server seeds the same moment.');
+test.describe('Live, In use', () => {
+  test.skip(realServer, 'The In use flows run on the fixture world until the server seeds the same moment.');
 
   test('answers who holds which part and who waits for it, one card per source', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/claims');
-    await expect(page.getByRole('heading', {level: 1, name: 'Claims map'})).toBeVisible();
-    await expect(page.locator('.answer')).toHaveText('6 claims in 4 sources; Ben Okafor waits for 3 Fees by country');
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
+    await expect(page.getByRole('heading', {level: 1, name: 'Live'})).toBeVisible();
+    await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link', {name: /^In use/})).toHaveAttribute('aria-current', 'page');
+    // What needs the lead comes first (D695): Cara's session stopped sending heartbeats, so her claim is named before
+    // the wait and the count, and before the lead scrolls to acme/fee-engine.
+    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 7 things in use in 4 sources');
     const cards = page.locator('section.card.src');
     await expect(cards.locator('h2')).toHaveText(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'Pricing share', 'acme/fee-engine']);
-    await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; claims here are advisory');
+    await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; edits in other apps are not stopped');
     const pricing = page.getByRole('tree', {name: 'Pricing'});
-    await expect(pricing.getByRole('treeitem', {name: 'EU fee report.docx'})).toHaveAttribute('aria-expanded', 'true');
-    const fees = pricing.getByRole('treeitem', {name: '3 Fees by country'});
+    // Flat rows, file › part; screen readers hear the part, then its file.
+    const fees = pricing.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
+    await expect(fees.locator('.name .trunc')).toHaveText('EU fee report.docx › 3 Fees by country');
+    await expect(fees).not.toHaveAttribute('aria-expanded', /.*/);
     await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
     await expect(fees).toHaveAccessibleDescription(/^section of EU fee report\.docx: exclusive, advisory, Lea Park, until 11:41; Ben Okafor waits, 1st/);
-    await expect(page.getByRole('tree', {name: 'EU fee benchmarks'}).getByRole('treeitem', {name: 'topic:interchange-caps'}).locator('.pill')).toHaveText('Ana Ruiz, intent');
+    await expect(page.getByRole('tree', {name: 'EU fee benchmarks'}).getByRole('treeitem', {name: 'Topic: interchange-caps'}).locator('.pill')).toHaveText('Ana Ruiz, intent');
     await expect(page.getByRole('tree', {name: 'Pricing share'}).getByRole('treeitem', {name: 'drafts/'})).toBeVisible();
     // The stale holder's claim says when it lapses; nothing on the map names a branch.
     await expect(page.getByRole('tree', {name: 'acme/fee-engine'}).getByRole('treeitem', {name: 'caps/'}).locator('.away-tag')).toHaveText('lapses at 10:43');
@@ -47,12 +52,11 @@ test.describe('Claims map', () => {
 
   test('opens a part’s claim in the sheet by keyboard, and F6 moves between the trees and the sheet', async ({page, world, isMobile}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/claims');
-    const report = page.getByRole('treeitem', {name: 'EU fee report.docx'});
-    await report.focus();
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
+    const market = page.getByRole('treeitem', {name: 'Section 2 Market size of EU fee report.docx'});
+    await market.focus();
     await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    const fees = page.getByRole('treeitem', {name: '3 Fees by country'});
+    const fees = page.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
     await expect(fees).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/claim=clm_lea_fees/);
@@ -78,8 +82,8 @@ test.describe('Claims map', () => {
 
   test('breaks a claim, naming what the waiter asked for and what leaves the handoff', async ({page, world, isMobile}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims?node=src_payments:src/api&claim=clm_ana_api');
-    await expect(page.locator('.answer')).toHaveText('7 claims in acme/payments; Ben Okafor waits for src/api/users.py');
+    await signIn(page, '/projects/acme/payments/live/in-use?node=src_payments:src/api&claim=clm_ana_api');
+    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/ledger/rounding.py lapses at 10:43; Ben waits for src/api/users.py; 7 things in use in acme/payments');
     const sheet = page.getByRole('dialog', {name: 'src/api/**'});
     await expect(sheet).toContainText('In Ana’s handoff to you, sent at 10:00.');
     await sheet.getByRole('button', {name: 'Break claim…'}).click();
@@ -99,25 +103,66 @@ test.describe('Claims map', () => {
     await expect(page.getByRole('treeitem', {name: 'users.py'}).locator('.pill')).toHaveText('Ben Okafor');
   });
 
-  test('shows only the parts someone waits for, and finds a part by its name', async ({page, world}) => {
+  test('lists in Needs attention the waits and the stale holders, and says so once nothing needs attention (AC-468)', async ({page, world, isMobile, consoleErrors}) => {
+    await world('needs-attention', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
+    const views = page.getByRole('navigation', {name: 'Show'});
+    // The view switch counts the parts the view lists, as the tabs count theirs.
+    const attention = views.getByRole('link', {name: 'Needs attention, 2 parts'});
+    await expect(attention).toHaveText('Needs attention 2');
+    await attention.click();
+    await expect(page).toHaveURL(/show=attention/);
+    await expect(page.locator('section.card.src h2')).toHaveText(['Pricing', 'acme/fee-engine']);
+    // Ben waits for 3 Fees by country; Cara's session stopped, so her claim lapses; Raj's live claim is not listed.
+    const fees = page.getByRole('treeitem', {name: 'Section 3 Fees by country of EU fee report.docx'});
+    await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
+    const engine = page.getByRole('tree', {name: 'acme/fee-engine'});
+    const caps = engine.getByRole('treeitem', {name: 'caps/'});
+    await expect(caps.locator('.away-tag')).toHaveText('lapses at 10:43');
+    await expect(engine.getByRole('treeitem', {name: 'page.tsx'})).toHaveCount(0);
+    await expect(engine.getByRole('treeitem', {name: 'pricing/'})).toHaveCount(0);
+    await expectAccessible(page);
+    // Lea frees both: she releases the section Ben waits for, and breaks Cara's stuck claim.
+    await fees.click();
+    const feesSheet = page.getByRole('dialog', {name: '3 Fees by country'});
+    await feesSheet.getByRole('button', {name: 'Release'}).click();
+    await expect(page.getByRole('status', {name: 'Notifications'})).toContainText('Ben Okafor holds');
+    if (isMobile) await page.keyboard.press('Escape');
+    await caps.click();
+    const capsSheet = page.getByRole('dialog', {name: 'src/fees/caps/**'});
+    await capsSheet.getByRole('button', {name: 'Break claim…'}).click();
+    const dialog = page.getByRole('dialog', {name: /^Break Cara Lind’s claim/});
+    await dialog.getByLabel(/^Reason/).fill('Cara’s session stopped and the caps are needed today.');
+    await dialog.getByRole('button', {name: 'Break claim'}).click();
+    await expect(page.getByRole('status', {name: 'Notifications'})).toContainText('Claim broken.');
+    if (isMobile) await page.keyboard.press('Escape');
+    await expect(page.locator('.sources-map > .nothing')).toHaveText('Nothing needs attention: nobody waits, and every holder’s session is live. Show all parts');
+    await expect(views.getByRole('link', {name: 'Needs attention', exact: true})).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('link', {name: 'Show all parts'}).click();
+    await expect(page).not.toHaveURL(/show=/);
+    await expect(views.getByRole('link', {name: 'All parts'})).toHaveAttribute('aria-current', 'page');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('finds a part by its name in either view, and Enter opens its claim', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/claims');
-    await page.getByRole('navigation', {name: 'Show'}).getByRole('link', {name: 'Someone waits'}).click();
-    await expect(page).toHaveURL(/show=waiting/);
-    await expect(page.locator('section.card.src h2')).toHaveText(['Pricing']);
-    await expect(page.getByRole('treeitem')).toHaveCount(2);
-    await page.getByRole('navigation', {name: 'Show'}).getByRole('link', {name: 'All parts'}).click();
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use?show=attention');
+    // Ben's table is live and nobody waits for it, so Needs attention finds nothing by its name; All parts does.
     await page.getByRole('searchbox', {name: 'Find a part'}).fill('orders');
+    await expect(page.locator('.sources-map > .nothing')).toHaveText('No part that needs attention matches “orders”.');
+    // The words found stay in the address, so they stay found in All parts.
+    await expect(page).toHaveURL(/find=orders/);
+    await page.getByRole('navigation', {name: 'Show'}).getByRole('link', {name: 'All parts'}).click();
     await expect(page.locator('section.card.src h2')).toHaveText(['acme-analytics']);
     await expectAccessible(page);
     await page.getByRole('searchbox', {name: 'Find a part'}).press('Enter');
     await expect(page).toHaveURL(/claim=clm_ben_orders_eu/);
-    await expect(page.getByRole('dialog', {name: 'sales.orders'})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: 'Dataset: sales.orders'})).toBeVisible();
   });
 
   test('shows the claims over a whole repository above its paths', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/ledger/claims');
+    await signIn(page, '/projects/acme/ledger/live/in-use');
     const tree = page.getByRole('tree', {name: 'acme/ledger'});
     const whole = tree.getByRole('treeitem').first();
     await expect(whole.locator('.name .trunc')).toHaveText('All of acme/ledger');
@@ -127,13 +172,13 @@ test.describe('Claims map', () => {
 
   test('says what to do when the map cannot load, nothing is claimed, or the project is not visible', async ({page, world}) => {
     await world('error', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/claims');
-    await expect(page.getByRole('alert')).toContainText('baton could not load the claims map');
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
+    await expect(page.getByRole('alert')).toContainText('baton could not load what is in use');
     await expect(page.getByRole('alert')).toContainText('Claims still apply, and your agents keep working; only this view is missing.');
     await world('empty', 'lea');
     await page.getByRole('button', {name: 'Retry now'}).click();
-    await expect(page.locator('.answer')).toHaveText('Nothing is claimed in EU fee launch right now');
-    await expect(page.getByRole('heading', {name: 'How claims get here'})).toBeVisible();
+    await expect(page.locator('.answer')).toHaveText('Nothing is in use in EU fee launch right now');
+    await expect(page.getByRole('heading', {name: 'How parts get here'})).toBeVisible();
     await world('denied', 'lea');
     await page.reload();
     await expect(page.locator('.answer')).toHaveText('EU fee launch is visible to its team only');

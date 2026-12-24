@@ -99,14 +99,15 @@ describe('ConfirmPage', () => {
     expect(posts.map((one) => [one.request.url, one.request.body])).toEqual([[`/v1/auth/confirmations/${ID}:decline`, null]]);
     expect(visibleText(element.querySelector('h1'))).toBe('Change declined');
     expect(visibleText(element.querySelector('h1 + p'))).toBe('Nothing changed, and your terminal stops waiting.');
-    expect(visibleText(element.querySelector('.if-not-you'))).toBe('If you did not run this command, someone else or an agent used lea-mbp: revoke it in Devices. Open devices');
-    expect(element.querySelector('a[href="/devices"]')).not.toBeNull();
+    expect(visibleText(element.querySelector('.if-not-you'))).toBe('If you did not run this command, someone else or an agent used lea-mbp: revoke it in Devices. Open My agents');
+    expect(element.querySelector('a[href="/my-agents"]')).not.toBeNull();
   });
 
   it.each([
     ['expired', view({state: 'expired', created_at: '2026-12-21T09:30:05Z', expires_at: '2026-12-21T09:35:05Z'}), 'This request ran out', 'It ended at 10:35, and nothing changed. Run the command again to ask once more.'],
     ['pending past its end', view({created_at: '2026-12-21T09:37:05Z', expires_at: '2026-12-21T09:42:00Z'}), 'This request ran out', 'It ended at 10:42, and nothing changed. Run the command again to ask once more.'],
     ['used', view({state: 'used', decided_at: '2026-12-21T09:41:35Z'}), 'This change was already made', 'You approved it at 10:41, and your terminal used the approval once.'],
+    ['used, with when', view({state: 'used', decided_at: '2026-12-21T09:41:35Z', used_at: '2026-12-21T09:41:50Z'}), 'This change was already made', 'You approved it at 10:41, and your terminal used the approval once, at 10:41.'],
     ['declined', view({state: 'declined', decided_at: '2026-12-21T09:41:35Z'}), 'Change declined', 'Declined at 10:41, here or in your terminal. Nothing changed.'],
     ['approved', view({state: 'approved', decided_at: '2026-12-21T09:41:35Z'}), 'Change approved', 'You approved it at 10:41. Go back to your terminal: it makes the change now.'],
   ])('shows a confirmation that is %s with no action on it', async (_name, found, heading, line) => {
@@ -115,6 +116,16 @@ describe('ConfirmPage', () => {
     expect(visibleText(element.querySelector('h1 + p'))).toBe(line);
     expect(button(element, 'Approve')).toBeUndefined();
     expect(button(element, 'Decline')).toBeUndefined();
+  });
+
+  it('says when other requests wait for the reader too, so each is approved on its own', async () => {
+    const {element} = await render(ID, (request) => request.flush(view({other_pending: 2})));
+    expect(visibleText(element.querySelector('.others'))).toBe('2 other requests from your devices wait for you too. Approve each one only if you started it.');
+  });
+
+  it('says nothing of other requests when none waits', async () => {
+    const {element} = await render(ID, (request) => request.flush(view({other_pending: 0})));
+    expect(element.querySelector('.others')).toBeNull();
   });
 
   it('says no request waits here for another person’s confirmation, and for a link that is not one', async () => {
@@ -180,12 +191,16 @@ describe('ConfirmPage', () => {
 
   it('shows the parts it reads as a busy skeleton while the request loads', async () => {
     const {fixture, element} = await render(ID, () => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await fixture.whenStable();
+    // The status text arrives a moment after the region, so screen readers announce it: wait for it, not for a time.
+    await expect
+      .poll(() => {
+        fixture.detectChanges();
+        return spokenText(element.querySelector('[role="status"]')!);
+      })
+      .toBe('Reading the request…');
     const skeleton = element.querySelector('.skeleton')!;
     expect(skeleton.getAttribute('aria-busy')).toBe('true');
     expect(skeleton.hasAttribute('inert')).toBe(true);
-    expect(spokenText(element.querySelector('[role="status"]')!)).toBe('Reading the request…');
     expect(button(element, 'Approve')).toBeUndefined();
   });
 });

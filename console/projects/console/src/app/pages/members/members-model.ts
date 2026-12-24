@@ -1,5 +1,4 @@
-import {agentName, claimPattern, count, firstName, listOf, possessive, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
-import {chatName, defaultDestinations, isCodingSession, sessionBound} from '../../sessions/claim-destinations';
+import {agentListName, agentName, chatName, isDirect, isDirectSession, claimPattern, count, defaultDestinations, firstName, isCodingSession, listOf, possessive, sessionBound, type Agent, type AgentRef, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
 
 const ROLES: Record<Member['org_role'], string> = {admin: 'Admin', auditor: 'Auditor', member: 'Member'};
 
@@ -11,6 +10,15 @@ export function roleWord(member: Member): string {
 }
 
 /** "Payments, lead; Ledger" from the teams that list the member, or "No team". */
+/** The active teams a member is on, with whether they lead it, in the organization's team order. */
+export function memberTeams(member: Member, teams: readonly Team[]): {readonly id: string; readonly name: string; readonly lead: boolean}[] {
+  return teams
+    .filter((team) => !team.archived)
+    .map((team) => ({team, entry: team.members?.find((one) => one.member.id === member.id)}))
+    .filter((one) => one.entry)
+    .map(({team, entry}) => ({id: team.id, name: team.name, lead: entry!.role === 'lead'}));
+}
+
 export function teamsOf(member: Member, teams: readonly Team[]): string {
   const names = teams
     .filter((team) => !team.archived)
@@ -21,12 +29,13 @@ export function teamsOf(member: Member, teams: readonly Team[]): string {
 }
 
 /** "8 people in Acme; 1 placeholder from the devkit import waits to be merged": active people, and for admins the placeholders. */
-export function membersContext(organization: string, members: readonly Member[], admin: boolean): string {
+/**
+ * "8 people in Acme": the people only. A placeholder from an import is a row of the list with its Merge action, never
+ * the page's first line (D511): baton is general purpose and frames no screen around one import tool.
+ */
+export function membersContext(organization: string, members: readonly Member[]): string {
   const people = members.filter((member) => member.kind === 'person' && member.status === 'active').length;
-  const placeholders = members.filter((member) => member.kind === 'placeholder' && member.status === 'active').length;
-  const head = `${count(people, 'person', 'people')} in ${organization}`;
-  if (!admin || !placeholders) return head;
-  return `${head}; ${count(placeholders, 'placeholder')} from the devkit import ${placeholders === 1 ? 'waits' : 'wait'} to be merged`;
+  return `${count(people, 'person', 'people')} in ${organization}`;
 }
 
 /** The agents that act for a person: how many, and how many of them run in the cloud. */
@@ -36,15 +45,48 @@ export interface AgentCount {
 }
 
 /**
- * "2 devices, 2 agents", "1 cloud agent", "No devices": the machines a person signed in and the agents that work for
- * them. `devices` is null when the reader may not see the person's devices (only admins see everyone's).
+ * "2 devices, 2 agents", "1 cloud agent", "No device, no agent": the machines a person signed in and the agents that
+ * work for them; a chat connector is not a device, and a device no agent ran on adds no agent (R46.9). `devices` is
+ * null when baton could not list the devices; People leaves the cell empty for a person whose devices and agents
+ * the reader may not see (D703).
  */
 export function devicesAndAgents(devices: number | null, agents: AgentCount): string {
   const agentWords = agents.agents ? count(agents.agents, 'agent') : 'no agent';
   if (devices === null) return agents.agents ? agentWords : 'No agent';
   if (devices) return `${count(devices, 'device')}, ${agentWords}`;
-  if (!agents.agents) return 'No devices';
+  if (!agents.agents) return 'No device, no agent';
   return agents.agents === agents.cloud ? count(agents.agents, 'cloud agent') : agentWords;
+}
+
+/** A person's agents as People shows them: how many, their names for the tooltip, and how many work now. */
+export interface MemberAgents {
+  readonly count: AgentCount;
+  readonly names: readonly string[];
+  readonly working: number;
+}
+
+/**
+ * A person's agents (R46.9, AC-435): from listAgents, else from the agents that ran their sessions; each named as My
+ * agents names it, and working now while it has a live session, active or idle. Sessions are never counted, and the
+ * person herself in the console or a terminal (host_kind direct) is never one of her agents (D726).
+ */
+export function memberAgents(memberId: string, agents: readonly Agent[] | null, sessions: readonly Session[]): MemberAgents {
+  const own = new Map<string, {agent: Pick<AgentRef, 'host_kind' | 'label' | 'device'>; device: Session['device'] | null}>();
+  if (agents) {
+    for (const agent of agents) if (agent.member?.id === memberId && !isDirect(agent)) own.set(agent.id, {agent, device: sessions.find((one) => one.agent?.id === agent.id)?.device ?? null});
+  } else {
+    for (const session of sessions) if (session.member?.id === memberId && session.agent && !isDirectSession(session) && !own.has(session.agent.id)) own.set(session.agent.id, {agent: session.agent, device: session.device});
+  }
+  const entries = [...own.entries()];
+  const cloud = entries.filter(([, one]) => (one.agent.device ?? one.device)?.kind === 'cloud').length;
+  const working = entries.filter(([id]) => sessions.some((session) => session.agent?.id === id && (session.state === 'active' || session.state === 'idle'))).length;
+  const names = entries.map(([, one]) => agentListName(one.agent, one.device)).sort((a, b) => a.localeCompare(b));
+  return {count: {agents: entries.length, cloud}, names, working};
+}
+
+/** Working now: "2 agents", or "none" (People, R46.9). */
+export function workingWords(working: number): string {
+  return working ? count(working, 'agent') : 'none';
 }
 
 export interface RemoveFacts {

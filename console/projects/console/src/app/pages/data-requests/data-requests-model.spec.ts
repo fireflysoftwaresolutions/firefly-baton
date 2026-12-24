@@ -37,6 +37,16 @@ describe('data requests model', () => {
     expect(doneOrDue(lapsed, now, zone)).toBe('Deleted, not downloaded');
   });
 
+  it('says a failed export could not be prepared and lets the reader ask again', () => {
+    const failed = request({state: 'failed'});
+    const status = exportStatus(failed, now);
+    expect(status.kind).toBe('failed');
+    expect(dataContext({own: [failed], status, waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('baton could not prepare your copy; ask for a new one');
+    expect(doneOrDue(failed, now, zone)).toBe('Could not be prepared');
+    const erasure = request({id: 'e', kind: 'erasure', state: 'approved', due_at: '2027-01-20T09:00:00Z', created_at: '2026-12-20T08:40:00Z'});
+    expect(dataContext({own: [failed, erasure], status, waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('baton could not prepare your copy; ask for a new one; your erasure is approved, due by Jan 20');
+  });
+
   it('says when nothing was asked yet, and keeps the reader’s own requests newest first', () => {
     expect(dataContext({own: [], status: latestExport([], now), waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('You have not asked for your data yet');
     expect(dataContext({own: [], status: latestExport([], now), waiting: 1, legalHold: false, organization: 'Acme'}, now, zone)).toBe('You have not asked for your data yet; 1 erasure waits for an admin');

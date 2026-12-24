@@ -21,6 +21,8 @@ import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
       lastSignIn="08:10"
       provider="Acme ID"
       [notice]="notice()"
+      [stepUpWhy]="stepUpWhy()"
+      [stepUpKept]="stepUpKept()"
       (stepUp)="stepUps = stepUps + 1"
       (confirmed)="results.push($event)"
       (closed)="closes = closes + 1"
@@ -35,6 +37,8 @@ class Host {
   readonly error = signal<string | null>(null);
   readonly needsStepUp = signal(false);
   readonly notice = signal<string | null>(null);
+  readonly stepUpWhy = signal('actions that affect other people');
+  readonly stepUpKept = signal('Your reason is kept');
   readonly results: ReasonDialogResult[] = [];
   closes = 0;
   stepUps = 0;
@@ -139,6 +143,33 @@ describe('ReasonDialog', () => {
     action().click();
     expect(fixture.componentInstance.results).toEqual([{reason: 'Ana is out today and Ben needs it.', confirmed: true}]);
     await expectNoAxeViolations(dialog);
+  });
+
+  it('opens again with the reason of the last try when the page keeps it, and empty otherwise', async () => {
+    const {fixture, dialog} = await openDialog();
+    fixture.componentInstance.dialog().close();
+    fixture.componentInstance.dialog().open({reason: 'Send surface requests to the desk'});
+    await fixture.whenStable();
+    expect(dialog.querySelector('textarea')!.value).toBe('Send surface requests to the desk');
+    fixture.componentInstance.dialog().close();
+    fixture.componentInstance.dialog().open();
+    await fixture.whenStable();
+    expect(dialog.querySelector('textarea')!.value).toBe('');
+  });
+
+  it('says in the fresh sign-in panel why this action needs it and what is kept, when the page words it', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    fixture.componentInstance.needsStepUp.set(true);
+    fixture.componentInstance.stepUpWhy.set('changes that reach every member’s agent');
+    fixture.componentInstance.stepUpKept.set('Your choice and reason are kept');
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it.');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    action().click();
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('.step-up p'))).toBe(
+      'baton asks for this before changes that reach every member’s agent. Your last sign-in was at 08:10; this needs one from the last 15 minutes. Your choice and reason are kept, and you come back here.',
+    );
   });
 
   it('passes the automated accessibility checks while open', async () => {

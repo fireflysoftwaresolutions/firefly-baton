@@ -91,8 +91,11 @@ const NAMED_KINDS: Record<string, {readonly word: string; readonly icon: IconNam
   environment: {word: 'Environment', icon: 'cloud'},
 };
 
-/** The words for a claimed resource, the same on every surface. */
-export function resourceWords(resource: Claim['resource']): ResourceWords {
+/**
+ * The words for a claimed resource, the same on every surface. Pass the claim's `source` so a path names its kind of
+ * place: files in a watched folder, or a path in a repository only when the source is git.
+ */
+export function resourceWords(resource: Claim['resource'], source?: Claim['source']): ResourceWords {
   switch (resource.kind) {
     case 'doc_part': {
       const path = resource.part?.path ?? [];
@@ -109,9 +112,10 @@ export function resourceWords(resource: Claim['resource']): ResourceWords {
       const dataset = resource.dataset;
       const name = dataset ? `${dataset.namespace}.${dataset.name}` : 'a dataset';
       const partition = (dataset?.partition ?? []).map((part) => `${part.key}=${part.value}`).join(', ');
+      // Plain words: the kind first, never code type (D266).
       return {
-        label: name,
-        key: true,
+        label: `Dataset: ${name}`,
+        key: false,
         where: partition ? `Dataset, partition ${partition}` : 'Dataset',
         phrase: partition ? `dataset, partition ${partition}` : 'dataset',
         icon: 'database',
@@ -119,14 +123,20 @@ export function resourceWords(resource: Claim['resource']): ResourceWords {
     }
     case 'named': {
       const named = resource.named ?? 'a named resource';
-      const kind = NAMED_KINDS[named.split(':')[0]] ?? {word: 'Named resource', icon: 'tag' as IconName};
-      return {label: named, key: true, where: kind.word, phrase: kind.word.toLowerCase(), icon: kind.icon};
+      const [prefix, ...rest] = named.split(':');
+      const kind = NAMED_KINDS[prefix];
+      // Plain words: the kind first ("Question: eu-fees-de"), never code type (D266).
+      if (kind && rest.length) return {label: `${kind.word}: ${rest.join(':')}`, key: false, where: kind.word, phrase: kind.word.toLowerCase(), icon: kind.icon};
+      return {label: named, key: true, where: 'Named resource', phrase: 'named resource', icon: 'tag'};
     }
     case 'path': {
-      const patterns = (resource.patterns ?? []).join(', ') || 'the whole repository';
-      const repo = repository(resource.source);
+      const patterns = (resource.patterns ?? []).join(', ');
+      if (source?.kind === 'folder') {
+        return {label: patterns || 'the whole folder', key: true, where: `Files in the folder ${source.name}`, phrase: `in the folder ${source.name}`, icon: 'folder-sync'};
+      }
+      const repo = repository(source?.name ?? resource.source);
       return {
-        label: patterns,
+        label: patterns || 'the whole repository',
         key: true,
         where: repo ? `Path in the repository ${repo}` : 'Path',
         phrase: repo ? `in ${repo}` : 'path',

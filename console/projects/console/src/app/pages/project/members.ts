@@ -3,7 +3,9 @@ import {firstValueFrom} from 'rxjs';
 import {AgentMark, Avatar, Banner, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, problemSentence, type ProjectGrant, type ReasonDialogResult, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
-import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {ProjectPageBase} from './project-tabs';
+import {ProjectUnavailable} from '../../ui/project-unavailable';
+import {SettingsTabs} from './settings-tabs';
 import {memberRows, membersContext, type MemberRow} from './tabs-model';
 
 /**
@@ -13,17 +15,21 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
  */
 @Component({
   selector: 'bt-project-members',
-  imports: [AgentMark, Avatar, Banner, Icon, PageHeader, ProjectTabs, ReasonDialog, Rows, Skeleton],
+  imports: [AgentMark, Avatar, Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
-    <header bt-page-header [heading]="name()" [context]="context()" [busy]="!rows() && !failure()">
+    <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !rows() && !failure()">
       @if (maintainer() && !archived() && rows()) {
         <button class="btn primary" type="button" (click)="openGrant()"><bt-icon name="user-plus" />Grant a role</button>
       }
     </header>
-    <bt-project-tabs [base]="base()" current="members" />
+    @if (!unavailable()) {
+      <bt-settings-tabs [project]="key()" current="members" />
+    }
 
-    @if (failure(); as failure) {
+    @if (unavailable(); as gone) {
+      <bt-project-unavailable [state]="gone" [name]="name()" />
+    } @else if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load who works in ' + name()">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Retry</button>
@@ -152,13 +158,14 @@ export class ProjectMembersPage extends ProjectPageBase {
   protected readonly workTo = signal('');
 
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
-  protected readonly teamName = computed(() => this.project()?.team.name ?? 'owning');
+  protected readonly teamName = computed(() => this.record()?.team.name ?? 'owning');
   protected readonly rows = computed(() => {
     const grants = this.grants();
     return grants ? memberRows(this.team(), grants) : null;
   });
   protected readonly context = computed(() => {
-    if (this.missing()) return `No project ${this.key()} that you can see`;
+    const gone = this.unavailableContext();
+    if (gone) return gone;
     if (this.failure()) return 'Who works here could not load';
     const rows = this.rows();
     return rows ? membersContext(rows, this.teamName()) : 'Loading who works here…';
@@ -176,13 +183,13 @@ export class ProjectMembersPage extends ProjectPageBase {
     super();
     void this.directory.load();
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project.id, project.team.id));
     });
   }
 
   protected reload(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id, project.team.id);
   }
 
@@ -215,7 +222,7 @@ export class ProjectMembersPage extends ProjectPageBase {
 
   protected async sendGrant(event: Event): Promise<void> {
     event.preventDefault();
-    const project = this.project();
+    const project = this.record();
     const memberId = this.person().nativeElement.value;
     if (!project || !memberId || this.grantReason().trim().length < 10) return;
     this.busy.set(true);
@@ -244,7 +251,7 @@ export class ProjectMembersPage extends ProjectPageBase {
 
   /** The dialog first reads what would move (previewProjectGrantRevoke), so it names the work before the reason. */
   protected async askRevoke(row: MemberRow): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.revokeError.set(null);
     this.workTo.set(this.readerId() ?? '');
@@ -264,7 +271,7 @@ export class ProjectMembersPage extends ProjectPageBase {
   }
 
   protected async sendRevoke(row: MemberRow, result: ReasonDialogResult): Promise<void> {
-    const project = this.project();
+    const project = this.record();
     if (!project) return;
     this.busy.set(true);
     try {

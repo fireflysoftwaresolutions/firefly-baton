@@ -1,64 +1,37 @@
-# BatonUi
+# baton-ui
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.2.0.
+baton-ui is the component library the console and the live board share: the components, the styles and design
+tokens, the brand icons, and the API client generated from baton's contract. It is not published; both apps import
+it from this workspace through the path mappings in `console/tsconfig.json`.
 
-## Code scaffolding
+## What's inside
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+| Path | What it holds |
+| --- | --- |
+| `src/core.ts` (`baton-ui/core`) | What the shell needs at start: the API client, the page header, the sidebar, identity marks, the banner, tooltips and the icon. Keep it small, since the console loads it before any page |
+| `src/public-api.ts` (`baton-ui`) | Every component, from the board and the inbox item to the session picker and the trace outline |
+| `src/lib/api/` | The API types and operations, generated from `contracts/openapi.yaml`; never edit them by hand |
+| `src/lib/icon/` | `bt-icon` and its registry; the console loads the icon table with its pages, and the live board registers it at start |
+| `src/styles/` | The design system: tokens, the system stylesheet, and one stylesheet per screen family |
+| `src/brand/` | The brand assets copied from `brand/` by `npm run sync:brand` |
+| `testing/` | The shared test setup the three projects use |
 
-```bash
-ng generate component component-name
-```
+The design rules live in [DESIGN.md](../../../DESIGN.md), and the console's design in
+[docs/design/console.md](../../../docs/design/console.md).
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+## Work on it
 
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the library, run:
-
-```bash
-ng build baton-ui
-```
-
-This command will compile your project, and the build artifacts will be placed in the `dist/` directory.
-
-### Publishing the Library
-
-Once the project is built, you can publish your library by following these steps:
-
-1. Navigate to the `dist` directory:
-
-   ```bash
-   cd dist/baton-ui
-   ```
-
-2. Run the `npm publish` command to publish your library to the npm registry:
-   ```bash
-   npm publish
-   ```
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
+Run these from `console/`:
 
 ```bash
-ng test
+npx ng test baton-ui --watch=false   # the library's unit tests
+npx ng lint baton-ui
+npm run generate:api                 # after a change to contracts/openapi.yaml
+npm run check:generated              # what CI runs: generated files match the contract and the brand
 ```
 
-## Running end-to-end tests
+A change here reaches both apps, so run their tests too (`npm test` runs all three projects).
 
-For end-to-end (e2e) testing, run:
+## See also
 
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+[The console workspace](../../README.md) · [Contracts](../../../contracts/README.md)

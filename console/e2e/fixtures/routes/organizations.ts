@@ -30,9 +30,13 @@ export function startsPendingSignIn(url: URL): boolean {
   return url.searchParams.get('choose') === 'true' && !url.searchParams.get('organization');
 }
 
+/** The console path the pending sign-in opens once an organization is chosen, kept from the login as the server does. */
+let pendingReturnTo = '/inbox';
+
 /** What the callback sets for a pending sign-in: its cookie, its CSRF cookie, and no console session (D160, D180). */
 export function startPendingSignIn(response: ServerResponse, returnTo: string): void {
-  const back = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/board';
+  const back = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/inbox';
+  pendingReturnTo = back;
   response.writeHead(302, {
     Location: `/choose-organization?return_to=${encodeURIComponent(back)}`,
     'Set-Cookie': ['baton_signin=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=300', `__Host-baton_csrf=${SIGN_IN_CSRF}; Path=/; Secure; SameSite=Lax`, 'baton_session=; Path=/; Max-Age=0'],
@@ -73,7 +77,7 @@ export function chooseOrganization({request, response, path, method, scenario, r
       'Cache-Control': 'no-store',
       'Set-Cookie': ['baton_session=fixture; Path=/; HttpOnly; SameSite=Lax', 'baton_signin=; Path=/; Max-Age=0', `__Host-baton_csrf=${SESSION_CSRF}; Path=/; Secure; SameSite=Lax`],
     });
-    response.end(JSON.stringify({organization: found, return_to: '/board'}));
+    response.end(JSON.stringify({organization: found, return_to: pendingReturnTo}));
     return true;
   }
   return false;

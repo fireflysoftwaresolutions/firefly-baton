@@ -1,11 +1,12 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanWork} from 'baton-ui';
+import {Banner, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanWork, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {pageTitle} from '../../core/page-title';
 import {Projects} from '../../core/projects';
+import {projectLink, workLink} from '../../core/routes';
 import {ConsoleSession} from '../../core/session';
 import {PlanChanges} from './plan-changes';
 import {nobodyCount, planContext} from './plan-model';
@@ -25,7 +26,7 @@ export type PlanTab = 'who' | 'text' | 'changes';
   imports: [Banner, Icon, PageHeader, PlanChanges, PlanSettings, PlanText, RouterLink, Skeleton, WhoDoesWhat],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
-    <header bt-page-header [heading]="heading()" [context]="context()" [busy]="!plan() && !failure()">
+    <header bt-page-header [heading]="heading()" [trail]="trail()" [context]="context()" [busy]="!plan() && !failure()">
       @if (plan(); as plan) {
         @if (mayChangeSettings()) {
           <bt-plan-settings [plan]="plan" [work]="work()" [milestones]="milestones()" (saved)="reload()" />
@@ -139,6 +140,11 @@ export class PlanPage {
     const work = this.work();
     return work ? nobodyCount(work) : 0;
   });
+  /** An object page's trail: the place, then the module (console.md, Screen anatomy). */
+  protected readonly trail = computed<Trail>(() => {
+    const project = this.project();
+    return project ? [{label: project.name, link: projectLink(project.key)}, {label: 'Work', link: workLink(project.key, 'plans')}] : [];
+  });
   protected readonly heading = computed(() => this.plan()?.title ?? (this.failure() ? 'Plan' : 'Loading the plan…'));
   protected readonly context = computed(() => {
     const plan = this.plan();
@@ -148,6 +154,11 @@ export class PlanPage {
   });
 
   constructor() {
+    // The place block follows the plan's project while the plan is open.
+    effect(() => {
+      const project = this.project();
+      if (project) untracked(() => this.projects.follow(project.key));
+    });
     pageTitle(() => this.plan()?.title);
     effect(() => {
       const id = this.id();

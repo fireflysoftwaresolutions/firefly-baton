@@ -3,8 +3,15 @@
  * session and handoff states with the same words, icons and borders (ADR 0018).
  */
 export * from './core';
+// The icon table itself, for a client that registers it at once (the live board); the console loads it with its pages.
+export {ICONS} from './brand/icons';
+// What only pages use, so it stays out of the console's first bundle (see core.ts).
+export * from './brand/states';
+export {Palette, type PaletteEntry} from './lib/palette/palette';
+export {StateChip} from './lib/state-chip/state-chip';
+export {chipFor, trustChip, type ChipState} from './lib/state-chip/state-map';
 export {AttributionLine} from './lib/attribution/attribution';
-export {agentName, agentOnDevice, deviceIcon} from './lib/attribution/agents';
+export {actingWords, agentKey, agentListName, agentName, agentOnDevice, chatAgentName, deviceIcon, isDirectSession, personKey, serviceAccountFor, sessionTitle} from './lib/attribution/agents';
 export {AuthoredTextBlock} from './lib/authored-text/authored-text';
 export {WorkBoard} from './lib/board/board';
 export {
@@ -30,9 +37,16 @@ export {Raci, type RaciRole} from './lib/raci/raci';
 export {ClaimPill} from './lib/claim-pill/claim-pill';
 export {documentName, modeIcon, modeWord, pillMode, resourceWords, type PillMode, type ResourceWords} from './lib/claim-pill/claim-words';
 export {ClaimBar} from './lib/claim-bar/claim-bar';
-export {claimPattern, claimStyle, type ClaimStyle} from './lib/claim-bar/claim-model';
+export {claimIsKey, claimPattern, claimStyle, type ClaimStyle} from './lib/claim-bar/claim-model';
 export {Command} from './lib/command/command';
+export {CopyValue} from './lib/copy-value/copy-value';
 export {ReasonDialog, type ReasonDialogResult} from './lib/dialog/reason-dialog';
+export {PageTabs, type PageTab} from './lib/page-tabs/page-tabs';
+export {GiveDialog, type GivePerson, type GiveSubject, type GiveTeam, type Given} from './lib/give-dialog/give-dialog';
+export {RunView, type RunPlaybook} from './lib/run-view/run-view';
+export {RunViewSkeleton} from './lib/run-view/run-view-skeleton';
+export {resultTitle, statusCounts, type StepAsk} from './lib/run-view/run-view-model';
+export {StepApproval, markSentences, stepOfRun, type EvidenceOption} from './lib/step-approval/step-approval';
 export {Empty} from './lib/empty/empty';
 export {FileTree, type FileTreeNode} from './lib/file-tree/file-tree';
 export {PartTree, type PartNode} from './lib/part-tree/part-tree';
@@ -44,6 +58,20 @@ export {Skeleton} from './lib/skeleton/skeleton';
 export {parseMarkdown, type MdBlock, type MdInline} from './lib/markdown/markdown-ast';
 export {isKnownProblem, problemDetails, problemSentence, problemSlug, type ProblemContext} from './lib/problem/problems';
 export {SessionLine, doneLine} from './lib/session-line/session-line';
+export {SessionPick} from './lib/session-pick/session-pick';
+export {canReceive, chatName, defaultDestinations, isCodingSession, isGitPath, sessionBound, sessionName, type ClaimDestination} from './lib/session-pick/claim-destinations';
+export {
+  acceptOutcome,
+  acceptToast,
+  claimList,
+  claimTargets,
+  declineLines,
+  otherNoun,
+  waitersBehind,
+  type AcceptFacts,
+  type ChatEnds,
+  type ClaimTarget,
+} from './lib/session-pick/claim-targets';
 export {Sheet, SHEET_BESIDE_QUERY} from './lib/sheet/sheet';
 export {Time} from './lib/time/time';
 export {TraceOutline} from './lib/trace-outline/trace-outline';

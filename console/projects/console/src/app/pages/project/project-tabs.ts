@@ -1,63 +1,44 @@
-import {ChangeDetectionStrategy, Component, Directive, computed, effect, inject, input, untracked} from '@angular/core';
-import {RouterLink} from '@angular/router';
-import {Clock, READER_TIME_ZONE} from 'baton-ui';
+import {Directive, computed, inject, input} from '@angular/core';
+import {Clock, READER_TIME_ZONE, type Trail} from 'baton-ui';
 import {Projects} from '../../core/projects';
+import {projectLink} from '../../core/routes';
 import {ConsoleSession} from '../../core/session';
 
-export type ProjectTab = 'overview' | 'milestones' | 'members' | 'sources' | 'settings';
-
-const TABS: readonly {readonly tab: ProjectTab; readonly label: string; readonly path: string | null}[] = [
-  {tab: 'overview', label: 'Overview', path: null},
-  {tab: 'milestones', label: 'Milestones', path: 'milestones'},
-  {tab: 'members', label: 'Members', path: 'members'},
-  {tab: 'sources', label: 'Sources', path: 'sources'},
-  {tab: 'settings', label: 'Settings', path: 'settings'},
-];
-
-/** The page tabs of a project (DESIGN.md, Navigation): Overview, Milestones, Members, Sources and Settings. */
-@Component({
-  selector: 'bt-project-tabs',
-  imports: [RouterLink],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <nav class="tabs" aria-label="Project">
-      @for (one of tabs; track one.tab) {
-        <a [routerLink]="one.path ? [...base(), one.path] : base()" [attr.aria-current]="one.tab === current() ? 'page' : null">{{ one.label }}</a>
-      }
-    </nav>
-  `,
-})
-export class ProjectTabs {
-  readonly base = input.required<readonly string[]>();
-  readonly current = input.required<ProjectTab>();
-  protected readonly tabs = TABS;
+/** The header's line for a project address that cannot be used, or null when it can. */
+export function unavailableLine(unavailable: 'missing' | 'failed' | null, key: string): string | null {
+  if (unavailable === 'missing') return `No project ${key} that you can see`;
+  return unavailable === 'failed' ? 'baton could not load your projects' : null;
 }
 
 /** What every project page knows: the project from its key in the address, the reader's role in it, and the time. */
 @Directive()
 export abstract class ProjectPageBase {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
+  readonly org = input.required<string>();
+  readonly project = input.required<string>();
   protected readonly projects = inject(Projects);
   protected readonly session = inject(ConsoleSession);
   protected readonly clock = inject(Clock);
   protected readonly zone = inject(READER_TIME_ZONE);
 
-  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
-  protected readonly project = computed(() => this.projects.byKey(this.key()) ?? null);
-  protected readonly name = computed(() => this.project()?.name ?? this.key());
-  protected readonly base = computed(() => ['/p', this.owner(), this.repo()]);
-  protected readonly missing = computed(() => this.projects.loaded() && !this.project());
+  protected readonly key = computed(() => `${this.org()}/${this.project()}`);
+  protected readonly record = computed(() => this.projects.byKey(this.key()) ?? null);
+  /** The project's name in sentences; "this project" while the list loads, never its address word. */
+  protected readonly name = computed(() => this.record()?.name ?? this.projects.knownName(this.key()) ?? 'this project');
+  /** The project's Overview, and the trail every page of the project starts with. */
+  protected readonly base = computed(() => projectLink(this.key()));
+  protected readonly trail = computed<Trail>(() => [this.projects.trailStep(this.key())]);
+  protected readonly link = (...rest: string[]) => projectLink(this.key(), ...rest);
+  protected readonly missing = computed(() => this.projects.loaded() && !this.record());
+  /** An address naming no project the reader can see, or a project list that did not load: the page reads nothing. */
+  protected readonly unavailable = computed(() => {
+    const kind = this.projects.scopeOf(this.key()).kind;
+    return kind === 'missing' || kind === 'failed' ? kind : null;
+  });
+  /** The header's line for such an address. */
+  protected readonly unavailableContext = computed(() => unavailableLine(this.unavailable(), this.key()));
   /** Maintainers and admins change a project's milestones, members, sources and settings (R58.2). */
-  protected readonly maintainer = computed(() => this.project()?.your_role === 'maintainer' || this.session.isAdmin());
-  protected readonly archived = computed(() => this.project()?.status === 'archived');
+  protected readonly maintainer = computed(() => this.record()?.your_role === 'maintainer' || this.session.isAdmin());
+  protected readonly archived = computed(() => this.record()?.status === 'archived');
   /** Due dates fall due in the project's time zone (R58.7). */
-  protected readonly projectZone = computed(() => this.project()?.time_zone ?? 'Europe/Madrid');
-
-  constructor() {
-    effect(() => {
-      const key = this.key();
-      untracked(() => this.projects.follow(key));
-    });
-  }
+  protected readonly projectZone = computed(() => this.record()?.time_zone ?? 'Europe/Madrid');
 }

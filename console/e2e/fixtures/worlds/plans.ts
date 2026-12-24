@@ -119,7 +119,8 @@ export function buildPlansWorld(): PlansWorld {
       approved_at: '2026-12-19T11:00:00Z',
       owner: ref('lea'),
       owner_active: true,
-      settings: {open_to_take: false, default_accountable: null, milestone: {id: 'mst_pricing', name: 'Pricing proposal', due_date: '2027-01-15', state: 'open'}, version: 2},
+      // Lea answers for the launch plan's work unless an item names its own accountable (Raj's fee caps).
+      settings: {open_to_take: false, default_accountable: ref('lea'), milestone: {id: 'mst_pricing', name: 'Pricing proposal', due_date: '2027-01-15', state: 'open'}, version: 2},
       body: text('lea', launchBody),
       updated_at: at(-62),
     }),

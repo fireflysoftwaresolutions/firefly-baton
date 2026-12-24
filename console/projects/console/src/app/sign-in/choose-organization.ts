@@ -5,7 +5,7 @@ import {firstValueFrom, map} from 'rxjs';
 import {Banner, Icon, Rows, TeamMark} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../core/api';
 import {problemSlug} from 'baton-ui';
-import {ConsoleSession, safeReturnPath} from '../core/session';
+import {ConsoleSession, LEAVE_CONSOLE, safeReturnPath} from '../core/session';
 import {SIGN_IN_CSRF} from './sign-in-csrf';
 
 interface Organization {
@@ -14,6 +14,9 @@ interface Organization {
 }
 
 type Trouble = {kind: 'refused'; name: string} | {kind: 'expired'} | {kind: 'restart'} | {kind: 'error'} | null;
+
+/** Where a broker sign-in (an agent's connector asking for the person) goes on after the choice: a server path. */
+const BROKER_AUTHORIZE = '/auth/broker/authorize';
 
 /**
  * Choose an organization (console.md, D160): after one sign-in at the identity provider, a person who belongs to
@@ -95,6 +98,7 @@ export class ChooseOrganization {
   private readonly router = inject(Router);
   private readonly session = inject(ConsoleSession);
   private readonly csrf = inject(SIGN_IN_CSRF);
+  private readonly leave = inject(LEAVE_CONSOLE);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((params) => params)));
 
   protected readonly organizations = signal<readonly Organization[]>([]);
@@ -149,6 +153,11 @@ export class ChooseOrganization {
         this.api.post('/auth/organizations/{slug}:choose', {path: {slug: organization.slug}, idempotencyKey: newIdempotencyKey(), headers: token ? {'X-Baton-CSRF': token} : {}}),
       );
       await this.session.load();
+      // A broker sign-in finishes on the server: the router cannot serve that path, so the page loads it.
+      if (answer.return_to === BROKER_AUTHORIZE) {
+        this.leave(answer.return_to);
+        return;
+      }
       await this.router.navigateByUrl(safeReturnPath(answer.return_to));
     } catch (error) {
       const failure = toApiError(error);

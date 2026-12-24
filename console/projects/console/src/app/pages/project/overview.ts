@@ -1,12 +1,13 @@
 import {Component, DestroyRef, computed, effect, inject, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Icon, Meter, PageHeader, Rows, Skeleton, Time, type Board, type Note, type ProjectOverview, type SourceBinding} from 'baton-ui';
+import {Banner, Meter, PageHeader, Skeleton, StateChip, chipFor, listOf, type Board, type Note, type ProjectOverview, type SourceBinding, type Trail, type WhoReport} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
-import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {ProjectPageBase} from './project-tabs';
+import {acrossRows, liveRows, type AcrossRow} from '../live/live-model';
 import {hasNote, noteSections} from './project-model';
-import {atRisk, dueWords, sourceKindWords, zoneWord} from './tabs-model';
+import {atRisk, dateWords, dueWords, sourceKindWords, zoneWord} from './tabs-model';
 
 const RETRY_MS = 10_000;
 const KIND_ICON: Record<string, string> = {documents: 'library-big', corpus: 'book-marked', dataset: 'database', folder: 'folder-sync', git: 'folder-git-2', uri: 'link'};
@@ -16,25 +17,19 @@ interface Loaded {
   readonly note: Note | null;
   readonly bindings: readonly SourceBinding[];
   readonly board: Board | null;
-}
-
-interface WhoRow {
-  readonly key: string;
-  readonly name: string;
-  readonly agent: string | null;
-  readonly now: string;
-  readonly warn: 'blocked' | 'away' | null;
-  readonly open: string;
+  /** Who works now, for Right now; null when it could not load. */
+  readonly who: WhoReport | null;
 }
 
 /**
- * A project's overview (console.md, Project pages): what it is, where its work lives and where it stands. On the
- * grid: its milestones with meters, who works on what in name order, and the handoff note as a document; beside
- * them what puts it at risk and where the work lives. No primary action.
+ * A project's Overview (console.md, Overview; D244): what the project is and where it stands, as its front page with
+ * no tabs. The identity line says who owns it; three answers lead into the modules that own them (Where it stands
+ * and In the way into Work, Right now into Live), then the handoff note. It lists no people and no work, and has
+ * no primary action of its own.
  */
 @Component({
   selector: 'bt-project-overview',
-  imports: [AgentMark, Avatar, Banner, Icon, Meter, PageHeader, ProjectTabs, RouterLink, Rows, Skeleton, Time],
+  imports: [Banner, Meter, PageHeader, RouterLink, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   templateUrl: './overview.html',
 })
@@ -47,14 +42,55 @@ export class ProjectOverviewPage extends ProjectPageBase {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly denied = computed(() => this.failure()?.status === 403);
+  /** The Overview's trail is its scope, with no ancestor page (console.md, Screen anatomy). */
+  protected readonly scopeTrail: Trail = [{label: 'Project overview'}];
   protected readonly context = computed(() => {
-    const project = this.project();
     if (this.missing()) return `No project ${this.key()} that you can see`;
     if (this.denied()) return `${this.name()} is visible to its team only`;
-    if (!project) return 'Loading the overview…';
-    if (project.archived) return `Archived on ${new Date(project.archived.at).toLocaleDateString('en-US', {month: 'short', day: 'numeric'})} by ${project.archived.by.member?.display_name ?? 'someone'}; read-only`;
-    const status = project.status === 'active' ? 'active' : project.status;
-    return `The ${project.team.name} team’s project, ${status}, due dates in ${zoneWord(this.projectZone())} time`;
+    return 'Loading the overview…';
+  });
+  protected readonly chip = computed(() => {
+    const project = this.record();
+    return project ? chipFor('project', project.status) : null;
+  });
+  /** "Owned by the Payments team · Maintained by Lea Park · Due dates in Madrid time": the team owns a project. */
+  protected readonly identity = computed(() => {
+    const project = this.record();
+    if (!project || this.denied()) return null;
+    const team = /team$/i.test(project.team.name) ? project.team.name : `${project.team.name} team`;
+    const leads = (project.team_leads ?? []).map((lead) => lead.display_name);
+    return [`Owned by the ${team}`, leads.length ? `Maintained by ${listOf(leads)}` : null, `Due dates in ${zoneWord(this.projectZone())} time`].filter(Boolean).join(' · ');
+  });
+  /** Where it stands: the next open milestone, its meter and what is overdue in it. */
+  protected readonly stands = computed(() => {
+    const loaded = this.loaded();
+    const open = (loaded?.report.milestones ?? []).filter((one) => one.state === 'open').sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'));
+    const milestone = open[0] ?? null;
+    if (!milestone) return {milestone: null, meta: 'No open milestone', overdue: null};
+    const cards = (loaded?.board?.lanes ?? []).flatMap((lane) => lane.cells.flatMap((cell) => cell.cards));
+    const late = cards.find((card) => card.overdue && card.milestone?.id === milestone.id);
+    const overdue = milestone.overdue_items ? `${milestone.overdue_items} overdue${late ? `: ${late.title}` : ''}` : null;
+    return {milestone, meta: `Next milestone: ${milestone.name}${milestone.due_date ? `, ${dateWords(milestone.due_date)}` : ''}`, overdue};
+  });
+  /** Right now: who works here, as Live counts them, and the first wait. */
+  protected readonly rightNow = computed<AcrossRow | null>(() => {
+    const loaded = this.loaded();
+    const project = this.record();
+    if (!loaded?.who || !project) return null;
+    return acrossRows([project], liveRows(loaded.who), this.session.me()?.member.id ?? null)[0] ?? null;
+  });
+  /** In the way opens Work filtered to it. */
+  protected readonly inTheWay = computed(() => {
+    const risks = this.risks();
+    if (risks.some((risk) => /blocked|waits/i.test(risk.rest))) return {blocked: 'true'};
+    if (risks.some((risk) => /overdue/i.test(risk.rest))) return {overdue: 'true'};
+    return null;
+  });
+  protected readonly noteMeta = computed(() => {
+    const sections = this.sections();
+    if (!sections.length) return 'No note yet';
+    const latest = [...sections].sort((a, b) => b.section!.updated_at.localeCompare(a.section!.updated_at))[0];
+    return `What the next person needs to know; ${this.author(latest)}, ${this.when(latest.section!.updated_at)}`;
   });
   /** A project with no note and no source starts by saying where its work lives. */
   protected readonly isNew = computed(() => {
@@ -66,57 +102,19 @@ export class ProjectOverviewPage extends ProjectPageBase {
     const board = this.loaded()?.board;
     return board ? atRisk(board) : [];
   });
-  protected readonly who = computed<WhoRow[]>(() => {
-    const loaded = this.loaded();
-    if (!loaded) return [];
-    const cards = (loaded.board?.lanes ?? []).flatMap((lane) => lane.cells.flatMap((cell) => cell.cards.map((card) => ({card}))));
-    const rows: WhoRow[] = [];
-    const nobody = cards.filter(({card}) => !card.responsible && card.state !== 'done' && card.state !== 'canceled');
-    const steps = loaded.report.unassigned_steps;
-    if (nobody.length || steps) {
-      const titles = nobody.slice(0, 1).map(({card}) => card.title);
-      const rest = [titles.join(''), steps ? `${steps} ${steps === 1 ? 'step' : 'steps'} of runs` : ''].filter(Boolean);
-      rows.push({key: 'nobody', name: 'Nobody yet', agent: null, now: rest.join(', and '), warn: null, open: [nobody.length ? `${nobody.length} ${nobody.length === 1 ? 'item' : 'items'}` : '', steps ? `${steps} ${steps === 1 ? 'step' : 'steps'}` : ''].filter(Boolean).join(', ')});
-    }
-    for (const person of loaded.report.open_by_person) {
-      const own = cards.filter(({card}) => card.responsible?.member?.id === person.person.id && card.responsible?.kind !== 'team');
-      const away = own.find(({card}) => card.responsible?.away_until)?.card.responsible?.away_until ?? null;
-      const blocked = own.find(({card}) => card.state === 'blocked')?.card;
-      const doing = own.find(({card}) => card.state === 'in_progress')?.card ?? own.find(({card}) => card.state === 'in_review')?.card ?? own[0]?.card;
-      const steps = doing?.steps ? `, step ${doing.steps.done + 1} of ${doing.steps.counted}` : '';
-      let now = doing ? `${doing.title}${steps}` : 'Nothing in progress';
-      let warn: WhoRow['warn'] = null;
-      if (away) {
-        now = `Away until ${new Date(`${away}T12:00:00Z`).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'})}`;
-        warn = 'away';
-      } else if (blocked && blocked === doing) {
-        now = `${blocked.title}, blocked`;
-        warn = 'blocked';
-      }
-      rows.push({
-        key: person.person.id,
-        name: person.person.display_name,
-        agent: person.agents[0]?.agent.label ?? null,
-        now,
-        warn,
-        open: `${person.items} ${person.items === 1 ? 'item' : 'items'}`,
-      });
-    }
-    return rows;
-  });
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
 
   constructor() {
     super();
     effect(() => {
-      const project = this.project();
+      const project = this.record();
       if (project) untracked(() => void this.load(project.id));
     });
     const subscription = this.live
       .on('note.', 'status.', 'item.', 'claim.', 'project.', 'milestone.')
       .pipe(debounceTime(400))
       .subscribe(() => {
-        const project = this.project();
+        const project = this.record();
         if (project) void this.load(project.id, true);
       });
     inject(DestroyRef).onDestroy(() => {
@@ -126,7 +124,7 @@ export class ProjectOverviewPage extends ProjectPageBase {
   }
 
   protected retry(): void {
-    const project = this.project();
+    const project = this.record();
     if (project) void this.load(project.id);
   }
 
@@ -135,7 +133,7 @@ export class ProjectOverviewPage extends ProjectPageBase {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (!quiet) this.failure.set(null);
     try {
-      const [report, note, bindings, board] = await Promise.all([
+      const [report, note, bindings, board, who] = await Promise.all([
         firstValueFrom(this.api.get('/v1/reports/project-overview', {query: {project: projectId}})),
         firstValueFrom(this.api.get('/v1/projects/{projectId}/note', {path: {projectId}})).catch((error: unknown) => {
           if (toApiError(error).status === 404) return null;
@@ -143,9 +141,10 @@ export class ProjectOverviewPage extends ProjectPageBase {
         }),
         firstValueFrom(this.api.get('/v1/projects/{projectId}/sources', {path: {projectId}})).catch(() => [] as SourceBinding[]),
         firstValueFrom(this.api.get('/v1/board', {query: {project: projectId, by: 'person'}})).catch(() => null),
+        firstValueFrom(this.api.get('/v1/reports/who', {query: {project: projectId}})).catch(() => null),
       ]);
       if (generation !== this.generation) return;
-      this.loaded.set({report, note: note as Note | null, bindings, board});
+      this.loaded.set({report, note: note as Note | null, bindings, board, who: who as WhoReport | null});
       this.failure.set(null);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -153,6 +152,14 @@ export class ProjectOverviewPage extends ProjectPageBase {
       this.failure.set(failure);
       if (failure.status !== 403 && failure.status !== 404) this.retryTimer = setTimeout(() => this.retry(), RETRY_MS);
     }
+  }
+
+  /** "Dec 21 08:40" in the reader's time zone. */
+  protected when(at: string): string {
+    const date = new Date(at);
+    const day = date.toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: this.zone});
+    const time = date.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: this.zone});
+    return `${day} ${time}`;
   }
 
   protected archivedOn(at: string): string {

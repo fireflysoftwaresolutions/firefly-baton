@@ -9,22 +9,38 @@ test.describe('Inbox', () => {
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Lea Park'})).toBeVisible();
     const carries = detail.locator('.carries');
-    await expect(carries).toContainText('Market sizing/Europe in EU fee study.docx');
-    await expect(carries).toContainText('question:eu-fees-de');
+    await expect(carries).toContainText('EU fee study.docx › Market sizing/Europe');
+    await expect(carries).toContainText('Question: eu-fees-de');
     const pick = detail.getByRole('group', {name: 'Give the claims to'});
     await expect(pick.getByRole('radio', {name: /Claude Cowork/})).toBeChecked();
-    await expect(detail.locator('.outcome')).toContainText('Market sizing/Europe in EU fee study.docx and question:eu-fees-de');
+    await expect(detail.locator('.outcome')).toContainText('EU fee study.docx › Market sizing/Europe and Question: eu-fees-de');
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
-    await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('Market sizing/Europe in EU fee study.docx');
+    await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');
   });
 
-  test('lists what waits, newest first, then what is for information', async ({page, world, consoleErrors}) => {
+  test('lists what waits, the lessons to confirm among it (D69), then what is for information', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
-    await expect(page.locator('.answer')).toHaveText(/^9 things wait for you; .+ ends first, at 12:00$/);
+    await expect(page).toHaveTitle('Inbox · baton');
+    await expect(page.locator('.page-head .trail')).toHaveText('You');
+    await expect(page.locator('.answer')).toHaveText(/^12 things wait for you; .+ ends first, at 12:00$/);
     await expect(page.locator('.card.list h2')).toHaveText(['Waiting for you', 'For your information']);
-    const waiting = page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link');
-    await expect(waiting).toHaveCount(9);
+    const region = page.getByRole('region', {name: 'Waiting for you'});
+    const waiting = region.locator('a.row-link');
+    await expect(waiting).toHaveCount(12);
+    // An admin is asked to merge the devkit import's placeholder; its detail opens its row in People, with no Done.
+    await expect(region.locator('bt-inbox-item').filter({has: page.locator('a[href="/inbox/inb_placeholder"]')})).toContainText('Placeholder to merge');
+    // Each row names its project after who sent it; a deadline shows once, on that line (D470).
+    const line = (href: string) => region.locator('bt-inbox-item').filter({has: page.locator(`a[href="${href}"]`)}).locator('.cell.quiet');
+    await expect(line('/inbox/inb_decision')).toHaveText('Ben Okafor, Decision · Payments · due 17:00');
+    await expect(line('/inbox/inb_eu_decision')).toHaveText('Ana Ruiz, Decision · EU fee launch');
+    await expect(region.getByRole('link', {name: /round JPY refunds up or down\?$/})).toBeVisible();
+    // Lessons to confirm are an ask for those who may confirm them, saying who wrote them (D69).
+    await expect(region.getByRole('link', {name: 'Lessons to confirm: Confirm 2,403 agent lessons for Payments'})).toBeVisible();
+    await expect(line('/inbox/inb_lessons')).toHaveText('From 3 agents and the import · Payments');
+    await expect(line('/inbox/inb_eu_lessons')).toHaveText('From Ana’s, Ben’s and your agents · EU fee launch');
+    // One name for a request to take work, and each link says its kind once.
+    await expect(page.getByRole('link', {name: 'Ana asks to take Source review for FR fees'})).toBeVisible();
     await expect(waiting.first()).toHaveAttribute('href', '/inbox/inb_eu_request');
     await expectAccessible(page);
     expect(consoleErrors).toEqual([]);
@@ -45,8 +61,9 @@ test.describe('Inbox', () => {
     await expect(pick).toContainText('A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.');
     await expect(detail.locator('.outcome')).toContainText('When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens');
     await expect(detail.locator('.outcome')).toContainText('Ben Okafor keeps waiting for src/api/users.py, now behind you.');
-    await pick.getByRole('radio', {name: /Claude \(connector\)/}).check();
-    await expect(detail.locator('.outcome')).toContainText('When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it.');
+    // Lea's chat agent keeps its own name, Claude Cowork, in claude.ai too (AC-434).
+    await pick.getByRole('radio', {name: /Claude Cowork/}).check();
+    await expect(detail.locator('.outcome')).toContainText('When you accept, your claude.ai chat holds src/api/** and docs/refunds.md while you use it.');
     await pick.getByRole('radio', {name: /Claude Code on lea-mbp/}).check();
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
@@ -78,6 +95,8 @@ test.describe('Inbox', () => {
     const options = detail.getByRole('group', {name: 'Round JPY refunds up or down?'});
     await expect(options.getByRole('radio', {name: /Round half to even/})).toBeChecked();
     await expect(options).toContainText('Recommended');
+    // Each option says who wrote it (R6.3).
+    await expect(options.locator('.option-by')).toHaveText(['Written by Ben Okafor', 'Written by Ben Okafor']);
     await options.getByRole('radio', {name: /Round half up/}).check();
     await detail.getByRole('button', {name: 'Decide'}).click();
     await expect(page.locator('bt-toasts').getByRole('status')).toHaveText('Decided: A.');
@@ -85,11 +104,10 @@ test.describe('Inbox', () => {
     await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeFocused();
   });
 
-  test('answers a request to take work from the board’s Needs you, then opens the next ask', async ({page, world, consoleErrors}) => {
+  test('answers a request to take work from its row, then opens the next ask', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
-    const card = page.getByRole('region', {name: 'Needs you'}).locator('article').filter({hasText: 'Ana asks to take Source review for FR fees'});
-    await card.getByRole('link', {name: 'Answer'}).click();
+    await signIn(page, '/inbox');
+    await page.getByRole('region', {name: 'Waiting for you'}).getByRole('link', {name: 'Ana asks to take Source review for FR fees'}).click();
     await expect(page).toHaveURL(/\/inbox\/inb_eu_take$/);
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Ana Ruiz asks to take Source review for FR fees'})).toBeVisible();
@@ -100,7 +118,8 @@ test.describe('Inbox', () => {
     await dialog.getByLabel('Why are you declining? Ana sees this.').fill('Raj starts the FR review on Monday.');
     await dialog.getByRole('button', {name: 'Decline the request'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Declined.'})).toHaveText('Declined. Ana Ruiz sees your reason in the inbox.');
-    await expect(page).toHaveURL(/\/inbox\/inb_eu_decision$/);
+    // The next item of Waiting for you in the server's order: the lessons request, which waits like any ask.
+    await expect(page).toHaveURL(/\/inbox\/inb_lessons$/);
     await expect(detail.locator('#detail-title')).toBeFocused();
     await expect(page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link[href="/inbox/inb_eu_take"]')).toHaveCount(0);
     expect(consoleErrors).toEqual([]);

@@ -1,6 +1,6 @@
 import {HttpClient, HttpContext, HttpErrorResponse, HttpHeaders, HttpParams, HttpResourceRef, HttpResponse, httpResource} from '@angular/common/http';
 import {Injectable, Signal, inject} from '@angular/core';
-import {Observable, catchError, map, throwError} from 'rxjs';
+import {Observable, catchError, firstValueFrom, map, throwError} from 'rxjs';
 import type {Problem, paths} from 'baton-ui/core';
 
 // A typed client over HttpClient, built only from the generated contract types: every path, parameter, body and
@@ -102,6 +102,18 @@ function query(params: Record<string, unknown> | undefined): HttpParams {
 }
 
 /** A fresh idempotency key for one action the reader takes. */
+/** Every item of a paged list: reads the first page, then each next_cursor until there is none. */
+export async function everyPage<T>(read: (cursor: string | undefined) => Observable<{readonly items: readonly T[]; readonly next_cursor?: string | null}>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await firstValueFrom(read(cursor));
+    items.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return items;
+}
+
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
 }

@@ -4,13 +4,12 @@
     <button type="button" class="iconbtn menu-btn" aria-label="Open the menu" aria-controls="bt-drawer" [attr.aria-expanded]="drawerOpen()" (click)="openDrawer()">
       <bt-icon name="menu" [size]="20" />
     </button>
-    <a class="lockup" routerLink="/board" [queryParams]="pastLink()" aria-label="firefly baton, go to the board">
+    <a class="lockup" routerLink="/inbox" aria-label="firefly baton, go to your inbox">
       <img class="light" src="/brand/logos/firefly-baton-compact-color.svg" alt="" width="160" height="28" />
       <img class="dark" src="/brand/logos/firefly-baton-compact-reversed.svg" alt="" width="160" height="28" />
       <img class="sym light" src="/brand/logos/baton-symbol-color.svg" alt="" width="24" height="24" />
       <img class="sym dark" src="/brand/logos/baton-symbol-reversed.svg" alt="" width="24" height="24" />
     </a>
-    <bt-project-switcher />
     <button type="button" class="find" aria-keyshortcuts="Control+K Meta+K /" (click)="openPalette()">
       <bt-icon name="search" />
       <span>Search or jump to</span>
@@ -35,11 +34,16 @@
       <button type="button" class="btn" (click)="backToNow()">Back to now</button>
     </section>
   }
-  <nav bt-sidebar aria-label="Main" [groups]="nav.groups()" [(rail)]="rail"></nav>
+  <nav bt-sidebar aria-label="Main" [reader]="nav.reader()" [mine]="nav.mine()" [place]="nav.place()" [foot]="nav.foot()" [(rail)]="rail"><bt-place-switcher place-switch [rail]="rail()" /></nav>
   <main id="main" tabindex="-1">
     @if (live.state() === 'offline') {
       <bt-banner tone="warning" icon="wifi-off" heading="You are offline.">
         The page shows what baton knew at {{ lastHeard() ?? 'your last visit' }} and updates when you are back.
+      </bt-banner>
+    }
+    @if (breakGlass(); as glass) {
+      <bt-banner tone="info" icon="shield-check" heading="You signed in as a break-glass admin">
+        This session ends at {{ glass.ends }} and reaches only sign-in, people and what you can read. Every {{ glass.organization }} admin was told.
       </bt-banner>
     }
     @if (readOnly.active()) {
@@ -56,7 +60,7 @@
     <h2>Menu</h2>
     <button type="button" class="iconbtn" aria-label="Close the menu" autofocus (click)="drawer.close()"><bt-icon name="x" [size]="20" /></button>
   </div>
-  <nav bt-sidebar aria-label="Main" [groups]="nav.groups()" [collapsible]="false"></nav>
+  <nav bt-sidebar aria-label="Main" [reader]="nav.reader()" [mine]="nav.mine()" [place]="nav.place()" [foot]="nav.foot()" [collapsible]="false"><bt-place-switcher place-switch /></nav>
 </dialog>
 
 @defer (on idle) {

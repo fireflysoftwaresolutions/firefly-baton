@@ -14,17 +14,66 @@
 .units .n{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--radius-xs);background:var(--sunken);font:var(--type-label);color:var(--muted)}
 .aside-stack{display:grid;gap:var(--space-6);align-content:start}
 .load-list{--cols:minmax(0,1fr) auto}
-.raci-list{display:grid;gap:var(--space-2)}
-.raci-row{display:grid;grid-template-columns:8.5rem minmax(0,1fr) auto;align-items:center;gap:var(--space-3);min-height:var(--layout-row-default)}
+/* A unit's four roles share one grid at every width: the chip, the holder cut to one line, the action sized to its
+   words at the end; subgrid lines the four rows up (an explicit template before it, for a browser without it). */
+.raci-list{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;column-gap:var(--space-3);row-gap:var(--space-2)}
+.raci-row{display:grid;grid-column:1/-1;grid-template-columns:max-content minmax(0,1fr) auto;grid-template-columns:subgrid;align-items:center;min-height:var(--layout-row-default)}
+.raci-row > .who{min-width:0}
+.raci-row > .who > .trunc{display:block}
+/* An empty role reads Nobody the same way in every row: muted ink, regular weight (DESIGN.md). */
+.raci-row > .who > .name.muted{font:var(--type-body);color:var(--muted)}
+.raci-row > :last-child{justify-self:end}
 .preview{--cols:minmax(0,1.3fr) minmax(0,0.8fr) minmax(0,1.3fr) minmax(0,1.4fr);--cols-phone:minmax(0,1fr)}
 .history{--cols:minmax(0,1.4fr) minmax(0,1fr) 5rem}
-@media (max-width:759px){.raci-row{grid-template-columns:minmax(0,1fr) auto}.raci-row .raci{grid-column:1/-1;justify-self:start}}
-.plans{--cols:minmax(0,1.6fr) 8rem minmax(0,1fr) minmax(0,1fr) 5rem;--cols-phone:minmax(0,1fr) auto}
-.units{--cols:minmax(0,1.6fr) 8rem minmax(0,1.8fr) minmax(0,0.7fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+/* Changed takes its content's width, at least 6.5rem, so a time from another day keeps its month: "Dec 19, 16:00". */
+.plans{--cols:minmax(0,1.6fr) 8rem minmax(0,1fr) minmax(0,1fr) minmax(6.5rem,max-content);--cols-phone:minmax(0,1fr) auto}
+/* The work's names get the most room; Responsible keeps a person with their agent on one line ("Lea Park · Claude
+   Cowork"); the state chips fit 6.5rem; Accountable keeps its caption whole. Each row is its own grid, so every track
+   but the fr ones is fixed: the columns line up from row to row. */
+.units{--cols:minmax(0,1fr) 6.5rem minmax(0,1.06fr) 5.5rem var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+/* Nobody, Ana asks to take and Answer in your inbox share one column: past its width the link wraps to its own line
+   instead of being clipped under the row's link, so it stays whole and takes its own click. The values wrap as one
+   group, so on a phone they keep to the right of the column's caption. */
+.units .cell[data-label="Responsible"] > .values{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+/* Who holds it and its Give to… stay on one line: the mark and the button keep their size, the name is cut and shown
+   whole in its tip on hover and focus; Ask to take it, Hand back… and Answer in your inbox take the next line. */
+.units .holder{display:flex;flex:1 0 100%;flex-wrap:nowrap;align-items:center;gap:var(--space-2);min-width:0}
+.units .holder > :not(.trunc){flex:none}
+.units .holder > .trunc{flex:0 1 auto;min-width:0}
 /* Between Needs you and the work, the space between regions (DESIGN.md, Spacing). */
 .region + .plan-grid{margin-top:var(--space-8)}
-/* On a phone the More button sits on the first line beside the state, always shown: touch has no hover. */
-@media (max-width:759px){.units .row-item > .cell.end{grid-row:1;grid-column:3}.units .reveal{opacity:1}}
+/* While a unit's sheet is open the work takes the people card's room; the card comes back when the sheet closes. */
+.plan-grid.sheet-open > .aside-stack{display:none}
+.plan-grid.sheet-open > .units{grid-column:1/-1}
+/* The work card is its own size container: narrower than 40rem (on a phone, or beside a sheet), its rows take the
+   phone layout, the title on the first line with the state and More, Responsible and Accountable under it. */
+.units{container:units / inline-size}
+/* A text action of Responsible (Ask to take it, Take it, Hand back…, Answer in your inbox) starts at the column's edge,
+   with the avatars and the chips: no inline padding; its touch area reaches 4 px past it (past its 1 px border). */
+.units .cell[data-label="Responsible"] .values > .btn.quiet:not(.icon){padding-inline:0}
+.units .cell[data-label="Responsible"] .values > .btn.quiet:not(.icon)::after{content:"";position:absolute;inset:calc(-1px - var(--space-1))}
+@container units (inline-size < 40rem){
+  .units .row-head{display:none}
+  .units .row-item{grid-template-columns:var(--cols-phone);row-gap:var(--space-1);align-items:start}
+  .units .row-item > .cell:nth-child(n+3){grid-column:1/-1}
+  .units .row-item > .cell[data-label]::before{content:attr(data-label);flex:none;align-self:flex-start;display:flex;align-items:center;min-block-size:var(--layout-target-min);min-width:6rem;font:var(--type-caption);color:var(--muted)}
+  /* Every line of Responsible's values is 24 px, so its caption, on the first line, lines up with what it names: Give
+     to…, Ask to take it, Take it, Hand back… and Answer in your inbox keep a 24 px box, and their touch area reaches
+     4 px past it (past its 1 px border), to the middle of the 8 px gap between lines, so two lines' targets never
+     overlap. */
+  .units .cell[data-label="Responsible"] :is(.values, .holder) > .btn{min-block-size:var(--layout-target-min);block-size:var(--layout-target-min)}
+  .units .cell[data-label="Responsible"] .holder > .btn.icon{inline-size:var(--layout-target-min)}
+  .units .cell[data-label="Responsible"] :is(.values, .holder) > .btn::after{content:"";position:absolute;inset:calc(-1px - var(--space-1))}
+  .units .row-item > .cell:nth-child(2)[data-label]::before{content:none}
+  /* The More button sits on the first line beside the state, always shown: touch and a narrow card have no hover. */
+  .units .row-item > .cell.end{grid-row:1;grid-column:3;justify-content:flex-start}
+  .units .reveal{opacity:1}
+  /* A work or step name takes two lines, cut only after the second; the state and More center on its first line. */
+  .units .row-item > .cell:first-child{align-items:flex-start;min-height:var(--layout-target-touch);padding-top:calc((var(--layout-target-touch) - 1lh) / 2)}
+  .units .row-item > .cell:first-child > .row-link{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal}
+  .units .row-item > .cell:first-child > .row-link > .trunc{white-space:normal}
+  .units .row-item > .cell:nth-child(2){min-height:var(--layout-target-touch)}
+}
 
 .menu-note{max-width:18rem;padding:var(--space-2) var(--space-3);font:var(--type-caption);color:var(--muted)}
 .raci-note{margin-top:var(--space-3)}

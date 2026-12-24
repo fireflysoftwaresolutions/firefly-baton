@@ -110,6 +110,10 @@ describe('add work item model', () => {
       'Answer a question from sources, with findings that cite them. Done when every finding has at least one citation, and every citation passed a fact check. It needs a fact check of each finding.',
     );
     expect(kindHint(TYPES[1], null)).toBe('A task work item.');
+    // The type's own done-when, which a new item starts with, wins over the template document's.
+    expect(kindHint({...research, done_when: ['Each section has its sources to use', 'A reviewer approved it']}, words)).toBe(
+      'Answer a question from sources, with findings that cite them. Done when each section has its sources to use; a reviewer approved it. It needs a fact check of each finding.',
+    );
   });
 
   it('names who answers for the item from its plan, and nobody in no plan', () => {

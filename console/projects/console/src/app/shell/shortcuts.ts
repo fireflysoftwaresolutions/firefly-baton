@@ -4,10 +4,13 @@ import {Router} from '@angular/router';
 import {SheetHost} from 'baton-ui/core';
 import {Preferences} from '../core/preferences';
 import {Projects} from '../core/projects';
+import {historyLink, liveLink, projectLink} from '../core/routes';
 
 export interface ShortcutHandlers {
   focusSearch(): void;
   showList(): void;
+  /** Opens the menu sheet on a phone, where the place switcher lives; resolves once it is open. */
+  openMenu(): Promise<void>;
 }
 
 /** A page's own keys while it is open, such as j and k in the inbox. */
@@ -18,9 +21,9 @@ function inField(target: EventTarget | null): boolean {
 }
 
 /**
- * The console's keyboard shortcuts (console.md, the shell): / search, g b board, g i inbox, g c claims map, g w work
- * items, g t trace, ? the list, Esc closes the top sheet. Character keys work only outside fields and only while
- * shortcuts are on in the person menu (WCAG 2.1.4).
+ * The console's keyboard shortcuts (console.md, the shell): / search, g i Inbox, g m My work, g o Overview, g w
+ * Work, g l Live, g h History, g s Project settings, p the place menu, ? the list, Esc closes the top sheet.
+ * Character keys work only outside fields and only while shortcuts are on in the person menu (WCAG 2.1.4).
  */
 @Injectable({providedIn: 'root'})
 export class Shortcuts {
@@ -62,14 +65,17 @@ export class Shortcuts {
     if (!this.preferences.shortcuts() || inField(event.target)) return;
     if (this.pendingG) {
       this.pendingG = false;
-      const project = this.projects.current();
-      const base = project ? ['/p', ...project.key.split('/')] : null;
+      // Work, Overview and Project settings need one project: from All projects or the organization, the last one.
+      const key = this.projects.placeKey();
+      const last = key ?? this.projects.lastProjectKey();
       const targets: Record<string, unknown[] | null> = {
-        b: ['/board'],
         i: ['/inbox'],
-        c: base ? [...base, 'claims'] : null,
-        w: base ? [...base, 'work'] : null,
-        t: ['/trace'],
+        m: ['/my-work'],
+        o: last ? projectLink(last) : null,
+        w: last ? projectLink(last, 'work') : null,
+        l: liveLink(key),
+        h: historyLink(key),
+        s: last ? projectLink(last, 'settings') : null,
       };
       const target = targets[event.key];
       if (target) {
@@ -84,6 +90,14 @@ export class Shortcuts {
     } else if (event.key === '?') {
       event.preventDefault();
       this.handlers?.showList();
+    } else if (event.key === 'p') {
+      // The place menu: the switcher of the sidebar the reader can see (the menu sheet's on a phone).
+      const visible = () => [...this.document.querySelectorAll<HTMLButtonElement>('.place-switch')].find((one) => one.checkVisibility());
+      const shown = visible();
+      event.preventDefault();
+      if (shown) shown.click();
+      // On a phone the only switcher is in the closed menu sheet: open the sheet, then its place menu.
+      else void this.handlers?.openMenu().then(() => visible()?.click());
     } else if (event.key === 'g') {
       this.pendingG = true;
       if (this.gTimer) clearTimeout(this.gTimer);
@@ -148,11 +162,14 @@ export class ShortcutList {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   protected readonly keys = [
     {keys: '/ or Ctrl K', does: 'Search or jump to'},
-    {keys: 'g b', does: 'Go to the board'},
-    {keys: 'g i', does: 'Go to the inbox'},
-    {keys: 'g c', does: 'Go to the claims map'},
-    {keys: 'g w', does: 'Go to the work board'},
-    {keys: 'g t', does: 'Go to the trace explorer'},
+    {keys: 'g i', does: 'Go to your Inbox'},
+    {keys: 'g m', does: 'Go to My work'},
+    {keys: 'g o', does: 'Go to the project’s Overview'},
+    {keys: 'g w', does: 'Go to Work'},
+    {keys: 'g l', does: 'Go to Live'},
+    {keys: 'g h', does: 'Go to History'},
+    {keys: 'g s', does: 'Go to Project settings'},
+    {keys: 'p', does: 'Change where you work'},
     {keys: 'j k', does: 'Next and previous item in the inbox'},
     {keys: '?', does: 'Show this list'},
     {keys: 'Esc', does: 'Close the sheet or dialog on top'},

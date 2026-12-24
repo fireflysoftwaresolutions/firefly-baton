@@ -1,55 +1,170 @@
 import {FIXTURE, emitLive, expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
-test.describe('Live board', () => {
+test.describe('Live', () => {
   test.skip(realServer, 'The board flows run on the fixture world until the server seeds the same moment.');
 
   test('answers who and which agents work on what in EU fee launch, and what waits for the reader', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
-    await expect(page.getByRole('heading', {level: 1, name: 'Board'})).toBeVisible();
-    await expect(page.locator('.page-head .context')).toHaveText('4 people and 5 agent sessions in EU fee launch');
-    const needs = page.getByRole('region', {name: 'Needs you'});
-    // The first three asks of the reader's inbox in this project, in the inbox's order (D217: newest first).
-    await expect(needs.getByRole('heading', {level: 3})).toHaveText(['Ben waits for 3 Fees by country', 'Approve step 5, desk research', 'Ana asks to take Source review for FR fees']);
-    await expect(needs.locator('article > footer .btn')).toHaveText(['Hand it over', 'Review the step', 'Answer']);
-    await expect(needs.locator('article').nth(2)).toContainText('“I have the FR sources open already from the benchmarks.”');
-    await expect(needs.getByRole('link', {name: '6 more in your inbox'})).toBeVisible();
-    // People in someone's way first, then by name; never by activity or output.
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    await expect(page.getByRole('heading', {level: 1, name: 'Live'})).toBeVisible();
+    await expect(page).toHaveTitle('Live · EU fee launch · baton');
+    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country');
+    // People and In use are the two views of one moment (D263); the Inbox is the only list of what waits (D250).
+    // Lea herself holds the launch checklist from a terminal: a seventh thing in use, and no agent (D726).
+    await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link')).toHaveText(['People4', 'In use7']);
+    await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
+    // The reader's own person first (D526), then people in someone's way, then by name; never by activity or output.
     const people = page.getByRole('region', {name: 'People'});
-    await expect(people.locator('article > header h3')).toHaveText(['Ben Okafor', 'Lea Park (you)', 'Ana Ruiz', 'Cara Lind']);
+    await expect(people.locator('article > header h3')).toHaveText(['Lea Park (you)', 'Ben Okafor', 'Ana Ruiz', 'Cara Lind']);
     // The holder is amber, and every agent names its person.
     await expect(people.getByRole('button', {name: /^3 Fees by country, section of EU fee report\.docx, exclusive, advisory, held by you/})).toHaveCSS('background-color', 'rgb(255, 179, 74)');
     await expect(people.getByRole('img', {name: 'Codex, working for Ben Okafor'})).toBeVisible();
     await expect(people.getByText('No heartbeat for 9 min; its claim lapses at 10:43')).toBeVisible();
+    // A wait shows on the row it concerns, and the Inbox answers it.
+    const wait = people.locator('.wait-note').filter({hasText: 'Waits for you'});
+    await expect(wait).toHaveText('Waits for you, first in line since 10:31 · Answer in your inbox');
+    await expect(wait.getByRole('link', {name: 'Answer in your inbox'})).toHaveAttribute('href', /^\/inbox\/inb_/);
     await expectAccessible(page);
     expect(consoleErrors).toEqual([]);
   });
 
-  test('offers Connect Claude where Needs you would be to a member with no agent yet, and opens its steps', async ({page, world, consoleErrors}) => {
+  test('answers the person herself as the server does: her console sign-in only in her sessions, her terminal while it holds a claim, and never as an agent (D726)', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const read = async (path: string) => (await page.request.get(path)).json();
+    const sessions = ((await read('/v1/sessions?member=mbr_lea&live=true')) as {items: {id: string; host_kind: string; device: {kind: string}; claims_held: number}[]}).items;
+    expect(sessions.filter((one) => one.host_kind === 'direct').map((one) => [one.id, one.device.kind, one.claims_held])).toEqual([
+      ['ses_lea_console', 'web_console', 0],
+      ['ses_lea_terminal', 'local', 1],
+    ]);
+    const agents = ((await read('/v1/agents?limit=500')) as {items: {host_kind: string}[]}).items;
+    expect(agents.filter((agent) => agent.host_kind === 'direct')).toEqual([]);
+    const listed = (rows: {id: string}[]) => rows.map((one) => one.id).filter((id) => id === 'ses_lea_console' || id === 'ses_lea_terminal');
+    const who = (await read('/v1/reports/who?project=prj_eu_fee_launch')) as {sessions: {session: {id: string}}[]};
+    expect(listed(who.sessions.map((row) => row.session))).toEqual(['ses_lea_terminal']);
+    const across = (await read('/v1/reports/who')) as {sessions: {session: {id: string}}[]};
+    expect(listed(across.sessions.map((row) => row.session))).toEqual(['ses_lea_terminal']);
+    const presence = (await read('/v1/presence?project=prj_eu_fee_launch')) as {devices: {sessions: {id: string}[]}[]};
+    expect(listed(presence.devices.flatMap((entry) => entry.sessions))).toEqual(['ses_lea_terminal']);
+  });
+
+  test('lists the person herself in a terminal by her name and place, with her circle, and counts no agent for her (D726)', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country');
+    const lea = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Lea Park (you)'})});
+    const terminal = lea.locator('.row-item').filter({hasText: 'Lea Park in a terminal on lea-mbp'});
+    await expect(terminal).toHaveCount(1);
+    await expect(terminal.locator('bt-avatar')).toHaveCount(1);
+    await expect(terminal.locator('bt-agent-mark')).toHaveCount(0);
+    // Her console sign-in holds nothing, so it is not someone working.
+    await expect(lea).not.toContainText('in the console');
+    // By keyboard: the row's button takes focus and Enter opens her session's sheet.
+    await terminal.getByRole('button', {name: 'Lea Park in a terminal on lea-mbp'}).focus();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', {name: 'Lea Park in a terminal on lea-mbp'});
+    // Her circle heads the sheet, where an agent's sheet has its agent mark.
+    await expect(sheet.locator('.sheet-head > bt-avatar')).toHaveCount(1);
+    await expect(sheet.locator('bt-agent-mark')).toHaveCount(0);
+    await expectAccessible(page);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await lea.locator('.row-item').filter({hasText: 'Claude Cowork'}).getByRole('button', {name: 'Claude Cowork'}).click();
+    await expect(page.getByRole('dialog', {name: 'Claude Cowork'}).locator('.sheet-head > bt-agent-mark')).toHaveCount(1);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('opens the run a session works in from what it is doing', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    // Ben's Claude Cowork runs step 6 (R16.24): its row opens that step of the run.
+    const doing = page.getByRole('region', {name: 'People'}).getByRole('link', {name: 'Fact check, step 6 of 8'});
+    await expect(doing).toHaveCount(1);
+    await expect(doing).toHaveAttribute('href', '/runs/run_01jfb0q4z6x8n2m4k6h8g0f2b1?step=6');
+    // The row around it opens the session, so the link is a target of its own of at least 24 by 24 px (WCAG 2.5.8).
+    const box = (await doing.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+    await doing.click();
+    await expect(page).toHaveURL(/\/runs\/run_01jfb0q4z6x8n2m4k6h8g0f2b1\?step=6$/);
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('EU fee benchmarks');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('names no step on the row of the run’s owner between two activities (R16.24, AC-430)', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    // Ana's chat owns EU fee benchmarks; the server sends it run_step null and the deprecated words "6. Fact check",
+    // filled from the run it owns. Between two activities only those words are left on its row.
+    await page.route('**/v1/reports/who*', async (route) => {
+      const response = await route.fetch();
+      const report = (await response.json()) as {sessions: {session: {id: string; current_activity: unknown}}[]};
+      for (const row of report.sessions) if (row.session.id === 'ses_ana_claude') row.session.current_activity = null;
+      await route.fulfill({response, json: report});
+    });
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const people = page.getByRole('region', {name: 'People'});
+    const owner = people.locator('.row-item').filter({has: page.getByRole('button', {name: /^Claude in claude\.ai/})});
+    await expect(owner.locator('.c-doing')).toHaveText('Working');
+    await expect(people.getByText('6. Fact check')).toHaveCount(0);
+    await expect(people.getByRole('link', {name: 'Fact check, step 6 of 8'})).toHaveCount(1);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('marks a service account’s session filed under the person it acts for', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    // A service account runs Codex on ci-runner for Lea: its row sits in Lea's card, marked, never as Lea's own agent.
+    // A delegated token's session carries Lea as its member, beside the service account and whom it acts for.
+    await page.route('**/v1/reports/who*', async (route) => {
+      const response = await route.fetch();
+      const report = (await response.json()) as {sessions: {session: Record<string, unknown>; claims: unknown[]; run_step: unknown; step: unknown}[]};
+      const lea = report.sessions.find((row) => (row.session['member'] as {id: string} | null)?.id === 'mbr_lea')!;
+      const forge = {
+        ...lea.session,
+        id: 'ses_forge',
+        member: lea.session['member'],
+        service_account: 'sva_forge',
+        on_behalf_of: lea.session['member'],
+        agent: {id: 'agt_forge', host_kind: 'codex', label: 'Codex'},
+        host_kind: 'codex',
+        device: {id: 'dev_ci', name: 'ci-runner', kind: 'local'},
+        current_activity: null,
+      };
+      report.sessions.push({session: forge, claims: [], run_step: null, step: null});
+      await route.fulfill({response, json: report});
+    });
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const card = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.getByRole('heading', {name: 'Lea Park (you)'})});
+    const row = card.locator('.row-item').filter({has: page.getByRole('button', {name: /^Codex on ci-runner/})});
+    await expect(row.locator('.acting-note')).toHaveText('Service account for Lea Park');
+    await expect(card.locator('.acting-note')).toHaveCount(1);
+    await expectAccessible(page);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('offers Connect in your chats to a member with no agent yet, and opens its steps', async ({page, world, consoleErrors}) => {
     await world('full', 'tom');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     await expect(page.getByRole('region', {name: 'People'})).toBeVisible();
     await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
     const banner = page.locator('bt-banner').filter({hasText: 'You have no agent in EU fee launch yet'});
-    await expect(banner).toContainText('Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.');
+    await expect(banner).toContainText('Connect Claude in your chats to see who works here and take your part of the work from a chat or Cowork. Nothing to install.');
     await expectAccessible(page);
-    await banner.getByRole('link', {name: 'Connect Claude'}).click();
-    await expect(page).toHaveURL(/\/devices\?connect=claude$/);
-    const sheet = page.getByRole('dialog', {name: 'Connect Claude'});
+    await banner.getByRole('link', {name: 'Connect in your chats'}).click();
+    await expect(page).toHaveURL(/\/my-agents\?connect=chats$/);
+    const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
     await expect(sheet).toBeVisible();
     await expect(sheet.locator('bt-command code')).toHaveText([/\/mcp$/, /\/mcp\/all$/]);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
-    await expect(page).toHaveURL(/\/devices$/);
+    await expect(page).toHaveURL(/\/my-agents$/);
     expect(consoleErrors).toEqual([]);
   });
 
   test('opens a claim’s details in its popover and a session in a sheet beside the board', async ({page, world, isMobile}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     const people = page.getByRole('region', {name: 'People'});
-    await people.getByRole('button', {name: /^sales\.orders, dataset, exclusive/}).click();
-    const pop = page.getByRole('dialog', {name: 'sales.orders'});
+    await people.getByRole('button', {name: /^Dataset: sales\.orders, dataset, exclusive/}).click();
+    const pop = page.getByRole('dialog', {name: 'Dataset: sales.orders'});
     await expect(pop).toBeVisible();
     await expect(pop.getByRole('definition').nth(1)).toHaveText('Ben Okafor, with Codex on ben-xps');
     await page.keyboard.press('Escape');
@@ -66,7 +181,7 @@ test.describe('Live board', () => {
 
   test('moves between session rows with the arrow keys', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     const rows = page.getByRole('region', {name: 'People'}).locator('.row-link');
     await rows.first().focus();
     await page.keyboard.press('ArrowDown');
@@ -77,38 +192,76 @@ test.describe('Live board', () => {
 
   test('updates in place when the live stream says a session changed', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
-    await expect(page.locator('.top .live')).toHaveText('Live');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    // The connection status, never Live, which names the module (D264).
+    await expect(page.locator('.top .live')).toHaveText('Up to date');
     await page.request.post(`${FIXTURE}/__fixture/reset`, {data: {scenario: 'empty', reader: 'lea'}});
     await emitLive(page, 'session.ended', 'session:ses_ana_claude', 'prj_eu_fee_launch');
     await expect(page.locator('.page-head .context')).toHaveText('No one is working in EU fee launch right now');
     await expect(page.getByRole('heading', {name: 'How sessions get here'})).toBeVisible();
   });
 
-  test('says what to do when the board cannot load', async ({page, world}) => {
+  test('loads in the people cards’ skeleton, with no headings in it', async ({page, world}) => {
+    await world('slow', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const skeleton = page.locator('section.sessions[aria-busy="true"]');
+    await expect(skeleton.locator('article.person')).toHaveCount(2);
+    // A loading state has no headings (console.md, the states): the context line's status is its one announcement.
+    await expect(skeleton.locator('h1, h2, h3, h4, h5, h6, [role="heading"]')).toHaveCount(0);
+    // A card's name line stands in the skeleton tone, with no word to read.
+    const title = skeleton.locator('article.person .title').first();
+    await expect(title).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+    // As long as its words, never the card's width.
+    expect((await title.boundingBox())!.width).toBeLessThan(200);
+    await expect(page.locator('main h1')).toHaveText('Live');
+  });
+
+  test('keeps the header’s person menu where every other page has it', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    const person = page.locator('header.top button.person');
+    const onInbox = await person.boundingBox();
+    await page.goto('/projects/acme/eu-fee-launch/live');
+    await expect(page.getByRole('region', {name: 'People'})).toBeVisible();
+    // Live's people cards are .person too: their styles must not reach the header's button.
+    expect(await person.boundingBox()).toEqual(onInbox);
+  });
+
+  test('says what to do when Live cannot load', async ({page, world}) => {
     await world('error', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
-    await expect(page.getByRole('alert')).toContainText('baton could not load the board');
-    await expect(page.getByRole('alert')).toContainText('Your agents keep working. The board tries again in 10 seconds.');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    await expect(page.getByRole('alert')).toContainText('baton could not load Live');
+    await expect(page.getByRole('alert')).toContainText('Your agents keep working. Live tries again in 10 seconds.');
     await world('empty', 'lea');
     await page.getByRole('button', {name: 'Retry now'}).click();
     await expect(page.getByRole('heading', {name: 'How sessions get here'})).toBeVisible();
   });
 
-  test('names the All projects scope as a filter an admin can remove', async ({page, world}) => {
+  test('lists every project in All projects, with who works now and the first wait, and opens one', async ({page, world, isMobile}) => {
+    // The sidebar's place block names the place; on a phone it is in the menu sheet, closed again with Escape.
+    const expectPlace = async (name: string) => {
+      if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+      const menu = isMobile ? page.getByRole('dialog', {name: 'Menu'}) : page.getByRole('navigation', {name: 'Main'}).first();
+      await expect(menu.getByRole('region', {name})).toBeVisible();
+      if (isMobile) {
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+      }
+    };
     await world('full', 'lea');
-    await signIn(page, '/board');
-    const applied = page.getByRole('group', {name: 'Filters on'});
-    await expect(applied).toContainText('Project: All projects');
-    await applied.getByRole('button', {name: 'Remove the filter Project: All projects'}).click();
-    // The switcher's project is the reader's first: EU fee launch.
-    await expect(page).toHaveURL(/project=acme%2Feu-fee-launch|project=acme\/eu-fee-launch/);
-    await expect(page.locator('.page-head .context')).toContainText('EU fee launch');
+    await signIn(page, '/live');
+    await expectPlace('All projects');
+    await expect(page.locator('.page-head .trail')).toHaveText('All projects');
+    await expect(page.locator('.page-head .context')).toHaveText(/^\d of \d projects have people working now/);
+    await expect(page.getByRole('navigation', {name: 'Views of now'})).toHaveCount(0);
+    await page.locator('.all-live').getByRole('link', {name: 'EU fee launch'}).click();
+    await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/live$/);
+    await expectPlace('Project EU fee launch');
   });
 
   test('shows a past moment with the time control, and nothing can be changed', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     const control = page.getByRole('button', {name: 'Show a past moment, now showing the present'});
     await control.click();
     const panel = page.getByRole('dialog', {name: 'Show a past moment'});
@@ -119,16 +272,34 @@ test.describe('Live board', () => {
     await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
     await page.getByRole('region', {name: 'Past moment'}).getByRole('button', {name: 'Back to now'}).click();
     await expect(page).not.toHaveURL(/as_of=/);
-    await expect(page.getByRole('heading', {level: 1, name: 'Board'})).toBeFocused();
+    await expect(page.getByRole('heading', {level: 1, name: 'Live'})).toBeFocused();
   });
 
   test('keeps the header inside a phone screen while the inbox count shows', async ({page, world}, info) => {
     test.skip(info.project.name !== 'phone', 'The header changes below 760 px.');
     await world('full', 'lea');
-    await signIn(page, '/board?project=acme/eu-fee-launch');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
     const header = page.getByRole('banner');
     await expect(header.getByRole('link', {name: /^Inbox, \d+ waiting$/})).toBeInViewport({ratio: 1});
     await expect(header.getByRole('button', {name: 'Lea Park, person menu'})).toBeInViewport({ratio: 1});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
+  });
+
+  test('keeps a place too long for its cell inside a phone screen', async ({page, world, consoleErrors}, info) => {
+    test.skip(info.project.name !== 'phone', 'Only a phone’s Working in cell is narrower than a long address.');
+    await world('full', 'lea');
+    // A git source named by its full address, as the server names one bound by URL: wider than the cell at 390 px.
+    await page.route('**/v1/reports/who*', async (route) => {
+      const response = await route.fetch();
+      const report = (await response.json()) as {sessions: {session: {id: string; place: {source: {name: string}; part: unknown} | null}}[]};
+      const cara = report.sessions.find((row) => row.session.id === 'ses_cara_caps')!.session;
+      cara.place = {...cara.place!, source: {...cara.place!.source, name: 'https://github.com/acme/fee-engine.git'}, part: {kind: 'folder', label: 'tests/caps/'}};
+      await route.fulfill({response, json: report});
+    });
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    const row = page.getByRole('region', {name: 'People'}).locator('.row-item').filter({hasText: 'https://github.com/acme/fee-engine.git'});
+    await expect(row).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
+    expect(consoleErrors).toEqual([]);
   });
 });

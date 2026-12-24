@@ -91,7 +91,7 @@ export interface paths {
         };
         /**
          * Start the console sign-in (OIDC authorization code with PKCE, server side)
-         * @description Redirects to the identity provider. No body.
+         * @description Redirects to the provider, chosen in this order (ADR 0049 decision 4): link (the deployment provider, for that link's member only); organization (its provider when on, else the deployment provider; an unknown slug behaves as none); the organization that verified login_hint's domain, when its provider is on; else the deployment provider. provider=deployment asks for the deployment provider, which an organization that requires its own refuses except for its break-glass admins with a second factor (R61.8). Always a redirect, never a list, so a domain or a slug cannot be probed. No body.
          */
         get: operations["consoleLogin"];
         put?: never;
@@ -111,7 +111,7 @@ export interface paths {
         };
         /**
          * Complete the console sign-in and set the session cookie
-         * @description Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct session of R1.2. When the person has an active membership in several organizations of the deployment and consoleLogin named none, it sets the pending sign-in cookie `__Host-baton_signin` instead and redirects to `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive, expired-token, bad-request); the console shows the matching text.
+         * @description Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct session of R1.2. When the person has an active membership in several organizations of the deployment and consoleLogin named none, it sets the pending sign-in cookie `__Host-baton_signin` instead and redirects to `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive, expired-token, bad-request); the console shows the matching text. Every provider comes back here: the login attempt bound to state names the provider and the purpose (sign_in, step_up, test, link, broker), and iss must equal the provider's issuer whenever the provider sends it or advertises it (RFC 9207, D295). An organization that requires its provider refuses a deployment provider sign-in with provider-required, a break-glass sign-in without a second factor with second-factor-required (R61.8); an identity that links to no member and would join (invitation, verified domain or mapped group) with a verified email that an active or deactivated member of the organization holds joins nobody and ends at /sign-in?problem=link-required, which the console shows as "Ask an Acme admin for a link." (D342, D353, ADR 0052); a test records its result, signs nobody in and redirects to /org/sign-in/tested?test=<ipt_ id>, or to /org/sign-in/tested?problem=<slug> when its state names no live attempt (D346); a link records the identity on its member (ADR 0049).
          */
         get: operations["consoleCallback"];
         put?: never;
@@ -156,6 +156,86 @@ export interface paths {
          * @description Creates the console session in that organization (__Host-baton_session, R1.2), clears the pending sign-in cookie and answers where the console goes next. An organization where the person holds no active membership answers 403 membership-inactive.
          */
         post: operations["chooseSignInOrganization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/broker/.well-known/openid-configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OpenID Provider metadata of baton's broker, for the MCP authorization server (ADR 0049)
+         * @description Public, cacheable for an hour. baton signs people in for exactly one client, Keycloak's baton realm (baton-broker), so chat connectors reach each organization's provider through one connector address (R61.11, D289). The issuer is <public url>/auth/broker.
+         */
+        get: operations["getBrokerConfiguration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/broker/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sign a person in for the MCP authorization server (OIDC authorization endpoint of the broker)
+         * @description Only for client_id baton-broker with its one registered redirect URI, exactly; any other client or redirect answers 400 and never redirects. With a live console session the person is signed in as that member without a second sign-in, and Keycloak's consent screen follows only for a client whose redirect is a web page (baton-claude and baton-vscode, D486; baton-claude-code and baton-codex redirect to the loopback and get none); otherwise the person signs in as at consoleLogin, routed by login_hint to the organization's provider, with the chooser for deployment provider sign-ins (ADR 0049 decisions 4 and 13). A suspended member (decision 10) is refused. The redirect back carries code, state and iss. Every parameter but login_hint is required, unless none is sent: without any authorization parameter and with the broker cookie (__Host-baton_broker), it resumes the attempt that cookie names after a console sign-in, and answers the redirect back with a code, or with error=access_denied when that console session cannot be used, or 400 when the cookie names no live attempt. Sign-in starts are limited per client address, this operation's and consoleLogin's together: 20 at once, then one every 30 seconds; past it 429 rate-limited, with no login attempt written (D478)
+         */
+        get: operations["authorizeBroker"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/broker/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a broker code for an ID token (OIDC token endpoint of the broker)
+         * @description Client authentication client_secret_basic of baton-broker only (401 invalid_client otherwise). The code lives 60 seconds and works once; the PKCE verifier and the redirect URI must match. The ID token (ES256, 5 minutes) carries iss, sub (the member id), aud baton-broker, nonce, auth_time of the person's provider sign-in, iat, exp and org (the organization id); no email and no name. access_token is opaque, lives 60 seconds and is accepted by no baton operation.
+         */
+        post: operations["brokerToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/broker/jwks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The broker's signing keys (JWK Set)
+         * @description Public, cacheable for 10 minutes. Every key of the broker's key ring (baton.broker.signing-keys) by kid: a new key is listed at least 10 minutes before it signs, and a retired key at least 15 minutes after it last signed, so Keycloak never meets an ID token whose key it has not fetched (ADR 0049 decision 13).
+         */
+        get: operations["getBrokerJwks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -360,6 +440,46 @@ export interface paths {
         patch: operations["updateMe"];
         trace?: never;
     };
+    "/v1/me/identity-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A link an admin sent me, to move my sign-in to the organization's provider (R61.9)
+         * @description Its member only (404 for anyone else), from a console session signed in the old way; while the provider is required that session reaches only this link (consoleLogin link).
+         */
+        get: operations["getMyIdentityLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/identity-links/{linkId}:start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in through the provider to link that identity to me (R61.9)
+         * @description Its member only, from the console session signed in the old way. Answers the provider's authorization URL; /auth/callback records the identity on the member, marks the link used, journals member.identity_linked via link, and opens a console session through the provider. An identity already linked to another member of the organization ends at /sign-in?problem=transition-not-allowed and changes nothing; an expired or used link answers 409.
+         */
+        post: operations["startMyIdentityLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organization": {
         parameters: {
             query?: never;
@@ -374,8 +494,362 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change settings, surfaces, retention or legal hold */
+        /**
+         * Change settings, surfaces, retention or legal hold
+         * @description Admins only: an admin token or a console session signed in within 15 minutes with the CSRF header; no token an agent holds carries admin (ADR 0024). Each change needs the reason and the current version (If-Match). A surface switch is journaled org.surface_changed; every other field org.settings_changed with the changed field names. surface_contact (D521) sets whom a surface-disabled refusal names: org.settings_changed carries surface_contact (the setting) and, in texts, the text and the reason; 422 validation for a text without setting text, setting text without a text, or a text that breaks SurfaceContactWrite.text's rules; the stored text is trimmed (EC-165).
+         */
         patch: operations["updateOrganization"];
+        trace?: never;
+    };
+    "/v1/organization/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's sign-in: its provider, verified domains, policy and notices (R61)
+         * @description What the Organization, Sign-in page reads in one call: the policy (required, break-glass admins, suspension window), the provider that is not removed (at most one in v1, R61.1), the verified domains, the redirect address to register at the provider and the notices (a secret near or past its end, a failing or lapsed domain).
+         */
+        get: operations["getSignInSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/sign-in/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Require the provider or not, name break-glass admins, set the suspension window (R61.8, R61.10)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). Requiring answers 409 transition-not-allowed while the provider is off, while no break-glass admin is named, or when the asking admin's console session did not come through the provider. Break-glass admins are 1 or 2 active admins, each with an identity at the deployment provider (D298). A break-glass session may stop requiring the provider. Journaled org.sign_in_policy_changed with the reason. Requiring sets required_since to the database time once (a repeat while required keeps it); not requiring clears it.
+         */
+        put: operations["putSignInPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/sign-in/policy:preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the members a suspension window would stop at once, before putSignInPolicy saves it (R61.10, D347)
+         * @description Read only; the Sign-in page states these counts before an admin saves a shorter window (OQ-122). Computed from the current state with database time, by the rule of ADR 0051 decision 3: an active member linked to the organization's provider, not suspended now, whose deadline (their last accepted sign-in plus suspend_after_days, never before the provider was last turned on) is already past is stopped at once; one whose deadline falls within the next 2 days is warned at once. Zeros and no members while the provider is off.
+         */
+        get: operations["previewSignInPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's providers (R61.1)
+         * @description At most one is not removed in v1; removed ones are listed with include_removed.
+         */
+        get: operations["listIdentityProviders"];
+        put?: never;
+        /**
+         * Add the organization's provider: Entra ID, Google Workspace or another OIDC provider (R61.2)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). The provider starts off. Entra ID needs tenant_id (a GUID; common, organizations, consumers and the personal account tenant answer 422), Google Workspace workspace_domain, another provider issuer (HTTPS; HTTP only for hosts in baton.identity.emulation.insecure-issuers, dev and test profiles, D307); the secret is encrypted and never answered (D292). A second provider that is not removed answers 409 transition-not-allowed. Journaled identity_provider.created.
+         */
+        post: operations["createIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the provider: live settings, staged settings, the secret's last 4 characters and end date, the last test */
+        get: operations["getIdentityProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the provider's settings or secret (R61.2, R61.4)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). While the provider is off a change applies at once and voids its last test. While it is on, a change to tenant_id, issuer, workspace_domain, client_id, client_secret, groups_from or groups_claim is staged: sign-in keeps the live settings until a test of the staged ones passes, which applies them (AC-374). Name and client_secret_ends_on apply at once. A removed provider answers 409 transition-not-allowed. Journaled identity_provider.changed with the field names, never a value of the secret.
+         */
+        patch: operations["updateIdentityProvider"];
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test sign-in: check discovery and keys, then sign in once through the provider (R61.3)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). Tests the staged settings when there are some, else the live ones. baton reads the discovery document and the key set first; a failure there answers the test with state failed, the step and the setting to check, and no authorization_url. Otherwise the test waits for a sign-in: the console opens authorization_url in a new window, and /auth/callback records the result instead of signing anyone in (getIdentityProviderTest). A test signs nobody in and links nobody; its arrived claims are deleted 24 hours after it. At most 10 tests per organization per hour and one discovery or key set fetch per provider per minute (429 rate-limited). Text the provider returns reaches the answer only as its short error code (steps[].provider_code), never its error_description. Journaled identity_provider.tested when it ends.
+         */
+        post: operations["testIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}/tests/{testId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a test sign-in's result (R61.3)
+         * @description The admin who started it only (404 for anyone else): its claims are that admin's personal data.
+         */
+        get: operations["getIdentityProviderTest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}:enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn the provider on (R61.4)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). Only after a test of the live settings passed within 24 hours (D299), else 409 transition-not-allowed. From then on the sign-in page sends the organization's people to the provider (R61.6). Journaled identity_provider.enabled with the reason.
+         */
+        post: operations["enableIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}:disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn the provider off (R61.4)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). The organization's people sign in through the deployment provider again. Refused with 409 transition-not-allowed while the provider is required. Journaled identity_provider.disabled with the reason.
+         */
+        post: operations["disableIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}:remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a provider that is off
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). Wipes the secret, keeps the record, its identities and mappings for the journal and history; identity links to it end. A provider that is on answers 409 transition-not-allowed. Journaled identity_provider.removed.
+         */
+        post: operations["removeIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-providers/{providerId}/group-mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider's group mappings to teams (R61.7)
+         * @description groups_supported is false for Google Workspace, whose sign-in sends no groups.
+         */
+        get: operations["listGroupMappings"];
+        /**
+         * Replace the provider's group mappings (R61.7)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). At most 200 mappings, each a group value to one team as member or lead, never an organization role (D291). They apply at each person's next sign-in through the provider. A provider that sends no groups answers 409 transition-not-allowed. Journaled identity_provider.mappings_changed with the mappings before and after; each team change a mapping makes at a sign-in is journaled per member with that sign-in's console session.
+         */
+        put: operations["putGroupMappings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's claimed and verified email domains (R61.5) */
+        get: operations["listVerifiedDomains"];
+        put?: never;
+        /**
+         * Claim an email domain and get the DNS record that proves it (R61.5)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). The domain is NFC-normalized, then a lowercase IDNA A-label, and never a public suffix itself (422); every comparison uses that form. A verified domain covers itself only, never its subdomains, each of which is verified on its own. The answer holds the TXT record to publish; the domain is pending until verifyDomain finds it. A domain another organization verified is accepted as pending and refused at verification. Journaled domain.added.
+         */
+        post: operations["addVerifiedDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/domains/{domainId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Turn joining through a verified domain on or off (R61.6)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). With join on, anyone whose provider says their email in this domain is verified joins as a member at their first sign-in through the organization's provider. Journaled domain.changed.
+         */
+        patch: operations["updateVerifiedDomain"];
+        trace?: never;
+    };
+    "/v1/organization/domains/{domainId}:verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look up the domain's TXT record now (R61.5)
+         * @description An admin from the console session; no fresh sign-in, because a lookup only confirms what the DNS says. Found: verified, journaled domain.verified. Not found: 422 domain-unverified with what was looked up. Verified by another organization of the deployment: 409 domain-taken, naming no organization. A job repeats the lookup every 24 hours; after 7 days without the record the domain lapses (EC-132). At most one lookup per domain per minute (429 rate-limited).
+         */
+        post: operations["verifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/domains/{domainId}:remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give up a domain
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). The domain stops routing and joining at once. Journaled domain.removed.
+         */
+        post: operations["removeVerifiedDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Links sent to members to move them to the provider (R61.9) */
+        get: operations["listIdentityLinks"];
+        put?: never;
+        /**
+         * Create a link for each member who should move to the provider (R61.9, D296)
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). One link per named member, or per active person not yet linked to the provider with all_unlinked. A link lasts 7 days and works once; the admin sends its url (the console offers copy and mail). A member with an open link or not active is skipped with the reason. A named member already linked to the provider gets a link too: following it adds the new identity and keeps the old one until an admin unlinks it, so a returning person with a new identity signs in as their member (AC-401, D458). Journaled identity_link.created per link.
+         */
+        post: operations["createIdentityLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organization/identity-links/{linkId}:revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an open link
+         * @description An admin from the console session. Journaled identity_link.revoked.
+         */
+        post: operations["revokeIdentityLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/teams": {
@@ -385,7 +859,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List teams */
+        /**
+         * List teams with their members
+         * @description Every team of the page carries members, as getTeam does (D726): each of its memberships with the member's reference and role (Team.members, by member id), a member no longer loaded named as a former member, and an empty list for a team with none. The members come from the same snapshot as the teams, so with as_of they are the memberships of that moment. The page bounds the answer: at most limit teams, each with all its members, read for the whole page at once and never one read per team. This is the one read that says which teams a person is in (People's Teams column, Give to, Live, the team pages and the sign-in group mappings); listMembers and getMember leave Member.teams out.
+         */
         get: operations["listTeams"];
         put?: never;
         /**
@@ -603,7 +1080,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reactivate a deactivated member */
+        /**
+         * Reactivate a deactivated member
+         * @description A member whose erasure is approved (or running) stays deactivated until baton erases them: the reactivation answers 409 transition-not-allowed naming the request ("The member's erasure dsr_… is approved: they stay deactivated until baton erases them."), and the member stays as they are (D584).
+         */
         post: operations["reactivateMember"];
         delete?: never;
         options?: never;
@@ -651,6 +1131,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members/{memberId}/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider identities linked to a member (R61.9)
+         * @description Admins, and the member about themself. Issuer and subject are personal data, shown only here.
+         */
+        get: operations["listMemberIdentities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{memberId}/identities/{identityId}:unlink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlink a wrong provider identity from a member
+         * @description A console session signed in within 15 minutes (the admin scope, R16.9) and the CSRF header; admin tokens and every token an agent holds are refused, because this changes who can sign in (ADR 0049). The last identity of an active member answers 409 transition-not-allowed. Journaled member.identity_unlinked with the reason.
+         */
+        post: operations["unlinkMemberIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/invitations": {
         parameters: {
             query?: never;
@@ -661,7 +1181,10 @@ export interface paths {
         /** List open invitations */
         get: operations["listInvitations"];
         put?: never;
-        /** Invite a person by email */
+        /**
+         * Invite a person by email
+         * @description An email that an active or deactivated member of the organization holds, compared as sign-in compares a verified email, answers 409 already-member and invites nobody: that person moves to another identity by a link, never by a second member, and the admin is told to reactivate a deactivated member and send them a link (D342, D355, D357, ADR 0052). An email with an open invitation, not accepted and not expired, compared as sign-in compares it, answers 409 invitation-open naming that invitation and changes nothing; an expired one that nobody accepted is replaced by the new invitation in the same unit (D437).
+         */
         post: operations["createInvitation"];
         delete?: never;
         options?: never;
@@ -797,7 +1320,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List agents */
+        /**
+         * List agents (own; admins and auditors: all)
+         * @description A member lists her own agents; member names her own id or is left out. Admins and auditors list every member's agents, or one member's with member. Another member's id answers 403 to a member, and a caller with no member, such as a service account, gets 403 (D703). The person's own direct record (host_kind direct: her console sign-in and her CLI outside an agent, ADR 0017 decision 4) is the person, not an agent: listAgents never answers it, to any caller, and its pages and cursors skip it (D726).
+         */
         get: operations["listAgents"];
         put?: never;
         post?: never;
@@ -822,7 +1348,7 @@ export interface paths {
         head?: never;
         /**
          * Change an agent's label, capabilities or surfaces (R1.3, R46.1)
-         * @description Each list replaces the agent's whole list; capabilities and surfaces decide the playbook steps offered to the agent (R46.1). The agent's member changes any of their agents from the console or the device CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set does (ADR 0043), and never its capacity, which only its person sets (403 person-required, F11). Journaled agent.capabilities_changed when a list changes, agent.capacity_changed for the capacity.
+         * @description Each list replaces the agent's whole list; capabilities and surfaces decide the playbook steps offered to the agent (R46.1). The agent's member changes any of their agents from the console or the device CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set does (ADR 0043), and never its capacity, which only its person sets (403 person-required, F11). Journaled agent.capabilities_changed when a list changes, agent.capacity_changed for the capacity. A direct record (host_kind direct) is the person, not an agent, and answers 404 not-found like an unknown id (D726).
          */
         patch: operations["updateAgent"];
         trace?: never;
@@ -834,7 +1360,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List devices (own; admins: all) */
+        /**
+         * List devices (own; admins and auditors: all)
+         * @description A member lists her own devices; member names her own id or is left out. Admins and auditors list every member's devices, or one member's with member. Another member's id answers 403 to a member, and a caller with no member, such as a service account, gets 403 (D703). getDevice answers 404 for another member's device (R1.5).
+         */
         get: operations["listDevices"];
         put?: never;
         post?: never;
@@ -905,7 +1434,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke one token, optionally reported compromised (EC-13) */
+        /**
+         * Revoke one token, optionally reported compromised (EC-13)
+         * @description compromised journals token.compromise_reported with the period the token was usable (EC-13, D691): from usable_from, or from the token's issue when usable_from is absent or earlier, to now. A usable_from after now answers 422 validation at /usable_from and revokes nothing. On a token already revoked, compromised true from its member in a console sign-in under 15 minutes old, or from an admin with a recent sign-in or an admin token, journals one more token.compromise_reported whose period ends at the revocation (a usable_from after the revocation answers 422 at /usable_from), revokes nothing more and returns the token; without a recent sign-in it answers 403 recent-sign-in-required. So the owner corrects the period a thief holding a copy reported first. Any other revocation of a revoked token answers 409 token-revoked; a token ended by rotation is revoked as a live one.
+         */
         post: operations["revokeToken"];
         delete?: never;
         options?: never;
@@ -944,7 +1476,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a Claude connector header token for the caller (shown once; D45)
-         * @description Console only. Creates a connector device for the caller (kind connector, connector_host claude-ai) and a token of kind connector bound to it: 30 days, no rotation, the scopes chosen here, never admin, import or journal:export. The member pastes it into their own custom connector as a fixed bearer header. Accepted only while the Claude connectors surface is on (403 surface-disabled otherwise, at issue and at every use). Journaled device.registered and token.issued. A replay of the same key revokes the token issued under it and returns a new one (ADR 0024).
+         * @description Console only. Creates a connector device for the caller (kind connector, connector_host claude-ai) and a token of kind connector bound to it: 30 days, no rotation, the scopes chosen here, never admin, import or journal:export. The member pastes it into their own custom connector as a fixed bearer header. Accepted only while the Claude connectors surface is on (403 surface-disabled otherwise, at issue and at every use). At issue the refusal answers the console, so it names nobody to ask (no organization or contact; the console lists the admins); at every use the token's refusal names whom to ask as Problem.contact says (D521). Journaled device.registered and token.issued. A replay of the same key revokes the token issued under it and returns a new one (ADR 0024).
          */
         post: operations["createConnectorToken"];
         delete?: never;
@@ -1228,7 +1760,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a project grant that leaves no open work behind
-         * @description Kept for grants whose removal moves no work (D201): when the member would keep open work in the project without the right to work in it (items they are responsible for, item locks, claims, runs they own, steps they hold in other people's runs), it answers 409 work-in-flight with that work in blocking and changes nothing; revokeProjectGrant takes a reason and work_to and hands the work over. Journaled project.grant_removed.
+         * @description Kept for grants whose removal moves no work (D201): when the member would keep open work in the project without the right to work in it (items they are responsible for, item locks, claims, runs they own, steps they hold in other people's runs), it answers 409 work-in-flight with that work in blocking and changes nothing; revokeProjectGrant takes a reason and work_to and hands the work over. Like every grant change (D306), never through a token an agent holds (403 person-required); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047, D311). Journaled project.grant_removed.
          */
         delete: operations["deleteProjectGrant"];
         options?: never;
@@ -1814,7 +2346,7 @@ export interface paths {
         put?: never;
         /**
          * Renew your lock of a work item (R24.2)
-         * @description The holder renews the lock for the policy's lock time from now, as any action of theirs on the item does (D149 as changed); answered from the console, baton task renew or a chat. A lock that has expired answers 409 claim-no-longer-held. Journaled claim.renewed with lock_cause action.
+         * @description The holder renews the lock for the policy's lock time from now, as any action of theirs on the item does (D149 as changed); answered from the console, baton task renew or a chat. The lock is the member's, held by no session, so every token of hers reaches it, her delegated token included (D684), though that token names no session but its own service account's (D677). A lock that has expired answers 409 claim-no-longer-held. Journaled claim.renewed with lock_cause action.
          */
         post: operations["renewItemLock"];
         delete?: never;
@@ -2052,7 +2584,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a plan with its current body */
+        /**
+         * Read a plan with its current body
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         */
         get: operations["getPlan"];
         put?: never;
         post?: never;
@@ -2069,7 +2604,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plan's revisions and changelog */
+        /**
+         * The plan's revisions and changelog
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         */
         get: operations["listPlanRevisions"];
         put?: never;
         /** Revise with a reason; a changed body returns an approved plan to draft (R26.4) */
@@ -2087,7 +2625,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who does what: every item and step of a plan with its roles and the totals (R26.10) */
+        /**
+         * Who does what: every item and step of a plan with its roles and the totals (R26.10)
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         */
         get: operations["getPlanWork"];
         put?: never;
         /**
@@ -2147,7 +2688,7 @@ export interface paths {
         };
         /**
          * Preview a distribution of a plan's work; changes nothing (R55.1 to R55.3)
-         * @description Deterministic: it reads only stored data at one journal position and answers the same preview for the same data at the same position (R55.3). By capability, a unit that names a capability goes to the people and agents who list it (D158); free capacity orders them, then fewer open units, then member id and agent id; an agent counts the lower of its own and its person's free capacity (H4). People who are away on the day of the read, and their agents, are never proposed (R59.7). Load counts only projects the reader may see. Without reassign_not_started only unassigned units that are open and not started are proposed. Any member who may see the plan previews, agents included (R46.7).
+         * @description Deterministic: it reads only stored data at one journal position and answers the same preview for the same data at the same position (R55.3). By capability, a unit that names a capability goes to the people and agents who list it (D158); free capacity orders them, then fewer open units, then member id and agent id; an agent counts the lower of its own and its person's free capacity (H4). People who are away on the day of the read, and their agents, are never proposed (R59.7). Load counts only projects the reader may see. Without reassign_not_started only unassigned units that are open and not started are proposed. Any member who may see the plan previews, agents included (R46.7). A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
          */
         get: operations["previewDistribution"];
         put?: never;
@@ -2171,7 +2712,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve a version */
+        /**
+         * Approve a version
+         * @description Never through a token an agent holds (403 person-required); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047).
+         */
         post: operations["approvePlan"];
         delete?: never;
         options?: never;
@@ -2190,7 +2734,7 @@ export interface paths {
         put?: never;
         /**
          * Supersede by another plan
-         * @description The superseding plan takes the open items and the running and blocked runs of this one, with this reason (R26.9); a superseded plan takes no new work. Its open take requests are withdrawn (R56.8).
+         * @description The superseding plan takes the open items and the running and blocked runs of this one, with this reason (R26.9); a superseded plan takes no new work. Its open take requests are withdrawn (R56.8). The caller needs write on the successor plan too (a contributor or above of its project or initiative): a viewer of the successor answers 403 (D494), and a successor in an archived project answers 409 archived-project. Only work of the successor's own scope moves, as addPlanWork decides (D634): an open item counts when it belongs to the successor's project or is linked to its initiative; a running or blocked run counts when it is in the successor's project or in one of its initiative's member projects. Anything else answers 422 validation, "Only work of the successor's own scope moves to it.", with one error per item or run, {"pointer": "/by", "message": "other scope: <item id or run_…>"}, the items first in rank order, then the runs by id, and nothing moves.
          */
         post: operations["supersedePlan"];
         delete?: never;
@@ -2206,7 +2750,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Requirement and criterion ids addressable as P-…#R4 (R26.5) */
+        /**
+         * Requirement and criterion ids addressable as P-…#R4 (R26.5)
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         */
         get: operations["listPlanAnchors"];
         put?: never;
         post?: never;
@@ -2225,7 +2772,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Compare a body hash received from devkit with the recorded one (R26.6) */
+        /**
+         * Compare a body hash received from devkit with the recorded one (R26.6)
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         */
         post: operations["verifyPlanBody"];
         delete?: never;
         options?: never;
@@ -2248,7 +2798,7 @@ export interface paths {
         put?: never;
         /**
          * Start or resume a session; returns the session token once and the briefing (UC-2)
-         * @description A device token (or runner or delegated token) authenticates the start. A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it.").
+         * @description A device token (or runner or delegated token) authenticates the start. A service token acting for nobody opens no session (403 forbidden, "A baton session belongs to a person: a service token acting for nobody opens none.", D614), and a session token starts no other session (403). A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it.").
          */
         post: operations["startSession"];
         delete?: never;
@@ -2335,7 +2885,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The session's briefing (R29.4) */
+        /**
+         * The session's briefing (R29.4)
+         * @description A read of the briefing: it leaves out the lessons the session was shown in the last hour and neither marks nor journals the lessons it shows; only the session's start (startSession) marks them for the hour and journals them as lesson.recalled with surface briefing (R29.3, R29.6, D628). A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported), as baton_briefing does (D645); with Baton-Min-Position it answers from state at or after that position (ADR 0038), as getSession does (D637).
+         */
         get: operations["getBriefing"];
         put?: never;
         post?: never;
@@ -2354,7 +2907,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a lane (a sub-agent of the session, OQ-12) */
+        /**
+         * Start a lane (a sub-agent of the session, OQ-12)
+         * @description A step that is unknown, or whose run the caller may not see, answers 404 not-found, like an unknown id, and binds no lane (R1.5). A lane that takes a run step (step) of a run of another project than the session's answers 409 run-in-another-project naming the run's project by name and key, and binds no lane; it holds when the session's person and agent are the step's responsible or its person owns the run (R54.12, D537). The console's own sign-in session works in no project and passes (D654); another session of the person's that the console names, in a project other than the run's, answers the same 409 (D655).
+         */
         post: operations["startLane"];
         delete?: never;
         options?: never;
@@ -2421,7 +2977,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Live presence per device: sessions and the claims and locks they hold (R27.2) */
+        /**
+         * Live presence per device: sessions and the claims and locks they hold (R27.2)
+         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim or a lock (Session.claims_held above 0), and a device left with no session and no lock is left out (D726): a console sign-in that holds nothing is not presence. A listed direct session is the person's own, never an agent: Live counts no agent for it.
+         */
         get: operations["getPresence"];
         put?: never;
         post?: never;
@@ -2527,7 +3086,10 @@ export interface paths {
         /** List progress runs */
         get: operations["listRuns"];
         put?: never;
-        /** Start a run (one live run per session) with its calibration (R28.1, R28.9) */
+        /**
+         * Start a run (one live run per session) with its calibration (R28.1, R28.9)
+         * @description From a session (a token that names one), a run of another project than the session's, named with project, answers 409 run-in-another-project naming that project by name and key, and nothing is stored: a session runs only its own project's runs, as startPlaybookRun says (R54.12, D646). A call in no session and the console's own sign-in session, which works in no project, start a run in any project they may see (D654).
+         */
         post: operations["startRun"];
         delete?: never;
         options?: never;
@@ -2542,7 +3104,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a run with its steps */
+        /**
+         * Read a run with its steps
+         * @description ETag is the run's own version (D313): a step's change leaves it as it is and moves that step's version; Baton-Journal-Position tells whether a read is newer than another.
+         */
         get: operations["getRun"];
         put?: never;
         post?: never;
@@ -2580,7 +3145,7 @@ export interface paths {
         put?: never;
         /**
          * Carry an orphaned run into a session
-         * @description An orphaned run (its session ended) or a run of an accepted handoff that reached no session (run.carried with to_session null) is carried into the caller's session by the run's member; journaled run.carried with via session.
+         * @description An orphaned run (its session ended) or a run of an accepted handoff that reached no session (run.carried with to_session null) is carried into the caller's session by the run's member; journaled run.carried with via session. A carry into a session of another project than the run's answers 409 run-in-another-project naming the run's project by name and key; the run stays where it was (R54.12, D542). The console's own sign-in session works in no project, so a carry into it passes (D654); a carry the console sends into one of the person's sessions in another project than the run's still answers the 409 (D655).
          */
         post: operations["carryRun"];
         delete?: never;
@@ -2649,7 +3214,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start, block, close with evidence, skip, reopen a step (R28.2 to R28.5) */
+        /**
+         * Start, block, close with evidence, skip, reopen a step (R28.2 to R28.5)
+         * @description From a session (a token that names one), every move of a step of a run of another project than the session's to running (start, unblock, reopen) and both closes (close, unverify) answer 409 run-in-another-project naming the run's project by name and key; the step, its assignee, lanes and checkpoint and the run stay as they were, and no evidence is stored (R54.12, D537). It holds when the session's person and agent are the step's responsible, and when its person owns the run. A block and a skip are not refused this way. A call in no session, a run in no project, and the console's own sign-in session pass: that session works in no project, so the person in the console moves the steps of any project's runs she may see (D654). A caller who may not see the run gets 404 first, never this 409 (M3228).
+         */
         post: operations["transitionStep"];
         delete?: never;
         options?: never;
@@ -2668,7 +3236,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a step against named evidence
-         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123).
+         * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123). This operation is never through a token an agent holds (403 person-required; a chat approver uses baton_step_approve, which the host confirms); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). The approver may answer from a session of any project, or from the console: an approval is the approver's answer, not running the step, so run-in-another-project never applies to it (R54.12, D543).
          */
         post: operations["approveStep"];
         delete?: never;
@@ -2853,7 +3421,7 @@ export interface paths {
         put?: never;
         /**
          * Request a claim: granted, renewed, covered, upgraded, waiting or denied (UC-4, P1)
-         * @description A denial answers 409 claim-conflict with the conflict answer in `conflicts`; a granted, renewed, covered, upgraded or waiting outcome answers 200.
+         * @description A denial answers 409 claim-conflict with the conflict answer in `conflicts`; a granted, renewed, covered, upgraded or waiting outcome answers 200. The claim's holder is the caller's session; a request that names another session claims for it by the holder's rule (D315): only from a token bound to none, and only a live session of the caller's own member. The person's device CLI and admin tokens name any live session of hers. A delegated token (a member and a service account) names only a session its own service account opened (D677), never her laptop session, and a service account's own token, which acts for no member, names none. Another member's session, an ended one and one the rule refuses answer 404 not-found, like an unknown session: no claim is made, no claim of that session is renewed or covered, and its lease does not move. Another session from a token bound to a session answers 403.
          */
         post: operations["createClaim"];
         delete?: never;
@@ -2911,7 +3479,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Renew explicitly with the current token (R4.8) */
+        /**
+         * Renew explicitly with the current token (R4.8)
+         * @description Renews the claim as a heartbeat of its session does and journals claim.renewed; it never revives an ended claim. Who reaches the claim (D664): the token of the session that holds it; for a claim held by a session, a token of the claim's member bound to no session (the device CLI, an admin token, D315) and the member's console sign-in, but a delegated token only for a claim its own service account holds, never one of the person's laptop session; a work item lock, which its member holds in no session, from any token of hers (D684); a parked claim from any caller of the member it is parked for. Any other caller, a token bound to another session of the same member included, gets 404 not-found as for an unknown claim, before the token is checked, so nothing is journaled. A token that is not the claim's current one, or a claim no longer live, answers 409 claim-no-longer-held and journals claim.token_rejected.
+         */
         post: operations["renewClaim"];
         delete?: never;
         options?: never;
@@ -2928,7 +3499,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release with the current token; waiters are granted (P3) */
+        /**
+         * Release with the current token; waiters are granted (P3)
+         * @description Ends the claim and grants the waiters it blocked, in order. Who reaches the claim is renewClaim's rule (D664): the token of the session that holds it; for a claim held by a session, a token of the claim's member bound to no session (the device CLI, an admin token, D315) and the member's console sign-in, but a delegated token only for a claim its own service account holds, never one of the person's laptop session; a work item lock from any token of its member (D684); a parked claim from any caller of the member it is parked for. Any other caller, a token bound to another session of the same member included, gets 404 not-found as for an unknown claim, before the token is checked, so nothing is journaled. A token that is not the claim's current one, or a claim no longer live, answers 409 claim-no-longer-held and journals claim.token_rejected.
+         */
         post: operations["releaseClaim"];
         delete?: never;
         options?: never;
@@ -2945,7 +3519,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Withdraw a waiting request (P5) */
+        /**
+         * Withdraw a waiting request (P5)
+         * @description Ends a waiting request without a token and journals claim.withdrawn; later waiters it blocked may now be granted. Only a waiting request: a granted or ended claim answers 409 transition-not-allowed. Who reaches the request is renewClaim's rule (D664): the token of the waiting session; for a request of a session, a token of its member bound to no session (the device CLI, an admin token, D315) and the member's console sign-in, but a delegated token only for a request its own service account made, never one of the person's laptop session; a request for a work item lock from any token of its member (D684). Any other caller, a token bound to another session of the same member included, gets 404 not-found as for an unknown claim.
+         */
         post: operations["withdrawClaim"];
         delete?: never;
         options?: never;
@@ -2981,7 +3558,7 @@ export interface paths {
         put?: never;
         /**
          * Check paths or resources against live claims without claiming, or with auto_claim (P2, baton who)
-         * @description Read-only unless auto_claim is set, then mutating and idempotent by key. A read-only check needs the read scope, so the pull request check (D46, ADR 0027) runs with a read-only service token under the api_tokens surface; auto_claim also needs claims and a session.
+         * @description Read-only unless auto_claim is set, then mutating and idempotent by key. A read-only check needs the read scope, so the pull request check (D46, ADR 0027) runs with a read-only service token under the api_tokens surface; auto_claim also needs claims and a session. A check that names a session answers as that session, by the rule of createClaim's holder (D315): the token's own session or, from a token bound to none, a live session of the caller's own member. A delegated token names only a session its own service account opened and a service account's own token names none (D677); the person's device CLI and admin tokens keep D315's reach. Another member's session, an ended one and one the rule refuses answer 404 not-found, like an unknown session, so an auto_claim check that names her laptop session from a delegated token neither covers its claims nor moves its lease; another session from a session token answers 403.
          */
         post: operations["checkPaths"];
         delete?: never;
@@ -3053,7 +3630,7 @@ export interface paths {
         put?: never;
         /**
          * Approve against named evidence (R33.6)
-         * @description covers_version names the result version the approval covers; a stale one answers 412 stale-version with current, and nothing is recorded.
+         * @description covers_version names the result version the approval covers; a stale one answers 412 stale-version with current, and nothing is recorded. Never through a token an agent holds (403 person-required); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047).
          */
         post: operations["approveResult"];
         delete?: never;
@@ -3073,7 +3650,7 @@ export interface paths {
         put?: never;
         /**
          * Reject with a reason
-         * @description covers_version as in approveResult: a stale one answers 412 stale-version with current.
+         * @description covers_version as in approveResult: a stale one answers 412 stale-version with current. Never through a token an agent holds (403 person-required); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047).
          */
         post: operations["rejectResult"];
         delete?: never;
@@ -3177,7 +3754,10 @@ export interface paths {
         /** List handoffs sent or received */
         get: operations["listHandoffs"];
         put?: never;
-        /** Propose a handoff; carried claims follow its window (R35.5) */
+        /**
+         * Propose a handoff; carried claims follow its window (R35.5)
+         * @description The carried claims are the claims the sender names plus her own locks of the carried items; each follows the handoff's expiry and journals claim.carried (R35.11). The sender reaches a claim as renewClaim says (D664): the token of the session that holds it; for a claim held by a session, a token of her bound to no session and her console sign-in, but a delegated token only for a claim its own service account holds; a work item lock from any token of hers. Reach is checked first: a named claim she does not reach answers 404 not-found as an unknown claim does, whatever its state, so no refusal tells a caller that another session's claim exists (D699). Of the claims she reaches, one no longer live answers 409 claim-no-longer-held, and so does a parked claim, which its member adopts instead; one carried by another pending handoff answers 409 carried-elsewhere. Any refusal proposes nothing and carries no claim.
+         */
         post: operations["createHandoff"];
         delete?: never;
         options?: never;
@@ -3445,7 +4025,7 @@ export interface paths {
         };
         /**
          * The items and steps someone holds a role on: My work for people and agents (R26.10, R57.1)
-         * @description holder is me (the caller and, for a person, their agents; for an agent, itself), a mbr_, agt_ or team_ id. Only units of projects the reader may see. Agents read their own assignments here (baton_assignments).
+         * @description holder is me (the caller and, for a person, their agents; for an agent, itself), a mbr_, agt_ or team_ id. Only units of projects the reader may see, and steps of a run in no project to its owner and to the people responsible for one of its open steps. A person's My work lists no work given to a team they are in until they or their agent take it (D472): counts.team_items and counts.team_steps count it; and no step approval request, which stays in the Inbox (R37.9). Every item names its type, and every step its run's item and goal and, while pending, the first open step it waits for, read for the whole page at once (R57.15, D516). Visibility follows the reader's rights at the time of the read, as_of included. Agents read their own assignments here (baton_assignments).
          */
         get: operations["listAssignments"];
         put?: never;
@@ -3766,7 +4346,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every live session with member, agent, device, project, place (a source and a part), step and claims (R31.1) */
+        /**
+         * Every live session with member, agent, device, project, place (a source and a part), step and claims (R31.1)
+         * @description A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017 decision 4) is listed only while it holds a claim (Session.claims_held above 0) or runs a step (run_step not null), as of the read's moment (D726): a console sign-in that holds nothing is not someone working. A listed direct session is the person's own, never an agent: Live and baton who count no agent for it.
+         */
         get: operations["reportWho"];
         put?: never;
         post?: never;
@@ -3874,7 +4457,10 @@ export interface paths {
         /** List imports */
         get: operations["listImports"];
         put?: never;
-        /** Open an import (or a dry run) with its identity map */
+        /**
+         * Open an import (or a dry run) with its identity map
+         * @description One import is open per organization at a time. While one is open, createImport answers 409 import-open with open_import: who started it and whether it is a dry run for every caller, its id and source_ref only for its starter and admins. The importer resumes its own open import of the same source_ref and dry_run whatever its commit, abandons its own stopped dry run and opens a new one, and otherwise stops and names the member who started it (D337). refuse_unverified makes every batch refuse an audit record whose hash or link baton cannot check (D339).
+         */
         post: operations["createImport"];
         delete?: never;
         options?: never;
@@ -3908,7 +4494,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send up to 500 records; each applies once by source id and version (R32.5) */
+        /**
+         * Send up to 500 records; each applies once by source id and version (R32.5)
+         * @description An audit record behind its chain's head is accepted, and counted unchanged, only when the organization already applied that record (its source id audit:<hash> is among the records an import of the organization applied, this one or an earlier one); any other record behind the head answers 409 import-chain-broken. A record's chain is the one its audit file belongs to, of the member its machine maps to, and its head is that member's (D635): a record that states another chain, or whose machine the identity map does not name, answers 409 import-chain-broken with chain and position. A link of kind unchecked carries tail_b64, and the server accepts it only when it re-derives the reason from that tail; the server decides that a record was cleaned only from what it can check. Each imported record says whether baton checked its hash and its link (imported.audit_record.hash_checked, link_checked), and the report counts the unverified ones (D339).
+         */
         post: operations["importBatch"];
         delete?: never;
         options?: never;
@@ -3927,6 +4516,26 @@ export interface paths {
         put?: never;
         /** Close the import and return its report */
         post: operations["completeImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{importId}:abandon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End an open import that will not complete; its report stays
+         * @description Moves an open import or dry run to abandoned and journals import.abandoned with its counts and unverified_audit_records. What its batches applied stays, and createImport may open a new import (D337). Only the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as for mapping identities to other members (D370, D255); anyone else, an admin's device token included, gets 404. A completed, failed or abandoned import answers 409 transition-not-allowed. A replay with the same key answers the first result.
+         */
+        post: operations["abandonImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3977,7 +4586,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve an erasure (or refuse with a reason) */
+        /**
+         * Approve an erasure (or refuse with a reason)
+         * @description An erasure is approved only for a member who is no longer active (R9.10, UC-22, D579): for an active member the approval answers 409 transition-not-allowed ("Deactivate the member first: an erasure is approved only for a member who is no longer active."), and the request stays as it was; an organization's last active admin, whom deactivation refuses, is so never erased. For a member already erased it answers 409 transition-not-allowed ("The member is already erased: refuse this request."). A reactivation that has not committed yet is waited for and its answer read (D584).
+         */
         post: operations["approveDataRequest"];
         delete?: never;
         options?: never;
@@ -4014,7 +4626,7 @@ export interface paths {
         };
         /**
          * Download a completed export once (article 15 and 20; D55)
-         * @description Streams the member's export as one JSON document (MemberDataExport). Needs the member's own authentication and the reference of createDataRequestLink. The first complete answer clears the reference and deletes the artifact, journaled data_request.downloaded; any later call, a wrong reference, another caller or a call after download_until answers 404. Responses carry Cache-Control: no-store; the ref query parameter is removed from access logs.
+         * @description Streams the member's export as one JSON document (MemberDataExport). Needs the member's own authentication and the reference of createDataRequestLink. The first complete answer clears the reference and deletes the artifact, journaled data_request.downloaded; any later call, a wrong reference, another caller, a token an agent holds (the link is the member's own) or a call after download_until answers 404. Responses carry Cache-Control: no-store; the ref query parameter is removed from access logs.
          */
         get: operations["downloadDataRequestArtifact"];
         put?: never;
@@ -4057,7 +4669,7 @@ export interface paths {
         put?: never;
         /**
          * Publish the next version of an organization definition (R48.3, ADR 0033)
-         * @description Validates the document against its meta-schema (baton:meta/<kind>@1) and the registry's safety rules (64 KiB, depth 32, local or registry $ref only, safe patterns), assigns the next version and stores its RFC 8785 digest. A published version never changes. Only kinds item-type, playbook, result-kind, check-kind, evidence-kind and capability are published here, in namespace org; item types are usually changed through updateItemType. A playbook may add requirements to the item template's, never remove them. Organization definitions need the admin scope, a fresh sign-in or an admin token (D116); a project playbook is published by a maintainer of the project from the console session only, with a sign-in under 15 minutes old (403 recent-sign-in-required otherwise), never with a token an agent holds (D128, ADR 0043).
+         * @description Validates the document against its meta-schema (baton:meta/<kind>@1) and the registry's safety rules (64 KiB, depth 32, local or registry $ref only, safe patterns), assigns the next version and stores its RFC 8785 digest. A published version never changes. Only kinds item-type, playbook, result-kind, check-kind, evidence-kind and capability are published here, in namespace org; item types are usually changed through updateItemType. A playbook may add requirements to the item template's, never remove them. Organization definitions need the admin scope, a fresh sign-in or an admin token (D116); a project playbook is published by a maintainer of the project from the console session only, with a sign-in under 15 minutes old (403 recent-sign-in-required otherwise), never with a token an agent holds (D128, ADR 0043). A publication that names a version already published, or a stale based_on, answers 409 stale-version naming the newest version (D411).
          */
         post: operations["publishSchemaVersion"];
         delete?: never;
@@ -4228,6 +4840,7 @@ export interface paths {
         /**
          * Start a playbook as a progress run pinned to one version (R45.2, R49.2)
          * @description Creates the run with one step per playbook step (definition_key), assigns each step to the member or agent named in assignments, else to an agent of the starter's with the step's capability, else to any agent in the project with it (the member's own first), else leaves it unassigned and lists it in unassigned_steps. An assignment of an agent without the capability answers 422 capability-missing (R46.2). The run follows this version until it ends, whatever is published or withdrawn later (D114): a run pinned to a version withdrawn afterwards keeps running on it. Only a new start that names a withdrawn version answers 422 schema-withdrawn with fixed_by; without a version, the start takes the latest version that is not withdrawn.
+         *     A session runs only its own project's runs (R54.12, D646). Once the session and the project pass their own checks (404 for a session the caller may not act in or a project it may not see, 403 below contributor, 409 for an archived project), a start from a session of another project than project answers 409 run-in-another-project naming project by name and key, and nothing is stored: no run, no step, no text. It comes before the start's other checks (the session's live run, the playbook and its version, the assignments, the item and the inputs), since no step of that run could start from that session. The console's own sign-in session works in no project, so the person in the console starts a playbook run in any project she contributes to (D654).
          */
         post: operations["startPlaybookRun"];
         delete?: never;
@@ -4266,7 +4879,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume an unverified step from its last checkpoint in the assignee's new session (R52.8) */
+        /**
+         * Resume an unverified step from its last checkpoint in the assignee's new session (R52.8)
+         * @description A resume into a session of another project than the run's answers 409 run-in-another-project naming the run's project by name and key; nothing changes (R54.12, D537). The console's own sign-in session works in no project, so a resume into it passes (D654); a resume the console sends into one of the person's sessions in another project than the run's answers the same 409 (D655).
+         */
         post: operations["resumeStep"];
         delete?: never;
         options?: never;
@@ -4511,6 +5127,7 @@ export interface components {
             event: "pause" | "resume" | "succeed" | "fail" | "abandon";
             reason?: string;
         };
+        /** @description One host acting for one person, or for an integrating system, on one device or connector (R46.9, D528). It is working now while it has a live session (Session.state active or idle). Its host_kind is never direct: the direct record of a console sign-in or of the CLI outside an agent is the person herself (ADR 0017 decision 4, D726), so no answer lists it as an Agent, no write takes it as a holder, and distribution never proposes it */
         Agent: {
             /** @description Its own, counted inside its person's (R46.8, H4) */
             capacity?: number;
@@ -4528,6 +5145,8 @@ export interface components {
             capabilities?: string[];
             /** @description The surfaces it runs on (R38 and R12.1 names); sorted */
             surfaces?: string[];
+            /** @description The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents */
+            device?: components["schemas"]["DeviceRef"] | null;
         };
         AgentPage: {
             items: components["schemas"]["Agent"][];
@@ -4545,12 +5164,16 @@ export interface components {
             } | null;
             /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
+            /** @description direct names the person herself, not an agent (ADR 0017 decision 4, D726): her console sign-in or her CLI outside an agent, which a session's attribution still carries (R1.2, "agent or direct"). A client names it by the person and where she works ("Lea Park in the console", "Lea Park in a terminal on lea-mbp"), never as an agent, and counts no agent for it */
             host_kind: string;
             label?: string;
+            /** @description The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device and for the direct record of a console sign-in. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents */
+            device?: components["schemas"]["DeviceRef"] | null;
         };
         AgentUpdate: {
             /** @description Its person only; through a session or connector token 403 person-required (F11) */
             capacity?: number;
+            /** @description Renames this agent; a new label never registers another agent (R46.9, D528) */
             label?: string;
             capabilities?: string[];
             surfaces?: string[];
@@ -4604,7 +5227,7 @@ export interface components {
              */
             away_until?: string | null;
         };
-        /** @description Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the project answers 422 validation naming the person; an agent without the capability the unit names 422 capability-missing (R54.1, R46.2) */
+        /** @description Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the project answers 422 validation naming the person; an agent without the capability the unit names 422 capability-missing (R54.1, R46.2). A direct record (host_kind direct, the person herself) answers 422 validation on its agent field, "That is the person, not an agent: name the member." (D726), on every path that sets a role */
         AssigneeWrite: {
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             member?: string;
@@ -4667,6 +5290,14 @@ export interface components {
             author: components["schemas"]["MemberRef"] | null;
             /** @description The authored-data frame as agents receive it */
             framed?: string;
+        };
+        /** @description The answer of startMyIdentityLink: the URL a first call issues, or {} for a replay */
+        AuthorizationStart: {
+            /**
+             * Format: uri
+             * @description The provider's authorization request; the console opens it. Always on a first answer; absent only on a replay (Idempotency-Replayed: true), which answers {} and issues no URL (D502)
+             */
+            authorization_url?: string;
         };
         /** @description Only to readers who share a team or a project with the person (R59.7, D152); notes never here */
         Availability: {
@@ -4767,6 +5398,7 @@ export interface components {
             due_after_milestone?: boolean;
             blocked_by?: string[];
             milestone?: components["schemas"]["MilestoneRef"] | null;
+            /** @description As WorkItem.plan: the plan that holds the item, null when none does and when the reader may not see it (R1.5, D659); the card then sits in the Unknown plan lane of a board by plan */
             plan?: {
                 /** @example P-ii8hy6i0cnzb */
                 id: string;
@@ -4782,6 +5414,8 @@ export interface components {
             marks: components["schemas"]["ResultMark"][];
             /** @description The reader has an open take request for it */
             take_requested: boolean;
+            /** @description The open take request on the card that the reader may see: its requester's member id and display name (the person, also when their agent asked), the oldest when there are several; null when none (D403) */
+            take_requested_by?: components["schemas"]["MemberRef"] | null;
             /** @description The shared order within its column (D150) */
             rank: string;
             version: number;
@@ -4821,10 +5455,11 @@ export interface components {
             over_limit: boolean;
         };
         BoardLane: {
-            /** @description unassigned, all, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority) */
+            /** @description unassigned, all, unknown, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority); listBoardCards takes it as lane. unknown is the one lane of a board by plan for every plan the reader may not see and every plan that no longer exists (D666): it names no plan, by id or otherwise */
             key: string;
             /** @enum {string} */
             kind: "all" | "unassigned" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
+            /** @description The lane's name: a person's display name, an agent's as "Ana Ruiz's agent", a team's or a milestone's name, a plan's P- id and title, a priority, All, Unassigned, No plan or No milestone. A board by plan labels the unknown lane "Unknown plan", with no id and no title of any plan in it, so a plan the reader may not see reads as one that does not exist (R1.5, D659, D666); a member who left labels their lane "Former member" */
             label: string;
             holder?: components["schemas"]["AssigneeRef"] | null;
             /** @description A person's or an agent's lane only */
@@ -4899,6 +5534,7 @@ export interface components {
             note_current_state?: components["schemas"]["AuthoredText"] | null;
             now_items: components["schemas"]["WorkItem"][];
             locked_by_others: components["schemas"]["WorkItem"][];
+            /** @description At most 3 other live sessions, the newest first (D649): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all */
             live_sessions: components["schemas"]["Session"][];
             claims_by_others: components["schemas"]["Conflict"][];
             lessons: components["schemas"]["LessonRecall"][];
@@ -4906,10 +5542,58 @@ export interface components {
             accepted_handoffs?: components["schemas"]["Handoff"][];
             /** @description Claims parked for this member that this session adopted at its start, with their new tokens (D65); the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted */
             adopted_claims?: components["schemas"]["Claim"][];
-            /** @description Entries beyond the 5 shown, per list */
+            /** @description Entries beyond those shown, per list: beyond 5, and beyond 3 for live_sessions (D649) */
             counts: Record<string, never>;
             /** @constant */
             ttl_ms?: 30000;
+        };
+        BrokerTokenResponse: {
+            /** @description Opaque, 60 seconds, accepted by no baton operation */
+            access_token: string;
+            /** @constant */
+            token_type: "Bearer";
+            /** @constant */
+            expires_in: 60;
+            /** @description ES256 JWT of 5 minutes: iss, sub (the member id), aud baton-broker, nonce, auth_time, iat, exp, org (the organization id) */
+            id_token: string;
+            /** @constant */
+            scope?: "openid";
+        };
+        BrokerTokenRequest: {
+            /** @constant */
+            grant_type: "authorization_code";
+            code: string;
+            redirect_uri: string;
+            code_verifier: string;
+            /**
+             * @description Optional (RFC 6749 section 3.2.1 lets a client send it); authentication stays client_secret_basic
+             * @constant
+             */
+            client_id?: "baton-broker";
+        };
+        /** @description OpenID Provider metadata of the broker (OpenID Connect Discovery 1.0), for one client (ADR 0049) */
+        BrokerConfiguration: {
+            /**
+             * Format: uri
+             * @description <public url>/auth/broker
+             */
+            issuer: string;
+            /** Format: uri */
+            authorization_endpoint: string;
+            /** Format: uri */
+            token_endpoint: string;
+            /** Format: uri */
+            jwks_uri: string;
+            response_types_supported: "code"[];
+            subject_types_supported: "public"[];
+            id_token_signing_alg_values_supported: "ES256"[];
+            code_challenge_methods_supported: "S256"[];
+            token_endpoint_auth_methods_supported?: "client_secret_basic"[];
+            grant_types_supported?: "authorization_code"[];
+            scopes_supported?: "openid"[];
+            claims_supported?: ("iss" | "sub" | "aud" | "exp" | "iat" | "nonce" | "auth_time" | "org")[];
+            /** @constant */
+            authorization_response_iss_parameter_supported?: true;
         };
         /** @description R28.9 with the 3-person minimum of D21 */
         Calibration: {
@@ -4945,7 +5629,7 @@ export interface components {
         ChangeWarning: {
             /** @enum {string} */
             code: "over_capacity" | "over_wip_limit" | "due_after_milestone" | "person_away";
-            /** @description Fixed words, such as "Ben Ortiz has 6 of 5." or "In progress is over its limit of 3." */
+            /** @description Fixed words, such as "Ben Okafor has 6 of 5." or "In progress is over its limit of 3." */
             text: string;
         };
         ChangelogEntry: {
@@ -5158,7 +5842,7 @@ export interface components {
             /** @enum {string} */
             state: "waiting" | "granted" | "released" | "expired" | "transferred" | "broken" | "denied";
             /**
-             * @description parked: reserved for the holder member's next coding session in the project after an accepted handoff (or, for a claim that is not a git path, their next chat or Cowork session, D93); the holder has no session, and lease_end is when it lapses (D65). connector: a claim that is not a git path held by a connector session, with its own lease_end renewed by the session's calls (ADR 0040)
+             * @description parked: reserved for the holder member's next session in the project after an accepted handoff: a document, dataset, folder path or question for their next chat, Cowork or coding session, a git path for their next coding session in its source (D93, D384); the holder has no session, and lease_end is when it lapses (D65). connector: a claim that is not a git path held by a connector session, with its own lease_end renewed by the session's calls (ADR 0040)
              * @enum {string}
              */
             lease_class: "session" | "member" | "parked" | "connector";
@@ -5286,6 +5970,8 @@ export interface components {
             batonchain?: string | null;
             batonseq?: number | null;
             batontrust?: string | null;
+            /** @description The journal position of the entry's transaction (contracts/events.md): a client that re-reads after this event passes it as min_position, so the read reflects at least this change; null for an event beyond the journal (presence.digest, claim.lease_warning, inbox.item_added, stream.reload) */
+            batonposition?: number | null;
             data: Record<string, never>;
         };
         Comment: {
@@ -5329,8 +6015,19 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             lease_end: components["schemas"]["Seconds"];
+            /**
+             * @description As Claim.lease_class: parked means reserved for the holder member's next session in the project that can hold it after an accepted handoff (a coding session in its source for a git path, D65, D93)
+             * @enum {string}
+             */
+            lease_class?: "session" | "member" | "parked" | "connector";
             /** @description The waiters the reader may see, as Claim.queue_length (D185) */
             queue_length: number;
+            /** @description For a parked claim, the project whose next session of the holder member takes it, so the text reads "parked for Ben Okafor's next session in Payments, until 16:00" (D413, AC-193); null otherwise, and null as well for a project the reader may not see (D185): in a source two projects share, a parked claim of the other project still conflicts, without its project's name */
+            parked_project?: {
+                /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                name: string;
+            } | null;
             /**
              * @description possible: two parts of one document named by different schemes, or a heading by id against a heading by text; listed to both holders, never a conflict (ADR 0031)
              * @default certain
@@ -5391,8 +6088,11 @@ export interface components {
             /** @enum {string} */
             kind: "export" | "erasure";
             member: components["schemas"]["MemberRef"];
-            /** @enum {string} */
-            state: "requested" | "approved" | "running" | "completed" | "refused";
+            /**
+             * @description failed: an export whose job failed 5 passes in a row (D647); journaled data_request.failed and told to the member in their inbox. completed, refused and failed are final and not open, so the member may ask again
+             * @enum {string}
+             */
+            state: "requested" | "approved" | "running" | "completed" | "refused" | "failed";
             /** Format: date-time */
             due_at: string;
             /** Format: date-time */
@@ -5467,6 +6167,10 @@ export interface components {
                 /** @enum {string} */
                 letter: "A" | "B" | "C" | "D";
                 text: string;
+                /** @description Who wrote the option: the question's author (R6.3) */
+                author?: components["schemas"]["MemberRef"] | null;
+                /** @description The authored-data frame as agents receive it */
+                framed?: string;
             }[];
             /** @enum {string} */
             recommended: "A" | "B" | "C" | "D";
@@ -5740,7 +6444,7 @@ export interface components {
             current: components["schemas"]["AssigneeRef"] | null;
             /** @description null when the unit stays as it is */
             proposed: components["schemas"]["AssigneeRef"] | null;
-            /** @description Fixed words: "has research; free capacity 3", "No one with code has free capacity: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it." */
+            /** @description Fixed words: "has research; free capacity 3", "No one with code has free capacity: Raj Mehta is away until Jan 6.", "Ben Okafor is working on it." */
             why: string;
             /** @description False for work the preview never changes (started, in review, under a lock) */
             offered: boolean;
@@ -5865,13 +6569,49 @@ export interface components {
                 idempotency_key: string;
             };
         };
+        GroupMappingsPut: {
+            /** @description The whole set; a group appears at most once per team */
+            items: components["schemas"]["GroupMappingPut"][];
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        GroupMappings: {
+            /** @description By team name, then group, then id */
+            items: components["schemas"]["GroupMapping"][];
+            /** @description False for Google Workspace, whose sign-in sends no groups */
+            groups_supported: boolean;
+            /** @description baton's fixed words for the page, such as "Google Workspace sends no groups at sign-in, so teams are set in baton." */
+            note?: string | null;
+            version: number;
+        };
+        GroupMappingPut: {
+            group: string;
+            group_name?: string | null;
+            /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            team: string;
+            /** @enum {string} */
+            role: "member" | "lead";
+        };
+        GroupMapping: {
+            /** @example gmp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @description The value the provider sends: an Entra group object id or app role value, a string of the OIDC provider's groups claim */
+            group: string;
+            /** @description A name the admin typed, shown beside the value (the provider sends ids only) */
+            group_name?: string | null;
+            team: components["schemas"]["TeamRef"];
+            /** @enum {string} */
+            role: "member" | "lead";
+        };
         Handoff: {
             /** @example hof_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string | null;
             sender: components["schemas"]["Attribution"];
-            /** @enum {string} */
+            /**
+             * @description `session` when the handoff names the session that sent it (`sender.session`), `member` when it names none. A handoff sent from the console is the person's own (D675): the console identifies her by the session behind her sign-in (D636), which works in no project and sends nothing, so the handoff is `member` with `sender.session` null, and its accept leaves out no sending session.
+             * @enum {string}
+             */
             sender_kind: "session" | "member" | "agent" | "team";
             receiver: {
                 /** @enum {string} */
@@ -5912,7 +6652,7 @@ export interface components {
             accepting_session?: string | null;
             /**
              * Format: date-time
-             * @description Set when the acceptance parked claims for the receiver's next coding session in the project, which adopts them; they lapse at this time unadopted (D65)
+             * @description Set when the acceptance parked claims for the receiver's next session in the project that can hold them (a coding session for git paths), which adopts them; they lapse at this time unadopted (D65)
              */
             claims_parked_until?: string | null;
             decline_reason?: components["schemas"]["AuthoredText"] | null;
@@ -5920,12 +6660,12 @@ export interface components {
             created_at: string;
             version: number;
         };
-        /** @description Where the claims go (each claim its own default, D96). Without session, a git path claim goes to the calling session when it is an active or idle coding session (Claude Code, Codex, an SDK runner; not a chat, the console or the CLI outside an agent) of the accepting member in the handoff's project; else to that member's latest active or idle coding session there; any other claim (documents, parts, datasets, named resources, folder paths) goes to the calling agent session (a chat or Cowork included), else the latest coding session, else the latest chat or Cowork session (D93, ADR 0040); with no target the claims park for the member (lease_class parked, shown to others as reserved for them) until their next coding session in that project adopts them with new tokens, or they lapse after the policy's maximum hold and the next waiter is granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member. A handed-off run goes to the session that got the session-bound claims (run.carried with via handoff); when the accept gave no session, as when every claim parked, the run has no session (to_session null) until the receiver's next session carries it with carryRun (via session). */
+        /** @description Where the claims go (each claim its own default, D96). The sessions that may receive them are the accepting member's active or idle sessions in the handoff's project other than the sending one, latest activity first. Without session and park, a git path claim (a file of a git repository) goes to the calling session when it is a coding session (Claude Code, Codex, an SDK runner; not a chat, the console or the CLI outside an agent), else to the member's latest coding session there. Every other claim (documents, parts, datasets, named resources such as questions, folder paths) goes, when the handoff carries no git path claim and its claims name exactly one source between them, to the member's latest chat or Cowork session working in that source (its place.source, D384); otherwise, and when no such session is live, to the calling agent session (coding, chat or Cowork), else the latest coding session, else the latest chat or Cowork session (D93, ADR 0040). Questions name no source and go with the documents beside them. A claim with no session to go to parks for the member (lease_class parked, shown to others as reserved for them) until their next session in that project that can hold it adopts it with a new token (a coding session adopts the git path claims of its own source and every other claim, a chat or Cowork session every claim that is not a git path, D93), or it lapses after the policy's maximum hold and the next waiter is granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member. A handed-off run goes to the session that got the session-bound claims (run.carried with via handoff); when the accept gave no session, as when every claim parked, the run has no session (to_session null) until the receiver's next session carries it with carryRun (via session). */
         HandoffAccept: {
             /** @description Park every session-bound claim for the accepting member, whatever sessions they have, until a session adopts it or it lapses (ADR 0046); excludes session (422) */
             park?: boolean;
             /**
-             * @description The session that receives every carried session-bound claim with new tokens: any live (not ended) agent session (coding, chat or Cowork) of the accepting member in the handoff's project other than the sending session (D63, D66, D96); a console sign-in is never eligible (D99). Another session answers 409 session-not-eligible.
+             * @description The session that receives every carried session-bound claim with new tokens: any live (not ended) agent session (coding, chat or Cowork) of the accepting member in the handoff's project other than the sending session (D63, D66, D96); a console sign-in is never eligible (D99). Another session answers 409 session-not-eligible. A delegated token names only a session it acts in (D617, D621): any other answers 404 not-found, like an unknown id, before eligibility is checked, and the handoff stays offered; the member's console names any session of hers (D615).
              * @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             session?: string;
@@ -6095,6 +6835,243 @@ export interface components {
                 outage?: boolean;
             };
         };
+        /** @description A field of another kind answers 422; while the provider is on, connection fields are staged (updateIdentityProvider) */
+        IdentityProviderUpdate: {
+            name?: string;
+            /** Format: uuid */
+            tenant_id?: string;
+            workspace_domain?: string;
+            /**
+             * Format: uri
+             * @description https; http only for a host in baton.identity.emulation.insecure-issuers (dev and test profiles, D307), else 422 validation at /issuer
+             */
+            issuer?: string;
+            client_id?: string;
+            client_secret?: string;
+            /** Format: date */
+            client_secret_ends_on?: string | null;
+            /** @enum {string} */
+            groups_from?: "groups" | "roles" | "claim" | "none";
+            groups_claim?: string | null;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        IdentityProviderTestSummary: {
+            /** @example ipt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @enum {string} */
+            of: "live" | "staged";
+            /** @enum {string} */
+            state: "waiting_for_sign_in" | "passed" | "failed" | "expired";
+            /** @enum {string|null} */
+            failed_step?: "discovery" | "keys" | "sign_in" | "token" | "id_token" | "claims" | null;
+            /** Format: date-time */
+            ended_at?: string | null;
+        };
+        IdentityProviderTest: {
+            /** @example ipt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @example idp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            provider: string;
+            /**
+             * @description Which settings the test used
+             * @enum {string}
+             */
+            of: "live" | "staged";
+            /**
+             * @description expired when no sign-in came back within 10 minutes
+             * @enum {string}
+             */
+            state: "waiting_for_sign_in" | "passed" | "failed" | "expired";
+            /**
+             * Format: uri
+             * @description While waiting_for_sign_in, in the answer of testIdentityProvider only; the console opens it in a new window
+             */
+            authorization_url?: string | null;
+            /** @description In order; the first failed step ends the test */
+            steps: {
+                /** @enum {string} */
+                step: "discovery" | "keys" | "sign_in" | "token" | "id_token" | "claims";
+                /** @enum {string} */
+                outcome: "passed" | "failed" | "skipped";
+                /** @description baton's fixed words naming the cause and the setting to check, such as "Entra ID refused the client secret. Check the secret in Acme's app registration." */
+                message?: string | null;
+                /**
+                 * @description The provider's short error code (the OAuth error, or an Entra AADSTS number) through sanitize_inline(); never the provider's error_description or other text it sends (ADR 0049 decision 7)
+                 * @example invalid_client
+                 */
+                provider_code?: string | null;
+            }[];
+            /** @description What the provider sent; deleted 24 hours after the test (personal data of the admin) */
+            arrived?: {
+                issuer: string;
+                /** @description The kind's subject: oid for Entra ID, sub otherwise */
+                subject: string;
+                email?: string | null;
+                /** @description As the kind decides it: xms_edov for Entra ID, email_verified with hd for Google Workspace, email_verified otherwise */
+                email_verified: boolean;
+                name?: string | null;
+                /** @description null when the provider sends none; empty when it sends an overage */
+                groups?: string[] | null;
+                groups_overage?: boolean;
+                hosted_domain?: string | null;
+                /** @description Whether amr or acr shows a second factor */
+                second_factor?: boolean | null;
+            } | null;
+            /** @description What baton would do with this sign-in; the test itself signs in and links nobody */
+            would?: {
+                /** @description The member a sign-in with this identity would reach: the member it is already linked to, if any. A test sign-in links nothing (D320). */
+                link_to: components["schemas"]["MemberRef"] | null;
+                /**
+                 * @description How a person with no member would join; null when link_to is set. link_required: an active or deactivated member holds this identity's verified email, so a sign-in would join nobody and read Ask an admin for a link (ADR 0052 decision 3, D342, D353).
+                 * @enum {string|null}
+                 */
+                join?: "invitation" | "domain" | "group" | "nobody" | "link_required" | null;
+                teams: {
+                    team: components["schemas"]["TeamRef"];
+                    /** @enum {string} */
+                    role: "member" | "lead";
+                }[];
+            } | null;
+            /** @description A passing test of staged settings applied them (R61.4) */
+            applied?: boolean;
+            started_by: components["schemas"]["MemberRef"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string | null;
+        };
+        IdentityProviderSettings: {
+            /** @description The issuer baton requires: https://login.microsoftonline.com/<tenant id>/v2.0 for Entra ID, https://accounts.google.com for Google Workspace, the entered URL otherwise */
+            issuer: string;
+            /** Format: uuid */
+            tenant_id?: string | null;
+            workspace_domain?: string | null;
+            client_id: string;
+            client_secret: components["schemas"]["SecretSummary"];
+            /** @enum {string} */
+            groups_from: "groups" | "roles" | "claim" | "none";
+            groups_claim?: string | null;
+        };
+        IdentityProviderPage: {
+            items: components["schemas"]["IdentityProvider"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        /**
+         * @description Microsoft Entra ID (one tenant), Google Workspace (one domain) or another OpenID Connect provider (R61.1)
+         * @enum {string}
+         */
+        IdentityProviderKind: "entra_id" | "google_workspace" | "oidc";
+        /** @description Each kind needs its own field (entra_id tenant_id, google_workspace workspace_domain, oidc issuer) and refuses the others, else 422 validation with the pointer */
+        IdentityProviderCreate: {
+            kind: components["schemas"]["IdentityProviderKind"];
+            name: string;
+            /**
+             * Format: uuid
+             * @description entra_id only: the directory (tenant) id
+             */
+            tenant_id?: string;
+            /** @description google_workspace only: the Workspace domain, as hd sends it */
+            workspace_domain?: string;
+            /**
+             * Format: uri
+             * @description oidc only: the issuer URL, https; http only for a host listed in baton.identity.emulation.insecure-issuers, which only the dev and test profiles may set (D307), else 422 validation at /issuer; discovery is always <issuer>/.well-known/openid-configuration
+             */
+            issuer?: string;
+            client_id: string;
+            /** @description Encrypted at rest, never answered, never journaled (D292) */
+            client_secret: string;
+            /**
+             * Format: date
+             * @description The end date the provider gave the secret; notices start 30 days before
+             */
+            client_secret_ends_on?: string | null;
+            /**
+             * @description entra_id: groups (object ids, default) or roles (app roles); oidc: claim (default) or none; google_workspace: none
+             * @enum {string}
+             */
+            groups_from?: "groups" | "roles" | "claim" | "none";
+            /** @description oidc with groups_from claim: the claim name, default groups */
+            groups_claim?: string | null;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        IdentityProvider: {
+            /** @example idp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            kind: components["schemas"]["IdentityProviderKind"];
+            /** @description What the sign-in button names, such as "Acme Entra ID" */
+            name: string;
+            /** @enum {string} */
+            status: "off" | "on" | "removed";
+            settings: components["schemas"]["IdentityProviderSettings"];
+            /** @description Changes saved while the provider is on, applied by the next passing test (R61.4); null when none */
+            staged: components["schemas"]["IdentityProviderSettings"] | null;
+            /** Format: date-time */
+            staged_at?: string | null;
+            last_test: components["schemas"]["IdentityProviderTestSummary"] | null;
+            /**
+             * Format: date-time
+             * @description Until when Turn on is offered: 24 hours after a test of the live settings passed (D299); null when no such test
+             */
+            turn_on_until?: string | null;
+            /**
+             * Format: uri
+             * @description The redirect address to register at the provider, <public url>/auth/callback, the same for every provider
+             */
+            callback_uri: string;
+            /** Format: date-time */
+            turned_on_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            version: number;
+        };
+        IdentityLinksCreated: {
+            items: components["schemas"]["IdentityLink"][];
+            skipped: {
+                member: components["schemas"]["MemberRef"];
+                /**
+                 * @description A member already linked to the provider is not skipped: it gets a link too (D458)
+                 * @enum {string}
+                 */
+                reason: "has_open_link" | "not_active";
+            }[];
+        };
+        /** @description Exactly one of members and all_unlinked (true), else 422 */
+        IdentityLinksCreate: {
+            members?: string[];
+            /** @description Every active person of the organization not yet linked to the provider */
+            all_unlinked?: boolean;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        IdentityLinkPage: {
+            items: components["schemas"]["IdentityLink"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        IdentityLink: {
+            /** @example lnk_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            member: components["schemas"]["MemberRef"];
+            /** @example idp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            provider: string;
+            /** @enum {string} */
+            state: "open" | "used" | "revoked" | "expired";
+            /**
+             * Format: uri
+             * @description The console page <public url>/link/<id> the admin sends; the id is no secret: only its member, signed in the old way, can follow it
+             */
+            url: string;
+            created_by: components["schemas"]["MemberRef"];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description 7 days after created_at
+             */
+            expires_at: string;
+            /** Format: date-time */
+            used_at?: string | null;
+        };
         Import: {
             /** @example imp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -6121,7 +7098,7 @@ export interface components {
             /** @description git object id (SHA-1 or SHA-256) */
             source_commit?: string;
             dry_run: boolean;
-            /** @description 'user@machine' → {member, device_name}; unmapped become placeholders (R32.3) */
+            /** @description 'user@machine' → {member, device_name}. An identity the records name that the map does not becomes a placeholder (R32.3), but an audit trail of an unmapped machine answers 409 import-chain-broken: a machine's audit trail is imported only as the trail of the member the map names for it (D635). A member without admin maps every identity to themself: a map that names another member answers 403 forbidden, and an admin's answers 403 recent-sign-in-required without a recent sign-in (C-MG-02). The devkit importer maps each name devkit gave the machine it runs on (its machine id and each hostname of its machine record, never the hostname of the moment) to the member running the import, unless the map names it already, and sends only the audit trails of the machines the map names; it leaves each other trail out and says so in its own output, so a member's import of a shared handoff repository answers no 409 for another person's trail (D650) */
             identity_map?: Record<string, never>;
             /** @description The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the report repeats them. One machine's month is one chain across its files, in the files' string order (the month file, then its days); a batch with an audit record past a break answers 409 import-chain-broken: a record of that file at or after its first bad line, or of a later file of the same chain (D220) */
             chain_breaks?: {
@@ -6135,6 +7112,11 @@ export interface components {
                  */
                 kind: "edited" | "unlinked" | "unreadable";
             }[];
+            /**
+             * @description When true, a batch with an audit record whose hash or link baton cannot check answers 409 import-chain-broken instead of importing it unverified; a dry run reports their count first (D339)
+             * @default false
+             */
+            refuse_unverified: boolean;
         };
         ImportPage: {
             items: components["schemas"]["Import"][];
@@ -6162,6 +7144,7 @@ export interface components {
         ImportReport: {
             /** @description kind → {created, updated, unchanged, skipped} */
             counts: Record<string, never>;
+            /** @description The user@machine identities the records name that the identity map does not; each becomes an import placeholder. An audit record's own actor is not one: an audit record is its chain's machine's (D653) */
             unmapped_identities: string[];
             secrets_redacted: number;
             /** @description The chain breaks the importer sent with createImport, in file order; the server keeps them as sent and refuses any record past a break */
@@ -6175,16 +7158,41 @@ export interface components {
                 kind?: "edited" | "unlinked" | "unreadable";
             }[];
             older_than_retention: number;
+            /** @description Audit records imported with hash_checked or link_checked false: baton could not re-check their hash (a record devkit cleaned) or their link (a link of kind unchecked), and shows them as not verified by baton (D339) */
+            unverified_audit_records: number;
+            /** @description What the import could not do with a record, one entry per record. A plan whose supersedes names an older plan the importer may see but does not maintain is imported, the older plan stays as it was, and the entry reads {source_id: "plan:<newer id>", message: "<older id> is not superseded: only a maintainer of its project or initiative supersedes it"}; an older plan the importer may not see, or that is unknown, adds nothing (R1.5). An audit chain whose imported records name an actor other than the chain's machine gets one entry, on its first such record, with their count over the whole import: {source_id: "audit:<hash>", message: "<n> audit records of the chain <user@machine>/<YYYY-MM> name an actor other than its machine <user@machine>; they are imported as the audit trail of the member that machine maps to"} ("1 audit record ... names ...; it is imported ..." for one). The records are imported; the entry only says their own actors were not taken (D653) */
             problems: {
                 source_id: string;
                 message: string;
             }[];
+            /** @description Whom the imported lessons reach (R32.13, D98), counted when the report runs: by a dry run in its batches, by an import at each batch and at its completion */
+            lessons?: {
+                /** @description Lessons stored confirmed by the importing member (its own, not an agent's; D67) */
+                confirmed: number;
+                /** @description Lessons devkit archived or retired; stored, never recalled, so counted in neither reach nor waiting (D444) */
+                archived: number;
+                reach: {
+                    /** @description The members who may see at least one project the confirmed lessons belong to (an initiative's lessons, its member projects), the importer included, auditors and former members not; every such member when a confirmed lesson belongs to the organization (D98) */
+                    people: number;
+                    /** @description The names of those projects, by name then id */
+                    projects: string[];
+                    /** @description A confirmed lesson belongs to the whole organization, so everyone counted in people gets it */
+                    organization: boolean;
+                };
+                waiting: {
+                    /** @description Waiting lessons whose author maps to a member (another member's, or an agent's) reach only that author's agents until a person confirms them (R29.9) */
+                    author_only: number;
+                    /** @description Waiting lessons of a placeholder member, or whose author devkit does not name, reach no one yet */
+                    placeholder: number;
+                };
+            };
         };
         InboxItem: {
             /** @example inb_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
             kind: "request" | "decision" | "approval" | "mention" | "handoff" | "delegated_item" | "team_assignment" | "contention" | "break" | "session_ended" | "change_not_applied" | "notice" | "assignment" | "consulted" | "informed" | "lock_expiring";
+            /** @description What the item is about, such as step:<stp_ id> for a run step's approval. Two standing asks have their own forms, both kind notice with actions [open]: lessons:<prj_ id>, for the project's members, and placeholder:<mbr_ id>, with project null, for every active admin. baton closes them itself, so markInboxDone answers 409 transition-not-allowed for either */
             ref: string;
             project?: {
                 /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -6212,6 +7220,8 @@ export interface components {
             /** Format: date-time */
             done_at?: string | null;
             actions: ("open" | "accept" | "decline" | "answer" | "decide" | "approve" | "reject" | "take" | "done" | "renew")[];
+            /** @description kind approval of a run step (ref step:<stp_ id>): the marks of the results the step uses and produced, computed at read time as Step.marks (R37.9, R44.4, R44.5); absent on every other item */
+            marks?: components["schemas"]["ResultMark"][];
         };
         InboxItemPage: {
             items: components["schemas"]["InboxItem"][];
@@ -6311,6 +7321,8 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             accepted_at?: string | null;
+            /** @description The admin who sent it; null only for the bootstrap admin binding (D430) */
+            invited_by: components["schemas"]["MemberRef"] | null;
         };
         InvitationCreate: {
             /** Format: email */
@@ -6480,6 +7492,21 @@ export interface components {
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
         };
+        JsonWebKeySet: {
+            keys: {
+                /** @constant */
+                kty: "EC";
+                /** @constant */
+                crv: "P-256";
+                x: string;
+                y: string;
+                kid: string;
+                /** @constant */
+                use: "sig";
+                /** @constant */
+                alg: "ES256";
+            }[];
+        };
         Label: {
             /** @example lbl_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -6575,7 +7602,7 @@ export interface components {
              * @description How the lesson reached baton (the trust of its lesson.recorded entry)
              * @enum {string}
              */
-            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             confirmed_by?: string | null;
             /** Format: date-time */
@@ -6625,7 +7652,7 @@ export interface components {
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             recorded_by?: string;
             /** @enum {string} */
-            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
             lessons?: string[];
             /** @description The count the console stated to the person */
             expected_count: number;
@@ -6646,13 +7673,13 @@ export interface components {
             title: string;
             prevention: components["schemas"]["AuthoredText"];
             /** @enum {string} */
-            anchor_kind: "file" | "command" | "error" | "activity" | "stack";
+            anchor_kind: "file" | "command" | "error" | "activity" | "stack" | "resource";
             anchor: string;
             /**
              * @description How the lesson reached baton; shown with the author in the text form (C-SN-02)
              * @enum {string}
              */
-            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+            recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
             /**
              * @description The person who confirmed an agent-written lesson (D47); null when it needed no confirmation
              * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
@@ -6748,6 +7775,12 @@ export interface components {
                  * @description Console only: signed_in_at plus 15 minutes, for every member, null for tokens. Until then a write that needs a recent sign-in but not the admin role is allowed, such as a maintainer's putProjectPolicy (D119, ADR 0043); the console asks for step-up sign-in before such a dialog when it has passed
                  */
                 recent_sign_in_until?: string | null;
+                /** @description Console only, the provider of this session's sign-in; a fresh sign-in goes there (ADR 0049) */
+                signed_in_through?: components["schemas"]["SignInProviderRef"] | null;
+                /** @description Console only: a break-glass sign-in of 1 hour that reaches the sign-in settings, the members and reads only (R61.8) */
+                break_glass?: boolean;
+                /** @description Console only: a sign-in the old way to follow an identity link while the provider is required; it reaches only that link (R61.9) */
+                link_only?: boolean;
             };
             /** @description Console only */
             csrf_token?: string | null;
@@ -6777,7 +7810,7 @@ export interface components {
             /** Format: email */
             email?: string | null;
             time_zone?: string;
-            /** @description The member's teams with their role in each, by team name then id */
+            /** @description The member's teams with their role in each, by team name then id; only in the member's data export (MemberDataExport.member). listMembers, findMemberByEmail and getMember leave it out: listTeams' Team.members says which teams every member is in, in one read (D726) */
             teams?: components["schemas"]["MemberTeam"][];
             placeholder_identity?: string | null;
             /** Format: date-time */
@@ -6800,10 +7833,14 @@ export interface components {
                     purpose: string;
                     legal_basis: string;
                 }[];
+                /** @description Every category of the processing notice, in its order: one per key of data first, then the categories baton records that the copy does not hold, such as technical logs and what is on the member's own device, named so the member knows they exist; data has no key for them. A category's name can cover records the copy does not hold. Records of the work that name the member only as their object are in named_in_work, as references without the work's content or other people's data; the journal entries about her are in coordination (D705, D708) */
                 categories: {
+                    /** @description The key of data that holds these records, or the category's own key when the copy holds none */
                     category: string;
+                    /** @description The category's name in the processing notice's "What baton records" table */
+                    name: string;
                     source: string;
-                    /** @description The period in force for this organization, such as "13 months" */
+                    /** @description How long baton keeps these records, with the journal's period in force for this organization, such as "13 months" */
                     retention: string;
                 }[];
                 /** @description Includes each vendor cloud reached through a surface the member used, with the surface names */
@@ -6817,10 +7854,87 @@ export interface components {
                 /** @description Fixed text: baton makes no decision with legal or similarly significant effect about people */
                 automated_decisions: string;
             };
-            /** @description One key per category of the processing notice's inventory (identity, devices, device_requests, agents, tokens, sessions, coordination, accounting, texts, inbox, imported), each a list of records about this member only; tokens and cookies as metadata without hashes; texts with their bodies */
+            /** @description One key per category of the processing notice's inventory that the copy holds, in this order, each a list of records about this member only, empty when there are none. A key that holds more than one kind of record names it in record. identity: sign_in_identity, team_membership, away_period, runner_subject, invitation (the invitations she accepted and every invitation whose email has her current email's key, trimmed, NFC and case-folded as joining compares it, with invited_by; never an invitation's token or its hash), break_glass_admin (named_at, while she is named), project_grant (project_id, project_name, role, granted_by, granted_at, and reason with its body). devices: device, connector_revocation (mcp_client_id, not_before). coordination: claim, journal_entry (the entries she made or that were made on her behalf), journal_entry_about (the entries about her that someone else made: whose subject is her member record, or whose payload.member names her, but not sign_in.refused; id, type, subject_type, subject_id, project_id, on_behalf_member_id, trust, payload and recorded_at, with member_id, who made it, and texts, its text_refs as field, text_id and body, a body null once erased, whoever wrote them; never the entry's agent_id, device_id or session_id, which identify the other person's agents and devices; D709). texts: text (what she wrote) and mention (each mention of her as a person, never of a team: source_type, source_id with the prefix of its source, project_id, created_at, and source_texts, the source's current texts that hold the mention, each with text_id, field and body, a body null once erased; and withheld, null when the copy holds source_texts, else the first reason that applies when the copy is generated, with source_texts null: source_missing, the source no longer exists or its source_type is one the copy does not read; project_access, she is not an active member, or she may not read what decides who reads the source: its project (getProject), or for an item or a plan with no project its initiative, which she reads when she reads at least one of the projects that are its members now (getInitiative), a comment following its item; parties_only, a handoff she is not a party to: only its sender, the member who decided it, its receiving member and the members, not the viewers, of its receiving team read a handoff's texts (getHandoff), and the copy never uses an admin's or an auditor's journaled read of another member's handoff; D718). inbox: inbox_item (id, kind, ref_type, ref_id, project_id, summary, created_at, done_at, and reason, null when the entry has none, else the reason a person gave for the reassignment, break or handoff it tells her of, as text_id and body, a body null once erased, whoever wrote it; D719). sign_in_records: login_attempt, identity_link, provider_test, refused_sign_in (the journal's sign_in.refused entries whose member is her: entry_id, recorded_at, attempt, purpose, provider, reason). data_requests: her data protection requests (MemberExportDataRequest). named_in_work: each record of the work that names her as its object now (MemberExportNamedRecord). Tokens and cookies as metadata without hashes; person confirmations without their digests; sign-in attempts without their secrets; texts with their bodies, and an away period's note, a link's, a grant's or a refusal's reason with its body whoever wrote it */
             data: {
-                [key: string]: Record<string, never>[];
+                identity: components["schemas"]["MemberExportRecords"];
+                devices: components["schemas"]["MemberExportRecords"];
+                device_requests: components["schemas"]["MemberExportRecords"];
+                person_confirmations: components["schemas"]["MemberExportRecords"];
+                agents: components["schemas"]["MemberExportRecords"];
+                tokens: components["schemas"]["MemberExportRecords"];
+                sessions: components["schemas"]["MemberExportRecords"];
+                coordination: components["schemas"]["MemberExportRecords"];
+                accounting: components["schemas"]["MemberExportRecords"];
+                texts: components["schemas"]["MemberExportRecords"];
+                inbox: components["schemas"]["MemberExportRecords"];
+                imported: components["schemas"]["MemberExportRecords"];
+                sign_in_records: components["schemas"]["MemberExportRecords"];
+                data_requests: components["schemas"]["MemberExportDataRequest"][];
+                named_in_work: components["schemas"]["MemberExportNamedRecord"][];
             };
+        };
+        /** @description One category's records in a member's export; each record's fields are the category's, as MemberDataExport.data describes them */
+        MemberExportRecords: Record<string, never>[];
+        /** @description One of the member's data protection requests (data_requests of MemberDataExport): the requests about her, by created_at then id. Never the artifact, its one-time reference's hash or the job's lease. A request she asked for or approved about another member is that member's; her act is in her journal entries (coordination) */
+        MemberExportDataRequest: {
+            /** @example dsr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @enum {string} */
+            kind: "export" | "erasure";
+            /**
+             * @description The request this copy answers reads running, with completed_at null
+             * @enum {string}
+             */
+            state: "requested" | "approved" | "running" | "completed" | "refused" | "failed";
+            /**
+             * @description The member herself, or the admin who asked for her
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            requested_by: string;
+            /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            approved_by: string | null;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            download_until: string | null;
+            /** Format: date-time */
+            downloaded_at: string | null;
+            /** @description The export's failed tries (D647) */
+            attempts: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The refusal's reason as its author wrote it; null when not refused or once erased */
+            refusal_reason: string | null;
+        };
+        /** @description One record of the work that names the member as its object when the copy is generated (D708): a reference only, never the record's title, text or other people's data. One per record and role, by record, id, then role. A role she held and lost is in the journal (coordination), not here */
+        MemberExportNamedRecord: {
+            /**
+             * @description The kind of record that names her; workstream: an initiative's workstream of one project
+             * @enum {string}
+             */
+            record: "item" | "run_step" | "handoff" | "request" | "decision" | "plan" | "project" | "progress_run" | "workstream" | "lesson";
+            /**
+             * @description The record's id with its own prefix (itm, stp, hof, req, dec, pln, prj, run, ini, lsn)
+             * @example itm_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            id: string;
+            /**
+             * @description The record's project; null for a record of no project
+             * @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            project_id: string | null;
+            /**
+             * @description What the record names her as: responsible, accountable, consulted and informed on an item or a run step; assignee and watcher on an item; receiver of a handoff or a request; addressee of a decision; owner of a plan, a progress run or a workstream; default_accountable of a plan or a project; ended_by of a progress run; confirmed_by of a lesson
+             * @enum {string}
+             */
+            role: "responsible" | "accountable" | "consulted" | "informed" | "assignee" | "watcher" | "receiver" | "addressee" | "owner" | "default_accountable" | "ended_by" | "confirmed_by";
+            /**
+             * Format: date-time
+             * @description When the record began to name her, where baton keeps it (a role's added time, a lesson's confirmed_at, a run's ended_at); otherwise the record's created_at
+             */
+            named_at: string | null;
         };
         /** @description Successor defaults to the lead of the member's first team (UC-22) */
         MemberDeactivate: {
@@ -6828,6 +7942,24 @@ export interface components {
             successor?: string;
             /** @description Required reason for a change of scope (at least 10 characters) */
             reason: string;
+        };
+        MemberIdentity: {
+            /** @example idn_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            provider: components["schemas"]["SignInProviderRef"];
+            issuer: string;
+            /** @description The kind's subject (oid for Entra ID, sub otherwise); personal data */
+            subject: string;
+            /** @enum {string} */
+            linked_via: "sign_in" | "invitation" | "domain" | "group" | "link" | "bootstrap" | "backfill";
+            /** Format: date-time */
+            linked_at: string;
+            /** Format: date-time */
+            last_sign_in_at?: string | null;
+        };
+        MemberIdentities: {
+            /** @description By linked_at, then id */
+            items: components["schemas"]["MemberIdentity"][];
         };
         /** @description Merge a placeholder member into a real member (R32.3) */
         MemberMerge: {
@@ -6920,6 +8052,10 @@ export interface components {
                 identity_provider_name?: string | null;
                 mcp_resource?: string;
                 protected_resource_metadata?: string;
+                /** @description Whether any organization of the deployment has its provider on: the sign-in page then asks for an email first (R61.6) */
+                organization_providers?: boolean;
+                /** @description The provider of the organization named by the organization parameter, when it is on */
+                organization_provider?: components["schemas"]["SignInProviderRef"] | null;
             };
             limits: {
                 patterns_per_claim: number;
@@ -7013,6 +8149,20 @@ export interface components {
             take_request: components["schemas"]["Request"] | null;
             warnings: components["schemas"]["ChangeWarning"][];
         };
+        MyIdentityLink: {
+            /** @example lnk_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            organization: {
+                slug: string;
+                name: string;
+            };
+            provider: components["schemas"]["SignInProviderRef"];
+            member: components["schemas"]["MemberRef"];
+            /** @enum {string} */
+            state: "open" | "used" | "revoked" | "expired";
+            /** Format: date-time */
+            expires_at: string;
+        };
         Note: {
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project: string;
@@ -7058,7 +8208,7 @@ export interface components {
             /** @example ntc_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
-            kind: "granted_from_queue" | "claim_lost" | "broken" | "lease_warning" | "max_hold_warning" | "handoff" | "request" | "decision" | "lesson" | "conflict_after_outage" | "policy_changed" | "message" | "assignment" | "take_request" | "consulted" | "informed" | "lock_expiring";
+            kind: "granted_from_queue" | "claim_lost" | "broken" | "lease_warning" | "max_hold_warning" | "handoff" | "request" | "decision" | "lesson" | "conflict_after_outage" | "policy_changed" | "message" | "assignment" | "take_request" | "consulted" | "informed" | "lock_expiring" | "conflict_observed";
             summary: string;
             ref?: string | null;
             /** Format: date-time */
@@ -7092,6 +8242,7 @@ export interface components {
             stale_end_minutes: number;
             idle_after_minutes?: number;
             surfaces: components["schemas"]["SurfaceSwitches"];
+            surface_contact?: components["schemas"]["SurfaceContact"];
             member_auto_join_group?: string | null;
             privacy_notice?: components["schemas"]["PrivacyNotice"] | null;
             version: number;
@@ -7108,6 +8259,7 @@ export interface components {
             stale_end_minutes?: number;
             idle_after_minutes?: number;
             surfaces?: components["schemas"]["SurfaceSwitches"];
+            surface_contact?: components["schemas"]["SurfaceContactWrite"];
             member_auto_join_group?: string | null;
             privacy_notice?: components["schemas"]["PrivacyNotice"];
             /** @description Why the admin makes the change, at least 10 characters, journaled in texts with its org.settings_changed or org.surface_changed entry. Required with every change, a surface switch included: a client asks the person for it (the CLI's --reason) and never fills in a fixed text of its own, which would record no reason (D192) */
@@ -7587,6 +8739,33 @@ export interface components {
             open_requests?: string[];
             /** @description validation of an assignment: the agent's person who may not work in the project (R54.1) */
             person?: components["schemas"]["MemberRef"];
+            /** @description import-open: the import already open in the organization (D337) */
+            open_import?: {
+                /**
+                 * @description Null unless the caller started it or is an admin
+                 * @example imp_01jfb0q4z6x8n2m4k6h8g0f2d4
+                 */
+                id: string | null;
+                /** @description Null unless the caller started it or is an admin */
+                source_ref: string | null;
+                dry_run: boolean;
+                started_by: components["schemas"]["MemberRef"];
+            };
+            /** @description import-chain-broken: the audit record's source id (audit:<hash>) */
+            source_id?: string;
+            /** @description import-chain-broken, for a record that does not verify or is not bound to its chain: the chain the record states, <user>@<machine>/<YYYY-MM> for a bound one (D635) */
+            chain?: string;
+            /** @description import-chain-broken, with chain: the record's position in that chain; 0 when the record states none (D635) */
+            position?: number;
+            /** @description import-chain-broken, for a record past its chain's first reported break: the audit file of that break */
+            file?: string;
+            /** @description import-chain-broken, with file: the first bad line of that break, 1-based, which the record lies past; 0 when the whole file or a held day cannot be read (ADR 0047, D220) */
+            first_bad_line?: number;
+            /**
+             * @description invitation-open: the open invitation of that email; its id only (listInvitations reads the rest)
+             * @example inv_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            invitation?: string;
             /**
              * Format: uri
              * @example https://baton.firefly.dev/problems/claim-conflict
@@ -7614,6 +8793,26 @@ export interface components {
             }[];
             retry_after?: number;
             surface?: string;
+            /** @description surface-disabled, with contact: the organization whose surface is off (D31) */
+            organization?: {
+                /** @example org_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                name: string;
+            };
+            /** @description surface-disabled, only to a credential that resolved to an active member of the organization whom the sign-in window does not suspend: the member's own device, session, connector or OAuth token, or a delegated token for that member, at /mcp and on REST alike (D515, D521). Whom to ask, as the organization's surface_contact says. Absent (and organization with it) for a service token, and whenever reading the setting fails: the refusal never depends on that read. Every 401 comes first (unknown, expired and revoked tokens, membership-inactive, provider-required for a suspended member). detail ends with one fixed sentence per setting, each slot through sanitize_inline: nobody, or admins with no active admin, "Ask an admin of <name>; the console lists them."; admins "Ask an admin of <name> to switch it on: <display names>."; text "<name> says whom to ask: <text>." */
+            contact?: {
+                /**
+                 * @description The organization's Organization.surface_contact.setting at the refusal; nobody as well for a text setting whose text has nothing left to show once cleaned (EC-158), as the sentence says
+                 * @enum {string}
+                 */
+                setting: "nobody" | "admins" | "text";
+                /** @description With setting admins: at most 3 active admins by display name, then id; empty otherwise. Display names only: no member id, no email (D521) */
+                admins: {
+                    display_name: string;
+                }[];
+                /** @description With setting text: the organization's whom-to-ask text as the refusal's sentence shows it, cleaned for its slot as overview.md "Text that reaches agents" says (D601, D609): every hidden code point removed, NFC, « and » as ‹ and ›, every [baton as [ baton, at most 200 characters; null otherwise, and null with setting nobody for a text with nothing left to show (EC-158) */
+                text: string | null;
+            };
             /** @description children-open: the open child items */
             children?: string[];
             /** @description selection-changed: the count the selection has now */
@@ -7644,13 +8843,21 @@ export interface components {
             missing?: string[];
             /** @description capability-missing: the capability the assignee lacks */
             capability?: string;
+            /** @description run-in-another-project: the run's own project, where a session may start, close, resume or carry its steps and the run (R54.12). Only to a caller who may see the run; one who may not gets 404 first, never this 409 (M3228) */
+            run_project?: {
+                /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @example acme/eu-fee-launch */
+                key: string;
+                name: string;
+            };
             slug?: components["schemas"]["ProblemType"];
         };
         /**
          * @description Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
          * @enum {string}
          */
-        ProblemType: "bad-request" | "unauthorized" | "forbidden" | "not-found" | "validation" | "invalid-path" | "invalid-pattern" | "too-many-patterns" | "too-many-paths" | "claim-conflict" | "queue-full" | "claim-no-longer-held" | "confirmation-required" | "transition-not-allowed" | "stale-version" | "precondition-required" | "idempotency-key-reuse" | "reason-required" | "criteria-unchecked" | "dependency-cycle" | "children-open" | "item-locked" | "self-approval" | "archived-project" | "root-claim-needs-maintainer" | "carried-elsewhere" | "already-accepted" | "surface-disabled" | "session-required" | "rate-limited" | "unavailable" | "fail-closed" | "import-chain-broken" | "legal-hold" | "token-expired" | "token-revoked" | "device-revoked" | "membership-inactive" | "binding-overlap" | "authorization-pending" | "slow-down" | "expired-token" | "access-denied" | "insufficient-scope" | "session-not-eligible" | "recent-sign-in-required" | "selection-changed" | "credentials-in-address" | "alias-conflict" | "schema-version-unknown" | "schema-withdrawn" | "schema-too-expensive" | "item-type-taken" | "citation-required" | "entry-criteria-unmet" | "exit-criteria-unmet" | "capability-missing" | "as-of-in-future" | "as-of-before-retention" | "as-of-on-write" | "verification-running" | "session-ended" | "person-required" | "work-in-progress" | "work-in-flight" | "last-lead" | "person-confirmation-required";
+        ProblemType: "bad-request" | "unauthorized" | "forbidden" | "not-found" | "validation" | "invalid-path" | "invalid-pattern" | "too-many-patterns" | "too-many-paths" | "claim-conflict" | "queue-full" | "claim-no-longer-held" | "confirmation-required" | "transition-not-allowed" | "stale-version" | "precondition-required" | "idempotency-key-reuse" | "reason-required" | "criteria-unchecked" | "dependency-cycle" | "children-open" | "item-locked" | "self-approval" | "archived-project" | "root-claim-needs-maintainer" | "carried-elsewhere" | "already-accepted" | "surface-disabled" | "session-required" | "rate-limited" | "unavailable" | "fail-closed" | "import-chain-broken" | "legal-hold" | "token-expired" | "token-revoked" | "device-revoked" | "membership-inactive" | "binding-overlap" | "authorization-pending" | "slow-down" | "expired-token" | "access-denied" | "insufficient-scope" | "session-not-eligible" | "recent-sign-in-required" | "selection-changed" | "credentials-in-address" | "alias-conflict" | "schema-version-unknown" | "schema-withdrawn" | "schema-too-expensive" | "item-type-taken" | "citation-required" | "entry-criteria-unmet" | "exit-criteria-unmet" | "capability-missing" | "as-of-in-future" | "as-of-before-retention" | "as-of-on-write" | "verification-running" | "session-ended" | "person-required" | "work-in-progress" | "work-in-flight" | "last-lead" | "person-confirmation-required" | "provider-required" | "second-factor-required" | "domain-taken" | "domain-unverified" | "import-open" | "link-required" | "already-member" | "invitation-open" | "run-in-another-project";
         Project: {
             /** @description An IANA name; null for the organization's, else UTC: due dates fall due in it (R58.7, D148) */
             time_zone?: string | null;
@@ -7909,7 +9116,10 @@ export interface components {
             [key: string]: unknown;
         };
         RecallRequest: {
-            /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @description A recall with a session marks the lessons shown for that session and journals lesson.recalled in its name, so it names only a session the caller acts in (D613): a delegated token or the console naming its member's laptop session gets 404 not-found, and nothing is marked
+             * @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             session?: string;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string;
@@ -8002,6 +9212,11 @@ export interface components {
             project?: string | null;
             /** @description What the request is about, <kind>:<id>; step:<stp_ id> for a run step's approval request (D115) */
             subject?: string | null;
+            /**
+             * @description A step approval request (subject step:<stp_ id>): the run of that step, which getRun reads with its steps; null for every other request
+             * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            run?: string | null;
             /** @description Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system */
             from: components["schemas"]["Attribution"];
             to: {
@@ -8122,6 +9337,11 @@ export interface components {
             activity?: string | null;
             /** @example stp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             step?: string | null;
+            /**
+             * @description The run of its step; null when it names no step
+             * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            run?: string | null;
             /** @example T-ihu5cyodam75 */
             item?: string | null;
             attribution?: components["schemas"]["Attribution"] | null;
@@ -8254,7 +9474,7 @@ export interface components {
             choice?: string;
             decision?: string;
         };
-        /** @description Computed at read time from the trace and the latest versions and checks (R44.4, R44.5) */
+        /** @description Computed at read time from the trace and the latest versions and checks (R44.4, R44.5); each mark once per mark, because and result */
         ResultMark: {
             /** @enum {string} */
             mark: "input_changed" | "source_changed" | "source_missing";
@@ -8262,6 +9482,20 @@ export interface components {
             because: string;
             /** Format: date-time */
             since: string;
+            /** @description The record whose own mark it is: a finding (source_changed, source_missing) or an analysis (input_changed); a result derived from it shows the mark with this record named */
+            result?: components["schemas"]["ResultRef"];
+        };
+        /** @description A result as people name it, beside its id */
+        ResultRef: {
+            /** @example res_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @enum {string} */
+            kind: "commit" | "pull_request" | "ci_run" | "release_tag" | "deployment" | "document_version" | "file" | "test_report" | "dataset_version" | "analysis" | "finding" | "decision" | "report" | "deck";
+            /**
+             * @description Its name from its details, never from a statement: a finding's topic without its topic: or question: prefix, null without one; a decision's question; an analysis's method_uri file name; a dataset version's dataset name; a document version's, report's or deck's file name from its uri; a file's path; a commit's first 12 characters of sha; a pull request's #number; a release tag's tag; a deployment's environment and deploy_version; a CI run's system and run_id; a test report's format. Cut to 200 characters
+             * @example DE fees
+             */
+            title: string | null;
         };
         ResultPage: {
             items: components["schemas"]["Result"][];
@@ -8301,9 +9535,14 @@ export interface components {
             plan?: string | null;
             /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
-            /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
-            session: string;
+            /**
+             * @description The session the run lives in, or lived in last. Null only when that session ended and its record was removed under the journal's retention (D573): the run keeps its owner, goal, steps and state (done, ended or orphaned, as before the removal), and an orphaned run is carried into a live session as any other (carryRun). A v1 server may keep every session a run names, so a client never relies on null
+             * @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            session: string | null;
             owner: components["schemas"]["MemberRef"];
+            /** @description Who started the run, as its run.started entry attributes it ("started by Lea Park", with the agent when one did); fixed, while owner moves with an accepted handoff. Null only for a run whose start entry was erased */
+            started_by?: components["schemas"]["Attribution"] | null;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string | null;
             goal: components["schemas"]["AuthoredText"];
@@ -8311,8 +9550,11 @@ export interface components {
             mode: "auto" | "guided";
             kind_of_work?: string | null;
             estimate_minutes?: number | null;
-            /** @enum {string} */
-            state: "running" | "blocked" | "done" | "orphaned";
+            /**
+             * @description done: ended with no step pending, running or blocked, no decision waiting and no approval missing; ended: ended with a reason while one was (R28.4, D423); done and ended are final
+             * @enum {string}
+             */
+            state: "running" | "blocked" | "done" | "ended" | "orphaned";
             steps: components["schemas"]["Step"][];
             decisions_waiting?: number;
             approvals_missing?: string[];
@@ -8330,6 +9572,11 @@ export interface components {
             started_at: string;
             /** Format: date-time */
             ended_at?: string | null;
+            /** @description The member whose write ended the run: the caller of endRun, or the member whose close or approval took it to end; null until it ends */
+            ended_by: components["schemas"]["MemberRef"] | null;
+            /** @description The reason given to endRun, with its author; never null in state ended (R28.4, D423) */
+            end_reason: components["schemas"]["AuthoredText"] | null;
+            /** @description The run's own version: its state, owner and session; a step's change moves only that step's version (D313) */
             version: number;
             /** @description The pinned playbook version (R49.2); null for a run without a playbook */
             playbook?: components["schemas"]["SchemaRef"] | null;
@@ -8412,6 +9659,22 @@ export interface components {
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             session?: string;
             steps?: components["schemas"]["StepCreate"][];
+        };
+        /** @description The running step a session row names (R16.24, D547): WhoReport.sessions[].run_step and the MCP live board's BoardSnapshot.run_steps, under one rule, said at WhoReport.sessions[].run_step. goal is AuthoredText, as Run.goal is, and framed wherever it reaches an agent; name is an inline name there (M3228) */
+        RunStepRef: {
+            run: {
+                /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                goal: components["schemas"]["AuthoredText"];
+            };
+            /** @example stp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            number: number;
+            name: string;
+            /** @description The run's number of steps */
+            of: number;
+            /** @description How many other running steps this session runs under the same rule ("and 2 more") */
+            more: number;
         };
         RunnerEnvironment: {
             /** @example rne_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -8519,6 +9782,7 @@ export interface components {
             withdrawn_at?: string | null;
             /** @description The fixed version that replaced it (D82) */
             withdrawn_by?: components["schemas"]["SchemaRef"] | null;
+            /** @description The reason given to withdrawSchemaVersion; its author is the member who withdrew the version */
             withdraw_reason?: components["schemas"]["AuthoredText"] | null;
             /** @description The document exactly as published (omitted in lists) */
             document?: {
@@ -8555,6 +9819,17 @@ export interface components {
             /** Format: date-time */
             at: string;
             seconds_remaining: number;
+        };
+        /** @description What baton shows of a client secret; the secret itself is never answered (D292) */
+        SecretSummary: {
+            /** @description The secret's last 4 characters (R61.2) */
+            last4: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date-time */
+            set_at: string;
+            /** @description Within 30 days of ends_on, or past it */
+            ending: boolean;
         };
         ServiceAccount: {
             /** @example sva_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -8740,6 +10015,9 @@ export interface components {
             resumed: boolean;
             lost_claims: components["schemas"]["LostClaim"][];
         };
+        SignInChangeReason: {
+            reason: components["schemas"]["SignInReasonText"];
+        };
         SignInChosen: {
             organization: {
                 slug: string;
@@ -8747,6 +10025,14 @@ export interface components {
             };
             /** @description The console path to open next */
             return_to: string;
+        };
+        SignInNotice: {
+            /** @enum {string} */
+            kind: "secret_ending" | "secret_ended" | "domain_failing" | "domain_lapsed" | "groups_overage" | "break_glass_used";
+            /** @description baton's fixed words, such as "Acme's Entra ID secret ends Mar 1, 2027. Sign-in through Entra ID stops then." */
+            text: string;
+            /** Format: date-time */
+            at: string;
         };
         SignInOrganizations: {
             /** @description By name, then slug */
@@ -8759,6 +10045,71 @@ export interface components {
              * @description The signed-in person's email from the identity provider, shown only to that person so the chooser can say who signed in (D181)
              */
             email?: string;
+        };
+        SignInSettings: {
+            policy: components["schemas"]["SignInPolicy"];
+            /** @description The provider that is not removed, at most one in v1 (R61.1); null before one is added */
+            provider: components["schemas"]["IdentityProvider"] | null;
+            deployment_provider: components["schemas"]["SignInProviderRef"];
+            /** @description By domain, at most 50 */
+            domains: components["schemas"]["VerifiedDomain"][];
+            /**
+             * Format: uri
+             * @description The redirect address to register at the provider
+             */
+            callback_uri: string;
+            /** @description Newest first */
+            notices: components["schemas"]["SignInNotice"][];
+            /** @description The policy's version (ETag) */
+            version: number;
+        };
+        /** @description Why the admin makes the change, 10 to 500 characters, journaled in texts with its entry (R61.2) */
+        SignInReasonText: string;
+        SignInProviderRef: {
+            /**
+             * @description null for the deployment provider
+             * @example idp_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            id: string | null;
+            /** @enum {string} */
+            kind: "deployment" | "entra_id" | "google_workspace" | "oidc";
+            /** @description What the sign-in page names */
+            name: string;
+        };
+        SignInPolicyPut: {
+            required: boolean;
+            /** @description Active admins with an identity at the deployment provider; at least 1 while required (D298) */
+            break_glass_admins: string[];
+            suspend_after_days: number;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        SignInPolicy: {
+            /** @description Only the organization's provider signs its members in, except break-glass admins (R61.8) */
+            required: boolean;
+            break_glass_admins: components["schemas"]["MemberRef"][];
+            /**
+             * @description While the provider is on, a member linked to it whose last accepted sign-in is older stops working until they sign in (R61.10, D297, D303)
+             * @default 7
+             */
+            suspend_after_days: number;
+            version: number;
+            /** Format: date-time */
+            changed_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the organization last started requiring its provider; null while it does not. A deployment provider sign-in made before it still counts for the suspension window, so requiring the provider suspends nobody at once (ADR 0051)
+             */
+            required_since: string | null;
+        };
+        SignInPolicyPreview: {
+            /** @description The window previewed */
+            suspend_after_days: number;
+            /** @description Members whose tokens this window would suspend at once: their deadline is already past */
+            stopped_at_once: number;
+            /** @description Members not stopped whose deadline falls within the next 2 days, who would get the notice at once */
+            warned_at_once: number;
+            /** @description The members stopped at once, at most 20, ordered by display_name, then id; stopped_at_once counts them all */
+            members: components["schemas"]["MemberRef"][];
         };
         Source: {
             /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -8927,6 +10278,26 @@ export interface components {
             outcomes?: string[];
             /** @description The outcome it closed with */
             outcome?: string | null;
+            /** @description Where each outcome leads, from the pinned playbook's transitions in their order ("Done, then 7. Write the report", R49.2); a target before this step reopens it. An outcome whose landing the run holds no step of is left out, so the list may name fewer outcomes than outcomes. Empty for a step with no playbook definition, which closes done and leaves the run's order as it is */
+            transitions?: {
+                /** @description One of outcomes */
+                outcome: string;
+                /** @description The run's step the outcome lands on, as the run follows it: the step that holds the target key, or, when the run skipped every step of that key, the step its forward outcome leads to, passing on the same way past every step the run skipped (ADR 0034 decision 5); its lowest number when the key has instances. Null when the outcome ends the run, there or past the skipped steps */
+                to: {
+                    number: number;
+                    name: string;
+                } | null;
+            }[];
+            /**
+             * Format: date-time
+             * @description When the step last started running ("Since 10:05"): a start, a reopen or a resume; null while it has not started, and again after a transition sends the run back to it
+             */
+            started_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the step closed: done, skipped or unverified ("Closed Dec 19"); null while it is pending, running or blocked
+             */
+            ended_at?: string | null;
             optional?: boolean;
             /** @description What the step still needs to start or close, in the playbook's order (R49.3, R49.4). An approval no member can give now reads type approval with the role that may give it and that no member can (D121) */
             needs?: {
@@ -8941,6 +10312,8 @@ export interface components {
             approvals?: components["schemas"]["Approval"][];
             /** @description The results recorded for the step, oldest first */
             results?: string[];
+            /** @description Why the step was skipped, with its author, while its state is skipped (R28.3); baton's own words with a null author for a step the run never reached before it followed end; null in every other state */
+            skip_reason: components["schemas"]["AuthoredText"] | null;
         };
         /** @description The state of a running step or activity at a moment, from which it resumes (R52.7) */
         StepCheckpoint: {
@@ -9044,6 +10417,26 @@ export interface components {
             chatgpt_app: boolean;
             api_tokens: boolean;
         };
+        /** @description An organization's whom-to-ask setting for surface-disabled (D521); read by every member with the organization, written by updateOrganization (admin), journaled in org.settings_changed */
+        SurfaceContact: {
+            /**
+             * @description Whom a surface-disabled refusal names to an active member's agent (D521): nobody (the default; the refusal says the console lists the admins), admins (at most 3 active admins by display name, then id), or text (the text below)
+             * @enum {string}
+             */
+            setting: "nobody" | "admins" | "text";
+            /** @description The admins' own whom-to-ask text, such as a service desk, as stored: trimmed, so no white space at either end, 1 to 200 code points on one line, with no code point of category Cc, Cf, Cs, Co, Cn, Zl or Zp and no Unicode default-ignorable code point anywhere (D609): no control, format, direction, zero-width, tag, private-use or unassigned code point, no variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF, so an emoji is stored without U+FE0F), no filler (U+115F, U+1160, U+3164, U+FFA0). The pattern names every refused range at Unicode 15.1; unassigned code points change with the Unicode version, so only the server checks those. Markup stays plain text (D604). Set exactly when setting is text and null otherwise. It reaches the vendor of every refused member's agent, so a client says so beside the field */
+            text: string | null;
+        };
+        /** @description The whom-to-ask setting as updateOrganization takes it; read back as SurfaceContact */
+        SurfaceContactWrite: {
+            /**
+             * @description As SurfaceContact.setting says (D521)
+             * @enum {string}
+             */
+            setting: "nobody" | "admins" | "text";
+            /** @description The whom-to-ask text as an admin sends it: set exactly when setting is text and null otherwise (422 validation). The server removes the spaces (U+0020) at either end and stores the rest, which must then keep SurfaceContact.text's rules (R38.25, EC-165, D609): 1 to 200 code points on one line, no refused code point anywhere (SurfaceContact.text lists them), and no other white space at either end, as the pattern says. The server tests the whole value, unassigned code points included, and answers 422 validation for one that breaks it; a final newline is refused too, which a regular expression's $ alone lets through in some engines */
+            text: string | null;
+        };
         TakeInboxItem: {
             /**
              * @description For an agent: itself (the default) or its person (R37.1, D151); a person takes for themself
@@ -9069,7 +10462,7 @@ export interface components {
             unit: components["schemas"]["WorkUnit"];
             request: components["schemas"]["Request"] | null;
             decider: components["schemas"]["MemberRef"] | null;
-            /** @description Deciders skipped, as "Cara Diaz has your request. Lea Park is away until Jan 5." says */
+            /** @description Deciders skipped, as "Cara Lind has your request. Lea Park is away until Jan 5." says */
             passed_over: {
                 member: components["schemas"]["MemberRef"];
                 /** @enum {string} */
@@ -9084,6 +10477,7 @@ export interface components {
             id: string;
             name: string;
             archived: boolean;
+            /** @description Every membership of the team, by member id (D726). Always in the answers of listTeams and getTeam, an empty list for a team with none; createTeam answers its leads; updateTeam leaves it out */
             members?: components["schemas"]["TeamMember"][];
             version: number;
         };
@@ -9147,8 +10541,10 @@ export interface components {
                  */
                 role: "lead" | "member" | "viewer";
                 capabilities: string[];
+                /** @description Only the member's agents that ran a session in, or are responsible for open work in, the team's projects (R46.9, D530), never the member's direct record (host_kind direct, the person herself, D726); agents, never devices or sessions, so the team's line counts these ("4 people and 7 agents in its 3 projects"), over exactly the rows the reader may see (M3228) */
                 agents: {
                     agent: components["schemas"]["Agent"];
+                    /** @description Its sessions that are active or idle; the agent is working now while this is not empty (R46.9) */
                     live_sessions: components["schemas"]["SessionRef"][];
                 }[];
                 availability: components["schemas"]["Availability"] | null;
@@ -9216,7 +10612,10 @@ export interface components {
         /** @description compromised adds the annotation of EC-13 naming the usable period */
         TokenRevoke: {
             compromised?: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description With compromised, the first moment someone else could use the token, not after now, nor after its revocation on a token already revoked; a moment before its issue reads as its issue
+             */
             usable_from?: string;
             /** @description Required reason for a change of scope (at least 10 characters) */
             reason: string;
@@ -9269,6 +10668,13 @@ export interface components {
              * @default false
              */
             restricted: boolean;
+            /** @description For an item or plan node that imported devkit audit records name (imported.audit_record.target): whether baton verified all of them; a false flag reads "not verified by baton" (D339, D364). Null for every other node */
+            imported_checks?: {
+                /** @description baton recomputed the hash of every imported audit record that names this node, and each matched */
+                hash_checked: boolean;
+                /** @description baton checked the link of every one of them to the record before it */
+                link_checked: boolean;
+            } | null;
         };
         TracePage: {
             start: components["schemas"]["TraceNode"];
@@ -9277,7 +10683,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        Trust: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+        Trust: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
         VerificationRequest: {
             /** @example chn_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             chain?: string;
@@ -9311,6 +10717,51 @@ export interface components {
             at_checkpoint?: string | null;
             /** Format: date-time */
             verified_at: string;
+        };
+        VerifiedDomainUpdate: {
+            join: boolean;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        VerifiedDomainPage: {
+            items: components["schemas"]["VerifiedDomain"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        VerifiedDomainCreate: {
+            domain: string;
+            /** @default false */
+            join: boolean;
+            reason: components["schemas"]["SignInReasonText"];
+        };
+        VerifiedDomain: {
+            /** @example dom_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @example acme.example */
+            domain: string;
+            /**
+             * @description failing: verified, but the last daily lookup found no record; lapsed: 7 days without it, no longer routing or joining (R61.5)
+             * @enum {string}
+             */
+            status: "pending" | "verified" | "failing" | "lapsed";
+            /** @description Anyone whose provider says their email in this domain is verified joins (R61.6) */
+            join: boolean;
+            record: {
+                /** @constant */
+                type: "TXT";
+                /** @example _baton-challenge.acme.example */
+                name: string;
+                /** @example baton-domain-verification=4Yq8m2Rk7Tz1Lw9Hc3Vb6Nd0Pf5Xs8Ja2Ge7Uo4Ki1Q */
+                value: string;
+            };
+            /** Format: date-time */
+            verified_at?: string | null;
+            /** Format: date-time */
+            last_checked_at?: string | null;
+            /** Format: date-time */
+            failing_since?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            version: number;
         };
         WatchEventBatch: {
             observations: components["schemas"]["WatchObservation"][];
@@ -9363,7 +10814,13 @@ export interface components {
             generated_at: string;
             sessions: {
                 session: components["schemas"]["Session"];
+                /**
+                 * @deprecated
+                 * @description Deprecated for v1 clients (D529, D547): words for the session's step, with no number. Read run_step
+                 */
                 step?: string | null;
+                /** @description The step this session runs (R16.24, D529, D531): a running step of a run of the session's own project, that this session runs (R54.7) and whose responsible is the session's agent, one of its lanes or its person; the lowest-numbered when it runs more than one. Null otherwise: owning the run, holding its item or an activity whose title mentions a step never fills it, and a session of another project never stands for this project's step (R54.12). Live reads the session's activity title, else name, then ", step <number> of <of>". Null as well when the reader may not see the run (its rights now, also with as_of); goal is AuthoredText, framed, and name an inline name wherever they reach an agent (M3228) */
+                run_step?: components["schemas"]["RunStepRef"] | null;
                 claims: components["schemas"]["Claim"][];
             }[];
         };
@@ -9375,7 +10832,7 @@ export interface components {
             reason?: string;
         };
         WorkItem: {
-            /** @description The one plan that holds it (R26.9, ADR 0044) */
+            /** @description The one plan that holds it (R26.9, ADR 0044); null when no plan holds it, and null as well when the reader may not see that plan (R1.5, D659): an initiative's plan holds the initiative's items of every project, so a reader of the item may not see its plan. Its id and title never reach that reader. */
             plan?: {
                 /** @example P-ii8hy6i0cnzb */
                 id: string;
@@ -9644,7 +11101,7 @@ export interface components {
                 take_requests: string[];
             }[];
         };
-        /** @description One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5) */
+        /** @description One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5). Every answer that lists work sends item, run_goal and waits_for, null where they do not apply (D580) */
         WorkUnit: {
             /** @description item:<id> or step:<stp_ id> */
             unit: string;
@@ -9658,6 +11115,25 @@ export interface components {
             title: string;
             /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             run?: string | null;
+            /** @description An item's type: its key and the display name the organization gives it (ItemType.key and ItemType.name, R41.1), which an item's row shows; null for a step */
+            item_type?: {
+                /** @example research */
+                key: string;
+                name: string;
+            } | null;
+            /** @description A step's run's item, whose title the step's row shows (R57.15); null for an item, for a step of a run with no item, and when the reader may not see the item's project, and then no other member of the unit names it. The title is plain text, sanitized for one line, as every name in WorkUnit */
+            item: {
+                /** @example RS-ihu5cyodam75 */
+                id: string;
+                title: string;
+            } | null;
+            /** @description A step's run's goal, which a step of a run with no item shows in place of its item (R57.15, AC-421); null for an item */
+            run_goal: components["schemas"]["AuthoredText"] | null;
+            /** @description The first step not yet closed that a pending step waits for, read from its run's own steps in number order ("Waits for 6 Fact check", R49.3, R57.15, D516); null for an item, a step in any other state, and a pending step no open step holds back. Entry criteria that name no step (a check, an approval, a fact) are not named here: the Run view shows them */
+            waits_for: {
+                number: number;
+                name: string;
+            } | null;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string | null;
             /** @example P-ii8hy6i0cnzb */
@@ -9668,8 +11144,12 @@ export interface components {
             accountable: components["schemas"]["MemberRef"] | null;
             consulted: components["schemas"]["AssigneeRef"][];
             informed: components["schemas"]["AssigneeRef"][];
-            /** Format: date */
+            /**
+             * Format: date
+             * @description An item's due date; a step has none of its own and reads its run's item's (R28.1, D473): null for a step of a run with no item
+             */
             due_date?: string | null;
+            /** @description The due date above is before today in the project's time zone */
             overdue: boolean;
             milestone?: components["schemas"]["MilestoneRef"] | null;
             capability?: string | null;
@@ -9677,10 +11157,23 @@ export interface components {
             take_requests_open: number;
             version: number;
         };
+        /** @description My work's context line (R57.16): items and steps count the units the list shows, with the same filters, and equal the first number of the holder's own load on People on this plan read at the same moment (R59.6) */
+        WorkUnitCounts: {
+            /** @description The items every page of this read lists */
+            items: number;
+            /** @description The steps every page of this read lists */
+            steps: number;
+            /** @description Open items given to a team the holder is a working member of, in the projects the reader may see, that nobody has taken; never listed (R57.14, D472); 0 when the holder is an agent or a team */
+            team_items: number;
+            /** @description Open steps given to such a team that nobody has taken; never listed (D472); 0 when the holder is an agent or a team */
+            team_steps: number;
+        };
         WorkUnitPage: {
             items: components["schemas"]["WorkUnit"][];
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
+            /** @description On the first page (no cursor) of a read with role responsible, open true and no as_of; null on every other page and read */
+            counts?: components["schemas"]["WorkUnitCounts"] | null;
         };
         Workstream: {
             project: {
@@ -9715,7 +11208,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Missing, invalid, expired or revoked credentials (unauthorized, token-expired, token-revoked, device-revoked) */
+        /** @description Missing, invalid, expired or revoked credentials (unauthorized, token-expired, token-revoked, device-revoked, provider-required: the member has not signed in through the organization's provider within its window and must sign in through it, R61.10) */
         Unauthorized: {
             headers: {
                 "WWW-Authenticate"?: string;
@@ -9743,7 +11236,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description A state conflict: claim-conflict (with conflicts), claim-no-longer-held, transition-not-allowed (with allowed_transitions), item-locked, already-accepted, queue-full, dependency-cycle, children-open (done or cancel while child items are open, with children), carried-elsewhere, session-not-eligible (the session named to receive handoff claims is not a live session of the accepting member in the handoff's project, or a step approval is answered from a session that is not the approver's chat or Cowork session), selection-changed (with current_count: the lessons a bulk confirmation selects changed since they were counted) */
+        /** @description A state conflict: claim-conflict (with conflicts), claim-no-longer-held, transition-not-allowed (with allowed_transitions), session-ended (the session token's session has ended; start a new one: any operation a session token calls, ADR 0037 decision 3), item-locked, already-accepted, queue-full, dependency-cycle, children-open (done or cancel while child items are open, with children), carried-elsewhere, session-not-eligible (the session named to receive handoff claims is not a live session of the accepting member in the handoff's project, or a step approval is answered from a session that is not the approver's chat or Cowork session), selection-changed (with current_count: the lessons a bulk confirmation selects changed since they were counted), domain-taken (another organization verified the domain; no organization is named, R61.5), run-in-another-project (with run_project: a session started, closed, resumed or carried a step or run of another project's run, R54.12) */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -9770,7 +11263,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Validation failed (validation with errors, invalid-path, invalid-pattern, too-many-patterns, too-many-paths, reason-required, criteria-unchecked, idempotency-key-reuse) */
+        /** @description Validation failed (validation with errors, invalid-path, invalid-pattern, too-many-patterns, too-many-paths, reason-required, criteria-unchecked, idempotency-key-reuse, domain-unverified) */
         Unprocessable: {
             headers: {
                 [name: string]: unknown;
@@ -9801,6 +11294,15 @@ export interface components {
         };
     };
     parameters: {
+        P_providerId: string;
+        P_testId: string;
+        P_domainId: string;
+        P_linkId: string;
+        P_identityId: string;
+        /** @description Also list removed providers */
+        Q_includeRemoved: boolean;
+        /** @description Only links in this state */
+        Q_linkState: "open" | "used" | "revoked" | "expired";
         /** @description Why an admin or auditor reads another member's history (D51): required with a filter that names another member; stored as a text of the access.member_history_read entry; removed from logs. Percent-encode non-ASCII text (RFC 3986) */
         AccessReason: string;
         /** @description Opaque cursor from next_cursor */
@@ -9853,7 +11355,7 @@ export interface components {
         P_importId: string;
         P_dataRequestId: string;
         P_userCode: string;
-        /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+        /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
         AsOf: string;
         /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
         MinPosition: string;
@@ -9900,6 +11402,7 @@ export type SchemaAssignmentChange = components['schemas']['AssignmentChange'];
 export type SchemaAssignmentResult = components['schemas']['AssignmentResult'];
 export type SchemaAttribution = components['schemas']['Attribution'];
 export type SchemaAuthoredText = components['schemas']['AuthoredText'];
+export type SchemaAuthorizationStart = components['schemas']['AuthorizationStart'];
 export type SchemaAvailability = components['schemas']['Availability'];
 export type SchemaAwayPeriod = components['schemas']['AwayPeriod'];
 export type SchemaAwayPeriodCreate = components['schemas']['AwayPeriodCreate'];
@@ -9914,6 +11417,9 @@ export type SchemaBoardLimits = components['schemas']['BoardLimits'];
 export type SchemaBoardLimitsPut = components['schemas']['BoardLimitsPut'];
 export type SchemaBoardMove = components['schemas']['BoardMove'];
 export type SchemaBriefing = components['schemas']['Briefing'];
+export type SchemaBrokerTokenResponse = components['schemas']['BrokerTokenResponse'];
+export type SchemaBrokerTokenRequest = components['schemas']['BrokerTokenRequest'];
+export type SchemaBrokerConfiguration = components['schemas']['BrokerConfiguration'];
 export type SchemaCalibration = components['schemas']['Calibration'];
 export type SchemaChain = components['schemas']['Chain'];
 export type SchemaChainPage = components['schemas']['ChainPage'];
@@ -9989,6 +11495,10 @@ export type SchemaFinding = components['schemas']['Finding'];
 export type SchemaFindingCreate = components['schemas']['FindingCreate'];
 export type SchemaFindingPage = components['schemas']['FindingPage'];
 export type SchemaGitEvent = components['schemas']['GitEvent'];
+export type SchemaGroupMappingsPut = components['schemas']['GroupMappingsPut'];
+export type SchemaGroupMappings = components['schemas']['GroupMappings'];
+export type SchemaGroupMappingPut = components['schemas']['GroupMappingPut'];
+export type SchemaGroupMapping = components['schemas']['GroupMapping'];
 export type SchemaHandoff = components['schemas']['Handoff'];
 export type SchemaHandoffAccept = components['schemas']['HandoffAccept'];
 export type SchemaHandoffContext = components['schemas']['HandoffContext'];
@@ -10001,6 +11511,18 @@ export type SchemaHeldToken = components['schemas']['HeldToken'];
 export type SchemaHolderSummary = components['schemas']['HolderSummary'];
 export type SchemaHookAnswer = components['schemas']['HookAnswer'];
 export type SchemaHookEvent = components['schemas']['HookEvent'];
+export type SchemaIdentityProviderUpdate = components['schemas']['IdentityProviderUpdate'];
+export type SchemaIdentityProviderTestSummary = components['schemas']['IdentityProviderTestSummary'];
+export type SchemaIdentityProviderTest = components['schemas']['IdentityProviderTest'];
+export type SchemaIdentityProviderSettings = components['schemas']['IdentityProviderSettings'];
+export type SchemaIdentityProviderPage = components['schemas']['IdentityProviderPage'];
+export type SchemaIdentityProviderKind = components['schemas']['IdentityProviderKind'];
+export type SchemaIdentityProviderCreate = components['schemas']['IdentityProviderCreate'];
+export type SchemaIdentityProvider = components['schemas']['IdentityProvider'];
+export type SchemaIdentityLinksCreated = components['schemas']['IdentityLinksCreated'];
+export type SchemaIdentityLinksCreate = components['schemas']['IdentityLinksCreate'];
+export type SchemaIdentityLinkPage = components['schemas']['IdentityLinkPage'];
+export type SchemaIdentityLink = components['schemas']['IdentityLink'];
 export type SchemaImport = components['schemas']['Import'];
 export type SchemaImportBatch = components['schemas']['ImportBatch'];
 export type SchemaImportCreate = components['schemas']['ImportCreate'];
@@ -10030,6 +11552,7 @@ export type SchemaItemTypeCreate = components['schemas']['ItemTypeCreate'];
 export type SchemaItemTypeUpdate = components['schemas']['ItemTypeUpdate'];
 export type SchemaJournalEntry = components['schemas']['JournalEntry'];
 export type SchemaJournalEntryPage = components['schemas']['JournalEntryPage'];
+export type SchemaJsonWebKeySet = components['schemas']['JsonWebKeySet'];
 export type SchemaLabel = components['schemas']['Label'];
 export type SchemaLabelCreate = components['schemas']['LabelCreate'];
 export type SchemaLabelPage = components['schemas']['LabelPage'];
@@ -10054,7 +11577,12 @@ export type SchemaMe = components['schemas']['Me'];
 export type SchemaMeUpdate = components['schemas']['MeUpdate'];
 export type SchemaMember = components['schemas']['Member'];
 export type SchemaMemberDataExport = components['schemas']['MemberDataExport'];
+export type SchemaMemberExportRecords = components['schemas']['MemberExportRecords'];
+export type SchemaMemberExportDataRequest = components['schemas']['MemberExportDataRequest'];
+export type SchemaMemberExportNamedRecord = components['schemas']['MemberExportNamedRecord'];
 export type SchemaMemberDeactivate = components['schemas']['MemberDeactivate'];
+export type SchemaMemberIdentity = components['schemas']['MemberIdentity'];
+export type SchemaMemberIdentities = components['schemas']['MemberIdentities'];
 export type SchemaMemberMerge = components['schemas']['MemberMerge'];
 export type SchemaMemberMergePreview = components['schemas']['MemberMergePreview'];
 export type SchemaMemberPage = components['schemas']['MemberPage'];
@@ -10073,6 +11601,7 @@ export type SchemaMilestoneRef = components['schemas']['MilestoneRef'];
 export type SchemaMilestoneTransition = components['schemas']['MilestoneTransition'];
 export type SchemaMilestoneUpdate = components['schemas']['MilestoneUpdate'];
 export type SchemaMoveResult = components['schemas']['MoveResult'];
+export type SchemaMyIdentityLink = components['schemas']['MyIdentityLink'];
 export type SchemaNote = components['schemas']['Note'];
 export type SchemaNoteGenerated = components['schemas']['NoteGenerated'];
 export type SchemaNoteSection = components['schemas']['NoteSection'];
@@ -10141,6 +11670,7 @@ export type SchemaResultCheck = components['schemas']['ResultCheck'];
 export type SchemaResultCreate = components['schemas']['ResultCreate'];
 export type SchemaResultDetails = components['schemas']['ResultDetails'];
 export type SchemaResultMark = components['schemas']['ResultMark'];
+export type SchemaResultRef = components['schemas']['ResultRef'];
 export type SchemaResultPage = components['schemas']['ResultPage'];
 export type SchemaRisk = components['schemas']['Risk'];
 export type SchemaRiskWrite = components['schemas']['RiskWrite'];
@@ -10153,6 +11683,7 @@ export type SchemaRunMessageSend = components['schemas']['RunMessageSend'];
 export type SchemaRunNote = components['schemas']['RunNote'];
 export type SchemaRunPage = components['schemas']['RunPage'];
 export type SchemaRunStart = components['schemas']['RunStart'];
+export type SchemaRunStepRef = components['schemas']['RunStepRef'];
 export type SchemaRunnerEnvironment = components['schemas']['RunnerEnvironment'];
 export type SchemaRunnerEnvironmentCreate = components['schemas']['RunnerEnvironmentCreate'];
 export type SchemaRunnerEnvironmentPage = components['schemas']['RunnerEnvironmentPage'];
@@ -10168,6 +11699,7 @@ export type SchemaSchemaWithdraw = components['schemas']['SchemaWithdraw'];
 export type SchemaSearchHit = components['schemas']['SearchHit'];
 export type SchemaSearchHitPage = components['schemas']['SearchHitPage'];
 export type SchemaSeconds = components['schemas']['Seconds'];
+export type SchemaSecretSummary = components['schemas']['SecretSummary'];
 export type SchemaServiceAccount = components['schemas']['ServiceAccount'];
 export type SchemaServiceAccountCreate = components['schemas']['ServiceAccountCreate'];
 export type SchemaServiceAccountPage = components['schemas']['ServiceAccountPage'];
@@ -10183,8 +11715,16 @@ export type SchemaSessionPage = components['schemas']['SessionPage'];
 export type SchemaSessionRef = components['schemas']['SessionRef'];
 export type SchemaSessionStartRequest = components['schemas']['SessionStartRequest'];
 export type SchemaSessionStarted = components['schemas']['SessionStarted'];
+export type SchemaSignInChangeReason = components['schemas']['SignInChangeReason'];
 export type SchemaSignInChosen = components['schemas']['SignInChosen'];
+export type SchemaSignInNotice = components['schemas']['SignInNotice'];
 export type SchemaSignInOrganizations = components['schemas']['SignInOrganizations'];
+export type SchemaSignInSettings = components['schemas']['SignInSettings'];
+export type SchemaSignInReasonText = components['schemas']['SignInReasonText'];
+export type SchemaSignInProviderRef = components['schemas']['SignInProviderRef'];
+export type SchemaSignInPolicyPut = components['schemas']['SignInPolicyPut'];
+export type SchemaSignInPolicy = components['schemas']['SignInPolicy'];
+export type SchemaSignInPolicyPreview = components['schemas']['SignInPolicyPreview'];
 export type SchemaSource = components['schemas']['Source'];
 export type SchemaSourceBind = components['schemas']['SourceBind'];
 export type SchemaSourceBinding = components['schemas']['SourceBinding'];
@@ -10203,6 +11743,8 @@ export type SchemaStepTransition = components['schemas']['StepTransition'];
 export type SchemaStepUpdate = components['schemas']['StepUpdate'];
 export type SchemaStepsAdd = components['schemas']['StepsAdd'];
 export type SchemaSurfaceSwitches = components['schemas']['SurfaceSwitches'];
+export type SchemaSurfaceContact = components['schemas']['SurfaceContact'];
+export type SchemaSurfaceContactWrite = components['schemas']['SurfaceContactWrite'];
 export type SchemaTakeInboxItem = components['schemas']['TakeInboxItem'];
 export type SchemaTakeRequestCreate = components['schemas']['TakeRequestCreate'];
 export type SchemaTakeResult = components['schemas']['TakeResult'];
@@ -10229,6 +11771,10 @@ export type SchemaTracePage = components['schemas']['TracePage'];
 export type SchemaTrust = components['schemas']['Trust'];
 export type SchemaVerificationRequest = components['schemas']['VerificationRequest'];
 export type SchemaVerificationResult = components['schemas']['VerificationResult'];
+export type SchemaVerifiedDomainUpdate = components['schemas']['VerifiedDomainUpdate'];
+export type SchemaVerifiedDomainPage = components['schemas']['VerifiedDomainPage'];
+export type SchemaVerifiedDomainCreate = components['schemas']['VerifiedDomainCreate'];
+export type SchemaVerifiedDomain = components['schemas']['VerifiedDomain'];
 export type SchemaWatchEventBatch = components['schemas']['WatchEventBatch'];
 export type SchemaWatchObservation = components['schemas']['WatchObservation'];
 export type SchemaWatchResult = components['schemas']['WatchResult'];
@@ -10244,6 +11790,7 @@ export type SchemaWorkPlace = components['schemas']['WorkPlace'];
 export type SchemaWorkPlaceWrite = components['schemas']['WorkPlaceWrite'];
 export type SchemaWorkToHandOver = components['schemas']['WorkToHandOver'];
 export type SchemaWorkUnit = components['schemas']['WorkUnit'];
+export type SchemaWorkUnitCounts = components['schemas']['WorkUnitCounts'];
 export type SchemaWorkUnitPage = components['schemas']['WorkUnitPage'];
 export type SchemaWorkstream = components['schemas']['Workstream'];
 export type SchemaWorkstreamPut = components['schemas']['WorkstreamPut'];
@@ -10257,6 +11804,13 @@ export type ResponsePreconditionRequired = components['responses']['Precondition
 export type ResponseUnprocessable = components['responses']['Unprocessable'];
 export type ResponseTooManyRequests = components['responses']['TooManyRequests'];
 export type ResponseUnavailable = components['responses']['Unavailable'];
+export type ParameterPProviderId = components['parameters']['P_providerId'];
+export type ParameterPTestId = components['parameters']['P_testId'];
+export type ParameterPDomainId = components['parameters']['P_domainId'];
+export type ParameterPLinkId = components['parameters']['P_linkId'];
+export type ParameterPIdentityId = components['parameters']['P_identityId'];
+export type ParameterQIncludeRemoved = components['parameters']['Q_includeRemoved'];
+export type ParameterQLinkState = components['parameters']['Q_linkState'];
 export type ParameterAccessReason = components['parameters']['AccessReason'];
 export type ParameterCursor = components['parameters']['Cursor'];
 export type ParameterLimit = components['parameters']['Limit'];
@@ -10322,7 +11876,10 @@ export type $defs = Record<string, never>;
 export interface operations {
     getMeta: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The slug of /sign-in?org=: auth.organization_provider names its provider when it is on, else null, and nothing else about the organization */
+                organization?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10412,6 +11969,12 @@ export interface operations {
     consoleLogin: {
         parameters: {
             query?: {
+                /** @description The email the person typed on the sign-in page; routes by its verified domain and is passed on to the provider, URL-encoded (R61.6). Personal data: logs keep only its domain (ADR 0049 decision 2) */
+                login_hint?: string;
+                /** @description An identity link (R61.9): sign in the old way to follow it; while the provider is required, the console session reaches only that link. A record id, not a secret; request logs and traces redact it (D310) */
+                link?: string;
+                /** @description Sign in through the deployment provider: a break-glass admin, or an organization that does not require its own */
+                provider?: "deployment";
                 /** @description Sign in to this organization of the person's, skipping the chooser (D160) */
                 organization?: string;
                 /** @description Console path to return to (a path that starts with one slash; anything else returns to the start page) */
@@ -10425,7 +11988,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect */
+            /** @description Redirect. Sets __Host-baton_login (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=600), the attempt's browser secret that consoleCallback requires (D502). */
             302: {
                 headers: {
                     Location: components["headers"]["Location"];
@@ -10442,6 +12005,8 @@ export interface operations {
     consoleCallback: {
         parameters: {
             query: {
+                /** @description The issuer of the authorization response (RFC 9207) */
+                iss?: string;
                 code: string;
                 state: string;
             };
@@ -10451,7 +12016,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect */
+            /** @description Redirect. Goes on only with the __Host-baton_login cookie of the browser that started the attempt. A missing or different one redirects to /sign-in?problem=expired-token and, with a code, uses the attempt up; with error and no login cookie nothing is taken. A link's or a provider test's callback also needs the live console session of the attempt's member, else expired-token and nothing is written. Clears __Host-baton_login when the sign-in goes on (D502). */
             302: {
                 headers: {
                     Location: components["headers"]["Location"];
@@ -10515,6 +12080,132 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getBrokerConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerConfiguration"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    authorizeBroker: {
+        parameters: {
+            query?: {
+                response_type?: "code";
+                client_id?: string;
+                redirect_uri?: string;
+                /** @description Must contain openid */
+                scope?: string;
+                state?: string;
+                nonce?: string;
+                code_challenge?: string;
+                code_challenge_method?: "S256";
+                /** @description An email the person typed at the authorization server, used for routing as at consoleLogin; logs keep only its domain */
+                login_hint?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                /** @description The broker attempt a console sign-in resumes; set by this operation when it sends the person to sign in */
+                "__Host-baton_broker"?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the console sign-in, or back to the authorization server with the code */
+            302: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    brokerToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["BrokerTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerTokenResponse"];
+                };
+            };
+            /** @description invalid_grant, invalid_request, unsupported_grant_type (RFC 6749 section 5.2) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            /** @description invalid_client */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getBrokerJwks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JsonWebKeySet"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
         };
@@ -10849,10 +12540,71 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    getMyIdentityLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                linkId: components["parameters"]["P_linkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyIdentityLink"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    startMyIdentityLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                linkId: components["parameters"]["P_linkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. Sets __Host-baton_login. The authorization URL completes only in this browser, with this member's console session. A replay (Idempotency-Replayed: true) answers {}, without authorization_url, and sets no cookie (D502). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationStart"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getOrganization: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -10924,13 +12676,827 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    getSignInSettings: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    putSignInPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInPolicyPut"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInPolicy"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewSignInPolicy: {
+        parameters: {
+            query: {
+                suspend_after_days: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInPolicyPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listIdentityProviders: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+                /** @description Also list removed providers */
+                include_removed?: components["parameters"]["Q_includeRemoved"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityProviderCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getIdentityProvider: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityProviderUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    testIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. Sets __Host-baton_login. The authorization URL completes only in this browser, with this admin's console session. A replay answers no URL and sets no cookie (D502). */
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getIdentityProviderTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+                testId: components["parameters"]["P_testId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    enableIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInChangeReason"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    disableIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInChangeReason"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removeIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInChangeReason"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listGroupMappings: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMappings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    putGroupMappings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                providerId: components["parameters"]["P_providerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupMappingsPut"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMappings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listVerifiedDomains: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifiedDomainPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    addVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifiedDomainCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifiedDomain"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                domainId: components["parameters"]["P_domainId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifiedDomainUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifiedDomain"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    verifyDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                domainId: components["parameters"]["P_domainId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifiedDomain"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removeVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                domainId: components["parameters"]["P_domainId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInChangeReason"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listIdentityLinks: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+                /** @description Only links in this state */
+                state?: components["parameters"]["Q_linkState"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityLinkPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createIdentityLinks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityLinksCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityLinksCreated"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeIdentityLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                linkId: components["parameters"]["P_linkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityLink"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listTeams: {
         parameters: {
             query?: {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -10999,7 +13565,7 @@ export interface operations {
     getTeam: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11152,7 +13718,7 @@ export interface operations {
     previewTeamMemberRemoval: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11196,7 +13762,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11259,7 +13825,7 @@ export interface operations {
     getMember: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11386,7 +13952,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11630,13 +14196,85 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    listMemberIdentities: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberIdentities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    unlinkMemberIdentity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+                identityId: components["parameters"]["P_identityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInChangeReason"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listInvitations: {
         parameters: {
             query?: {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11739,7 +14377,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -11890,7 +14528,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12025,11 +14663,12 @@ export interface operations {
     listAgents: {
         parameters: {
             query?: {
+                /** @description The member whose agents to list: any member for admins and auditors, only the caller for anyone else; left out, a member gets her own and admins and auditors get all */
                 member?: string;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12107,12 +14746,13 @@ export interface operations {
     listDevices: {
         parameters: {
             query?: {
+                /** @description The member whose devices to list: any member for admins and auditors, only the caller for anyone else; left out, a member gets her own and admins and auditors get all */
                 member?: string;
                 status?: "active" | "lost" | "revoked";
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12146,7 +14786,7 @@ export interface operations {
     getDevice: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12267,7 +14907,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12406,7 +15046,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12524,7 +15164,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12600,7 +15240,7 @@ export interface operations {
                 remote?: string;
                 /** @description A path inside the repository, for prefix bindings (OQ-16) */
                 path?: string;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12634,7 +15274,7 @@ export interface operations {
     getProject: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12831,7 +15471,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -12906,7 +15546,7 @@ export interface operations {
     getMilestone: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13024,7 +15664,7 @@ export interface operations {
     listBindings: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13129,7 +15769,7 @@ export interface operations {
     listProjectGrants: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13208,6 +15848,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 projectId: components["parameters"]["P_projectId"];
@@ -13310,7 +15952,7 @@ export interface operations {
             query?: {
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13391,7 +16033,7 @@ export interface operations {
     getProjectPolicy: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13473,7 +16115,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13509,7 +16151,7 @@ export interface operations {
     getPolicyDefaults: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13584,7 +16226,7 @@ export interface operations {
     getDeliveryPolicy: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13670,7 +16312,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13842,7 +16484,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -13911,7 +16553,7 @@ export interface operations {
     getInitiative: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14306,7 +16948,7 @@ export interface operations {
     getInitiativeDeliveryPolicy: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14419,7 +17061,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14488,7 +17130,7 @@ export interface operations {
     getItem: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14802,7 +17444,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14838,7 +17480,7 @@ export interface operations {
     listDependencies: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14949,7 +17591,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -14988,7 +17630,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15199,7 +17841,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15301,7 +17943,7 @@ export interface operations {
                 per_cell?: number;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15345,7 +17987,7 @@ export interface operations {
                 /** @description My work: what the reader or their agents are responsible for */
                 mine?: boolean;
                 by?: "none" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
-                /** @description The lane key of Board.lanes */
+                /** @description The lane key of Board.lanes (BoardLane.key). With by plan, unknown pages the Unknown plan lane (D666), and a P- id of a plan the reader may not see answers 404 not-found, like an unknown plan (R1.5) */
                 lane?: string;
                 state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
                 plan?: string;
@@ -15367,7 +18009,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15452,7 +18094,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15523,7 +18165,7 @@ export interface operations {
             query?: {
                 /** @description A past version's body */
                 version?: number;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15563,7 +18205,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15646,7 +18288,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15806,7 +18448,7 @@ export interface operations {
                 /** @description hand, capability, load, or capability,load (R55.1) */
                 by: string;
                 reassign_not_started?: boolean;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -15885,6 +18527,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 planId: components["parameters"]["P_planId"];
@@ -15956,7 +18600,7 @@ export interface operations {
     listPlanAnchors: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16039,7 +18683,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16119,7 +18763,7 @@ export interface operations {
     getSession: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16260,10 +18904,7 @@ export interface operations {
     };
     getBriefing: {
         parameters: {
-            query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
-                as_of?: components["parameters"]["AsOf"];
-            };
+            query?: never;
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
                 "Baton-Min-Position"?: components["parameters"]["MinPosition"];
@@ -16279,7 +18920,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -16419,7 +19059,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16491,7 +19131,7 @@ export interface operations {
                 /** @description Filter by project */
                 project?: string;
                 member?: string;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16596,7 +19236,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16665,7 +19305,7 @@ export interface operations {
     getActivity: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16741,16 +19381,18 @@ export interface operations {
                 /** @description Filter by project */
                 project?: string;
                 session?: string;
-                state?: "running" | "blocked" | "done" | "orphaned";
+                state?: "running" | "blocked" | "done" | "ended" | "orphaned";
                 owner?: string;
                 /** @description Only runs pinned to exactly this playbook version (R49.2, ADR 0042); the page then carries total. With state running and blocked, the runs that stay on the version when a newer one is published */
                 playbook?: string;
                 /** @description The run that holds this step, so a client that knows only a stp_ id finds its run and the step among its steps: a page of one run, or of none when the step does not exist or its run is one the reader may not see (the same empty page, R1.5). Combines with the other filters like any filter (D191) */
                 step?: string;
+                /** @description Only the runs of this item (Run.item), newest first, so the item's page reads its runs without scanning the project's; an item the reader may not see gives the same empty page as an unknown one (R1.5) */
+                item?: string;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -16819,7 +19461,7 @@ export interface operations {
     getRun: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17090,6 +19732,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 runId: components["parameters"]["P_runId"];
@@ -17213,7 +19857,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17357,7 +20001,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17426,7 +20070,7 @@ export interface operations {
     getDecision: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17557,7 +20201,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17626,7 +20270,7 @@ export interface operations {
     getClaim: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17662,7 +20306,7 @@ export interface operations {
     getClaimQueue: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17887,7 +20531,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -17956,7 +20600,7 @@ export interface operations {
     getResult: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18033,6 +20677,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 resultId: components["parameters"]["P_resultId"];
@@ -18071,6 +20717,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 resultId: components["parameters"]["P_resultId"];
@@ -18115,7 +20763,7 @@ export interface operations {
                 relation?: string[];
                 cursor?: string;
                 limit?: number;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18299,7 +20947,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18368,7 +21016,7 @@ export interface operations {
     getHandoff: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18589,7 +21237,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18658,7 +21306,7 @@ export interface operations {
     getRequest: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18817,7 +21465,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18927,12 +21575,12 @@ export interface operations {
                 role?: "responsible" | "accountable" | "consulted" | "informed";
                 project?: string;
                 plan?: string;
-                /** @description Only open items and steps */
+                /** @description Only open work: items ready, in progress, blocked or in review (not the backlog), and steps pending, running, blocked or unverified (R57.14, R59.6) */
                 open?: boolean;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -18974,7 +21622,7 @@ export interface operations {
                 /** @description false: the lessons that reach only their author until a person confirms them (the console's Lessons to confirm, D47); the page then carries total */
                 shared?: boolean;
                 recorded_by?: string;
-                recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+                recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
                 kind?: string;
                 severity?: string;
                 agent?: string;
@@ -18986,7 +21634,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19055,7 +21703,7 @@ export interface operations {
     getLesson: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19392,12 +22040,12 @@ export interface operations {
                 agent?: string;
                 device?: string;
                 session?: string;
-                /** @description Entries naming a path that overlaps this one (AC-48) */
+                /** @description Entries naming a path that overlaps this one (AC-48). A trailing /** reads as the folder: src/api/** finds src/api/users.py and src/api/v2/x.py; any other * answers 422 invalid-path */
                 path?: string;
                 source?: string;
                 result?: string;
                 type?: string;
-                trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+                trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported" | "device_watch";
                 /** @description Start of the period (inclusive) */
                 from?: string;
                 /** @description End of the period (exclusive) */
@@ -19405,7 +22053,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19441,7 +22089,7 @@ export interface operations {
     getJournalEntry: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19480,7 +22128,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19517,7 +22165,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19691,7 +22339,7 @@ export interface operations {
                 team?: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19729,7 +22377,7 @@ export interface operations {
                 team: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19767,7 +22415,7 @@ export interface operations {
                 project: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19810,7 +22458,7 @@ export interface operations {
                 tz?: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19851,7 +22499,7 @@ export interface operations {
                 days: number;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19888,7 +22536,7 @@ export interface operations {
             query?: {
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19926,7 +22574,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -19995,7 +22643,7 @@ export interface operations {
     getImport: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20098,13 +22746,46 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    abandonImport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                importId: components["parameters"]["P_importId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listDataRequests: {
         parameters: {
             query?: {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20173,7 +22854,7 @@ export interface operations {
     getDataRequest: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20222,8 +22903,12 @@ export interface operations {
             content: {
                 "application/json": {
                     approve: boolean;
+                    /** @description Why; required for a refusal (approve false), which the member reads in their inbox (422 reason-required when it is missing or blank) */
                     reason?: string;
-                };
+                } | {
+                    /** @constant */
+                    approve?: true;
+                } | unknown;
             };
         };
         responses: {
@@ -20318,7 +23003,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20357,7 +23042,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20434,7 +23119,7 @@ export interface operations {
         parameters: {
             query?: {
                 namespace?: "baton" | "org";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20548,7 +23233,7 @@ export interface operations {
             query?: {
                 /** @description Include hidden types */
                 hidden?: boolean;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20618,7 +23303,7 @@ export interface operations {
     getItemType: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20746,7 +23431,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20781,7 +23466,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number;
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -20860,7 +23545,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -21060,7 +23745,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -21131,7 +23816,7 @@ export interface operations {
     getFinding: {
         parameters: {
             query?: {
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -21172,7 +23857,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {
@@ -21279,7 +23964,7 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. */
                 as_of?: components["parameters"]["AsOf"];
             };
             header?: {

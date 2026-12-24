@@ -1,4 +1,4 @@
-import {count, listOf, type AssigneeRef, type AssigneeWrite, type ChangelogEntry, type DistributionPreview, type DistributionUnit, type Plan, type PickOption, type PlanWork, type WorkUnit} from 'baton-ui';
+import {count, isDirect, listOf, type AssigneeRef, type AssigneeWrite, type ChangelogEntry, type DistributionPreview, type DistributionUnit, type Plan, type PickOption, type PlanWork, type WorkUnit} from 'baton-ui';
 import {canDo} from '../teams/teams-model';
 import {shortDate} from '../work/work-model';
 
@@ -207,7 +207,8 @@ export function pickOptions(candidates: DistributionUnit['candidates'], context:
   const people: PickOption[] = [];
   const agents: PickOption[] = [];
   for (const {holder, load} of candidates) {
-    if (holder.kind === 'team' || !holder.member) continue;
+    // The person herself in the console or a terminal (host_kind direct) is never offered as an agent (D726).
+    if (holder.kind === 'team' || !holder.member || isDirect(holder.agent)) continue;
     if (holder.agent) {
       agents.push({key: `agent:${holder.agent.id}`, group: 'agent', name: holderWords(holder), person: holder.member.display_name, agent: holder.agent.label ?? 'Agent', sub: sub(holder.agent.id, load), write: {agent: holder.agent.id}});
     } else {

@@ -1,7 +1,7 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, Skeleton, StateChip, Tip, Toasts, type ItemType, type Playbook, type SchemaVersion} from 'baton-ui';
+import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, Skeleton, StateChip, Tip, Toasts, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {templateWords, type TemplateWords} from '../../ui/add-item/add-item-model';
@@ -22,12 +22,12 @@ type Shown =
   imports: [Banner, Command, DefinitionTabs, Icon, PageHeader, RouterLink, Skeleton, StateChip, Tip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/definitions.css',
   template: `
-    <header bt-page-header [heading]="heading()" [context]="context()" [busy]="!shown() && !failure()"></header>
+    <header bt-page-header [heading]="heading()" [trail]="orgTrail()" [context]="context()" [busy]="!shown() && !failure()"></header>
     <bt-definition-tabs [current]="kind() === 'type' ? 'types' : 'playbooks'" />
     @if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="failure.status === 404 ? 'No such ' + (kind() === 'type' ? 'type' : 'playbook') : 'baton could not load it'">
         {{ failure.status === 404 ? 'It may have another name, or the address is wrong.' : 'Types and playbooks in use keep working. Try again in a moment.' }}
-        <a actions class="btn" [routerLink]="kind() === 'type' ? '/definitions' : '/definitions/playbooks'">{{ kind() === 'type' ? 'All work item types' : 'All playbooks' }}</a>
+        <a actions class="btn" [routerLink]="kind() === 'type' ? '/org/work-types' : '/org/work-types/playbooks'">{{ kind() === 'type' ? 'All work item types' : 'All playbooks' }}</a>
       </bt-banner>
     } @else if (!shown()) {
       <div class="grid item-grid" btSkeleton>
@@ -108,6 +108,7 @@ type Shown =
   `,
 })
 export class DefinitionPage {
+  protected readonly orgTrail = computed<Trail>(() => [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, link: '/org/people'}, {label: 'Work types', link: '/org/work-types'}]);
   /** Route data: a type or a playbook. */
   readonly kind = input<'type' | 'playbook'>('type');
   /** Route parameters: a type's key, or a playbook's namespace and name. */

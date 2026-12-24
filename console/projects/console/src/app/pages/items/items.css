@@ -10,23 +10,27 @@
   table-layout: fixed;
   border-collapse: collapse;
 }
+/* After My work's column template (console.md): State, Priority and Due take their content's width, and Work,
+   Responsible and Milestone share the rest as 32 to 26 to 18, so "Cara Lind · Claude Code", "Overdue, Dec 20" and
+   "Pricing proposal" show whole at 1440 px. A fixed table gives its percentage columns the rest, in proportion, so
+   narrower windows shrink them together and the table never outgrows its card. */
 .work-table .c-work {
-  width: 34%;
+  width: 32%;
 }
 .work-table .c-state {
   width: 9.5rem;
 }
 .work-table .c-who {
-  width: 20%;
+  width: 26%;
 }
 .work-table .c-priority {
   width: 6.5rem;
 }
 .work-table .c-due {
-  width: 9.5rem;
+  width: 10.5rem;
 }
 .work-table .c-milestone {
-  width: 16%;
+  width: 18%;
 }
 .work-table th {
   padding: var(--space-3) var(--space-4) var(--space-2);

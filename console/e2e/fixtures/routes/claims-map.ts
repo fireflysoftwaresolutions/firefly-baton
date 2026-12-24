@@ -2,7 +2,7 @@
 // recently touched paths of one source, under a root, to a depth, at most 200 children per directory.
 import type {Claim, ClaimsMap, ClaimsMapClaim, ClaimsMapNode} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
-import type {Person, World} from '../world.ts';
+import {at, ref, seconds, type Person, type World} from '../world.ts';
 import {bindings, touched} from '../worlds/claims-map.ts';
 
 /** A claim of the whole source: no path under it shows it, so the map answers it as a root claim (D188). */
@@ -10,9 +10,11 @@ const WHOLE = (pattern: string) => pattern === '**' || pattern === '';
 
 /**
  * Ledger gets one claim over its whole repository: Lea Park's intent while she reviews the rounding rules, held
- * from her Claude Code without a live session there. No other flow reads Ledger's claims.
+ * from her Claude Code without a live session there. No other flow reads Ledger's claims. The needs-attention
+ * scenario also gives Raj his live claim in acme/fee-engine.
  */
-export function reset(_reader: Person, _scenario: Scenario, world: World): void {
+export function reset(_reader: Person, scenario: Scenario, world: World): void {
+  if (scenario === 'needs-attention') addRajsPage(world);
   const base = world.claims.find((one) => one.id === 'clm_lea_export');
   if (!base) return;
   world.claims.push({
@@ -26,6 +28,28 @@ export function reset(_reader: Person, _scenario: Scenario, world: World): void 
     reason: {text: 'reviewing the rounding rules', author: base.holder.member ?? null},
     queue_length: 0,
     carried_by: null,
+    linked_branch: null,
+  });
+}
+
+/**
+ * Raj Mehta's claim on src/pricing/page.tsx in acme/fee-engine (AC-468): held from a live Claude Code session, with
+ * nobody waiting, so EU fee launch's Needs attention leaves it out while it lists Ben's wait and Cara's stuck claim.
+ */
+function addRajsPage(world: World): void {
+  const caps = world.claims.find((one) => one.id === 'clm_cara_caps');
+  if (!caps) return;
+  world.claims.push({
+    ...caps,
+    id: 'clm_raj_page',
+    resource: {kind: 'path', patterns: ['src/pricing/page.tsx'], branches: '**', source: 'github.com/acme/fee-engine'},
+    resource_key: 'path:github.com/acme/fee-engine:src/pricing/page.tsx',
+    holder: {member: ref('raj'), your_other_session: false, agent: caps.holder.agent ? {...caps.holder.agent, id: 'agt_raj_code'} : null, device: null, session: {id: 'ses_raj_pricing', host_kind: 'claude_code', started_at: at(-30), state: 'active'}},
+    reason: null,
+    fencing_token: 16,
+    granted_at: at(-12),
+    lease_end: seconds(48),
+    queue_length: 0,
     linked_branch: null,
   });
 }

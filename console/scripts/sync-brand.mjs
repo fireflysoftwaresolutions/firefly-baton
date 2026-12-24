@@ -30,7 +30,8 @@ const SHAPES = new Set(['path', 'rect', 'circle', 'line', 'polyline', 'polygon',
 
 /** Parses one Lucide SVG file into its shapes and their attributes. */
 export function parseIcon(svg) {
-  const body = svg.replace(/<!--[\s\S]*?-->/g, '').match(/<svg[^>]*>([\s\S]*)<\/svg>/);
+  // `<[!]--`, not `<!--`: Semgrep's JavaScript parser reads `<!--` in a regular expression as an HTML-like comment.
+  const body = svg.replace(/<[!]--[\s\S]*?-->/g, '').match(/<svg[^>]*>([\s\S]*)<\/svg>/);
   if (!body) throw new Error('not an SVG file');
   const shapes = [];
   for (const [, tag, attrs] of body[1].matchAll(/<([a-z]+)\s([^>]*?)\/?>/g)) {

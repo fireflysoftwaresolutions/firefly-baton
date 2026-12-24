@@ -4,7 +4,7 @@ import {TestBed} from '@angular/core/testing';
 import {Router, provideRouter} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {provideFixedClock, type Me} from 'baton-ui';
-import {ConsoleSession, LEAVE_CONSOLE, csrfInterceptor, safeReturnPath, sessionEndedInterceptor} from './session';
+import {ConsoleSession, LEAVE_CONSOLE, csrfInterceptor, readerTimeZone, safeReturnPath, sessionEndedInterceptor} from './session';
 
 const left: string[] = [];
 const me = (extra: Partial<Me['principal']> = {}): Me =>
@@ -33,13 +33,13 @@ describe('console session', () => {
     client = TestBed.inject(HttpClient);
   });
 
-  it('returns only to console paths after sign-in', () => {
-    expect(safeReturnPath('/p/acme/payments/claims?claim=clm_1')).toBe('/p/acme/payments/claims?claim=clm_1');
-    expect(safeReturnPath('https://evil.example/')).toBe('/board');
-    expect(safeReturnPath('//evil.example/')).toBe('/board');
-    expect(safeReturnPath('/\\evil.example')).toBe('/board');
-    expect(safeReturnPath('/sign-in?x=1')).toBe('/board');
-    expect(safeReturnPath(null)).toBe('/board');
+  it('returns only to console paths after sign-in, and to the Inbox, the console’s home, otherwise', () => {
+    expect(safeReturnPath('/projects/acme/payments/live/in-use?claim=clm_1')).toBe('/projects/acme/payments/live/in-use?claim=clm_1');
+    expect(safeReturnPath('https://evil.example/')).toBe('/inbox');
+    expect(safeReturnPath('//evil.example/')).toBe('/inbox');
+    expect(safeReturnPath('/\\evil.example')).toBe('/inbox');
+    expect(safeReturnPath('/sign-in?x=1')).toBe('/inbox');
+    expect(safeReturnPath(null)).toBe('/inbox');
   });
 
   it('knows the reader after GET /v1/me, and is signed out on 401', async () => {
@@ -98,5 +98,15 @@ describe('console session', () => {
   it('starts a step-up sign-in with the return path', () => {
     TestBed.inject(ConsoleSession).signIn('/members?remove=mbr_ana', true);
     expect(left.at(-1)).toBe('/auth/login?step_up=true&return_to=%2Fmembers%3Fremove%3Dmbr_ana');
+  });
+});
+
+describe('readerTimeZone', () => {
+  const me = (member: string | undefined, organization: string | undefined) => ({member: {time_zone: member}, organization: {time_zone: organization}}) as unknown as Me;
+
+  it('follows the member’s own time zone, then the organization’s, then the browser’s', () => {
+    expect(readerTimeZone(me('Europe/Madrid', 'America/New_York'))).toBe('Europe/Madrid');
+    expect(readerTimeZone(me(undefined, 'America/New_York'))).toBe('America/New_York');
+    expect(readerTimeZone(null)).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 });

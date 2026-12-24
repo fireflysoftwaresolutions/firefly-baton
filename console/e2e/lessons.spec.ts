@@ -1,6 +1,6 @@
 import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
-const PAGE = '/p/acme/payments/lessons';
+const PAGE = '/projects/acme/payments/settings/lessons';
 
 test.describe('Lessons to confirm', () => {
   test.skip(realServer, 'Runs on the fixture world until the server seeds the same lessons.');
@@ -8,9 +8,7 @@ test.describe('Lessons to confirm', () => {
   test('answers who each lesson reaches today and confirms one with its consequence', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, PAGE);
-    await expect(page.locator('.answer')).toHaveText(
-      '2,403 lessons in Payments wait for confirmation. The 3 that agents wrote reach only their authors’ agents; the 2,400 imported for ana@old-mac, a placeholder, reach no one yet.',
-    );
+    await expect(page.locator('.answer')).toHaveText('2,403 lessons wait for confirmation; 2,400 came from the import');
     await expect(page.getByText('Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.')).toBeVisible();
     const filters = page.getByRole('group', {name: 'Written by'});
     await expect(filters.getByRole('button')).toHaveText(['All', 'By agents', 'Imported']);
@@ -25,7 +23,9 @@ test.describe('Lessons to confirm', () => {
     );
     const imported = page.getByRole('article', {name: 'ana@old-mac wrote, imported today'}).first();
     await expect(imported).toContainText('Its author is a placeholder from the devkit import, so it reaches no one yet.');
-    await expect(imported.getByRole('button', {name: 'See all 2,400 from this import'})).toBeVisible();
+    await expect(imported.getByRole('button', {name: /See all/})).toHaveCount(0);
+    await expect(page.locator('.import-line')).toContainText('2,400 lessons imported for ana@old-mac reach no one until the placeholder is merged.');
+    await expect(page.locator('.import-line').getByRole('link', {name: 'Merge in People'})).toHaveAttribute('href', '/org/people');
     await expectAccessible(page);
 
     await confirm.click();
@@ -33,7 +33,7 @@ test.describe('Lessons to confirm', () => {
       'Confirmed. The agents of everyone in Payments get it when they touch src/api/** or run pytest.',
     );
     await expect(ben).toHaveCount(0);
-    await expect(page.locator('.answer')).toContainText('2,402 lessons in Payments wait for confirmation. The 2 that agents wrote');
+    await expect(page.locator('.answer')).toHaveText('2,402 lessons wait for confirmation; 2,400 came from the import');
     expect(consoleErrors).toEqual([]);
   });
 
@@ -51,7 +51,7 @@ test.describe('Lessons to confirm', () => {
   test('confirms a whole import, recounting when lessons arrive', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, PAGE);
-    await page.getByRole('article', {name: 'ana@old-mac wrote, imported today'}).first().getByRole('button', {name: 'See all 2,400 from this import'}).click();
+    await page.locator('.import-line').getByRole('button', {name: 'See all 2,400'}).click();
     await expect(page).toHaveURL(/view=imported/);
     await expect(page.locator('.answer')).toHaveText('2,400 imported lessons by ana@old-mac match these filters.');
     await expect(page.locator('.setbar')).toContainText('2,400 lessons imported today, all by ana@old-mac, a placeholder from the devkit import.');
@@ -79,7 +79,7 @@ test.describe('Lessons to confirm', () => {
     await expect(page.locator('bt-toasts').getByRole('status')).toContainText('Confirmed 2,412 lessons. The agents in Payments get them from their next call.');
     await expect(page.locator('.answer')).toHaveText('No imported lessons by ana@old-mac match these filters.');
     await page.getByRole('button', {name: 'Show every waiting lesson'}).click();
-    await expect(page.locator('.answer')).toHaveText('3 lessons in Payments wait for confirmation. The 3 that agents wrote reach only their authors’ agents.');
+    await expect(page.locator('.answer')).toHaveText('3 lessons wait for confirmation');
   });
 
   test('lets auditors read what waits without confirming', async ({page, world}) => {
@@ -108,6 +108,6 @@ test.describe('Lessons to confirm', () => {
     await expect(page.locator('.answer')).toHaveText('Lessons could not load.');
     await world('full', 'lea');
     await alert.getByRole('button', {name: 'Retry now'}).click();
-    await expect(page.locator('.answer')).toContainText('2,403 lessons in Payments wait for confirmation.');
+    await expect(page.locator('.answer')).toHaveText('2,403 lessons wait for confirmation; 2,400 came from the import');
   });
 });

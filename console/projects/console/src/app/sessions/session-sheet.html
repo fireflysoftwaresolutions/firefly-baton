@@ -1,5 +1,7 @@
 <bt-sheet [open]="open()" [actionsOff]="actionsOff()" (closed)="closed.emit()" (backToNow)="time.backToNow()">
-  @if (loaded(); as loaded) {
+  @if (direct()) {
+    <bt-avatar sheet-mark [name]="session()?.member?.display_name ?? 'A service account'" />
+  } @else if (loaded(); as loaded) {
     <bt-agent-mark sheet-mark size="md" [person]="loaded.session.member?.display_name ?? 'A service account'" [agent]="agentLabel()" />
   }
   <span sheet-title>{{ title() }}</span>
@@ -88,7 +90,7 @@
 
   @if (loaded(); as loaded) {
     <div sheet-actions class="actions" style="display: contents">
-      <a class="btn quiet" routerLink="/trace" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
+      <a class="btn quiet" [routerLink]="historyOf(loaded.session.project?.key ?? null)" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
       @if (canEnd()) {
         <button type="button" class="btn" (click)="openEnd()">End session…</button>
       }

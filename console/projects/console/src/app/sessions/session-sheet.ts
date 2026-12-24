@@ -16,7 +16,9 @@ import {
   Toasts,
   absoluteTime,
   agentName,
-  agentOnDevice,
+  Avatar,
+  isDirectSession,
+  sessionTitle,
   chipFor,
   count,
   firstName,
@@ -33,6 +35,7 @@ import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../core/api';
 import {ConsoleSession} from '../core/session';
 import {TimeControl} from '../core/time-control';
 import {carriedLine, holdsNow, receiverName, waiterGetsWhenEnded} from './end-words';
+import {historyLink} from '../core/routes';
 
 interface Loaded {
   readonly session: Session;
@@ -49,11 +52,12 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-session-sheet',
-  imports: [AgentMark, AuthoredTextBlock, Banner, ClaimPill, ReasonDialog, RouterLink, Sheet, StateChip, Time],
+  imports: [AgentMark, AuthoredTextBlock, Avatar, Banner, ClaimPill, ReasonDialog, RouterLink, Sheet, StateChip, Time],
   templateUrl: './session-sheet.html',
   styleUrl: './session-sheet.css',
 })
 export class SessionSheet {
+  protected readonly historyOf = historyLink;
   readonly sessionId = input.required<string | null>();
   protected readonly time = inject(TimeControl);
   protected readonly actionsOff = computed(() => {
@@ -82,10 +86,18 @@ export class SessionSheet {
   protected readonly session = computed(() => this.loaded()?.session ?? null);
   protected readonly title = computed(() => {
     const session = this.session();
-    return session ? agentOnDevice(session.agent, session.device) : 'Session';
+    return session ? sessionTitle(session) : 'Session';
   });
   protected readonly stateChip = computed(() => chipFor('session', this.session()?.state));
   protected readonly agentLabel = computed(() => agentName(this.session()?.agent));
+  /**
+   * The person herself in the console or a terminal (host_kind direct), never an agent (D726): the sheet shows her
+   * circle, no agent badge. Each branch of the mark is one element, so the sheet projects it into its head.
+   */
+  protected readonly direct = computed(() => {
+    const session = this.session();
+    return !!session && isDirectSession(session);
+  });
   protected readonly readerId = computed(() => this.reader.me()?.member.id ?? null);
   /** "acme-analytics › sales.orders", or the project's key and branch for a coding session from before sources. */
   protected readonly placeWords = computed(() => {

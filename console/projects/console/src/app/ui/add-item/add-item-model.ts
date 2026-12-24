@@ -8,6 +8,9 @@ const GROUPS: readonly {readonly label: string; readonly keys: readonly string[]
   {label: 'Software', keys: ['feature', 'bug', 'spike']},
 ];
 
+/** The built-in kinds of work in that order, for every list ordered by the kind it serves. */
+export const KIND_ORDER: readonly string[] = GROUPS.flatMap((group) => group.keys);
+
 export interface KindGroup {
   readonly label: string;
   readonly types: readonly ItemType[];
@@ -125,9 +128,13 @@ export function templateWords(document: Record<string, unknown> | null | undefin
 export function kindHint(type: ItemType, found: TemplateWords | null): string {
   const lines: string[] = [];
   if (found?.description) lines.push(/[.!?]$/.test(found.description) ? found.description : `${found.description}.`);
-  if (found?.doneWhen.length) {
-    const done = found.doneWhen.map((one) => one.replace(/\.$/, '')).join('; ');
-    lines.push(`Done when ${done.charAt(0).toLowerCase()}${done.slice(1)}.`);
+  // The type's own done-when (the criteria a new item starts with) wins over the template document's words.
+  const doneWhen = type.done_when?.length ? type.done_when : (found?.doneWhen ?? []);
+  if (doneWhen.length) {
+    // Each criterion continues the sentence, so it starts lower case, except an acronym ("EU volumes are in").
+    const lower = (one: string) => (/^[A-Z]{2,}\b/.test(one) ? one : one.charAt(0).toLowerCase() + one.slice(1));
+    const done = doneWhen.map((one) => lower(one.replace(/\.$/, ''))).join('; ');
+    lines.push(`Done when ${done}.`);
   }
   const needs = needsLine(type);
   if (needs) lines.push(needs);

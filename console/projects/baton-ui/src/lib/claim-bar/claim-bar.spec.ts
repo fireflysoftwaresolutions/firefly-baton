@@ -40,6 +40,18 @@ describe('ClaimBar', () => {
     expect(text('.meta')).toBe('Exclusive · until 10:52 (in 10 min) · 1 waiting');
   });
 
+  it('names a question in plain words in the body face, and keeps the code face for a git path (D266)', async () => {
+    const question = await render(claim({resource: {kind: 'named', branches: '**', named: 'question:eu-fees-de'}}));
+    expect(question.text('.baton')).toBe('Question: eu-fees-de');
+    const plain = getComputedStyle(question.fixture.nativeElement.querySelector('.baton')).fontFamily;
+    // The words after the pill are in the body face; a question's pill matches them, a path's does not.
+    const body = getComputedStyle(question.fixture.nativeElement.querySelector('.meta')).fontFamily;
+    const path = await render(claim());
+    const code = getComputedStyle(path.fixture.nativeElement.querySelector('.baton')).fontFamily;
+    expect(plain).toBe(body);
+    expect(code).not.toBe(plain);
+  });
+
   it('reads the whole line to screen readers with the holder, keeping the visible words in the name', async () => {
     const {button} = await render(claim());
     expect(spokenText(button)).toBe('src/api/**, held by Ana Ruiz, Exclusive, until 10:52 (in 10 min), 1 waiting');

@@ -13,12 +13,15 @@ import {
   Time,
   Toasts,
   absoluteTime,
+  agentOnDevice,
+  isDirect,
   claimPattern,
   claimStyle,
   firstName,
   listOf,
   problemSentence,
   problemSlug,
+  relativeTime,
   shortSpan,
   type Claim,
   type Handoff,
@@ -29,6 +32,7 @@ import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../core/api';
 import {ConsoleSession} from '../core/session';
 import {TimeControl} from '../core/time-control';
 import {endedHow, holderFirst, holderPossessive, waiterGets, waiterHoldsNow} from './claim-words';
+import {historyLink} from '../core/routes';
 
 interface Loaded {
   readonly claim: Claim;
@@ -51,6 +55,8 @@ interface Loaded {
   styleUrl: './claim-detail.css',
 })
 export class ClaimDetail {
+  /** The claim's project's History, where Trace it opens. */
+  protected readonly historyOf = computed(() => historyLink(this.project()?.key ?? null));
   readonly claimId = input.required<string | null>();
   /** The project the claim belongs to, for its name, its policy and the reader's role. */
   readonly project = input<Project | null>(null);
@@ -122,6 +128,25 @@ export class ClaimDetail {
     const lastSeen = loaded?.session?.last_seen_at ?? null;
     const silence = lastSeen ? shortSpan(Math.max(0, Math.round((this.clock.now().getTime() - new Date(lastSeen).getTime()) / 1000))) : null;
     return {state, silence};
+  });
+  /**
+   * A stale holder's warning, first on the sheet (console.md, In use): whose agent was last seen when, and when the
+   * claim lapses by itself. None for a claim a handoff carries, which follows the handoff, not the heartbeats.
+   */
+  protected readonly staleWarning = computed(() => {
+    const loaded = this.loaded();
+    const claim = loaded?.claim;
+    if (!claim || claim.state !== 'granted' || claim.carried_by || this.holderState().state !== 'stale') return null;
+    const now = this.clock.now();
+    const holderAgent = loaded.session?.agent ?? claim.holder.agent;
+    const where = agentOnDevice(holderAgent, loaded.session?.device ?? claim.holder.device);
+    // The person herself in a terminal or the console is named by her session, never as an agent (D726).
+    const agent = isDirect(holderAgent) ? `session ${where}` : where;
+    const lastSeen = loaded.session?.last_seen_at;
+    const seen = lastSeen ? `${holderPossessive(claim)} ${agent} was last seen at ${absoluteTime(new Date(lastSeen), now, this.zone)}.` : null;
+    const end = claim.lease_end ? new Date(claim.lease_end.at) : null;
+    const lapses = !end ? null : end > now ? `The claim lapses by itself at ${absoluteTime(end, now, this.zone)}, ${relativeTime(end, now)}.` : 'The claim lapses by itself now.';
+    return {body: [seen, lapses].filter(Boolean).join(' ')};
   });
   protected readonly breakWarning = computed(() => {
     const claim = this.claim();

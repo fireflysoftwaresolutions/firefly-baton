@@ -43,7 +43,7 @@ async function serve(fixture: ComponentFixture<Host>, posts: unknown[], create: 
 }
 
 async function render(reader: Me, team: Team | null) {
-  TestBed.configureTestingModule({providers: consoleProviders([{path: 'p/:owner/:repo', children: []}, {path: 'board', children: []}])});
+  TestBed.configureTestingModule({providers: consoleProviders([{path: 'projects/:org/:project', children: []}, {path: 'inbox', children: []}])});
   const session = TestBed.inject(ConsoleSession);
   const signedIn = session.load();
   answer('/v1/me', {...reader, organization: {...reader.organization, time_zone: 'Europe/Madrid'}});
@@ -83,7 +83,7 @@ describe('NewProjectDialog', () => {
       {key: 'acme/fee-pricing-study-2026', name: 'Fee pricing study 2026', team: 'team_payments', visibility: 'organization', time_zone: 'Europe/Madrid', default_item_type: 'task', open_to_take_default: false},
     ]);
     expect(dialog.open).toBe(false);
-    expect(TestBed.inject(Router).url).toBe('/p/acme/fee-pricing-study-2026');
+    expect(TestBed.inject(Router).url).toBe('/projects/acme/fee-pricing-study-2026');
     expect(TestBed.inject(Toasts).message()?.text).toBe('Created Fee pricing study 2026. Add its sources next, on its Sources page.');
   });
 

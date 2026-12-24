@@ -1,13 +1,14 @@
 import {Type} from '@angular/core';
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
-import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {ProjectMilestonesPage} from './milestones';
 import {ProjectOverviewPage} from './overview';
 import {ProjectSettingsPage} from './settings';
+import {ProjectSourcesPage} from './sources';
 
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
 const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
@@ -40,6 +41,7 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
       else if (url === '/v1/projects/prj_eu/note') request.flush({project: 'prj_eu', sections: [{section: 'current_state', text: {text: 'The benchmarks have DE and NL.', author: ana}, version: 7, updated_at: '2026-12-21T08:40:00Z', updated_by: {member: ana, agent: {id: 'agt_a', host_kind: 'claude', label: 'Claude'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T08:40:00Z'}}]});
       else if (url === '/v1/projects/prj_eu/sources') request.flush([{id: 'bnd_1', project: 'prj_eu', path_prefix: '', source: {id: 'src_pricing', kind: 'documents', provider: 'sharepoint', normalized_url: 'acme.sharepoint.com/sites/pricing', display_url: 'Pricing'}}]);
       else if (url === '/v1/board') request.flush(board);
+      else if (url === '/v1/reports/who') request.flush({generated_at: '2026-12-21T09:42:05Z', sessions: [{session: session({id: 'ses_ana', member: ana, project: {id: 'prj_eu', key: 'acme/eu-fee-launch'}}), step: null, claims: []}]});
       else if (url === '/v1/projects/prj_eu/milestones') request.flush({items: [milestone('mst_pricing', 'Pricing proposal', '2027-01-15'), milestone('mst_board', 'Board review', '2026-12-12', {state: 'done', items_done: 4, items_total: 4, overdue_items: 0, closed_at: '2026-12-12T17:00:00Z'})], next_cursor: null});
       else if (url === '/v1/projects/prj_eu') request.flush(project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', time_zone: 'Europe/Madrid', team_leads: [lea]}));
       else if (url === '/v1/claims') request.flush({items: [{id: 'clm_1', holder: {member: lea}, state: 'granted', resource: {kind: 'doc_part', uri: 'x/EU fee report.docx', part: {scheme: 'heading', path: ['2 Market size']}, branches: '**'}}], next_cursor: null});
@@ -61,23 +63,47 @@ async function render<T>(page: Type<T>, role: 'maintainer' | 'contributor' = 'ma
   answer('/v1/projects', {items: [project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', your_role: role, time_zone: 'Europe/Madrid', team_leads: [lea]})], next_cursor: null});
   await loaded;
   const fixture = TestBed.createComponent(page);
-  fixture.componentRef.setInput('owner', 'acme');
-  fixture.componentRef.setInput('repo', 'eu-fee-launch');
+  fixture.componentRef.setInput('org', 'acme');
+  fixture.componentRef.setInput('project', 'eu-fee-launch');
   await serve(fixture as ComponentFixture<unknown>, fake);
   return {fixture, element: fixture.nativeElement as HTMLElement, fake, again: () => serve(fixture as ComponentFixture<unknown>, fake)};
 }
 
 describe('Project overview', () => {
-  it('answers where the project stands: milestones with meters, who works on what, the note, what is at risk and where the work lives', async () => {
+  it('is the project’s front page: who owns it, then three answers that lead into Work and Live, then the note', async () => {
     const {element} = await render(ProjectOverviewPage);
-    expect(visibleText(element.querySelector('.page-head .context'))).toBe('The Payments team’s project, active, due dates in Madrid time');
-    expect(element.querySelector('.tabs [aria-current="page"]')?.textContent?.trim()).toBe('Overview');
-    expect(visibleText(element.querySelector('.milestones .row-item') as HTMLElement)).toContain('Pricing proposal Jan 15, in 25 days 2 of 10 done 1 overdue');
-    expect(visibleText(element.querySelector('.who-list .row-item [data-label="Now"] .trunc') as HTMLElement)).toBe('EU fee benchmarks, step 6 of 8');
-    expect([...element.querySelectorAll('.said-list li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Interview two DE acquirers was due Dec 20.', 'In progress holds 4, over its limit of 3.']);
-    expect(visibleText(element.querySelector('.src-mini .row-item') as HTMLElement)).toBe('Pricing SharePoint library');
-    expect(visibleText(element.querySelector('.note .byline') as HTMLElement)).toContain('Ana Ruiz with Claude');
+    expect(visibleText(element.querySelector('.trail') as HTMLElement)).toBe('Project overview');
+    expect(element.querySelector('.tabs')).toBeNull();
+    expect(visibleText(element.querySelector('.idline') as HTMLElement)).toBe('Active Owned by the Payments team · Maintained by Lea Park · Due dates in Madrid time');
+    const answers = [...element.querySelectorAll('.ov .card')] as HTMLElement[];
+    expect(answers.map((card) => visibleText(card.querySelector('h2') as HTMLElement))).toEqual(['Where it stands', 'Right now', 'In the way']);
+    expect(visibleText(answers[0].querySelector('.meta') as HTMLElement)).toBe('Next milestone: Pricing proposal, Jan 15');
+    expect(visibleText(answers[0].querySelector('.big') as HTMLElement)).toBe('2 of 10 done');
+    // Said once: the meter under it draws only its bar.
+    expect(visibleText(answers[0]).split('2 of 10 done').length - 1).toBe(1);
+    expect(visibleText(answers[1].querySelector('.big') as HTMLElement)).toBe('1 person and 1 agent');
+    expect([...answers[2].querySelectorAll('li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Interview two DE acquirers was due Dec 20.', 'In progress holds 4, over its limit of 3.']);
+    // Each answer's button names the module it opens; the Overview lists no people and no work.
+    expect(answers.map((card) => [visibleText(card.querySelector('footer a') as HTMLElement), card.querySelector('footer a')?.getAttribute('href')?.split('?')[0]])).toEqual([
+      ['Open Work', '/projects/acme/eu-fee-launch/work'],
+      ['Open Live', '/projects/acme/eu-fee-launch/live'],
+      ['Open Work', '/projects/acme/eu-fee-launch/work'],
+    ]);
+    expect(element.querySelector('.who-list')).toBeNull();
+    expect(visibleText(element.querySelector('.ov-note .note-text') as HTMLElement)).toBe('The benchmarks have DE and NL.');
     await expectNoAxeViolations(element);
+  });
+
+  it('keeps the handoff note inside its card on a phone, its footer sentence wrapping', async () => {
+    const {fixture, element} = await render(ProjectOverviewPage);
+    // A 390 px phone with the page's 16 px margins leaves 358 px for the card.
+    Object.assign(element.style, {display: 'block', width: '358px'});
+    await fixture.whenStable();
+    const card = element.querySelector('.ov-note') as HTMLElement;
+    const padding = parseFloat(getComputedStyle(card).paddingRight);
+    const inside = card.getBoundingClientRect().right - padding;
+    const parts = [...card.querySelectorAll(':scope > *, .note-text, footer .meta')].map((part) => [part.tagName.toLowerCase() + (part.className ? '.' + part.className : ''), Math.round(part.getBoundingClientRect().right) <= Math.round(inside)]);
+    expect(parts.filter(([, fits]) => !fits)).toEqual([]);
   });
 });
 
@@ -99,6 +125,28 @@ describe('Project milestones', () => {
   });
 });
 
+describe('Project sources', () => {
+  it('shows a complete bind command for each kind of place, with the kind the CLI requires and an address it accepts', async () => {
+    const {element, again} = await render(ProjectSourcesPage);
+    [...element.querySelectorAll<HTMLButtonElement>('.page-head button')].find((button) => visibleText(button) === 'Add a source')!.click();
+    await again();
+    const command = () => element.querySelector('bt-sheet bt-command code')!.textContent;
+    const shown: string[] = [];
+    for (const kind of element.querySelectorAll<HTMLInputElement>('bt-sheet input[name="source-kind"]')) {
+      kind.click();
+      await again();
+      shown.push(command()!);
+    }
+    expect(shown).toEqual([
+      'baton source bind https://acme.sharepoint.com/sites/pricing --kind documents --project acme/eu-fee-launch',
+      'baton source bind urn:baton:folder:pricing-share --kind folder --name "Pricing share" --project acme/eu-fee-launch',
+      'baton source bind bigquery://acme-analytics/sales --kind dataset --project acme/eu-fee-launch',
+      'baton source bind urn:baton:corpus:eu-fee-benchmarks --kind corpus --name "EU fee benchmarks" --project acme/eu-fee-launch',
+      'baton source bind https://github.com/acme/fee-engine --kind git --project acme/eu-fee-launch',
+    ]);
+  });
+});
+
 describe('Project settings', () => {
   it('shows what changed in the save bar and saves the limits as a whole set with the version read', async () => {
     const {element, fake, again} = await render(ProjectSettingsPage);
@@ -111,6 +159,23 @@ describe('Project settings', () => {
     [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.textContent?.includes('Save changes'))!.click();
     await again();
     expect(fake.writes).toEqual([{method: 'PUT', url: '/v1/board/limits', body: {columns: [{state: 'in_progress', limit: 4}], base_version: 3}}]);
+  });
+
+  it('groups the board limits under their own legend, the hint under it, four fields in one row with each label above', async () => {
+    const {element} = await render(ProjectSettingsPage);
+    const group = [...element.querySelectorAll('fieldset fieldset')].find((one) => visibleText(one.querySelector('legend')) === 'Work board limits') as HTMLFieldSetElement;
+    expect(group).toBeTruthy();
+    const hint = group.querySelector('.hint') as HTMLElement;
+    expect(visibleText(hint)).toBe('A column over its limit warns; it never stops a move.');
+    expect(hint.getBoundingClientRect().top).toBeGreaterThanOrEqual(group.querySelector('legend')!.getBoundingClientRect().bottom);
+    const inputs = [...group.querySelectorAll('input')];
+    expect(new Set(inputs.map((input) => Math.round(input.getBoundingClientRect().top))).size).toBe(1);
+    expect(inputs[0].getBoundingClientRect().top).toBeGreaterThan(hint.getBoundingClientRect().bottom);
+    for (const input of inputs) {
+      const label = input.closest('label')!;
+      expect(label.firstChild!.textContent!.trim().length).toBeGreaterThan(0);
+      expect(input.getBoundingClientRect().width).toBeLessThanOrEqual(128);
+    }
   });
 
   it('refuses to archive while work is live and names each thing', async () => {

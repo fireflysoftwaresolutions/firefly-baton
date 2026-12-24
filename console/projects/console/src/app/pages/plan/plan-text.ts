@@ -3,6 +3,8 @@ import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Markdown, Rows, Skeleton, Time, count, type JournalEntry, type Plan, type PlanAnchor, type PlanRevision} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
+import {Projects} from '../../core/projects';
+import {historyLink} from '../../core/routes';
 import {approvalLine, planOutline, shortSha} from '../plans/plans-model';
 
 interface Detail {
@@ -117,6 +119,7 @@ export class PlanText {
 
   private readonly api = inject(BatonApi);
   private readonly router = inject(Router);
+  private readonly projects = inject(Projects);
   protected readonly detail = signal<Detail | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   private generation = 0;
@@ -140,7 +143,10 @@ export class PlanText {
   protected readonly traceHref = computed(() => {
     const plan = this.current();
     if (plan.kind === 'doc') return null;
-    return (anchor: string) => `/trace?from=${encodeURIComponent(`plan:${plan.id}#${anchor}`)}`;
+    // A requirement traces in its project's History, or across projects when the reader cannot see that project.
+    const key = plan.project ? (this.projects.byId(plan.project)?.key ?? null) : null;
+    const history = historyLink(key).join('/').replace(/^\/+/, '/');
+    return (anchor: string) => `${history}?from=${encodeURIComponent(`plan:${plan.id}#${anchor}`)}`;
   });
   protected readonly revisionsMeta = computed(() => {
     const revisions = this.detail()?.revisions.length ?? 0;

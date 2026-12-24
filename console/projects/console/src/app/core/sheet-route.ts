@@ -3,7 +3,8 @@ import {Injectable, inject} from '@angular/core';
 import {Router} from '@angular/router';
 
 /**
- * Sheets live in the URL (`/board?session=ses_…`), so a sheet can be linked and the browser's back closes it.
+ * Sheets live in the URL (`/projects/acme/eu-fee-launch/live?session=ses_…`), so a sheet can be linked and the
+ * browser's back closes it.
  * Opening pushes a history entry; closing goes back when this page pushed it, and otherwise drops the parameter.
  */
 @Injectable({providedIn: 'root'})

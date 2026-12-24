@@ -22,17 +22,18 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(violations).toEqual([]);
 }
 
-test.describe('Trace explorer', () => {
+test.describe('History', () => {
   test.skip(realServer, 'The trace flows run on the fixture world until the server seeds the same moment.');
 
   test('starts from a result and says what it is built on, each finding with its mark', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/trace');
-    await expect(page.locator('.answer')).toHaveText('Start from a result, a document, a dataset version, an item or a commit');
-    await expect(page.getByRole('heading', {name: 'Start from anything that changed'})).toBeVisible();
-    await expect(page.locator('bt-empty .chip')).toHaveText(['EU fee report', 'sales.orders v12', 'c3d4e5f']);
-    await page.getByRole('searchbox', {name: 'Start from'}).fill('DLV-ii8vx3n5p7rs');
-    await page.getByRole('button', {name: 'Trace', exact: true}).click();
+    await signIn(page, '/history');
+    // History opens on the results, newest first, never on an explanation (finding 14).
+    await expect(page.getByRole('heading', {level: 1, name: 'History'})).toBeVisible();
+    await expect(page.locator('.answer')).toHaveText(/^\d+ results across Acme in the last 14 days$/);
+    await expect(page.locator('.results-list .row-item').first()).toContainText('sales.orders, version 13');
+    await page.getByRole('searchbox', {name: 'Look up a result, a document, a dataset version or a commit'}).fill('DLV-ii8vx3n5p7rs');
+    await page.getByRole('button', {name: 'Look up', exact: true}).click();
     await expect(page).toHaveURL(/from=item(%3A|:)DLV-ii8vx3n5p7rs/);
     await expect(page.locator('.answer')).toHaveText('Work item EU fee report is built on 3 findings by Ana Ruiz and 1 result by Ben Okafor.');
     const tree = page.getByRole('tree', {name: 'EU fee report and what it links to'});
@@ -45,9 +46,20 @@ test.describe('Trace explorer', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('says which run step recorded a result and opens the run at that step', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/history?from=result:res_01jfb0q4z6x8n2m4k6h8g0f2de');
+    const line = page.locator('.run-line');
+    await expect(line).toContainText('Recorded in step 5, Extract findings with citations, of EU fee benchmarks’ run');
+    await line.getByRole('link', {name: 'Open the run at step 5'}).click();
+    await expect(page).toHaveURL(/\/runs\/run_01jfb0q4z6x8n2m4k6h8g0f2b1\?step=5$/);
+    await expect(page.locator('#step-5 > details > summary')).toBeFocused();
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('names a commit’s chain in one sentence, shows a record reached twice once, and follows more links', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/trace?from=commit:c3d4e5f');
+    await signIn(page, '/history?from=commit:c3d4e5f');
     await expect(page.locator('.answer')).toHaveText(
       'Commit c3d4e5f on feat/refunds came from item T-ihu5cyodam75 “Refunds API”, made by Ana Ruiz with Claude Code on ana-mbp, and was approved by Lea Park.',
     );
@@ -65,7 +77,7 @@ test.describe('Trace explorer', () => {
 
   test('opens a record’s details and traces from it', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/trace?from=commit:c3d4e5f');
+    await signIn(page, '/history?from=commit:c3d4e5f');
     await page.getByRole('treeitem', {name: 'Refunds API'}).first().focus();
     await page.keyboard.press('Enter');
     const sheet = page.getByRole('dialog', {name: 'Work item Refunds API'});
@@ -76,9 +88,9 @@ test.describe('Trace explorer', () => {
     await expect(page.locator('.answer')).toHaveText(/^Work item Refunds API/);
   });
 
-  test('asks an admin for a reason before opening another member’s older session', async ({page, world}) => {
-    await world('full', 'lea');
-    await signIn(page, '/trace?from=commit:a1b2c3d');
+  test('asks an auditor for a reason before opening another member’s older session (AC-188)', async ({page, world}) => {
+    await world('full', 'ida');
+    await signIn(page, '/history?from=commit:a1b2c3d');
     const form = page.getByRole('form', {name: 'Why do you open Ana Ruiz’s older session?'});
     await expect(form.getByLabel('Reason')).toBeVisible();
     await form.getByRole('button', {name: 'Open the session'}).click();
@@ -89,18 +101,18 @@ test.describe('Trace explorer', () => {
     await expect(page.locator('.restricted-body')).toContainText('Opened: Claude Code on ana-mbp.');
   });
 
-  test('tells a member that older sessions of others are for admins and auditors', async ({page, world}) => {
-    await world('full', 'ben');
-    await signIn(page, '/trace?from=commit:a1b2c3d');
+  test('tells a team lead who is neither admin nor auditor that older sessions are for them (AC-188, D575)', async ({page, world}) => {
+    await world('full', 'cara');
+    await signIn(page, '/history?from=commit:a1b2c3d');
     await expect(page.locator('.restricted-body')).toHaveText('Ana Ruiz’s sessions older than 24 hours are visible to admins and auditors only.');
   });
 
   test('says when a start has no record or belongs to a project the reader cannot see', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/trace?from=commit:c3d4e5x');
+    await signIn(page, '/history?from=commit:c3d4e5x');
     await expect(page.locator('.answer')).toHaveText('No record matches “c3d4e5x”');
     await expect(page.getByRole('heading', {name: 'Nothing has that id'})).toBeVisible();
-    await page.goto('/trace?from=commit:0ff1ce5');
+    await page.goto('/history?from=commit:0ff1ce5');
     await expect(page.locator('.answer')).toHaveText('You can trace only projects you can see. 0ff1ce5 belongs to a project you cannot see.');
   });
 });

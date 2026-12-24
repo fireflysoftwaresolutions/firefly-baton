@@ -3,107 +3,104 @@ import {TestBed} from '@angular/core/testing';
 import {Router, provideRouter} from '@angular/router';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
 import {Tips} from '../tooltip/tooltip';
-import {type NavGroup, Sidebar} from './sidebar';
+import {type NavItem, type NavPlace, Sidebar} from './sidebar';
 
 @Component({template: ''})
 class Blank {}
 
-const GROUPS: NavGroup[] = [
-  {
-    id: 'now',
-    heading: 'Now',
-    items: [
-      {label: 'Board', icon: 'radio', link: '/board'},
-      {label: 'Inbox', icon: 'inbox', link: '/inbox', count: 5, countWords: '5 waiting'},
-    ],
-  },
-  {
-    id: 'project',
-    heading: 'EU fee launch',
-    collapsible: true,
-    items: [
-      {label: 'Overview', icon: 'folder-kanban', link: ['/p', 'acme', 'eu-fee-launch'], exact: true},
-      {label: 'Claims map', icon: 'folder-tree', link: ['/p', 'acme', 'eu-fee-launch', 'claims']},
-    ],
-  },
-  {id: 'org', heading: 'Acme', collapsible: true, openByDefault: false, items: [{label: 'Members', icon: 'users', link: '/members'}]},
+const MINE: NavItem[] = [
+  {label: 'Inbox', icon: 'inbox', link: '/inbox', count: 7, countWords: '7 waiting'},
+  {label: 'My work', icon: 'list-checks', link: '/my-work'},
+  {label: 'My agents', icon: 'bot', link: '/my-agents'},
 ];
+const PROJECT: NavPlace = {
+  kind: 'project',
+  label: 'Project EU fee launch',
+  items: [
+    {label: 'Overview', icon: 'house', link: ['/projects', 'acme', 'eu-fee-launch'], exact: true},
+    {label: 'Work', icon: 'square-kanban', link: ['/projects', 'acme', 'eu-fee-launch', 'work']},
+    {label: 'Live', icon: 'radio', link: ['/projects', 'acme', 'eu-fee-launch', 'live']},
+    {label: 'History', icon: 'history', link: ['/projects', 'acme', 'eu-fee-launch', 'history']},
+    {label: 'Settings', icon: 'settings', link: ['/projects', 'acme', 'eu-fee-launch', 'settings']},
+  ],
+};
 
 @Component({
   imports: [Sidebar],
-  template: `<div style="height: 600px; display: grid; grid-template-columns: var(--side) minmax(0, 1fr)"><nav bt-sidebar aria-label="Main" [groups]="groups" [(rail)]="rail"></nav></div>`,
+  template: `
+    <div style="height: 700px; display: grid; grid-template-columns: var(--side) minmax(0, 1fr)">
+      <nav bt-sidebar aria-label="Main" reader="Lea Park" [mine]="mine" [place]="place()" [foot]="foot" [(rail)]="rail">
+        <button place-switch type="button" class="place-switch">EU fee launch</button>
+      </nav>
+    </div>
+  `,
 })
 class Host {
-  readonly groups = GROUPS;
+  readonly mine = MINE;
+  readonly place = signal<NavPlace>(PROJECT);
+  readonly foot: NavItem = {label: 'Acme', sub: 'Organization', icon: 'building-2', link: '/org/people'};
   readonly rail = signal(false);
 }
 
-async function render(url = '/board') {
-  localStorage.removeItem('baton.nav.project');
-  localStorage.removeItem('baton.nav.org');
+async function render(url = '/projects/acme/eu-fee-launch/live') {
   TestBed.configureTestingModule({providers: [provideRouter([{path: '**', component: Blank}])]});
   await TestBed.inject(Router).navigateByUrl(url);
   const fixture = TestBed.createComponent(Host);
   await fixture.whenStable();
   const nav = fixture.nativeElement.querySelector('nav') as HTMLElement;
-  const list = (id: string) => nav.querySelector(`#nav-l-${id}`) as HTMLElement;
-  return {fixture, nav, list};
+  return {fixture, nav};
 }
 
 describe('Sidebar', () => {
-  it('marks the current page with the selected background and a semibold label, never amber', async () => {
-    const {fixture, nav} = await render('/board');
-    const current = nav.querySelector('a[aria-current=page]') as HTMLElement;
-    expect(visibleText(current)).toBe('Board');
-    expect(getComputedStyle(current).backgroundColor).toBe('rgb(227, 223, 212)');
-    expect(getComputedStyle(current).fontWeight).toBe('600');
+  it('has three zones told apart by structure: your own area, the place block with its switcher first, and the foot', async () => {
+    const {fixture, nav} = await render();
+    const zones = [...nav.querySelectorAll(':scope > section')];
+    expect(zones.map((zone) => zone.getAttribute('aria-label'))).toEqual(['You', 'Project EU fee launch']);
+    expect(nav.querySelector('h2')).toBeNull();
+    expect(visibleText(zones[0].querySelector('.me-who'))).toBe('LP Lea Park');
+    expect([...zones[0].querySelectorAll('a')].map((link) => visibleText(link))).toEqual(['Inbox 7', 'My work', 'My agents']);
+    // The switcher is the place block's first child, then the place's five links in their fixed order.
+    expect(zones[1].firstElementChild?.classList).toContain('place-switch');
+    expect([...zones[1].querySelectorAll('a')].map((link) => visibleText(link))).toEqual(['Overview', 'Work', 'Live', 'History', 'Settings']);
+    expect(visibleText(nav.querySelector('.side-foot a'))).toBe('Acme Organization');
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
-  it('opens and closes a group with its heading button, and remembers it per browser', async () => {
-    const {fixture, nav, list} = await render('/board');
-    const head = nav.querySelector('#nav-h-project') as HTMLButtonElement;
-    expect(head.getAttribute('aria-expanded')).toBe('true');
-    head.click();
-    await fixture.whenStable();
-    expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(list('project').hidden).toBe(true);
-    expect(localStorage.getItem('baton.nav.project')).toBe('closed');
+  it('marks the current module, and only it, with aria-current="page"', async () => {
+    const {nav} = await render('/projects/acme/eu-fee-launch/live/in-use');
+    const current = [...nav.querySelectorAll('[aria-current="page"]')].map((link) => visibleText(link));
+    expect(current).toEqual(['Live']);
   });
 
-  it('starts the organization group closed for members, but opens the group of the current page', async () => {
-    const first = await render('/board');
-    expect(first.list('org').hidden).toBe(true);
-    first.fixture.destroy();
-    TestBed.resetTestingModule();
-    const {list} = await render('/members');
-    expect(list('org').hidden).toBe(false);
+  it('keeps the Overview current only on its own address', async () => {
+    const {nav} = await render('/projects/acme/eu-fee-launch');
+    expect([...nav.querySelectorAll('[aria-current="page"]')].map((link) => visibleText(link))).toEqual(['Overview']);
   });
 
-  it('says the count after the label for screen readers', async () => {
-    const {nav} = await render('/board');
-    const inbox = [...nav.querySelectorAll('a')].find((link) => link.textContent?.includes('Inbox'))!;
-    expect(inbox.querySelector('.vh')?.textContent).toBe(', 5 waiting');
+  it('says the inbox count in words after its name, once', async () => {
+    const {nav} = await render();
+    const inbox = nav.querySelector('section[aria-label="You"] a') as HTMLAnchorElement;
     expect(inbox.querySelector('.count')?.getAttribute('aria-hidden')).toBe('true');
+    expect(inbox.querySelector('.vh')?.textContent).toBe(', 7 waiting');
   });
 
-  it('collapses to a 64 px rail of named icons with tooltips, and expands again', async () => {
-    const {fixture, nav, list} = await render('/board');
-    const toggle = nav.querySelector('.side-foot button') as HTMLButtonElement;
-    expect(visibleText(toggle)).toBe('Collapse sidebar');
-    toggle.click();
+  it('collapses to a rail that keeps every link named in its tooltip, and the foot', async () => {
+    const {fixture, nav} = await render();
+    TestBed.inject(Tips);
+    fixture.componentInstance.rail.set(true);
     await fixture.whenStable();
     expect(nav.hasAttribute('data-rail')).toBe(true);
-    expect(nav.getBoundingClientRect().width).toBe(64);
-    expect(list('org').hidden).toBe(false);
-    const board = nav.querySelector('a') as HTMLElement;
-    expect(board.getAttribute('data-tip')).toBe('Board');
-    expect((board.querySelector('.nav-label') as HTMLElement).getBoundingClientRect().width).toBe(1);
-    TestBed.inject(Tips).watch();
-    board.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
-    expect(TestBed.inject(Tips).current()).toBe('Board');
-    TestBed.inject(Tips).hide();
-    expect(toggle.textContent?.trim()).toBe('Expand sidebar');
-    await expectNoAxeViolations(fixture.nativeElement);
+    const links = [...nav.querySelectorAll('a')];
+    expect(links.map((link) => link.getAttribute('data-tip'))).toEqual(['Inbox', 'My work', 'My agents', 'Overview', 'Work', 'Live', 'History', 'Settings', 'Acme']);
+    expect((nav.querySelector('.side-foot button') as HTMLElement).getAttribute('data-tip')).toBe('Expand sidebar');
+  });
+
+  it('shows the organization’s pages when the place is the organization', async () => {
+    const {fixture, nav} = await render('/org/people');
+    fixture.componentInstance.place.set({kind: 'org', label: 'Acme organization', items: [{label: 'People', icon: 'users', link: '/org/people'}]});
+    await fixture.whenStable();
+    expect(nav.querySelector('section.place')?.getAttribute('aria-label')).toBe('Acme organization');
+    expect(nav.querySelector('section.place')?.getAttribute('data-kind')).toBe('org');
+    expect([...nav.querySelectorAll('[aria-current="page"]')].map((link) => visibleText(link))).toEqual(['People']);
   });
 });

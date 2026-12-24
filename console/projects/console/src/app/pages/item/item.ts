@@ -10,10 +10,10 @@ import {
   Empty,
   Icon,
   LiveAnnouncer,
+  PageTabs,
   READER_TIME_ZONE,
   ReasonDialog,
   STATES,
-  Sheet,
   StateChip,
   TeamMark,
   Time,
@@ -24,6 +24,7 @@ import {
   listOf,
   problemSentence,
   problemSlug,
+  resultTitle,
   type AccountingTime,
   type Activity,
   type ChangelogEntry,
@@ -31,7 +32,10 @@ import {
   type Dependency,
   type Result,
   type Session,
+  type PageTab,
+  type MemberRef,
   type WorkItem,
+  type Trail,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
@@ -42,7 +46,10 @@ import {MentionComposer, type MentionCandidate} from '../../ui/mention-composer'
 import {MentionText} from '../../ui/mention-text';
 import {PageHead} from '../../ui/page-head';
 import {TimeControlButton} from '../../ui/time-control';
+import {ItemLines} from './item-lines';
+import {ItemRun} from './item-run';
 import {dateLabel} from '../items/items-model';
+import {typeIcon} from '../definitions/definitions-model';
 import {
   DESCRIPTION_SECTIONS,
   PRIORITY_WORDS,
@@ -56,8 +63,11 @@ import {
   typeWord,
 } from './item-model';
 import {pageTitle} from '../../core/page-title';
+import {historyLink, projectLink} from '../../core/routes';
 
 const RETRY_MS = 10_000;
+
+export type ItemTab = 'details' | 'run' | 'changes';
 const MAX_DEPTH = 5;
 
 interface Loaded {
@@ -70,6 +80,8 @@ interface Loaded {
   readonly results: readonly Result[];
   readonly total: AccountingTime | null;
   readonly own: number | null;
+  /** The plan's default accountable, read only when the item has none of its own. */
+  readonly planDefault: MemberRef | null;
 }
 
 /** One row of Work and results: a session's activity, or a result it recorded. */
@@ -83,12 +95,20 @@ type WorkRow = {readonly key: string; readonly activity: Activity; readonly resu
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, MentionComposer, MentionText, PageHead, ReasonDialog, RouterLink, Sheet, StateChip, TeamMark, Time, TimeControlButton],
+  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Time, TimeControlButton],
   templateUrl: './item.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/item.css',
 })
 export class ItemPage {
+  protected readonly historyOf = historyLink;
+  protected readonly workOf = (key: string) => projectLink(key, 'work');
   readonly id = input.required<string>();
+  /** Route data: which of the item's three tabs (D421). */
+  readonly tab = input<ItemTab>('details');
+  /** The run /runs/:run names, shown in the Run tab instead of the item's latest. */
+  readonly run = input<string | null>(null);
+  /** ?step=8: the Run tab opens that step and moves focus to it. */
+  readonly step = input<string | undefined>(undefined);
 
   private readonly api = inject(BatonApi);
   private readonly projects = inject(Projects);
@@ -112,8 +132,6 @@ export class ItemPage {
   protected readonly candidates = signal<readonly MentionCandidate[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly loading = signal(true);
-  /** The sheet of the item's changes, from the More menu. */
-  protected readonly changesOpen = signal(false);
   protected readonly posting = signal(false);
   protected readonly postError = signal<string | null>(null);
   protected readonly editing = signal<string | null>(null);
@@ -127,11 +145,26 @@ export class ItemPage {
   private postKey = newIdempotencyKey();
 
   protected readonly item = computed(() => this.loaded()?.item ?? null);
+  /** Details, Run and Changes, each a route; the Run tab shows on every item, so the tabs never jump. */
+  protected readonly tabs = computed<PageTab[]>(() => [
+    {key: 'details', label: 'Details', link: ['/items', this.item()?.id ?? this.id()]},
+    {key: 'run', label: 'Run', link: ['/items', this.item()?.id ?? this.id(), 'run']},
+    {key: 'changes', label: 'Changes', link: ['/items', this.item()?.id ?? this.id(), 'changes']},
+  ]);
+  protected readonly stepNumber = computed(() => {
+    const number = Number(this.step());
+    return Number.isInteger(number) && number > 0 ? number : null;
+  });
   /** "github.com/", "acme/", … so a long address wraps after a slash, never inside a name or a number. */
   protected readonly slashParts = (text: string) => text.split(/(?<=\/)/);
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
   protected readonly notFound = computed(() => this.failure()?.status === 404);
   protected readonly denied = computed(() => this.failure()?.status === 403);
+  /** An object page's trail: the place, then the module (console.md, Screen anatomy). */
+  protected readonly trail = computed<Trail>(() => {
+    const key = this.item()?.project?.key;
+    return key ? [this.projects.trailStep(key), {label: 'Work', link: projectLink(key, 'work')}] : [];
+  });
   protected readonly project = computed(() => {
     const item = this.item();
     return item?.project ? this.projects.byKey(item.project.key) ?? null : null;
@@ -155,9 +188,17 @@ export class ItemPage {
     if (this.failure() && !this.loaded()) return 'baton could not load this item.';
     const item = this.item();
     if (!item) return `Loading ${this.id()}…`;
-    const closed = this.closed();
-    if (closed) return closed;
-    return lockLine(item, this.readerId(), this.clock.now(), this.zone) ?? 'Nobody holds the lock on this item.';
+    // The identity line says what the item is and where it stands; the lock follows only while someone holds it.
+    return this.closed() ?? lockLine(item, this.readerId(), this.clock.now(), this.zone) ?? '';
+  });
+  protected readonly typeIcon = computed(() => typeIcon({key: this.item()?.type ?? ''}));
+  /** "Ana Ruiz with Claude", "Ana Ruiz", "Payments team" or "Nobody yet": who has the item, the person first. */
+  protected readonly holderWords = computed(() => {
+    const assignee = this.item()?.assignee;
+    if (assignee?.member && assignee.agent) return `${assignee.member.display_name} with ${assignee.agent.label ?? 'an agent'}`;
+    if (assignee?.member) return assignee.member.display_name;
+    if (assignee?.team) return `${assignee.team.name} team`;
+    return 'Nobody yet';
   });
   protected readonly stateChip = computed(() => chipFor('item', this.item()?.state));
   protected readonly bucketChip = computed(() => {
@@ -176,6 +217,13 @@ export class ItemPage {
     return authors.size ? [...authors].join(', ') : null;
   });
   protected readonly criteria = computed(() => this.item()?.criteria ?? []);
+  /** The run's close rule, shown in Done when for an item with no criteria of its own. */
+  protected readonly runRule = signal<readonly string[]>([]);
+  protected readonly rulePlaybook = signal<string | null>(null);
+  protected setRule(rule: {readonly needs: readonly string[]; readonly playbook: string | null}): void {
+    this.runRule.set(rule.needs);
+    this.rulePlaybook.set(rule.playbook);
+  }
   protected readonly criteriaDone = computed(() => criteriaSummary(this.criteria()));
   protected readonly due = computed(() => {
     const item = this.item();
@@ -274,8 +322,10 @@ export class ItemPage {
           if (found) sessions.set(sessionId, found);
         }),
       );
+      // Without an accountable of its own, an item in a plan answers to the plan's default, as the plan says (console.md).
+      const planDefault = item.plan && !item.accountable ? await firstValueFrom(this.api.get('/v1/plans/{planId}', {path: {planId: item.plan.id}})).then((plan) => plan.settings?.default_accountable ?? null).catch(() => null) : null;
       if (generation !== this.generation) return;
-      this.loaded.set({item, parents, children, blockers, activities, sessions, results, total, own});
+      this.loaded.set({item, parents, children, blockers, activities, sessions, results, total, own, planDefault});
       this.failure.set(null);
       void this.loadComments(id);
       void this.loadChangelog(id);
@@ -333,10 +383,6 @@ export class ItemPage {
       .map((member) => ({name: member.display_name, kind: 'member' as const, detail: member.id === this.readerId() ? 'You' : 'Member'}));
     const groups: MentionCandidate[] = (teams?.items ?? []).filter((team) => !team.archived).map((team) => ({name: team.name, kind: 'team' as const, detail: 'Team'}));
     this.candidates.set([...people, ...groups].sort((a, b) => a.name.localeCompare(b.name)));
-  }
-
-  protected openChanges(): void {
-    this.changesOpen.set(true);
   }
 
   /** Copies `baton task edit <id>`: the console does not edit items; the CLI or an agent does. */
@@ -492,6 +538,11 @@ export class ItemPage {
 
   protected countOf(amount: number | undefined | null, word: string): string {
     return count(amount ?? 0, word);
+  }
+
+  /** A result as people name it ("DE fees", "EU fee report.docx"), as the Run view names it. */
+  protected resultName(result: Result): string {
+    return resultTitle(result);
   }
 
   protected resultLabel(result: Result): string {

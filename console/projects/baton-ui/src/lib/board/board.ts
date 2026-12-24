@@ -163,14 +163,7 @@ interface Held {
                   </footer>
                   @if (!readOnly()) {
                     <div class="grab">
-                      <button
-                        class="btn quiet icon reveal"
-                        type="button"
-                        [attr.popovertarget]="id + '-menu'"
-                        [attr.aria-label]="'Move ' + card.title + ' to…'"
-                        data-tip="Move to…"
-                        (click)="menuCard.set(card)"
-                      >
+                      <button class="btn quiet icon" type="button" [attr.aria-label]="'Give ' + card.title + ' to…'" data-tip="Give to…" (click)="give.emit({card, to: null})">
                         <bt-icon name="arrow-right-left" />
                       </button>
                     </div>
@@ -193,7 +186,7 @@ interface Held {
         @if (menu.lanes.length) {
           <p class="pick-group">Give to</p>
           @for (lane of menu.lanes; track lane.key) {
-            <button type="button" (click)="fromMenu({column: menuCard()!.column, lane: lane.key})">{{ lane.name }}</button>
+            <button type="button" (click)="giveFromMenu(lane.key)">{{ lane.name }}</button>
           }
         }
         @if (menu.top) {
@@ -225,6 +218,8 @@ export class WorkBoard {
 
   readonly moved = output<WorkMove>();
   readonly opened = output<WorkCard>();
+  /** Give to… (console.md, Work): the card, and the lane the Move to menu chose, if it did. */
+  readonly give = output<{readonly card: WorkCard; readonly to: string | null}>();
 
   protected readonly id = `bt-wb-${next++}`;
   protected readonly held = signal<Held | null>(null);
@@ -372,6 +367,21 @@ export class WorkBoard {
   }
 
   // ------------------------------------------------------------ Move to…
+
+  /** Opens the Move to menu for a card, tethered to the control that asked for it (the card's sheet). */
+  openMoveMenu(card: WorkCard, trigger: HTMLElement): void {
+    this.menuCard.set(card);
+    const menu = this.host.querySelector<HTMLElement>(`#${this.id}-menu`);
+    if (!menu || menu.matches(':popover-open')) return;
+    afterNextRender(() => (menu as HTMLElement & {showPopover(options?: {source?: HTMLElement}): void}).showPopover({source: trigger}), {injector: this.injector});
+  }
+
+  /** The menu's Give to group opens Give to… with that person chosen. */
+  protected giveFromMenu(lane: string): void {
+    const card = this.menuCard();
+    this.closeMenu();
+    if (card) this.give.emit({card, to: lane});
+  }
 
   protected fromMenu(to: CardPlace): void {
     const card = this.menuCard();

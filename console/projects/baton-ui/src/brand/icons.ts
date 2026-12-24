@@ -33,6 +33,7 @@ export const ICONS = {
   'circle-play': [{"tag":"path","d":"M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"},{"tag":"circle","cx":"12","cy":"12","r":"10"}],
   'circle-question-mark': [{"tag":"circle","cx":"12","cy":"12","r":"10"},{"tag":"path","d":"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"},{"tag":"path","d":"M12 17h.01"}],
   'circle-slash': [{"tag":"circle","cx":"12","cy":"12","r":"10"},{"tag":"line","x1":"9","x2":"15","y1":"15","y2":"9"}],
+  'circle-stop': [{"tag":"circle","cx":"12","cy":"12","r":"10"},{"tag":"rect","x":"9","y":"9","width":"6","height":"6","rx":"1"}],
   'circle-x': [{"tag":"circle","cx":"12","cy":"12","r":"10"},{"tag":"path","d":"m15 9-6 6"},{"tag":"path","d":"m9 9 6 6"}],
   'circle': [{"tag":"circle","cx":"12","cy":"12","r":"10"}],
   'cloud': [{"tag":"path","d":"M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"}],

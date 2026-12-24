@@ -5,7 +5,7 @@ test.describe('Project policy', () => {
 
   test('reviews a change with its reach and saves it with a reason', async ({page, world, isMobile, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     const context = page.locator('.page-head .context');
     await expect(context).toHaveText('Version 6 by Lea Park, Dec 18: “Shorter wait for the launch week”');
     await expect(page.getByText('These apply only to acme/fee-engine, the project’s one repository.')).toBeVisible();
@@ -33,7 +33,7 @@ test.describe('Project policy', () => {
   test('asks for a fresh sign-in before it saves, keeping the reason', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     await page.getByLabel('Stop it until the holder lets go').check();
     await page.getByRole('region', {name: 'Unsaved changes'}).getByRole('button', {name: 'Review the change'}).click();
     const dialog = page.getByRole('dialog', {name: 'Save the policy of EU fee launch?'});
@@ -50,7 +50,7 @@ test.describe('Project policy', () => {
 
   test('says when a number is out of range and refuses to review it', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     const lease = page.getByLabel('A claim after its session’s last sign of life');
     await lease.fill('90');
     await lease.blur();
@@ -61,7 +61,7 @@ test.describe('Project policy', () => {
 
   test('checks every pattern typed in a field before it takes them', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     const exempt = page.getByLabel('Never claimed automatically');
     await expect(exempt).toHaveValue('uv.lock, package-lock.json, **/dist/**');
     await exempt.fill('uv.lock, src/[ab].py');
@@ -75,7 +75,7 @@ test.describe('Project policy', () => {
 
   test('shows what someone else saved meanwhile and keeps the reader’s edits on it', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     await page.getByLabel('A claim after its session’s last sign of life').fill('15');
     await page.getByRole('button', {name: 'Review the change'}).click();
     // Someone else saves version 7 first.
@@ -97,7 +97,7 @@ test.describe('Project policy', () => {
 
   test('is read-only, with who to ask, for someone who cannot change it', async ({page, world}) => {
     await world('full', 'ana');
-    await signIn(page, '/p/acme/eu-fee-launch/policy');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
     const banner = page.getByRole('status').filter({hasText: 'Maintainers and admins change the policy'});
     await expect(banner).toContainText('Ask Lea Park, its maintainer.');
     await expect(page.getByLabel('A claim after its session’s last sign of life')).toBeDisabled();

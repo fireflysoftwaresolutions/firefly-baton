@@ -1,4 +1,4 @@
-<header bt-page-header heading="Types and playbooks" [context]="context()" [busy]="!loaded() && !failure()"></header>
+<header bt-page-header heading="Work types" [trail]="orgTrail()" [context]="context()" [busy]="!loaded() && !failure()"></header>
 <bt-definition-tabs [current]="tab()" [types]="types()?.length ?? null" [playbooks]="playbooks()?.length ?? null" />
 
 @if (failure() && !loaded()) {
@@ -26,7 +26,7 @@
       <div class="row-list lined" btRows>
         @for (type of types(); track type.key) {
           <div class="row-item" [class.is-read]="type.hidden">
-            <span class="cell"><bt-icon [name]="typeIcon(type)" /><a class="row-link" [routerLink]="['/definitions/types', type.key]">{{ type.name }}</a></span>
+            <span class="cell"><bt-icon [name]="typeIcon(type)" /><a class="row-link" [routerLink]="['/org/work-types', type.key]">{{ type.name }}</a></span>
             <span class="cell key" data-label="Prefix">{{ type.prefix }}</span>
             <span class="cell" data-label="Done needs"><span class="trunc">{{ doneNeeds(type) }}</span></span>
             <span class="cell" [class.quiet]="type.built_in" data-label="From"><span class="trunc">{{ from(type) }}</span></span>
@@ -40,7 +40,7 @@
       <div class="row-list lined" btRows>
         @for (playbook of playbooks(); track playbook.ref) {
           <div class="row-item">
-            <span class="cell"><bt-icon name="route" /><a class="row-link" [routerLink]="['/definitions/playbooks', playbook.namespace, playbook.name]">{{ playbook.title }}</a></span>
+            <span class="cell"><bt-icon name="route" /><a class="row-link" [routerLink]="['/org/work-types/playbooks', playbook.namespace, playbook.name]">{{ playbook.title }}</a></span>
             <span class="cell" data-label="Serves"><span class="trunc">{{ serves(playbook) }}</span></span>
             <span class="cell" data-label="Steps"><span class="trunc">{{ playbook.steps }} {{ playbook.steps === 1 ? 'step' : 'steps' }}</span></span>
             <span class="cell" [class.quiet]="playbook.namespace === 'baton'" data-label="From"><span class="trunc">{{ playbookFrom(playbook) }}</span></span>

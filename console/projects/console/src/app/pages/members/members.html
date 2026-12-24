@@ -1,8 +1,4 @@
-<header bt-page-header heading="Members" [context]="context()" [busy]="!members() && !failure()">
-  @if (admin() && members()) {
-    <button type="button" class="btn primary" (click)="invite()">Invite people</button>
-  }
-</header>
+<header bt-page-header heading="People" [trail]="orgTrail()" [context]="context()" [busy]="!members() && !failure()"></header>
 
 @if (failure() && !members()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load the members">
@@ -11,42 +7,41 @@
   </bt-banner>
 } @else if (!members()) {
   <section class="card list org-members" btSkeleton>
-    <div class="row-head"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span></span></div>
+    <div class="row-head"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span>Working now</span><span></span></div>
     <div class="row-list lined">
       @for (row of [1, 2, 3, 4]; track row) {
-        <div class="row-item"><span class="cell"><span class="avatar sm"></span><span class="trunc">A person’s name</span></span><span class="cell"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">Payments</span></span><span class="cell"><span class="trunc">2 devices, 1 agent</span></span><span class="cell end"></span></div>
+        <div class="row-item"><span class="cell"><span class="avatar sm"></span><span class="trunc">A person’s name</span></span><span class="cell"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">Payments</span></span><span class="cell"><span class="trunc">2 devices, 1 agent</span></span><span class="cell"><span class="trunc">1 agent</span></span><span class="cell end"></span></div>
       }
     </div>
   </section>
 } @else {
-  @if (admin()) {
-    @for (placeholder of placeholders(); track placeholder.id) {
-      <bt-banner tone="info" [heading]="placeholderName(placeholder) + ' came from the devkit import'">
-        It names {{ recordsOf(placeholder) }} that could not be matched to a member. Merge it into the person it is.
-        <button actions type="button" class="btn" (click)="openMerge(placeholder)">Merge…<span class="vh"> {{ placeholderName(placeholder) }}</span></button>
-      </bt-banner>
-    }
-  }
-
-  <section class="card list org-members" [attr.aria-label]="'Members of ' + organization()">
-    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span></span></div>
+  <section class="card list org-members" [class.with-actions]="admin()" [attr.aria-label]="'Members of ' + organization()">
+    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span>Working now</span><span></span></div>
     <div class="row-list lined" btRows>
       @for (member of people(); track member.id) {
         <div class="row-item" [class.is-read]="member.status !== 'active'">
           <span class="cell">
             <bt-avatar size="sm" [name]="member.display_name" />
-            @if (teamOf(member); as team) {
-              <a class="row-link" [routerLink]="['/teams', team]" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</a>
-            } @else {
-              <span class="trunc strong" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</span>
-            }
+            <!-- A person has no page yet: the name is plain, and each team in the Teams column links to its page. -->
+            <span class="trunc strong" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</span>
             @if (awayUntil(member); as until) {
               <span class="warn-text away-tag" [attr.data-tip]="'Away until ' + until"><bt-icon name="plane" [size]="14" class="inherit" />Away<span class="vh"> until {{ until }}</span></span>
             }
           </span>
           <span class="cell" data-label="Role"><span class="trunc">{{ member.status === 'deactivated' ? 'Removed' : role(member) }}</span></span>
-          <span class="cell" data-label="Teams" [class.quiet]="teamWords(member) === 'No team'"><span class="trunc">{{ teamWords(member) }}</span></span>
-          <span class="cell" data-label="Devices and agents" [class.quiet]="devicesOf(member) === 'No devices' || devicesOf(member) === 'No agent'"><span class="trunc">{{ devicesOf(member) }}</span></span>
+          <span class="cell" data-label="Teams" [class.quiet]="!teamLinks(member).length">
+            <span class="trunc">
+              @for (team of teamLinks(member); track team.id; let last = $last) {
+                <a [routerLink]="['/org/teams', team.id]">{{ team.name }}</a>@if (team.lead) {<span>, lead</span>}@if (!last) {<span>; </span>}
+              } @empty {
+                No team
+              }
+            </span>
+          </span>
+          <span class="cell" data-label="Devices and agents" [class.unseen]="unseen(member)" [class.quiet]="devicesOf(member) === 'No device, no agent' || devicesOf(member) === 'No agent'">
+            <span class="trunc" [attr.data-tip]="agentNamesOf(member) || null">{{ devicesOf(member) }}@if (agentNamesOf(member); as names) {<span class="vh">: {{ names }}</span>}</span>
+          </span>
+          <span class="cell" data-label="Working now" [class.unseen]="unseen(member)" [class.quiet]="workingOf(member) === 'none'"><span class="trunc">{{ workingOf(member) }}</span></span>
           <span class="cell end">
             @if (admin() && member.status === 'active' && member.id !== readerId()) {
               <button type="button" class="btn quiet icon reveal" popovertarget="member-menu" [attr.aria-label]="'More for ' + member.display_name" data-tip="More" (click)="openMenu(member, $event)"><bt-icon name="ellipsis" /></button>
@@ -56,12 +51,13 @@
       }
       @if (admin()) {
         @for (placeholder of placeholders(); track placeholder.id) {
-          <div class="row-item">
+          <div class="row-item" [id]="'placeholder-' + placeholder.id" [class.is-selected]="placeholder.id === this.placeholder()">
             <span class="cell"><span class="avatar sm" aria-hidden="true">?</span><span class="trunc strong"><bdi>{{ placeholderName(placeholder) }}</bdi></span></span>
             <span class="cell quiet" data-label="Role"><span class="trunc">Placeholder</span></span>
             <span class="cell quiet" data-label="Teams"><span class="trunc">{{ placeholderLine(placeholder) }}</span></span>
             <span class="cell" data-label="Devices and agents"><span class="trunc">{{ capitalize(recordsOf(placeholder)) }}</span></span>
-            <span class="cell end"><button type="button" class="btn quiet" (click)="openMerge(placeholder)">Merge…<span class="vh"> {{ placeholderName(placeholder) }}</span></button></span>
+            <span class="cell quiet" data-label="Working now"><span class="trunc">none</span></span>
+            <span class="cell end"><button type="button" class="btn quiet" (click)="openMerge(placeholder)" data-merge>Merge…<span class="vh"> {{ placeholderName(placeholder) }}</span></button></span>
           </div>
         }
         @for (former of erased(); track former.id) {
@@ -70,20 +66,33 @@
             <span class="cell" data-label="Role"><span class="trunc">None</span></span>
             <span class="cell" data-label="Teams"><span class="trunc">Erased</span></span>
             <span class="cell" data-label="Devices and agents"><span class="trunc">Their records stay under this name</span></span>
+            <span class="cell quiet" data-label="Working now"><span class="trunc">none</span></span>
             <span class="cell end"></span>
           </div>
         }
       }
     </div>
   </section>
+
+  @if (admin()) {
+    <section class="invite-how" aria-labelledby="invite-how-t">
+      <h2 id="invite-how-t" class="vh">Invite people</h2>
+      <p>Invite people from a terminal: get admin rights for an hour, then invite each person by email. They join when they sign in to baton with that address, before the invitation expires.</p>
+      <div class="commands">
+        <bt-command command="baton login --admin" />
+        <bt-command command="baton invite add <email>" />
+      </div>
+      <p class="hint"><code>baton invite ls</code> shows who is invited; <code>baton invite revoke &lt;email&gt;</code> withdraws one.</p>
+    </section>
+  }
 }
 
 <div class="pop menu" popover id="member-menu" role="group" [attr.aria-label]="menuMember() ? 'More for ' + menuMember()!.display_name : 'More'">
   @if (menuMember(); as member) {
-    @if (teamOf(member); as team) {
-      <a [routerLink]="['/teams', team]"><bt-icon name="users-round" />Change their teams</a>
+    @if (teamLinks(member)[0]; as team) {
+      <a [routerLink]="['/org/teams', team.id]"><bt-icon name="users-round" />Change their teams</a>
     }
-    <a routerLink="/devices" [queryParams]="{view: 'everyone'}"><bt-icon name="laptop" />Their devices</a>
+    <a routerLink="/org/devices"><bt-icon name="laptop" />Their devices</a>
     <button type="button" (click)="closeMenu(); openRemove(member)"><bt-icon name="user-x" />Remove from {{ organization() }}…</button>
   }
 </div>

@@ -1,8 +1,7 @@
 import {HttpClient} from '@angular/common/http';
-import {Component, DestroyRef, computed, inject, signal, viewChild} from '@angular/core';
+import {Component, DestroyRef, computed, inject, signal, viewChild, input} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {
-  Avatar,
+import {Avatar,
   Banner,
   Clock,
   Icon,
@@ -19,8 +18,7 @@ import {
   firstName,
   problemSentence,
   problemSlug,
-  type DataRequest,
-} from 'baton-ui';
+  type DataRequest, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -41,6 +39,11 @@ const RETRY_MS = 10_000;
   styleUrl: '../../../../../baton-ui/src/styles/screens/data-requests.css',
 })
 export class DataRequestsPage {
+  /** Your data (the reader's own) or the organization's Data requests, from the route (console.md, D245). */
+  readonly scope = input<'mine' | 'everyone'>('mine');
+  protected readonly trail = computed<Trail>(() =>
+    this.scope() === 'everyone' ? [{label: `${this.session.me()?.organization.name ?? 'Organization'} organization`, icon: 'building-2'}] : [{label: 'You', icon: 'user'}],
+  );
   private readonly api = inject(BatonApi);
   private readonly http = inject(HttpClient);
   protected readonly session = inject(ConsoleSession);

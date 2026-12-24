@@ -75,7 +75,7 @@ describe('Types and playbooks', () => {
       ['Market brief', 'MB', '1 approval by a lead', 'Acme, version 3'],
       ['Research', 'RS', 'A fact check of each finding', 'Built in'],
     ]);
-    expect(element.querySelector('.defs a.row-link')?.getAttribute('href')).toBe('/definitions/types/market-brief');
+    expect(element.querySelector('.defs a.row-link')?.getAttribute('href')).toBe('/org/work-types/market-brief');
     // Publishing waits for the editor (D187): no action on the page.
     expect(element.querySelector('.btn.primary')).toBeNull();
     await expectNoAxeViolations(element);
@@ -91,10 +91,10 @@ describe('Types and playbooks', () => {
     expect(element.querySelector('bt-banner')).toBeNull();
     const rows = [...element.querySelectorAll('.defs-pb .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
     expect(rows).toEqual([
-      ['Market and desk research', 'Research', '3 steps', 'Built in'],
       ['Vendor due diligence', 'Research', '3 steps', 'Acme, version 2'],
+      ['Market and desk research', 'Research', '3 steps', 'Built in'],
     ]);
-    expect(element.querySelectorAll('.defs-pb a.row-link')[1].getAttribute('href')).toBe('/definitions/playbooks/org/vendor-due-diligence');
+    expect(element.querySelectorAll('.defs-pb a.row-link')[0].getAttribute('href')).toBe('/org/work-types/playbooks/org/vendor-due-diligence');
   });
 
   it('says what still works when the lists cannot load', async () => {
@@ -155,7 +155,7 @@ describe('Types and playbooks', () => {
     ]);
     expect(visibleText(element.querySelector('.card footer bt-command code'))).toBe('baton playbook start vendor-due-diligence');
     const versions = [...element.querySelectorAll('.versions .row-item')].map((row) => visibleText(row));
-    expect(versions).toEqual(['Version 2 Current Omar Haddad, Dec 20', 'Version 1 Withdrawn Fixed by version 2 on Dec 20: “Step 2 asked for a legal review.”']);
+    expect(versions).toEqual(['Version 2 Current Omar Haddad, Dec 20', 'Version 1 Withdrawn Fixed by version 2 on Dec 20: “Step 2 asked for a legal review.” Omar Haddad']);
   });
 
   it('says there is no such type when the registry has none by that key', async () => {
@@ -166,6 +166,6 @@ describe('Types and playbooks', () => {
     await serve(fixture, {'/v1/item-types/nothing': 404});
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('bt-banner'))).toContain('No such type');
-    expect(element.querySelector('bt-banner a')?.getAttribute('href')).toBe('/definitions');
+    expect(element.querySelector('bt-banner a')?.getAttribute('href')).toBe('/org/work-types');
   });
 });

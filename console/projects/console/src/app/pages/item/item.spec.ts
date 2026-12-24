@@ -1,12 +1,13 @@
-import {Component, input} from '@angular/core';
+import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
 import {LiveAnnouncer, ToastOutlet, Toasts, type Comment, type WorkItem} from 'baton-ui';
-import {expectNoAxeViolations, spokenText, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, run, spokenText, visibleText} from 'baton-ui/testing';
+import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
-import {consoleProviders, http, me} from '../../../testing/console-testing';
-import {ItemPage} from './item';
+import {FakeEventSource, consoleProviders, http, me} from '../../../testing/console-testing';
+import {ItemPage, type ItemTab} from './item';
 
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
 const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
@@ -42,6 +43,11 @@ const comments: Comment[] = [
   {id: 'cmt_2', item: refunds.id, text: {text: 'Approved c3d4e5f.', author: lea}, attribution: consoleBy(lea), mentions: [], created_at: '2026-12-21T09:38:00Z', deleted: false, version: 1},
 ];
 
+/** Every request an item page made, with its query, in order. */
+const requested: string[] = [];
+/** The Baton-Min-Position each request sent, by its URL with its query. */
+const positions = new Map<string, string | null>();
+
 /** Answers the reads of an item page until none are left open. */
 async function serve(fixture: {whenStable(): Promise<unknown>}, item: WorkItem | {status: number; slug: string}, extra: Partial<Record<string, unknown>> = {}) {
   const table: Record<string, unknown> = {
@@ -61,6 +67,8 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, item: WorkItem |
     if (!open.length && round > 2) break;
     for (const request of open) {
       const url = request.request.url;
+      requested.push(request.request.urlWithParams);
+      positions.set(request.request.urlWithParams, request.request.headers.get('Baton-Min-Position'));
       if (url === '/v1/items/T-ihu5cyodam75') {
         if ('slug' in item) request.flush({type: `https://baton.firefly.dev/problems/${item.slug}`, title: item.slug, status: item.status}, {status: item.status, statusText: 'Error'});
         else request.flush(item);
@@ -72,9 +80,15 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, item: WorkItem |
   }
 }
 
-@Component({imports: [ItemPage, ToastOutlet], template: `<bt-item-page [id]="id()" /><bt-toasts />`})
+@Component({imports: [ItemPage, ToastOutlet], template: `<bt-item-page [id]="id()" [tab]="tab()" /><bt-toasts />`})
 class Host {
   readonly id = input('T-ihu5cyodam75');
+  readonly tab = signal<ItemTab>('details');
+}
+
+/** Answers reads until the page shows what the test waits for: the Run tab reads the run only after the item. */
+async function serveUntil(fixture: {whenStable(): Promise<unknown>; nativeElement: HTMLElement}, reads: Partial<Record<string, unknown>>, shown: string) {
+  for (let pass = 0; pass < 6 && !fixture.nativeElement.querySelector(shown); pass++) await serve(fixture, refunds, reads);
 }
 
 /** Lets promise chains and change detection settle after an answer. */
@@ -85,23 +99,35 @@ async function settle(fixture: {whenStable(): Promise<unknown>}) {
   }
 }
 
-async function render(item: WorkItem | {status: number; slug: string} = refunds, extra: Partial<Record<string, unknown>> = {}) {
+async function render(item: WorkItem | {status: number; slug: string} = refunds, extra: Partial<Record<string, unknown>> = {}, tab: ItemTab = 'details') {
+  requested.length = 0;
+  positions.clear();
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
   const loading = session.load();
   http().expectOne('/v1/me').flush(me());
   await loading;
   const fixture = TestBed.createComponent(Host);
+  fixture.componentInstance.tab.set(tab);
   await serve(fixture, item, extra);
   return fixture;
 }
 
 describe('ItemPage', () => {
-  it('opens with the title and the lock in words, then who does what and its details beside the work', async () => {
+  it('names who answers for an item the way its plan does: its own accountable, else the plan’s default, said as such', async () => {
+    const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
+    const inPlan = {...refunds, plan: {id: 'P-ii8w0launch01', title: 'EU fee launch plan'}, accountable: null} as WorkItem;
+    const accountableRow = (fixture: {nativeElement: HTMLElement}) => [...fixture.nativeElement.querySelectorAll('.raci-row')].find((row) => row.querySelector('[data-role="A"]')) as HTMLElement;
+    const fixture = await render(inPlan, {'/v1/plans/P-ii8w0launch01': {id: 'P-ii8w0launch01', settings: {open_to_take: false, default_accountable: lea, milestone: null, version: 1}}});
+    expect(visibleText(accountableRow(fixture).querySelector('.name') as HTMLElement)).toBe('Lea Park, the plan’s default');
+  });
+
+  it('opens with the title, its identity line and the lock in words, then who does what and its details beside the work', async () => {
     const fixture = await render();
     const element: HTMLElement = fixture.nativeElement;
     expect(visibleText(element.querySelector('h1'))).toBe('Refunds API');
-    expect(visibleText(element.querySelector('.answer'))).toBe('Locked by Ana Ruiz on feat/refunds. It renews while Ana works on it and lapses at 18:02 if no session works there.');
+    expect(visibleText(element.querySelector('header .idline'))).toBe('Feature · T-ihu5cyodam75 · In progress · Ana Ruiz · due Dec 23');
+    expect(visibleText(element.querySelector('.answer'))).toBe('Locked by Ana Ruiz on feat/refunds; it lapses at 18:02 unless Ana keeps working');
     expect([...element.querySelectorAll('.card h2')].map((heading) => visibleText(heading))).toEqual(['What it is', 'Work and results', 'Comments', 'Who does what', 'Details']);
     const facts = visibleText(element.querySelector('aside .facts'));
     expect(facts).toContain('Kind Feature State In progress Now Priority High priority');
@@ -109,6 +135,23 @@ describe('ItemPage', () => {
     expect(visibleText(element.querySelector('aside .card .meta.key'))).toBe('T-ihu5cyodam75');
     expect(visibleText(element.querySelector('.raci-row .name'))).toBe('Ana Ruiz');
     await expectNoAxeViolations(element);
+  });
+
+  it('names who has an unlocked item with their agent, and says nothing of a lock nobody holds', async () => {
+    const research = {...refunds, type: 'research', lock: null, assignee: {member: ana, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}}, due_date: '2027-01-09'} as WorkItem;
+    const fixture = await render(research);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(visibleText(element.querySelector('header .idline'))).toBe('Research · T-ihu5cyodam75 · In progress · Ana Ruiz with Claude · due Jan 9');
+    expect(element.querySelector('header .answer')).toBeNull();
+    expect(element.querySelector('header')?.textContent).not.toContain('lock');
+  });
+
+  it('names each result in Work and results by its title and kind, and keeps its id in the Trace link’s name', async () => {
+    const de = {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', natural_key: 'RS-ii8vx2k4m9pq/de-fees', source: 'reported', state: 'recorded', details: {topic: 'topic:DE fees'}, project: 'prj_payments', unattributed: false, checks: [], approvals: [], recorded_at: '2026-12-21T08:40:00Z', version: 1};
+    const fixture = await render(refunds, {'/v1/results': {items: [de], next_cursor: null}});
+    const row = fixture.nativeElement.querySelector('.results .row-item.result') as HTMLElement;
+    expect(visibleText(row.querySelector('.cell'))).toBe('DE fees · Finding');
+    expect(spokenText(row.querySelector('.end a')!)).toBe('Trace DE fees, finding RS-ii8vx2k4m9pq/de-fees');
   });
 
   it('lists the done-when criteria with the words a screen reader needs and links requirement anchors to the plan', async () => {
@@ -182,17 +225,143 @@ describe('ItemPage', () => {
     expect(TestBed.inject(Toasts).message()?.text).toBe('You watch Refunds API now. Its changes come to your inbox.');
   });
 
-  it('opens its changes in a sheet from the More menu', async () => {
+  it('puts Details, Run and Changes in tabs under the header, each its own address, the current one marked', async () => {
     const fixture = await render();
     const element: HTMLElement = fixture.nativeElement;
-    const sheet = element.querySelector('dialog.sheet') as HTMLDialogElement;
-    expect(sheet.open).toBe(false);
-    const more = [...element.querySelectorAll<HTMLButtonElement>('#item-more button')].find((button) => visibleText(button) === 'See its changes')!;
-    more.click();
-    await fixture.whenStable();
-    expect(sheet.open).toBe(true);
-    expect(visibleText(sheet.querySelector('h2'))).toBe('Changes to Refunds API');
-    expect(visibleText(sheet.querySelector('.sheet-body'))).toBe('No changes recorded yet.');
+    const tabs = [...element.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Views of the item"] a')];
+    expect(tabs.map((tab) => [visibleText(tab), tab.getAttribute('href'), tab.getAttribute('aria-current')])).toEqual([
+      ['Details', '/items/T-ihu5cyodam75', 'page'],
+      ['Run', '/items/T-ihu5cyodam75/run', null],
+      ['Changes', '/items/T-ihu5cyodam75/changes', null],
+    ]);
+    const more = [...element.querySelectorAll<HTMLAnchorElement>('#item-more a')].find((link) => visibleText(link) === 'See its changes')!;
+    expect(more.getAttribute('href')).toBe('/items/T-ihu5cyodam75/changes');
+  });
+
+  it('lists its changes in the Changes tab, newest first, each with who and why', async () => {
+    const change = {at: '2026-12-21T09:00:00Z', attribution: consoleBy(lea), type: 'item.assigned', change: {via: 'assign'}, reason: {text: 'Ana has the refund contacts.', author: lea}, version: 14, entry: 'jre_1'};
+    const fixture = await render(refunds, {'/v1/items/T-ihu5cyodam75/changelog': {items: [change], next_cursor: null}}, 'changes');
+    const element: HTMLElement = fixture.nativeElement;
+    expect(visibleText(element.querySelector('#changes-title'))).toBe('Changes to Refunds API');
+    expect(visibleText(element.querySelector('.changelog li'))).toContain('“Ana has the refund contacts.”');
+    expect(element.querySelector('.item-grid')).toBeNull();
+    expect(visibleText(element.querySelector('header .idline'))).toBe('Feature · T-ihu5cyodam75 · In progress · Ana Ruiz · due Dec 23');
+    await expectNoAxeViolations(element);
+  });
+
+  it('shows the item’s latest run in the Run tab, read with the item’s own runs filter, and links its earlier runs', async () => {
+    const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
+    const older = run({id: 'run_01jfb0q4z6x8n2m4k6h8g0f2a0', item: 'T-ihu5cyodam75', project: 'prj_payments', state: 'ended', started_at: '2026-12-02T09:00:00Z'});
+    const reads = {'/v1/runs': {items: [benchmarks, older], next_cursor: null}, [`/v1/runs/${benchmarks.id}`]: benchmarks, '/v1/inbox': {items: [], next_cursor: null}, '/v1/playbooks': {items: [], next_cursor: null}};
+    const fixture = await render(refunds, reads, 'run');
+    // The run is read after the item, then the run's own reads after the list.
+    await serveUntil(fixture, reads, '.earlier');
+    const element: HTMLElement = fixture.nativeElement;
+    expect(visibleText(element.querySelector('bt-run-view .counts'))).toBe('3 of 6 steps done · 2 skipped');
+    expect(visibleText(element.querySelector('.earlier'))).toBe('Earlier runs: Dec 2, ended');
+    expect(element.querySelector('.earlier a')?.getAttribute('href')).toBe('/runs/run_01jfb0q4z6x8n2m4k6h8g0f2a0');
+    // listRuns?item= answers this item's runs, newest first: the console no longer pages through the project's runs.
+    const lists = requested.filter((url) => url.startsWith('/v1/runs?'));
+    expect(lists.length).toBeGreaterThan(0);
+    for (const url of lists) {
+      const query = new URL(url, 'http://console').searchParams;
+      expect(query.get('item')).toBe('T-ihu5cyodam75');
+      expect(query.get('project')).toBeNull();
+    }
+  });
+
+  it('says in the Run tab where each outcome of the open step leads, as the run’s steps say', async () => {
+    const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
+    const reads = {
+      '/v1/runs': {items: [benchmarks], next_cursor: null},
+      [`/v1/runs/${benchmarks.id}`]: benchmarks,
+      '/v1/inbox': {items: [], next_cursor: null},
+      '/v1/playbooks': {items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research'}], next_cursor: null},
+    };
+    const fixture = await render(refunds, reads, 'run');
+    await serveUntil(fixture, reads, 'bt-run-view #step-6 .parts p');
+    const terms = [...fixture.nativeElement.querySelectorAll('#step-6 .parts dt')] as HTMLElement[];
+    const closes = terms.find((term) => visibleText(term) === 'Closes as')!.nextElementSibling as HTMLElement;
+    expect([...closes.querySelectorAll('p')].map((line) => visibleText(line))).toEqual(['Done, then 7. Write the report', 'Changes requested, back to 5. Extract findings with citations']);
+  });
+
+  it('reads the run again after a live event at least at that event’s journal position, so it never shows an older answer', async () => {
+    const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
+    const reads = {'/v1/runs': {items: [benchmarks], next_cursor: null}, [`/v1/runs/${benchmarks.id}`]: benchmarks, '/v1/inbox': {items: [], next_cursor: null}, '/v1/playbooks': {items: [], next_cursor: null}};
+    const fixture = await render(refunds, reads, 'run');
+    await serveUntil(fixture, reads, 'bt-run-view');
+    TestBed.inject(LiveStream).connect();
+    FakeEventSource.last!.open();
+    requested.length = 0;
+    FakeEventSource.last!.send('step.checkpointed', {id: 'evt_1', type: 'io.firefly.baton.step.checkpointed', batonposition: 1_204_913, data: {}});
+    FakeEventSource.last!.send('step.changed', {id: 'evt_2', type: 'io.firefly.baton.step.changed', batonposition: 1_204_917, data: {}});
+    // The view waits for the events to settle, then reads once.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await serve(fixture, refunds, reads);
+    const reread = requested.find((url) => url.startsWith(`/v1/runs/${benchmarks.id}?`) || url === `/v1/runs/${benchmarks.id}`);
+    expect(reread).toBeDefined();
+    expect(positions.get(reread!)).toBe('1204917');
+    // The list it reads the run from is as new, too.
+    expect(positions.get(requested.find((url) => url.startsWith('/v1/runs?'))!)).toBe('1204917');
+  });
+
+  it('says in Details what done still needs and where its run stands, with a link to the run', async () => {
+    const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
+    const reads = {
+      '/v1/runs': {items: [benchmarks], next_cursor: null},
+      [`/v1/runs/${benchmarks.id}`]: benchmarks,
+      '/v1/playbooks': {items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research'}], next_cursor: null},
+    };
+    const fixture = await render(refunds, reads);
+    await serveUntil(fixture, reads, '.run-line a');
+    const element: HTMLElement = fixture.nativeElement;
+    expect(visibleText(element.querySelector('.done-needs'))).toBe('Done needs a passed fact check of every finding, by someone other than its author: 1 of 3.');
+    const line = element.querySelector('.run-line')!;
+    expect(visibleText(line.querySelector('.run-words'))).toBe('Market and desk research, version 1 · step 6 of 8, Fact check · Ben Okafor · Claude Cowork');
+    expect(visibleText(line.querySelector('bt-state-chip'))).toBe('Running');
+    // Its parts sit apart on one line: the label, the words, the chip and the link.
+    const box = (selector: string) => line.querySelector(selector)!.getBoundingClientRect();
+    expect(box('.run-words').left - box('.label').right).toBeGreaterThanOrEqual(4);
+    const link = line.querySelector('a')!;
+    expect(visibleText(link)).toBe('Open the run');
+    expect(link.getAttribute('href')).toBe('/items/T-ihu5cyodam75/run');
+    await expectNoAxeViolations(element.querySelector('.item-lines')!);
+  });
+
+  it('says when the work is done in one place: an item with no criteria of its own shows its playbook’s close rule in Done when', async () => {
+    const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
+    const reads = {
+      '/v1/runs': {items: [benchmarks], next_cursor: null},
+      [`/v1/runs/${benchmarks.id}`]: benchmarks,
+      '/v1/playbooks': {items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research'}], next_cursor: null},
+    };
+    const fixture = await render({...refunds, criteria: []}, reads);
+    await serveUntil(fixture, reads, '.run-line a');
+    const element: HTMLElement = fixture.nativeElement;
+    const doneWhen = element.querySelector('section[aria-labelledby="criteria-title"]')!;
+    expect(visibleText(doneWhen)).not.toContain('No criteria written yet');
+    expect([...doneWhen.querySelectorAll('.criteria li')].map((one) => visibleText(one))).toEqual(['A passed fact check of every finding, by someone other than its author: 1 of 3']);
+    expect(doneWhen.querySelector('.criteria li .vh')?.textContent?.trim()).toBe('Not done:');
+    expect(visibleText(doneWhen.querySelector('.criteria-done'))).toBe('From its run’s playbook, Market and desk research');
+    // Done appears once: the line above the tabs no longer repeats it.
+    expect(element.querySelector('.done-needs')).toBeNull();
+    expect(element.querySelector('.run-line')).not.toBeNull();
+    await expectNoAxeViolations(doneWhen as HTMLElement);
+  });
+
+  it('says how a run starts in the Run tab of an item with none, with the command its type’s playbook takes', async () => {
+    const research = {...refunds, type: 'research'};
+    const reads = {
+      '/v1/runs': {items: [], next_cursor: null},
+      '/v1/item-types': [{key: 'research', name: 'Research', procedure: 'baton:playbook/market-research@1'}],
+      '/v1/playbooks': {items: [{ref: 'baton:playbook/market-research@1', namespace: 'baton', name: 'market-research', version: 1, title: 'Market and desk research'}], next_cursor: null},
+    };
+    const fixture = await render(research, reads, 'run');
+    for (let pass = 0; pass < 6 && !fixture.nativeElement.querySelector('bt-command'); pass++) await serve(fixture, research, reads);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(visibleText(element.querySelector('bt-empty h2, bt-empty h3'))).toBe('How a run starts');
+    expect(visibleText(element.querySelector('bt-empty p'))).toBe('This item’s run starts when someone starts it: ask your agent, or run the command. It follows Market and desk research, version 1.');
+    expect(element.querySelector('bt-command code')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('baton playbook start market-research --project acme/payments --item T-ihu5cyodam75');
   });
 
   it('says when no item has the id', async () => {

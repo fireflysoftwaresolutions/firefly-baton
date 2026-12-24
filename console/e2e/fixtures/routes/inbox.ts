@@ -2,6 +2,8 @@ import type {Claim, Handoff, Request, Result} from '../../../projects/baton-ui/s
 import type {RouteModule, Scenario} from '../server.ts';
 import {inboxItems, planRequest, results, sentHandoff, sentRequests} from '../worlds/inbox.ts';
 import {at, members, ref, type Person, type World} from '../world.ts';
+import {itemsState} from '../worlds/items.ts';
+import {answerStepApproval} from '../worlds/runs.ts';
 
 let world: World | null = null;
 let resultRecords: Result[] = results();
@@ -156,6 +158,18 @@ const inbox: RouteModule = async ({path, method, url, json, problem, body, reade
     if (!request) return (problem(404, 'not-found'), true);
     if (request.state !== 'open') return (problem(409, 'transition-not-allowed', {allowed_transitions: []}), true);
     const input = await body();
+    // A run step's approval (D115): the run world records the approval or the rejection and closes the step.
+    if (requestAction[2] === 'answer' && request.subject?.startsWith('step:')) {
+      const refused = answerStepApproval(input);
+      if (refused) return (problem(422, refused), true);
+      request.state = 'answered';
+      request.answered_at = now();
+      request.answered_by = {member: ref(reader), agent: null, device: null, session: null, trust: 'console', at: now()};
+      finishItem(core, request.id);
+      finishItem(core, request.subject);
+      emit('step.transitioned', request.subject, request.project ?? null);
+      return (json(200, request), true);
+    }
     if (requestAction[2] === 'answer') {
       request.state = 'answered';
       request.answer = {text: String(input['text'] ?? ''), author: ref(reader)};
@@ -190,8 +204,10 @@ const inbox: RouteModule = async ({path, method, url, json, problem, body, reade
   const resultMatch = /^\/v1\/results\/([^/:]+)(:approve|:reject)?$/.exec(path);
   if (resultMatch) {
     const result = resultRecords.find((one) => one.id === resultMatch[1]);
+    // A run's results (worlds/runs.ts) are read here too, as History reads the run a result came from.
+    const recorded = result ?? itemsState.world.results.find((one) => one.id === resultMatch[1]);
+    if (!resultMatch[2] && recorded) return (json(200, recorded), true);
     if (!result) return false;
-    if (!resultMatch[2]) return (json(200, result), true);
     if (result.attribution?.member?.id === me) return (problem(409, 'self-approval'), true);
     const input = await body();
     const approve = resultMatch[2] === ':approve';
