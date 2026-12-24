@@ -137,9 +137,11 @@ def test_the_windows_backend_persists_on_the_local_machine_only() -> None:
     assert windows_backend().persist == 2  # CRED_PERSIST_LOCAL_MACHINE, never the roaming enterprise default
 
 
+# GITHUB_ACTIONS, not CI: a local run of the CI jobs sets CI too, and on a developer's machine this test would write
+# their login keychain and can wait on its access prompt.
 @pytest.mark.skipif(
-    sys.platform not in ("win32", "darwin") or not os.environ.get("CI"),
-    reason="writes to the real OS credential store: throwaway CI runners only",
+    sys.platform not in ("win32", "darwin") or os.environ.get("GITHUB_ACTIONS") != "true",
+    reason="writes to the real OS credential store: GitHub's throwaway runners only",
 )
 def test_the_native_reader_finds_what_keyring_wrote_in_the_os_store() -> None:
     environment = {key: value for key, value in os.environ.items() if key != "PYTHON_KEYRING_BACKEND"}
