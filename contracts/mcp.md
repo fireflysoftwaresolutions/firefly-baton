@@ -174,9 +174,9 @@ through any other tool answers 403 `person-required` with `how` the person does 
   answer and in a refusal's `problem` alike. Hosts show the structured content to the model too, so text a person or
   agent wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A
   contract test compares, for every tool, the structured content with the REST answer in which each such
-  `AuthoredText.text` is replaced by its `framed`. The one exception is `baton_board`'s snapshot, which keeps each
-  `text` as written because the MCP App shows it to people, with its frame still in `framed`
-  ([mcp-app.md](mcp-app.md#the-snapshot)).
+  `AuthoredText.text` is replaced by its `framed`. `baton_board`'s snapshot is no exception: the MCP App shows
+  people its texts without the frame ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D945). The AI engineer
+  (Rama-Kandra) builds the server side, the Frontend engineer (Trinity) the App's.
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
   conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). The text part is built from fixed
   templates; every free text written by a person or agent goes through `frame()`, and every name, title, label,
@@ -278,11 +278,17 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - MCP conformance suites for 2025-11-25 and 2026-07-28 against the running server.
 - One test per tool: input examples validate against `inputSchema`; the answer validates against `outputSchema`;
   the structured content equals the REST answer of the mapped operation with each `AuthoredText.text` replaced by
-  its `framed` (`baton_board`: as written); the text part stays under its limits and frames every authored text.
+  its `framed`, `baton_board` included; the text part stays under its limits and frames every authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-24: the live board's text framed too
+
+- **Changed:** `baton_board`'s snapshot carries each `AuthoredText.text` in its frame, like every other tool's
+  structured content, and the MCP App shows people the text without the frame (D945). The board's exception, which
+  "authored text framed in structured content" below made, is gone.
 
 ### 2026-12-24: only baton names a commit's author
 

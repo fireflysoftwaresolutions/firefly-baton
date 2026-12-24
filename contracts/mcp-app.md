@@ -69,7 +69,7 @@ assumes no default.
 | `limits` | `LiveBoardHoldLimits` | From the project's effective policy (`getProjectPolicy`), or the organization's defaults (`getPolicyDefaults`) when `project` is null: `lease_minutes` (a session's lease; a chat's git-path claims), `connector_claim_lease_minutes` (a chat's claims that are not git paths, ADR 0040) and `max_hold_minutes` (how long parked claims wait, R35.13) |
 | `generated_at`, `cursor`, `changed`, `refresh_seconds` | as before | `cursor` is the journal head the snapshot includes at least; `changed` is false when it equals `since` |
 | `sessions`, `claims` | `Session[]`, `Claim[]` | The project's live sessions, a direct session only by the rule of `getPresence` (D726), and its granted and waiting claims |
-| `run_steps` | map of session id to `RunStepRef` | The step a row names (R16.24, D547), by the rule of `WhoReport.sessions[].run_step`: a running step of a run of this project that the session runs and that is given to its agent, one of its lanes or its person, the lowest-numbered when it runs more than one, and only when the reader may see the run. A session with no such step has no key. `run.goal` is `AuthoredText`; the board shows its text and an agent reads its frame. Optional until the server fills it |
+| `run_steps` | map of session id to `RunStepRef` | The step a row names (R16.24, D547), by the rule of `WhoReport.sessions[].run_step`: a running step of a run of this project that the session runs and that is given to its agent, one of its lanes or its person, the lowest-numbered when it runs more than one, and only when the reader may see the run. A session with no such step has no key. `run.goal` is `AuthoredText`, framed like every authored text of the snapshot; the board shows it without its frame ([Text and safety](#text-and-safety-r3814)). Optional until the server fills it |
 | `my_conflicts` | `Conflict[]` | The granted claims of others that a waiting claim of the reader's member conflicts with, once each, across all of the reader's sessions in the project |
 | `my_waits` | `LiveBoardWait[]` | One per waiting claim of the reader's member in the project: `claim` (in `claims`) and `blocked_by`, the ids of the `my_conflicts` claims it conflicts with (the same `conflicts_with` test, so the board never matches patterns itself) |
 | `waiting_for_me` | `LiveBoardWaiter[]` | One per granted claim of the reader's member in the project that a waiting claim conflicts with or that an eligible handoff request is about: `claim`; `first_waiter`, the conflicting waiting claim with the lowest `queue_position`, then the earliest `requested_at` (in `claims`), or null; `request`, the newest request of kind `handoff` received by the reader with subject `claim:<claim>`, created at or after the claim's `granted_at`, in state `open` or `answered`, or null; `since`, the earlier of the waiter's `requested_at` and the request's creation. Oldest `since` first, at most 20 |
@@ -121,6 +121,15 @@ in place.
   removed by the server.
 - A request's note in `waiting_for_me` is `AuthoredText` with its author and its `frame()` form, at most 2,000
   characters as `baton_request_handoff` accepts it.
+- Every `AuthoredText` of the snapshot (a request's note, a run's goal) carries its frame in `text` as well as in
+  `framed`, as every MCP answer does ([mcp.md](mcp.md#answers)): hosts show the structured content to the model too,
+  so the board's data never hands it text a person or agent wrote unframed (D945). The board shows people the text
+  without its frame. When `text` starts with the frame's header (`[baton: text by`, then a space) and ends with
+  `»`, it drops everything up to and including the first `] «`, the closing `»`, and the quote mark `│` (U+2502)
+  with the space after it that starts each later line. It
+  keeps the frame's escapes (`‹`, `›`, `[ baton`) and its cut, and names the author from `author`, never from the
+  frame's header. A `text` of any other shape is shown as it is, as text nodes like every other. The AI engineer
+  (Rama-Kandra) builds the server side, the Frontend engineer (Trinity) the board's side.
 - Text the app passes back to the model (`ui/message` or follow-up prompts) is framed as R6.3 requires.
 - No `eval`, no inline event handlers, no external origins. The inlined script needs no nonce: the host's policy
   allows inline script (MCP Apps 2026-01-26).
@@ -146,10 +155,18 @@ Component tests in the Angular workspace; a bridge test harness that plays the h
 visibility changes); an axe scan of the rendered states; a size check; and the real-surface release check in Claude
 and ChatGPT (R38.16). On the server, the MCP tests of `baton_board` prove each rule of [The snapshot](#the-snapshot):
 the fields and their sources, the 64 KiB fit with long notes, that it renews no session, that titles of items the
-reader may not read are left out, that `first_time` ignores other members' records, and that `surface-disabled` carries
-`contact` only for an active member, as the organization's setting says.
+reader may not read are left out, that `first_time` ignores other members' records, that every `AuthoredText.text`
+carries its frame, and that `surface-disabled` carries `contact` only for an active member, as the organization's
+setting says. A component test proves the board shows a framed note without its frame, its later lines without
+their marks, and an unframed text as it is.
 
 ## Changelog
+
+### 2026-12-24: the snapshot's authored text framed
+
+- **Changed:** `baton_board`'s snapshot carries each `AuthoredText.text` in its frame, like every other MCP answer,
+  and the board shows people the text without the frame (D945). Before this, the snapshot kept each `text` as
+  written for the board, and hosts that show structured content to the model passed it on raw.
 
 ### 2026-12-24: when a direct session is someone working
 
