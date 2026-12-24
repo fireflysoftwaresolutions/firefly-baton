@@ -26,14 +26,22 @@ RESEARCH_STEPS = ("plan-sources", "collect", "screen", "extract")
 
 
 def agent_of(api: Api, member_id: str, host_kind: str, device_id: str) -> dict[str, Any]:
-    """The person's agent of ``host_kind`` on ``device_id``: exactly one (D624)."""
-    page = api.call("listAgents", query={"member": member_id, "limit": 200}).expect(200).json()
+    """The person's agent of ``host_kind`` on ``device_id``: exactly one (D624), on whichever page it is."""
+    agents: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        query = {"member": member_id, "limit": 200, "cursor": cursor}
+        page = api.call("listAgents", query=query).expect(200).json()
+        agents.extend(page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
     found = [
         agent
-        for agent in page["items"]
+        for agent in agents
         if agent["host_kind"] == host_kind and (agent.get("device") or {}).get("id") == device_id
     ]
-    assert len(found) == 1, f"{member_id} has {len(found)} {host_kind} agents on {device_id}: {page['items']}"
+    assert len(found) == 1, f"{member_id} has {len(found)} {host_kind} agents on {device_id}: {found}"
     return dict(found[0])
 
 
