@@ -151,11 +151,13 @@ async def test_the_first_page_of_a_walk_from_a_busy_person_agent_device_or_item_
         seconds = sorted(took for took, _ in times)
         measured[name] = (statistics.median(seconds), seconds[int(0.95 * RUNS) - 1], times[0][1])
     # A page deep in the walk reads every depth before it whole: the worst page of the person's five-hop walk, the
-    # first at depth 5, is measured for the record; the budget is the first page's (NFR-1).
+    # first at depth 5, answers within the first page's budget too (NFR-1).
     deepest = Cursor((5, START.isoformat()), uuid.UUID(int=0)).encode()
     person = walks["person, both 5"]
-    deep = sorted([(await first_page(application.url, token, *person, cursor=deepest))[0] for _ in range(RUNS)])
+    pages = [await first_page(application.url, token, *person, cursor=deepest) for _ in range(RUNS)]
+    deep = sorted(took for took, _ in pages)
     record_property("person_both_5_depth_5_page_ms", round(statistics.median(deep) * 1000, 1))
+    measured["person, depth 5 page"] = (statistics.median(deep), deep[int(0.95 * RUNS) - 1], pages[0][1])
     report = "\n".join(
         f"{name:16} median {median * 1000:8.1f} ms  p95 {p95 * 1000:8.1f} ms  edges {edges}"
         for name, (median, p95, edges) in measured.items()
