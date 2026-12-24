@@ -380,7 +380,10 @@ with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
 
 The heartbeat (`baton heartbeat`, started detached by the session start) beats every 30 s and stops when the host
 process ends (a crash or a closed window: the leases then expire), when the session ends, or when the server no longer
-knows the session or the token. The host process is the agent host (Claude Code, Codex): from the hook's parent the
+knows the session or the token. When a stored session token past its 12 hours (macOS and Windows keep it) answers 401
+`token-expired`, the heartbeat beats again with the device token, which may renew its device's own sessions
+(C-BE-12), and so does the session end; a hook event starts the session again only when it sent that stored session
+token, and a 4xx answer to that start is a refusal, never an outage. The host process is the agent host (Claude Code, Codex): from the hook's parent the
 heartbeat walks up at most 8 parents, past shells (`sh`, `bash`, `zsh`, `dash`, `fish`, `ksh`, `tcsh`, `pwsh`,
 `powershell`, `cmd`, `conhost`), launchers (`baton`, `uv`, `uvx`, `env`) and Python (any `python…`), to the first
 other process, and watches that one.
@@ -573,6 +576,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: a stored session token past its 12 hours
+
+- **Added:** "Timeouts and budgets" says what the CLI does when a stored session token past its 12 hours answers 401
+  `token-expired`: the heartbeat and the session end go on with the device token, a hook event starts the session
+  again only when it sent that token, and a 4xx answer to that start is a refusal, never an outage.
 
 ### 2026-12-24: a repository that overrides baton's Codex table
 
