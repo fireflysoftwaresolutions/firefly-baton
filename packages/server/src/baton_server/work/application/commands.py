@@ -170,7 +170,7 @@ class CreatePlan(Command[Body]):
     principal: Principal
     kind: str
     title: str
-    body: str
+    body: str | None
     project_id: uuid.UUID | None = None
     initiative_id: uuid.UUID | None = None
     path_hint: str | None = None

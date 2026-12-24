@@ -211,7 +211,7 @@ class PlanCreate(BaseModel):
 
     kind: Literal["plan", "spec", "spike", "bugfix", "adr", "doc"]
     title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
-    body: Annotated[str, StringConstraints(max_length=200_000)]
+    body: Annotated[str, StringConstraints(max_length=200_000)] | None = None
     project: ProjectId | None = None
     initiative: InitiativeId | None = None
     path_hint: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None

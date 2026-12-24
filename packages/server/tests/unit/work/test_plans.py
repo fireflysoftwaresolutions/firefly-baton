@@ -9,7 +9,7 @@ import pytest
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import TextField
-from baton_server.work.domain.plans import Plan, PlanKind, PlanState, body_sha256, parse_anchors
+from baton_server.work.domain.plans import Plan, PlanKind, PlanState, body_sha256, parse_anchors, template_body
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-bbbbbbbbbbbb")
@@ -251,3 +251,19 @@ def test_an_adr_holds_no_work() -> None:
     with pytest.raises(ValidationFailed, match="holds no work"):
         decision.require_work()
     plan(PlanKind.SPEC).require_work()
+
+
+def test_each_kind_starts_with_the_sections_the_contract_lists_and_a_doc_with_none() -> None:
+    """R26.1 as createPlan's description words it: each section a level-2 heading and one empty line, in order, and
+    nothing else; an ADR's status is the plan's state, so it has no Status section."""
+    assert {kind: template_body(kind) for kind in PlanKind} == {
+        PlanKind.PLAN: "## Summary\n\n## Context\n\n## Goals\n\n## Non-goals\n\n## Approach\n\n## Steps\n\n"
+        "## Verification\n\n## Risks\n\n## Open questions\n\n",
+        PlanKind.SPEC: "## Summary\n\n## Problem\n\n## Who it is for\n\n## Requirements\n\n## Out of scope\n\n"
+        "## Acceptance criteria\n\n## Risks\n\n## Open questions\n\n",
+        PlanKind.SPIKE: "## Question\n\n## Timebox\n\n## Options\n\n## Method\n\n## Findings\n\n## Recommendation\n\n",
+        PlanKind.BUGFIX: "## Symptom\n\n## How to reproduce\n\n## Expected and actual\n\n## Root cause\n\n## Fix\n\n"
+        "## Verification\n\n## Prevention\n\n",
+        PlanKind.ADR: "## Context\n\n## Decision\n\n## Options considered\n\n## Consequences\n\n",
+        PlanKind.DOC: "",
+    }

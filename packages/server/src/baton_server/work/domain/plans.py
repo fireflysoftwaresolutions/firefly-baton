@@ -45,6 +45,51 @@ class PlanKind(StrEnum):
     DOC = "doc"
 
 
+TEMPLATE_SECTIONS: dict[PlanKind, tuple[str, ...]] = {
+    PlanKind.PLAN: (
+        "Summary",
+        "Context",
+        "Goals",
+        "Non-goals",
+        "Approach",
+        "Steps",
+        "Verification",
+        "Risks",
+        "Open questions",
+    ),
+    PlanKind.SPEC: (
+        "Summary",
+        "Problem",
+        "Who it is for",
+        "Requirements",
+        "Out of scope",
+        "Acceptance criteria",
+        "Risks",
+        "Open questions",
+    ),
+    PlanKind.SPIKE: ("Question", "Timebox", "Options", "Method", "Findings", "Recommendation"),
+    PlanKind.BUGFIX: (
+        "Symptom",
+        "How to reproduce",
+        "Expected and actual",
+        "Root cause",
+        "Fix",
+        "Verification",
+        "Prevention",
+    ),
+    PlanKind.ADR: ("Context", "Decision", "Options considered", "Consequences"),
+    PlanKind.DOC: (),
+}
+"""Each kind's template sections, in order, as createPlan's description lists them (R26.1). An ADR has no Status
+section: the plan's state is its status. A doc has none."""
+
+
+def template_body(kind: PlanKind) -> str:
+    """The body of a plan created without one: each section a level-2 heading and one empty line, and nothing else;
+    a doc's is empty."""
+    return "".join(f"## {section}\n\n" for section in TEMPLATE_SECTIONS[kind])
+
+
 class PlanState(StrEnum):
     DRAFT = "draft"
     APPROVED = "approved"

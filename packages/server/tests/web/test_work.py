@@ -333,6 +333,16 @@ def test_reconcile_and_a_reported_merge_answer_their_reports(web: Web) -> None:
     )
 
 
+def test_a_plan_sent_without_a_body_starts_with_its_kinds_template_sections(web: Web) -> None:
+    """createPlan with body left out (R26.1): an ADR's four sections, and version 1's hash is theirs."""
+    sections = "## Context\n\n## Decision\n\n## Options considered\n\n## Consequences\n\n"
+    sent = {"kind": "adr", "title": "Card issuer", "project": encode("prj", web.harness.project)}
+
+    created = answer(web.client.post("/v1/plans", headers=bearer("ben"), json=sent), "createPlan", 201)
+
+    assert (created["body"]["text"], created["sha256"]) == (sections, hashlib.sha256(sections.encode()).hexdigest())
+
+
 def test_a_plan_is_created_revised_with_if_match_and_approved_by_someone_else(web: Web) -> None:
     sent = {"kind": "spec", "title": "Invoice export", "body": BODY, "project": encode("prj", web.harness.project)}
     created = answer(web.client.post("/v1/plans", headers=bearer("ben"), json=sent), "createPlan", 201)

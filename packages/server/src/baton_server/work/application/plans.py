@@ -39,7 +39,7 @@ from baton_server.work.application.services import HIDING_KINDS, not_kept, requi
 from baton_server.work.application.views import Person, PlanView, RevisionView
 from baton_server.work.domain.ids import is_plan_id, new_human_id
 from baton_server.work.domain.imports import ImportedChange, original
-from baton_server.work.domain.plans import BODY_LIMIT, Anchor, Plan, PlanKind, PlanState
+from baton_server.work.domain.plans import BODY_LIMIT, Anchor, Plan, PlanKind, PlanState, template_body
 from baton_server.work.domain.search import plan_document
 from baton_server.work.domain.values import parse_enum
 
@@ -277,7 +277,7 @@ class PlanService:
         *,
         kind: str,
         title: str,
-        body: str,
+        body: str | None,
         project_id: uuid.UUID | None = None,
         initiative_id: uuid.UUID | None = None,
         path_hint: str | None = None,
@@ -294,7 +294,8 @@ class PlanService:
         )
         chosen = parse_enum(PlanKind, kind, "/kind")
         now = await self._d.clock.now()
-        stored_body = await self._text(principal, "body", body, BODY_LIMIT)
+        text = template_body(chosen) if body is None else body  # left out: the kind's sections (R26.1)
+        stored_body = await self._text(principal, "body", text, BODY_LIMIT)
         why = await self._text(principal, "reason", reason, REASON_LIMIT) if reason else None
         project = (
             (await self._d.portfolio.projects(principal.org_id, [project_id])).get(project_id) if project_id else None
@@ -319,7 +320,7 @@ class PlanService:
         await self._d.plans.add(plan, revision)
         await self._d.search.upsert(principal.org_id, plan_document(plan))
         await self._record(principal, plan, events)
-        await self._mention(principal, plan, body)
+        await self._mention(principal, plan, text)
         return await self._view(principal, plan)
 
     async def import_plan(

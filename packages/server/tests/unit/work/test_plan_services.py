@@ -338,3 +338,52 @@ async def test_a_token_without_the_plans_scope_learns_nothing_of_a_hidden_initia
 
     assert refused[0] == refused[1]
     assert refused[0][2] is ProblemType.NOT_FOUND
+
+
+ADR_SECTIONS = "## Context\n\n## Decision\n\n## Options considered\n\n## Consequences\n\n"
+SPEC_SECTIONS = (
+    "## Summary\n\n## Problem\n\n## Who it is for\n\n## Requirements\n\n## Out of scope\n\n"
+    "## Acceptance criteria\n\n## Risks\n\n## Open questions\n\n"
+)
+
+
+async def test_each_plan_kind_has_its_template_sections(harness: Harness) -> None:
+    """AC-494: Ana creates a spec, an ADR and a doc in Payments, and a plan in the initiative Refunds, none with a
+    body: each gets an id with the prefix P-, the spec and the ADR start with their kind's template sections and the
+    doc with none, and the initiative's plan is scoped to Refunds."""
+    refunds = await harness.portfolio.create_initiative(
+        principal(ANA), slug="refunds", name="Refunds", project_ids=[harness.project]
+    )
+    made = {
+        kind: (
+            await harness.service.create_plan(
+                principal(ANA), kind=kind, title=f"Refund {kind}", body=None, project_id=harness.project
+            )
+        ).plan
+        for kind in ("spec", "adr", "doc")
+    }
+    scoped = (
+        await harness.service.create_plan(
+            principal(ANA), kind="plan", title="Refund rules", body=None, initiative_id=refunds.initiative.id
+        )
+    ).plan
+
+    assert [plan.human_id[:2] for plan in (*made.values(), scoped)] == ["P-"] * 4
+    assert {kind: plan.body.text for kind, plan in made.items()} == {
+        "spec": SPEC_SECTIONS,
+        "adr": ADR_SECTIONS,
+        "doc": "",
+    }
+    assert (scoped.initiative_id, scoped.project_id) == (refunds.initiative.id, None)
+
+
+async def test_a_given_empty_body_is_kept_and_a_left_out_one_is_hashed_as_its_template(harness: Harness) -> None:
+    given = await harness.service.create_plan(
+        principal(BEN), kind="adr", title="Card issuer", body="", project_id=harness.project
+    )
+    left_out = await harness.service.create_plan(
+        principal(BEN), kind="adr", title="Card issuer", body=None, project_id=harness.project
+    )
+
+    assert (given.plan.body.text, given.plan.sha256) == ("", body_sha256(""))
+    assert (left_out.plan.body.text, left_out.plan.sha256) == (ADR_SECTIONS, body_sha256(ADR_SECTIONS))

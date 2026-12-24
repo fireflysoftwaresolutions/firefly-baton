@@ -488,7 +488,7 @@ AC-490	named	A linked item counts toward its initiative
 AC-491	named	A title has 1 to 200 characters, and an id is never reused
 AC-492	named	A locked item refuses changes but takes comments, links and watchers
 AC-493	named	An item shows its estimate and the time spent
-AC-494	open	Each plan kind has its template sections
+AC-494	named	Each plan kind has its template sections
 AC-495	named	A body changed without a revision is reported
 AC-496	named	A member writes a session line by hand
 AC-497	named	A lane records its sub-agent, step, scope and outcome
