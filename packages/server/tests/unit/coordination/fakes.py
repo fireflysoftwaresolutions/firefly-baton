@@ -246,7 +246,9 @@ class MemoryClaims:
                 counts[member] = counts.get(member, 0) + 1
         return counts
 
-    async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
+    async def member_locks(
+        self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[Claim]:
         return [
             self._hydrate(c)
             for c in self.rows.values()

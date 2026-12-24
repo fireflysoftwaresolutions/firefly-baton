@@ -155,6 +155,8 @@ class GetPresence(Query[Body]):
     principal: Principal
     project_id: uuid.UUID | None = None
     member_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

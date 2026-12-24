@@ -906,7 +906,7 @@ class Coordination:
         return len(worked) + (1 if branch is not None else 0)
 
     async def member_locks(
-        self, principal: Principal, member_ids: Collection[uuid.UUID]
+        self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         return {member: self.locks[member] for member in member_ids if member in self.locks}
 

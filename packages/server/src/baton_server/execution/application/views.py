@@ -320,15 +320,16 @@ class Representations:
         now: dt.datetime,
         *,
         wrote: Collection[uuid.UUID] = (),
+        moment: AsOf | None = None,
     ) -> dict[str, Any]:
         """``Presence``: per device, its member, its live sessions and the member's work item locks (R27.2). A direct
         session (the person herself in the console or in a terminal) is listed only while it holds a claim, runs a
         run, or is in ``wrote`` (it wrote in the last idle_after, ``SessionService.direct_writers``); a work item
         lock alone lists it not, since the member's locks show on the device entry, and a device left with no session
-        and no lock is left out (D726)."""
-        bodies = await self.sessions(principal.org_id, sessions, now)
+        and no lock is left out (D726). As of ``moment``, the sessions and the locks as they stood then."""
+        bodies = await self.sessions(principal.org_id, sessions, now, moment=moment)
         members = sorted({s.member_id for s in sessions if s.member_id is not None})
-        locks = await self._coordination.member_locks(principal, members)
+        locks = await self._coordination.member_locks(principal, members, moment=moment)
         names = await self.names(principal.org_id, members=members, devices=[s.device_id for s in sessions])
         devices: dict[uuid.UUID | None, list[int]] = {}
         for index, session in enumerate(sessions):

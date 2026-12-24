@@ -419,12 +419,18 @@ class ExecutionController:
     @get_mapping("/presence")
     @pre_authorize(READ)
     async def get_presence(
-        self, project: QueryParam[str | None] = None, member: QueryParam[str | None] = None
+        self,
+        project: QueryParam[str | None] = None,
+        member: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = GetPresence(
-            current_principal(), project_id=query_id(project, "prj", "project"), member_id=_member(member, "member")
+        principal = current_principal()
+        project_id, member_id = query_id(project, "prj", "project"), _member(member, "member")
+        return await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: GetPresence(principal, project_id=project_id, member_id=member_id, moment=moment),
         )
-        return json_answer(await self._queries.query(query))
 
     # -- activities ------------------------------------------------------------------------------------------------
 

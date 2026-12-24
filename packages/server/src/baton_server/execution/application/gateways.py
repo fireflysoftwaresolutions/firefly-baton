@@ -56,6 +56,7 @@ from baton_server.identity.application.api import (
 from baton_server.inbox.application.api import InboxApi, InboxKind, StepApprovalOpening
 from baton_server.inbox.application.api import Request as InboxRequest
 from baton_server.inbox.domain.events import Decider, TakeFor
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.ledger.application.api import LedgerApi, StepEvidence
 from baton_server.portfolio.application.api import PortfolioApi
@@ -272,11 +273,11 @@ class CoordinationClaims(CoordinationGateway):
         )
 
     async def member_locks(
-        self, principal: Principal, member_ids: Collection[uuid.UUID]
+        self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         if not member_ids:
             return {}
-        return await self._coordination.get().member_locks(principal, list(member_ids))
+        return await self._coordination.get().member_locks(principal, list(member_ids), moment=moment)
 
     async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:
         held = await self._coordination.get().claims_of_sessions(principal, [session_id])

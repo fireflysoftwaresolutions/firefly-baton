@@ -427,10 +427,13 @@ class GetPresenceHandler(QueryHandler[GetPresence, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetPresence) -> Body:
-        found = await self._sessions.presence(query.principal, project_id=query.project_id, member_id=query.member_id)
-        now = await self._clock.now()
-        wrote = await self._sessions.direct_writers(query.principal.org_id, found, now)
-        return await self._views.presence(query.principal, found, now, wrote=wrote)
+        moment = query.moment
+        found = await self._sessions.presence(
+            query.principal, project_id=query.project_id, member_id=query.member_id, moment=moment
+        )
+        now = moment.committed_at if moment is not None else await self._clock.now()
+        wrote = await self._sessions.direct_writers(query.principal.org_id, found, now, moment=moment)
+        return await self._views.presence(query.principal, found, now, wrote=wrote, moment=moment)
 
 
 @query_handler

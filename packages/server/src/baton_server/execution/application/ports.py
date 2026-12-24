@@ -651,9 +651,10 @@ class CoordinationGateway(Protocol):
         ...
 
     async def member_locks(
-        self, principal: Principal, member_ids: Collection[uuid.UUID]
+        self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
-        """Each member's live work item locks, as ``Claim`` representations (presence, R27.2)."""
+        """Each member's live work item locks, as ``Claim`` representations (presence, R27.2); as of ``moment``,
+        the locks live then."""
         ...
 
     async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:

@@ -207,13 +207,15 @@ class CoordinationApi:
         }
 
     async def member_locks(
-        self, principal: Principal, member_ids: Sequence[uuid.UUID]
+        self, principal: Principal, member_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
-        """The live work item locks of each member, as the contract's ``Claim`` bodies (presence, R27.2)."""
-        now = await self._clock.now()
-        locks = [claim for claim in await self._reader.member_locks(principal.org_id, member_ids) if claim.live(now)]
+        """The live work item locks of each member, as the contract's ``Claim`` bodies (presence, R27.2); as of
+        ``moment``, the locks live at its commit time, each as it stood then."""
+        now = moment.committed_at if moment is not None else await self._clock.now()
+        held = await self._reader.member_locks(principal.org_id, member_ids, moment=moment)
+        locks = [claim for claim in held if claim.live(now)]
         found: dict[uuid.UUID, list[dict[str, Any]]] = {member: [] for member in member_ids}
-        for view in await self._require_views().views(principal, locks, now=now):
+        for view in await self._require_views().views(principal, locks, now=now, moment=moment):
             if view.claim.holder.member_id is not None:
                 found.setdefault(view.claim.holder.member_id, []).append(claim_body(view))
         return found

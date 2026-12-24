@@ -389,7 +389,7 @@ class ClaimsAndLocks(CoordinationGateway):
         )
 
     async def member_locks(
-        self, principal: Principal, member_ids: Collection[uuid.UUID]
+        self, principal: Principal, member_ids: Collection[uuid.UUID], *, moment: Any = None
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         return {member_id: self._locks[member_id] for member_id in member_ids if member_id in self._locks}
 

@@ -1071,11 +1071,28 @@ class ClaimRepository(
         rows = (await self._require_session().execute(statement.order_by(ClaimModel.scope, ClaimModel.id))).all()
         return await self._claims(rows)
 
-    async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
+    async def member_locks(
+        self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID], *, moment: Moment | None = None
+    ) -> list[Claim]:
         """Granted member-bound work item locks of the members (``claims_member_live_ix``), by member, grant time
-        and id."""
+        and id; as of ``moment``, the granted versions valid then, each as it stood then."""
         if not member_ids:
             return []
+        if moment is not None:
+            wanted = list(dict.fromkeys(member_ids))
+            past = await AsOfReader(self._require_session()).models(
+                ClaimModel,
+                moment,
+                lambda t: and_(
+                    t.c.org_id == org_id,
+                    t.c.holder_member_id.in_(wanted),
+                    t.c.state == ClaimState.GRANTED.value,
+                    t.c.lease_class == LeaseClass.MEMBER.value,
+                    t.c.kind == ResourceKind.ITEM.value,
+                ),
+                order_by=lambda c: [c.holder_member_id, c.granted_at, c.id],
+            )
+            return await self._claims_as_of(org_id, past, moment)
         statement = _loaded().where(
             ClaimModel.org_id == org_id,
             ClaimModel.holder_member_id.in_(list(dict.fromkeys(member_ids))),

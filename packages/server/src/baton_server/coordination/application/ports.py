@@ -207,7 +207,9 @@ class ClaimReader(Protocol):
         """Member-bound locks of the member linked to ``branch`` whose lease ends before ``renew_before`` (P4)."""
         ...
 
-    async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
+    async def member_locks(
+        self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[Claim]:
         """Granted work item locks of the members, ordered by member, grant time and id (one query)."""
         ...
 
