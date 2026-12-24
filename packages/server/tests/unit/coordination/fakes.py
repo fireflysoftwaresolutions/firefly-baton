@@ -196,7 +196,7 @@ class MemoryClaims:
         ]
         return max(0.0, (now - min(ends)).total_seconds()) if ends else 0.0
 
-    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+    async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf | None = None) -> int:
         return len(self._live_newest_first(lambda claim: claim.project_id == project_id))
 
     async def live_of_sessions(
