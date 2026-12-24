@@ -131,7 +131,7 @@ def checks_counted(operation: str, paths: str) -> float:
 
 
 async def test_a_claim_request_and_each_check_count_once_in_the_check_duration_histogram_by_size() -> None:
-    """AC-148 (the metric's part): the check latency metric counts a claim request, and each check by its number of
+    """AC-148 (in part: the metric): the check latency metric counts a claim request, and each check by its number of
     paths, so NFR-1's one-path p99 is read apart from a push's 10,000 paths."""
     world = World()
     world.service = ClaimService(
