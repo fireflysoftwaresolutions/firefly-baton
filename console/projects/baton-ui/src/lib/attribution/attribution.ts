@@ -10,7 +10,7 @@ type Chain = AttributionRecord | HolderSummary;
  * Who did it, in one line, most human first: "Ana Ruiz · Claude Code on ana-mbp · session started 09:58".
  * Covers devices, connectors, cloud sessions, people in the console, service accounts acting for a member, an
  * agent's lane after its session's line ("Ben Okafor · Claude Code on ben-xps (lane review)"), the reader's other
- * session and erased members ("Former member 7").
+ * session and erased members ("Former member 7"), whose pseudonym the server sends in lowercase.
  */
 @Component({
   selector: 'bt-attribution',
@@ -57,7 +57,9 @@ export class AttributionLine {
       const forWhom = record.on_behalf_of ?? record.member;
       return forWhom ? `${record.service_account.name}, for ${forWhom.display_name}` : record.service_account.name;
     }
-    return chain.member?.display_name ?? 'Someone outside baton';
+    const member = chain.member;
+    if (!member) return 'Someone outside baton';
+    return member.former ? member.display_name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : member.display_name;
   });
 
   protected readonly where = computed(() => {

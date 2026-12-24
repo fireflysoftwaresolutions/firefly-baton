@@ -60,8 +60,11 @@ describe('Attribution', () => {
     expect((await line(other)).text).toBe('Your other session · Codex on ana-mbp, started 09:58');
   });
 
-  it('shows an erased member by the pseudonym the server sends', async () => {
-    expect((await line({...base, member: {id: 'mem_x', display_name: 'Former member 7', former: true}})).text).toBe('Former member 7 · Claude Code on ana-mbp');
+  it('shows an erased member by the pseudonym the server sends, capitalized where the name stood (AC-318 (in part: the server’s attribution and the CLI’s lane))', async () => {
+    // The server stores and sends the pseudonym in lowercase, "former member 7" (the erasure's own words).
+    const erased = {id: 'mbr_raj', display_name: 'former member 7', former: true};
+    expect((await line({...base, member: erased, agent: null, device: null, session: null})).text).toBe('Former member 7');
+    expect((await line({...base, member: erased, device: null})).text).toBe('Former member 7 · Claude Code');
   });
 
   it('isolates the name for right-to-left text and reads with pauses, not dots', async () => {
