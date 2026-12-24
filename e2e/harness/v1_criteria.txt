@@ -237,7 +237,7 @@ AC-237	named	[e2e] A step interrupted by a crash is resumed from its checkpoint
 AC-238	open	A replica shuts down without breaking requests
 AC-239	named	An open circuit breaker fails at once
 AC-240	open	A restore meets the recovery targets
-AC-241	open	A budget miss blocks the release
+AC-241	named	A budget miss blocks the release
 AC-242	named	A new organization has the built-in types and playbooks
 AC-243	named	devkit items keep their types and prefixes
 AC-244	named	A dataset is an address only, and a corpus is versioned

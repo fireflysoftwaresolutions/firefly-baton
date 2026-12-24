@@ -1,0 +1,75 @@
+# The performance check, a release check (ADR 0038, R53.2, D922): NFR-1's claim checks at one, 1,000 and 10,000 paths
+# and the 100,000-path pre-push, timed on a real server and PostgreSQL 17 holding the NFR-6 data set under NFR-6's
+# load of 100 checks a second (e2e/perf), and a plan's board of 1,000 cards opened 100 times (NFR-17,
+# test_board_performance.py). A budget missed without the Product owner's waiver for the version (e2e/perf/waivers.json,
+# with the profile that shows the cause) fails the run, naming the budget (R53.5).
+#
+# It needs Docker, the NFR-6 data set at its v1 scale (about 10 minutes to load) and up to an hour, so pull requests
+# never run it (D83). It runs on every push to main and every night, and dev release relies on it as it relies on the
+# restore drill: a release tags main's head, and dev release refuses that commit until this check passed on it. Run it
+# by hand on a release branch before the merge (Actions › performance › Run workflow), or locally on a quiet machine:
+#
+#   BATON_PERF=1 uv run pytest packages/server/tests/integration/test_board_performance.py
+#   BATON_PERF=1 BATON_PERF_RESULTS=performance.json uv run pytest e2e/perf
+#
+# No cache: what a release relies on is installed from uv.lock alone.
+name: performance
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * *" # every night, on the default branch
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false # every check on main finishes; a newer push waits for it
+
+jobs:
+  performance:
+    name: performance (NFR-1 under the NFR-6 load, the board's NFR-17)
+    # Always true on GitHub, where only these events start the workflow. It keeps the check out of `dev ci --run`,
+    # which runs locally what a pull request runs.
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Room for the NFR-6 database (about 16 GB at its v1 scale), from SDKs this job does not use
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: The board of 1,000 cards opens in under 1 second at the NFR-6 volume (NFR-17)
+        env:
+          BATON_PERF: "1"
+        run: uv run --frozen pytest packages/server/tests/integration/test_board_performance.py -p no:cacheprovider
+      - name: NFR-1 under the NFR-6 load, and the 100,000-path pre-push (a missed budget fails, naming it)
+        if: ${{ !cancelled() }}
+        env:
+          BATON_PERF: "1"
+        run: >-
+          BATON_PERF_RESULTS="${RUNNER_TEMP}/performance.json"
+          uv run --frozen pytest e2e/perf -p no:cacheprovider --basetemp="${RUNNER_TEMP}/perf"
+      - name: Upload the measurements and the server's log (the profile's starting point when a budget misses)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance
+          path: |
+            ${{ runner.temp }}/performance.json
+            ${{ runner.temp }}/perf/**/perf-server.log
+          if-no-files-found: ignore
+          retention-days: 90

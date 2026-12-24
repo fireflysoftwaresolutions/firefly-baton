@@ -96,15 +96,19 @@ uv run pytest e2e/scenarios              # the scenarios; those waiting for a sl
 uv run pytest e2e/org_sign_in            # organization sign-in: the stand-in realms and their scenarios
 uv run pytest e2e/scenarios --e2e-ignore-waits   # the raw failures of the waiting scenarios
 uv run pytest e2e/live --e2e-live        # the real hosts, on your own plans
+BATON_PERF=1 uv run pytest e2e/perf      # the NFR-1 release check (performance.yml), on a quiet machine
 ```
 
 | Variable | Effect |
 | --- | --- |
 | `BATON_E2E_POSTGRES_URL` | Superuser URL of a native PostgreSQL 17 dedicated to the suite, instead of a container |
 | `BATON_E2E_KEYCLOAK_URL`, `BATON_E2E_KEYCLOAK_ADMIN`, `BATON_E2E_KEYCLOAK_ADMIN_PASSWORD` | An external Keycloak instead of a container |
+| `BATON_PERF` | `1` runs the timed tests: e2e/perf (marked `perf`) and the server's timed integration tests |
+| `BATON_NFR6_SCALE` | The share of the NFR-6 data set e2e/perf loads, `1` by default; only the full scale counts for a release |
+| `BATON_PERF_RESULTS` | A JSON file for e2e/perf's verdicts and measurements, which `performance.yml` keeps as its artifact |
 
 Markers, registered in `e2e/conftest.py`: `criteria(...)` (the ids a test proves), `waits_for(...)`,
-`platforms(...)` and `e2e_live`.
+`platforms(...)` and `e2e_live`; and in `e2e/perf/conftest.py`, `perf`, which runs only with `BATON_PERF=1`.
 
 ## Platforms and CI
 
@@ -367,7 +371,7 @@ process step, named in the gap, not by a test.
 | AC-57 | R12.3, R12.4 | `packages/cli/tests/hook/test_entry.py::test_a_read_sends_nothing_and_the_edit_after_it_sends_only_its_metadata`, `packages/cli/tests/hook/test_entry.py::test_the_post_tool_record_carries_the_git_blob_hash_and_never_ignored_paths`, `packages/sdk/tests/integrations/test_claude_agent_sdk.py::test_reads_and_shell_commands_send_nothing`, `packages/server/tests/unit/integration/test_hook_service.py::test_an_edit_is_journaled_with_its_tool_path_hash_outcome_and_duration_only` | integration, unit | proved | |
 | AC-58 | R13.1 | `packages/server/tests/web/test_hooks_web.py::test_the_clis_pre_commit_of_a_move_out_of_anothers_claim_is_stopped_naming_the_source_path` | web | proved | |
 | AC-59 | R13.8 | `packages/cli/tests/test_install.py::test_a_rebase_onto_a_main_that_changed_300_files_sends_none_of_them_to_baton` | unit | proved | |
-| AC-60 | R5.6, NFR-1 | `packages/cli/tests/hook/test_git_hook.py::test_a_push_of_a_hundred_thousand_paths_is_checked_in_batches_of_ten_thousand_within_fifteen_seconds`, `packages/cli/tests/hook/test_git_hook.py::test_a_very_large_push_is_sent_in_batches` | unit | release check | D922: the release check runs `pre-push` for a 100,000-path push against a release candidate under NFR-6's load, records each batch's measured server time against NFR-1's budget for a check of 10,000 paths, and a miss blocks the release (R53.2, R53.5); the load tests and that check are not built yet. The tests prove the hook's 10 batches of at most 10,000 paths, that every path is checked, and the 15-second bound on the loopback |
+| AC-60 | R5.6, NFR-1 | `e2e/perf/test_large_push.py::test_a_push_of_100000_paths_is_checked_in_10_batches_within_15_seconds`, `packages/cli/tests/hook/test_git_hook.py::test_a_push_of_a_hundred_thousand_paths_is_checked_in_batches_of_ten_thousand_within_fifteen_seconds`, `packages/cli/tests/hook/test_git_hook.py::test_a_very_large_push_is_sent_in_batches` | e2e, unit | in part | The release check (`performance.yml`, D922) runs the real `pre-push` for a 100,000-path push against a server on the NFR-6 data set under 100 checks a second, judges each batch's server time against NFR-1's 3 seconds and blocks the release on a miss, an unanswered batch or unchecked paths. It does not pass yet: on the full data set the server answers a batch of 10,000 paths in 1.8 s with no other load, past the hook's 1.5 s, so the hook treats it as an outage and leaves the other 9 batches unchecked. The CLI tests prove the 10 batches of at most 10,000 paths and the 15-second bound against a stand-in server |
 | AC-63 | R17.4 | `packages/server/tests/integration/test_compromised_session_token.py::test_a_session_token_reported_compromised_fails_ends_its_session_and_is_annotated` | integration | proved | |
 | AC-67 | R23.4 | `packages/server/tests/web/test_stale_item_current.py::test_bens_title_change_on_version_4_is_refused_with_anas_priority_at_version_5` | web | proved | |
 | AC-70 | R21.2, R21.3 | `packages/server/tests/web/test_portfolio.py::test_two_sections_saved_from_version_7_both_succeed_and_a_later_save_from_7_gets_the_current_text` | web | proved | |
@@ -445,6 +449,7 @@ process step, named in the gap, not by a test.
 | AC-235 | R51.7 | `console/projects/console/src/app/pages/live/live-past.spec.ts` ("names the moment with its journal position, shows that moment’s sessions and claims, and offers no break, end or accept (AC-235)"), `console/projects/console/src/app/claims/claim-detail.spec.ts` ("offers no action while a past moment is shown, and links on with the moment kept") | unit | proved | |
 | AC-239 | R52.4 | `packages/server/tests/unit/identity/test_console_sign_in_breaker.py::test_sign_ins_that_keep_failing_open_the_breaker_and_bens_fails_at_once_without_a_call` | unit | proved | |
 | AC-240 | R52.9 | | release | release check | `restore-drill.yml` runs `tools/restore_drill.py --scale 0.1` on main: it archives WAL, kills PostgreSQL before an archive switch, restores the base backup with WAL replay, fails above 300 s of acknowledged data lost or 3,600 s to a verified database, and verifies the state against the journal as `baton verify state` does; it restores to the end of the archive rather than 2 minutes before the loss, checks the journal chains' links and heads instead of `baton journal verify`'s hash recompute, and runs at scale 0.1 rather than under the full NFR-6 load |
+| AC-241 | R53.2, R53.5 | `e2e/perf/test_budgets.py::test_a_p99_of_260_ms_on_the_claim_check_blocks_the_release_naming_the_budget`, `e2e/perf/test_budgets.py::test_a_miss_passes_only_with_a_waiver_of_its_budget_for_this_version_whose_profile_is_attached` | unit | proved | `performance.yml` runs the NFR-1 release check (the tests under e2e/perf, with `BATON_PERF=1`) on every push to main and every night, and dev release tags only a commit it passed on; each measured budget goes through the same verdict, and a waiver is an entry of e2e/perf/waivers.json, reviewed in its pull request, naming the budget, the version, the profile and the Product owner who approved it |
 | AC-243 | R41.7 | `packages/devkit-import/tests/test_item_states.py::test_devkit_items_keep_their_ids_and_the_built_in_types_their_prefixes_name` (the files read) and `packages/server/tests/web/test_work.py::test_imported_devkit_items_keep_their_ids_as_the_built_in_types_their_prefixes_name` (the items imported) | unit | proved | |
 | AC-244 | R42.3, R42.4 | `packages/server/tests/web/test_dataset_and_corpus.py::test_a_dataset_is_added_without_a_connection_and_a_corpus_is_versioned_with_the_member_and_time_of_each_change` (D968: a bound corpus is at version 1, so the criterion's three changes take it to version 4; a removal's member and time are its journal entry's) | unit | proved | |
 | AC-245 | R43.1, R43.4 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larger_token` | unit | proved | |

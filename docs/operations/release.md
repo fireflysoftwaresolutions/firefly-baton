@@ -21,7 +21,11 @@ Tags are `vYY.MM.PATCH`.
 
 ## Before you begin
 
-- The main branch is green in CI, and the restore drill passed on its latest commit.
+- The main branch is green in CI, and the restore drill and the performance check passed on its latest commit.
+  A failed performance check names each budget it missed, such as
+  `Claim check, one path (NFR-1): p99 260 ms over 200 measurements, budget 200 ms: missed`: fix the path, or attach
+  a profile that shows the cause and add the Product owner's waiver for the version to `e2e/perf/waivers.json`
+  ([Check the performance budgets](#check-the-performance-budgets)).
 - The work items of every branch merged since the last tag are closed.
 - Immutable releases are on for the repository, so no published file and no release tag can change. Check it:
 
@@ -105,7 +109,7 @@ lists each problem, such as
 ## 3. Merge, then tag
 
 Open one pull request for the release branch, and merge it with `dev pr merge` once CI is green. When the restore
-drill has passed on the merged commit, tag it:
+drill and the performance check have passed on the merged commit, tag it:
 
 ```bash
 dev release --draft
@@ -149,6 +153,39 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolution
 
 The script ends by printing the version it installed. Then verify the image, the release files, and their
 attestations as an operator would; see [Install and verify the server image](install-the-server-image.md).
+
+## Check the performance budgets
+
+The performance check (`performance.yml`) runs on every push to the main branch, every night, and by hand from
+**Actions › performance › Run workflow** on a release branch. It loads the NFR-6 data set into PostgreSQL 17, starts a
+server on it, sends 100 claim checks a second to it as NFR-6's load, and meanwhile times claim checks of one, 1,000
+and 10,000 paths and a `pre-push` of 100,000 paths; it also opens a plan's board of 1,000 cards 100 times. Each time
+is judged against its row of the [budget table](../architecture/overview.md#performance-budgets). The run's
+`performance` artifact holds every measurement (`performance.json`) and the server's log.
+
+Run the same check on a quiet machine before you ask for a run on GitHub:
+
+```bash
+BATON_PERF=1 uv run pytest packages/server/tests/integration/test_board_performance.py
+BATON_PERF=1 BATON_PERF_RESULTS=performance.json uv run pytest e2e/perf
+```
+
+The full data set needs about 16 GB of disk for Docker and about 10 minutes to load. `BATON_NFR6_SCALE=0.1` loads a
+tenth of it, to try the check on a small machine; only the full scale counts for a release.
+
+When a budget misses, the release waits for one of two things (R53.5):
+
+- **A fix.** Profile the path (start from the server's log in the artifact, then py-spy or the request's trace),
+  fix the cause, and run the check again.
+- **A waiver.** The Product owner accepts the miss for this version. Commit the profile that shows the cause, and add
+  an entry to `e2e/perf/waivers.json` in the release branch's pull request:
+
+  ```json
+  {"budget": "Claim check, one path (NFR-1)", "version": "26.12.0", "profile": "e2e/perf/profiles/26.12.0-check.svg",
+   "approved_by": "the Product owner's name", "reason": "why the miss can ship"}
+  ```
+
+  The check passes that budget's miss only for that version, and only while the profile file exists.
 
 ## If a release is wrong
 

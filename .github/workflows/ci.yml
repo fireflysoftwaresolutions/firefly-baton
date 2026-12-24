@@ -20,8 +20,8 @@
 #                 check, a start on PostgreSQL, and a vulnerability scan
 #   ci-passed     the one check to require on main
 #
-# The restore drill is a release check, not a pull request check: restore-drill.yml runs it on every push to main,
-# and dev release tags a commit only after the drill passed on it.
+# The restore drill and the performance check are release checks, not pull request checks: restore-drill.yml and
+# performance.yml run them on every push to main, and dev release tags a commit only after both passed on it.
 #
 # Run the same commands locally first (`dev ci --run`), then push once. Draft pull requests run nothing: mark the
 # pull request ready when the local run is green. A failed test job writes the failed tests, and the command that

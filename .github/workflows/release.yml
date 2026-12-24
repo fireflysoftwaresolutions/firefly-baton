@@ -1,5 +1,6 @@
-# Publish a release from its tag. dev release tags main vYY.MM.PATCH (the delivery policy) once CI and the restore
-# drill passed on that commit; this workflow builds what the tagged commit holds, checks it again, and publishes it.
+# Publish a release from its tag. dev release tags main vYY.MM.PATCH (the delivery policy) once CI, the restore drill
+# and the performance check passed on that commit; this workflow builds what the tagged commit holds, checks it again,
+# and publishes it.
 # baton is never published on PyPI or any other index (ADR 0054): every client file is a file of the GitHub release.
 # Each job does one thing, so a red job says what broke:
 #
