@@ -225,7 +225,7 @@ AC-225	named	An invalid schema is refused at publication
 AC-226	named	A wrong published version is withdrawn by a fixed one
 AC-227	named	A step does not start before its entry criteria hold
 AC-228	named	[e2e] Two replicas answer one list alike
-AC-229	open	A client's clock decides nothing
+AC-229	named	A client's clock decides nothing
 AC-230	named	A briefing renders the same twice
 AC-231	named	[e2e] The state agrees with the journal, and a difference is found
 AC-232	named	[e2e] A claim as of yesterday, and an item before it existed

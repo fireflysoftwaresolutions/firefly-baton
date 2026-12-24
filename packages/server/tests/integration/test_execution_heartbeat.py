@@ -146,10 +146,9 @@ async def test_a_clock_an_hour_ahead_decides_no_lease_and_its_time_is_kept_only_
     organization: Organization,  # noqa: F811 - the running server's fixture
     issue: Callable[..., Any],  # noqa: F811 - the running server's fixture
 ) -> None:
-    """AC-229 (in part: the heartbeat does not store the reported time yet, B-iienbm9yosxj): Ana's laptop clock is an
-    hour ahead. Her session claims ``src/a.py`` with the 10-minute lease and sends a heartbeat reporting its turn's
-    start by that clock: the lease ends 10 minutes after the database time of the grant and of the heartbeat, and the
-    reported time moves nothing."""
+    """AC-229 (R50.1): Ana's laptop clock is an hour ahead. Her session claims ``src/a.py`` with the 10-minute lease
+    and sends a heartbeat reporting its turn's start by that clock: the lease ends 10 minutes after the database time
+    of the grant and of the heartbeat, and the reported time is kept as reported and moves nothing."""
     token = await issue(organization)
     session_id = await started(application, organization, token, project=organization.project_id)
     body = path_claim(organization, "src/a.py", session=encode("ses", session_id))
@@ -178,3 +177,4 @@ async def test_a_clock_an_hour_ahead_decides_no_lease_and_its_time_is_kept_only_
     ten_minutes = dt.timedelta(minutes=10)
     assert granted["lease_end"] == granted["granted_at"] + ten_minutes
     assert renewed["lease_end"] == renewed["last_heartbeat_at"] + ten_minutes < ahead
+    assert renewed["turn_started_at"] == ahead

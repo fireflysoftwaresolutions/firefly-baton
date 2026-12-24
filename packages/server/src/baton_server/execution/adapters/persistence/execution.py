@@ -489,13 +489,15 @@ class SqlSessions(
         session.version += 1
 
     async def heartbeat(self, session: Session) -> None:
-        """One update of ``last_heartbeat_at``, ``last_activity_at``, ``lease_end`` (never shrinking) and ``state``."""
+        """One update of ``last_heartbeat_at``, ``last_activity_at``, ``lease_end`` (never shrinking), ``state`` and
+        the client's ``turn_started_at``, kept as reported (R50.1)."""
         await self._require_session().execute(
             update(SessionModel)
             .where(SessionModel.org_id == session.org_id, SessionModel.id == session.id)
             .values(
                 last_heartbeat_at=session.last_heartbeat_at,
                 last_activity_at=session.last_activity_at,
+                turn_started_at=session.turn_started_at,
                 lease_end=func.greatest(SessionModel.lease_end, session.lease_end),
                 state=session.state.value,
                 stale_since=session.stale_since,
