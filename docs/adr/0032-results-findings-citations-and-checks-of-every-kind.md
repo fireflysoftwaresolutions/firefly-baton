@@ -121,7 +121,7 @@ Pending the Security engineer's review.
 | Citation targets | SSRF | baton never fetches (D87) |
 | `retrieved_at`, `last_modified` | Back-dating evidence | Client times are information only (R50.1); baton's own time is the record's |
 | `ResultMark.result.title` | Prompt injection through a title an author controls | Never a statement; a topic or a question cut to 200 characters; text parts pass titles through `sanitize_inline()` (ADR 0026) |
-| `getRequest` `approver_inputs` | Disclosure of the titles of results the reader may not read | Computed in the run's project, which the addressee may read as an approver; titles only of results the reader may read; omitted in lists and with `as_of` |
+| `getRequest` `approver_inputs` | Disclosure of the titles of results the reader may not read | Computed when read, in the run's project; null to a reader who holds no role on the run's project now, whose request stays readable while the run's results do not (R1.5); titles only of results the reader may read; omitted in lists and with `as_of` |
 | `Approval.approver_wrote` | Tampering: an approval's list rewritten after the fact to hide a conflict of interest; disclosure of titles to a later reader | Written in the approval's unit, never updated (no operation changes it), and journaled in `approval.recorded` by result id and version; titles read when shown, only of results the reader may read, else the id and kind with a null title |
 
 ## Consequences
