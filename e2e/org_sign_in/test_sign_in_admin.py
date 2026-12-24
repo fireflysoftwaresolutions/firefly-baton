@@ -17,14 +17,18 @@ from e2e.harness.console import SESSION_COOKIES
 from e2e.harness.postgres import BatonDatabase
 from e2e.org_sign_in.conftest import Deployment
 from e2e.org_sign_in.realms import EmulationRealm
+from e2e.org_sign_in.txt_dns import TxtServer
 from e2e.org_sign_in.world import (
     Organization,
     OrgMember,
     add_provider,
+    entra_on,
     entra_settings,
     entries,
+    follow_link,
     google_settings,
     provider_test,
+    send_links,
     start_test,
     turn_on,
 )
@@ -197,3 +201,31 @@ def test_an_invitation_to_a_deactivated_members_email_points_to_reactivation(acm
         "Ben Okafor is a deactivated member of Acme. Reactivate them in People, then send them a link from "
         "Organization > Sign-in."
     )
+
+
+@pytest.mark.criteria("AC-386")
+def test_a_test_by_a_linked_identity_names_its_member_and_links_nothing(
+    acme_org: Organization, entra_acme_realm: EmulationRealm, dns: TxtServer
+) -> None:
+    """D320: Omar followed his link, so his member is linked to his Entra ID subject; a test sign-in on the live
+    settings with that identity names the member Omar Haddad, no way to join and no team, and changes nothing."""
+    entra_on(acme_org, entra_acme_realm, dns)
+    if not follow_link(acme_org, "omar", send_links(acme_org, "omar")["omar"], entra_acme_realm).signed_in:
+        raise AssertionError("Omar could not move to Entra ID with his link")
+    omar = acme_org.admin
+    provider = omar.api.call("getSignInSettings").expect(200).json()["provider"]
+    members_before, links_before = acme_org.member_ids(), acme_org.links_of("omar")
+    seen = {entry["id"] for entry in entries(omar.api)}
+
+    result = provider_test(omar, provider, entra_acme_realm, omar.person.email)
+
+    assert result["state"] == "passed"
+    assert result["would"] == {
+        "link_to": {"id": omar.id, "display_name": "Omar Haddad"},
+        "join": None,
+        "teams": [],
+    }
+    assert (acme_org.member_ids(), acme_org.links_of("omar")) == (members_before, links_before)
+    added = [entry["type"] for entry in entries(omar.api) if entry["id"] not in seen]
+    assert "member.identity_linked" not in added, added
+    assert added == ["identity_provider.tested"]
