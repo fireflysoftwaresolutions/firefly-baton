@@ -517,6 +517,8 @@ def test_the_setting_admins_with_no_active_admin_says_nobodys_sentence() -> None
 
 
 def test_the_setting_nobody_names_no_admin_even_when_some_are_given() -> None:
+    """AC-441: with the setting nobody the sentence names no admin, even when it is handed their names; the server
+    reads no admin for that setting, so only this test sees the sentence's own rule."""
     assert acme_org().whom_to_ask(["Lea Park"]) == "Ask an admin of Acme; the console lists them."
 
 
