@@ -1591,7 +1591,7 @@ CREATE INDEX activities_item_ix ON activities (org_id, item_id, started_at DESC)
 CREATE TABLE progress_runs (
   org_id          uuid NOT NULL,
   id              uuid NOT NULL,
-  session_id      uuid,                          -- the owning session; null once it ended and retention removed it (D573)
+  session_id      uuid,                          -- the owning session; null once it ended and retention removed it (D573, 0071)
   owner_member_id uuid NOT NULL,
   project_id      uuid,
   goal_text_id    uuid NOT NULL,
@@ -3831,7 +3831,7 @@ ADR 0016.
 
 ### 2026-12-24: a run lets go of its ended session
 
-From the SRE's privacy review, by the Database engineer (D573):
+From the SRE's privacy review, by the Database engineer (D573); revision 0071:
 
 - **Changed:** `progress_runs.session_id` may be null: sessions retention releases an ended session past the cutoff
   from a run that has not changed since the cutoff, as a tracked change, as it does for handoffs and run steps; a run
