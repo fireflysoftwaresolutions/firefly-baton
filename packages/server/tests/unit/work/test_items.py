@@ -237,7 +237,7 @@ def test_done_needs_every_criterion_checked_or_a_reason_naming_the_unchecked_one
 
 
 def test_a_parent_is_done_with_open_children_only_when_the_reason_names_them() -> None:
-    """AC-98 (in part: the refusal naming T-8): A parent with open children cannot be done."""
+    """A done with open children needs a reason that names each of them."""
     work = started()
     with pytest.raises(Conflict) as raised:
         work.transition(

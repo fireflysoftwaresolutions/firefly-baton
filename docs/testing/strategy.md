@@ -339,6 +339,7 @@ process step, named in the gap, not by a test.
 | AC-55 | R15.4 | `packages/server/tests/web/test_coordination_claims.py::test_a_retried_claim_with_its_key_changes_nothing_and_the_key_with_another_path_is_refused`, `packages/server/tests/integration/test_idempotency_and_live.py::test_a_key_reused_with_another_body_or_route_is_refused` | web, integration | proved | |
 | AC-77 | R17.3 | `e2e/scenarios/test_token_storage.py::test_no_column_of_the_database_holds_a_device_or_session_tokens_secret` | e2e | proved | |
 | AC-97 | R25.1 | `packages/server/tests/unit/work/test_work_services.py::test_a_dependency_back_onto_its_blocker_is_refused_naming_both_items` | unit | proved | |
+| AC-98 | R25.2 | `packages/server/tests/unit/work/test_work_services.py::test_a_parent_with_an_open_child_is_refused_done_without_a_reason_naming_the_child` | unit | proved | |
 | AC-245 | R43.1, R43.4 | `packages/server/tests/unit/coordination/test_claim_service.py::test_a_research_question_queues_like_a_file_and_its_waiter_gets_a_larger_token` | unit | proved | |
 
 ## Abuse case map

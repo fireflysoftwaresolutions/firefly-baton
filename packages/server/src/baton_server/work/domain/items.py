@@ -772,7 +772,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
                 raise Conflict(
                     ProblemType.CHILDREN_OPEN,
                     "Child items are open; close them, or give a reason that names each open child.",
-                    extensions={"open_children": list(open_children)},
+                    extensions={"children": list(open_children)},
                 )
         return unchecked
 

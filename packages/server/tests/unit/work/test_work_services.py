@@ -552,6 +552,20 @@ async def test_a_parent_closes_only_when_the_reason_names_its_open_children(harn
     assert view.item.state is ItemState.DONE
 
 
+async def test_a_parent_with_an_open_child_is_refused_done_without_a_reason_naming_the_child(harness: Harness) -> None:
+    """AC-98: F-1 has the open child T-8; marking F-1 done without a reason is refused, naming T-8 in the problem's
+    children as the contract words it, and F-1 is not done."""
+    parent = await harness.new("parent")
+    child = await harness.new("child", parent=parent)
+    await harness.service.transition_item(principal(BEN), parent, TransitionInput("start", branch="feat/p"))
+
+    with pytest.raises(Conflict) as raised:
+        await harness.service.transition_item(principal(BEN), parent, TransitionInput("done"))
+
+    assert (raised.value.slug, raised.value.extensions) == (ProblemType.CHILDREN_OPEN, {"children": [child]})
+    assert (await harness.service.item(principal(BEN), parent)).item.state is not ItemState.DONE
+
+
 async def test_moving_a_subtree_shifts_the_depth_of_its_descendants(harness: Harness) -> None:
     top = await harness.new("top")
     middle = await harness.new("middle")
