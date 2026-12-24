@@ -497,7 +497,7 @@ AC-499	named	A lesson anchored on a resource is refused in v1
 AC-500	open	The briefing lists the decisions of the last 7 days
 AC-501	open	A view comes in four forms
 AC-502	named	devkit states map to baton's
-AC-503	open	An import stores a secret it finds redacted
+AC-503	named	An import stores a secret it finds redacted
 AC-504	open	The trace is walked one hop or up to 5 hops, paged
 AC-505	named	An accepted handoff's context shows for 7 days or until dismissed
 AC-506	open	A handoff cannot carry another's claim or one already carried

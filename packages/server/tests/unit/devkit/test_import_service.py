@@ -253,14 +253,60 @@ async def test_a_refused_record_rolls_back_only_itself(world: World) -> None:
 
 
 async def test_the_server_redacts_a_secret_the_importer_missed_and_counts_both(world: World) -> None:
-    """AC-503 (in part: report names no note or kind): An import stores a secret it finds redacted."""
+    """AC-503: An import stores a secret it finds redacted, and its report names the record, the kind and the side
+    that found each one, never the value: the importer's markers say the value never left the machine, the server's
+    own finding that it reached baton."""
     records = fixture_records()
     item = next(r for r in records if r["source_id"] == "item:T-iabc00aaaaaa")
-    item["payload"]["body"] = "key " + "ghp_" + "Z" * 36 + " and an earlier [redacted:aws-access-token]"
+    token = "ghp_" + "Z" * 36
+    item["payload"]["body"] = f"key {token} and an earlier [redacted:github-pat]"
+    item["changelog"][-1]["why"] = "token [redacted:aws-access-token]"
     report = await world.run(records)
     body = world.targets.of("item:T-iabc00aaaaaa")[3]["body"]
-    assert body == "key [redacted:github-pat] and an earlier [redacted:aws-access-token]"
-    assert report["secrets_redacted"] == 2
+    assert body == "key [redacted:github-pat] and an earlier [redacted:github-pat]"
+    where = {"source_file": item["source_file"], "source_id": "item:T-iabc00aaaaaa"}
+    assert report["secrets"] == [
+        {**where, "kind": "aws-access-token", "found_by": "importer", "count": 1},
+        {**where, "kind": "github-pat", "found_by": "importer", "count": 1},
+        {**where, "kind": "github-pat", "found_by": "server", "count": 1},
+    ]
+    assert report["secrets_redacted"] == 3
+    assert token not in json.dumps(report)
+
+
+async def test_an_audit_record_names_no_secret_and_counts_none(world: World, tmp_path: Any) -> None:
+    """Its text is never stored, so a marker in it is no redaction of baton's (AC-503)."""
+    marked = v2(1, "", why="rotated [redacted:github-pat]")
+    records = audit_records(tmp_path, {f"audit/{MACHINE}/2026-11.jsonl": [line(marked)]})
+    caller = principal()
+    row = await world.service.create(caller, source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+
+    report = await world.service.batch(caller, row.id, records)
+
+    assert report["counts"]["audit_record"]["created"] == 1
+    assert (report["secrets_redacted"], report["secrets"]) == (0, [])
+
+
+def test_a_report_stored_before_secrets_were_named_reads_with_none() -> None:
+    assert public({"counts": {}, "secrets_redacted": 2})["secrets"] == []
+
+
+async def test_the_report_keeps_the_first_2000_secrets_in_order_across_batches(world: World) -> None:
+    """A later batch's entries that sort first push an earlier batch's entry out past 2000, and the count still holds
+    every redaction (AC-503). An importer's marker may name any rule, so one item holds 2000 kinds."""
+    records = fixture_records()
+    first = next(r for r in records if r["source_id"] == "item:T-iabc00aaaaaa")
+    others = [r for r in records if r is not first]
+    last = copy.deepcopy(first)
+    last["source_id"], last["source_file"] = "item:T-izzz00zzzzzz", "items/globex/billing/T-izzz00zzzzzz.md"
+    last["payload"]["body"] = "token [redacted:github-pat]"
+    first["payload"]["body"] = " ".join(f"[redacted:rule-{n:04d}]" for n in range(2000))
+
+    report = await world.run([*others, last, first], size=len(others) + 1)
+
+    kept = [(entry["source_id"], entry["kind"]) for entry in report["secrets"]]
+    assert kept == [("item:T-iabc00aaaaaa", f"rule-{n:04d}") for n in range(2000)]
+    assert report["secrets_redacted"] == 2001
 
 
 async def test_imported_history_older_than_retention_is_counted(world: World) -> None:

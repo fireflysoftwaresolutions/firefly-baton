@@ -4,8 +4,8 @@ The rules follow the high-confidence rules of gitleaks, the scanner this reposit
 for the credentials a developer's notes and agents' text are likely to hold. A match becomes
 ``[redacted:<rule>]``; a text already redacted is never matched again, so redacting twice changes nothing. The
 importer ran these rules before sending (``baton_import.secrets``); the server runs them again, so a record that
-reached it unredacted is stored redacted all the same. ``markers`` counts what the importer already redacted, so
-the report counts both. The contract tests check that both rule sets stay the same.
+reached it unredacted is stored redacted all the same. ``markers`` counts, rule by rule, what the importer already
+redacted, so the report counts and names both. The contract tests check that both rule sets stay the same.
 """
 
 from __future__ import annotations
@@ -102,18 +102,21 @@ class Redactor:
         return value
 
 
-_MARKER = re.compile(r"\[redacted:[a-z0-9-]{1,40}\]")
+_MARKER = re.compile(r"\[redacted:([a-z0-9-]{1,40})\]")
 
 
-def markers(value: Any) -> int:
-    """The redactions the importer made in a JSON value."""
+def markers(value: Any, found: Counter[str] | None = None) -> Counter[str]:
+    """The redactions the importer made in a JSON value, keys aside, by the rule each marker names."""
+    found = Counter[str]() if found is None else found
     if isinstance(value, str):
-        return len(_MARKER.findall(value))
-    if isinstance(value, Mapping):
-        return sum(markers(item) for item in value.values())
-    if isinstance(value, list):
-        return sum(markers(item) for item in value)
-    return 0
+        found.update(_MARKER.findall(value))
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            markers(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            markers(item, found)
+    return found
 
 
 def findings(value: str) -> Iterator[str]:

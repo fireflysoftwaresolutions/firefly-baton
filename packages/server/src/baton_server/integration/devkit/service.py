@@ -31,6 +31,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -104,6 +105,9 @@ MAX_BREAKS = 2000
 AUDIT_FILE = re.compile(AUDIT_FILE_PATTERN)
 BREAK_KINDS = ("edited", "unlinked", "unreadable")
 MAX_BATCH = 500
+MAX_SECRETS = 2000
+"""The entries ``ImportReport.secrets`` keeps: the first, in source_file, source_id, kind, found_by order."""
+SIDES = ("importer", "server")
 OUTCOMES = ("created", "updated", "unchanged", "skipped")
 # What the records of a dry run's later batches resolve by key: applied again at the start of each of its batches.
 REPLAYED = frozenset({"project", "initiative"})
@@ -140,6 +144,7 @@ def empty_report() -> dict[str, Any]:
         "counts": {},
         "unmapped_identities": [],
         "secrets_redacted": 0,
+        "secrets": [],
         "chain_breaks": [],
         "older_than_retention": 0,
         "unverified_audit_records": 0,
@@ -401,15 +406,15 @@ class ImportService:
         if not 1 <= len(records) <= MAX_BATCH:
             raise ValidationFailed(f"A batch holds 1 to {MAX_BATCH} records.", errors=[("/records", "size")])
         report = _working(row.report)
-        redactor = Redactor()
+        found: Counter[tuple[str, str, str, str]] = Counter()
         checked: list[dict[str, Any]] = []
         for index, record in enumerate(records):
-            checked.append(_check_record(index, record, redactor, report))
+            checked.append(_check_record(index, record, found))
+        _name_secrets(report, found)
         for record in checked:
             if record["kind"] == "audit_record":
                 _bound_to_file(record)
                 _mapped(record, row.identity_map)
-        report["secrets_redacted"] += redactor.total
         identities = sorted(set().union(*(identities_of(record) for record in checked)))
         unmapped = set(report["unmapped_identities"]) | {i for i in identities if i not in row.identity_map}
         report["unmapped_identities"] = sorted(unmapped)
@@ -940,7 +945,9 @@ def _count(report: dict[str, Any], kind: str, outcome: str) -> None:
     counts[outcome] = counts.get(outcome, 0) + 1
 
 
-def _check_record(index: int, record: Mapping[str, Any], redactor: Redactor, report: dict[str, Any]) -> dict[str, Any]:
+def _check_record(index: int, record: Mapping[str, Any], found: Counter[tuple[str, str, str, str]]) -> dict[str, Any]:
+    """``record`` checked and redacted; its secrets added to ``found`` by source_file, source_id, rule and the side
+    that found them, an audit record's never: its text is never stored."""
     pointer = f"/records/{index}"
     kind = record.get("kind")
     source_id = record.get("source_id")
@@ -957,22 +964,43 @@ def _check_record(index: int, record: Mapping[str, Any], redactor: Redactor, rep
     changelog = record.get("changelog") or []
     if not isinstance(changelog, list):
         raise ValidationFailed("A changelog is a list.", errors=[(f"{pointer}/changelog", "type")])
-    report["secrets_redacted"] += markers(payload) + markers(changelog)
+    source_file = str(record.get("source_file") or "")[:500]
+    redactor = Redactor()
     if kind == "audit_record":
         # The record is checked against its hash and only its ids, hashes, action and time are kept
-        # (imported.audit_record): its text is never stored, so it is not rewritten.
+        # (imported.audit_record): its text is never stored, so it is not rewritten, and it counts no secret.
         clean_payload: Any = dict(payload)
+        clean_changelog = Redactor().value(changelog)
     else:
+        for rule, count in markers(changelog, markers(payload)).items():
+            found[(source_file, source_id, rule, "importer")] += count
         clean_payload = redactor.value(payload)
+        clean_changelog = redactor.value(changelog)
+        for rule, count in redactor.found.items():
+            found[(source_file, source_id, rule, "server")] += count
     return {
         "kind": kind,
         "source_id": source_id,
         "source_version": version,
-        "source_file": str(record.get("source_file") or "")[:500],
+        "source_file": source_file,
         "source_commit": record.get("source_commit"),
         "payload": clean_payload,
-        "changelog": redactor.value(changelog),
+        "changelog": clean_changelog,
     }
+
+
+def _name_secrets(report: dict[str, Any], found: Mapping[tuple[str, str, str, str], int]) -> None:
+    """Add a batch's secrets to the report: ``secrets_redacted`` counts every one, and ``secrets`` keeps the first
+    ``MAX_SECRETS`` entries, one per source_file, source_id, rule and side, in that order. An entry left out never
+    comes back with part of its count: the entries kept always sort before it."""
+    report["secrets_redacted"] += sum(found.values())
+    entries = Counter[tuple[str, str, str, str]]()
+    for entry in report["secrets"]:
+        entries[(entry["source_file"], entry["source_id"], entry["kind"], entry["found_by"])] += entry["count"]
+    entries.update(found)
+    kept = sorted(entries, key=lambda key: (key[0], key[1], key[2], SIDES.index(key[3])))[:MAX_SECRETS]
+    fields = ("source_file", "source_id", "kind", "found_by")
+    report["secrets"] = [{**dict(zip(fields, key, strict=True)), "count": entries[key]} for key in kept]
 
 
 def _months_before(moment: Any, months: int) -> Any:

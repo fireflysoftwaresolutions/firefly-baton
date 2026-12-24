@@ -441,6 +441,35 @@ def test_the_report_counts_the_audit_records_baton_could_not_verify(
     assert "refuse_unverified" not in api.calls("createImport")[0].body
 
 
+def test_the_report_names_the_note_and_the_kind_of_each_secret_and_where_it_was_redacted(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    """AC-503: the note and the kind of each secret, never its value; one baton found had left the machine, so the
+    person replaces it; and redactions past the report's 2000 names are counted."""
+    note = {"source_file": "projects/globex/billing.md", "source_id": "note:globex/billing"}
+    item = {"source_file": "items/globex/billing/T-iabc00aaaaaa.md", "source_id": "item:T-iabc00aaaaaa"}
+    _server(
+        api,
+        secrets_redacted=4,
+        secrets=[
+            {**note, "kind": "github-pat", "found_by": "importer", "count": 1},
+            {**item, "kind": "aws-access-token", "found_by": "server", "count": 2},
+        ],
+    )
+
+    code, out, _ = baton("import", "devkit", str(handoff), "--yes")
+
+    lines = out.splitlines()
+    start = lines.index("secrets redacted: 4")
+    assert code == 0
+    assert lines[start + 1 : start + 4] == [
+        "  github-pat in projects/globex/billing.md (note:globex/billing): redacted on this machine, never sent",
+        "  aws-access-token in items/globex/billing/T-iabc00aaaaaa.md (item:T-iabc00aaaaaa), 2 times: baton found it "
+        "and stored it redacted, but it left this machine: replace it",
+        "  1 more the report does not name",
+    ]
+
+
 def test_abandon_ends_an_open_import_and_keeps_what_it_applied(baton: Baton, api: ApiServer) -> None:
     api.answer("abandonImport", {"id": IMPORT, "state": "abandoned"})
 

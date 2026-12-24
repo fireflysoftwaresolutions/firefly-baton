@@ -467,6 +467,42 @@ def test_a_secret_in_imported_text_is_served_redacted(acme: Acme, imported: Impo
     assert outcome.local["secrets_redacted"] == 1
 
 
+@pytest.mark.criteria("AC-503")
+def test_a_token_in_a_note_is_named_by_the_report_and_held_by_no_stored_text_export_or_journal_entry(
+    acme: Acme, imported: Imported, tmp_path: Path
+) -> None:
+    """AC-503 (R32.10): Given a devkit note whose text holds a GitHub token, `ghp_` and 36 characters, when it is
+    imported, the report names the note and the kind of secret, and no stored text, export or journal entry holds the
+    token."""
+    root = copy_fixture(tmp_path / ".handoff", machines=(ANA,))
+    token = "ghp_" + "N" * 36
+    note = root / "projects/globex/billing.md"
+    decision = "- Refunds are idempotent by the order id."
+    note.write_text(note.read_text().replace(decision, f"{decision} Deploy with {token}."))
+
+    outcome = import_fixture(imported.api, root, identity_map={ANA: {"member": imported.ana_id}})
+
+    assert outcome.report["counts"]["note"].get("updated") == 1
+    assert outcome.report["secrets"] == [
+        {
+            "source_file": "projects/globex/billing.md",
+            "source_id": "note:globex/billing",
+            "kind": "github-pat",
+            "found_by": "importer",
+            "count": 1,
+        }
+    ]
+    served = read(imported.api, "getNote", projectId=imported.project["id"])
+    sections = {s["section"]: s["text"]["text"] for s in served["sections"]}
+    assert sections["decisions_gotchas"] == f"{decision} Deploy with [redacted:github-pat]."
+    auditor = acme.members["ida"].api
+    exports = [
+        auditor.call("exportJournal", query={"chain": c["id"]}).expect(200).body for c in every(auditor, "listChains")
+    ]
+    assert exports
+    assert token not in json.dumps([served, outcome.report, exports])
+
+
 def test_an_approved_plan_devkit_names_no_approver_for_imports_as_a_draft_and_the_report_says_so(
     imported: Imported, tmp_path: Path
 ) -> None:

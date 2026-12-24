@@ -229,12 +229,16 @@ stopped dry run for you.
 | `1 lesson arrives confirmed: …` and `2 wait for confirmation: …` | Confirm the waiting lessons in the console; see [Which lessons arrive confirmed](#which-lessons-arrive-confirmed) |
 | `the audit trail of <identity> is not sent (N records): …` | A colleague's machine: nothing to do; their own import, or an admin's whose map names them, sends it. Another machine of yours: run the import there too, or add `--map <identity>=me` |
 | `unmapped identities (placeholder members an admin can merge): …` | Ask an admin to merge each placeholder on the **Members** page |
+| `secrets redacted: 3`, then `github-pat in projects/globex/billing.md (note:globex/billing): redacted on this machine, never sent` | Nothing to do: the importer replaced the token with `[redacted:github-pat]` before it sent the note, so only the rule's name reached baton |
+| `… baton found it and stored it redacted, but it left this machine: replace it` | Replace that secret where it was issued (revoke the token, rotate the key): baton stored only the rule's name, but the value reached it |
+| `2 more the report does not name` | The report names the first 2000 secrets; `report.secrets_redacted` in `--json` counts every one |
 | `audit records baton could not verify: 1, …` | Read [Audit records baton could not verify](#audit-records-baton-could-not-verify), and keep the count with your import's records |
 | `audit chain broken in audit/<identity>/<month>.jsonl at line 2` | baton imported only the records before the first break of that chain; check the file in the handoff repository |
 | `P-…: imported as a draft: devkit names nobody who approved version 2` | The plan was imported; devkit's changelog names nobody who approved that version, so approve it again in baton |
 | `not imported: …` | Each line names a record and why baton does not keep it yet |
 
-With `--json`, the command prints the report's fields, such as `report.unverified_audit_records`.
+With `--json`, the command prints the report's fields, such as `report.unverified_audit_records`, or
+`report.secrets`, which names the file, record, rule and side of each secret and never its value.
 
 The exit code tells a script how it went:
 

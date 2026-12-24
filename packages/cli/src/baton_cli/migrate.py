@@ -108,7 +108,7 @@ def _report_text(outcome: Any) -> str:
         + ", ".join(render.items(report, "unmapped_identities"))
         if report.get("unmapped_identities")
         else "",
-        f"secrets redacted: {report.get('secrets_redacted', 0)}" if report.get("secrets_redacted") else "",
+        *_secret_lines(report),
         f"entries older than the organization's retention: {report.get('older_than_retention', 0)}"
         if report.get("older_than_retention")
         else "",
@@ -119,6 +119,29 @@ def _report_text(outcome: Any) -> str:
         *(f"audit chain broken in {b.get('file')} at line {b.get('first_bad_line')}" for b in breaks),
         *(_problem_line(problem) for problem in problems),
     )
+
+
+def _secret_lines(report: Mapping[str, Any]) -> list[str]:
+    """The redacted secrets by note or record and kind, never the value (AC-503, R32.10): where the importer redacted
+    one, the value never left this machine; where baton found one, it did, so the person replaces it. A server older
+    than the names, and the redactions past its 2000 names, are counted."""
+    total = int(report.get("secrets_redacted") or 0)
+    if not total:
+        return []
+    named = [cast(Mapping[str, Any], entry) for entry in render.items(report, "secrets")]
+    lines = [f"secrets redacted: {total}"]
+    for entry in named:
+        count = int(entry.get("count") or 1)
+        where = f"  {entry.get('kind')} in {entry.get('source_file')} ({entry.get('source_id')})"
+        where += f", {count} times" if count > 1 else ""
+        if entry.get("found_by") == "server":
+            lines.append(f"{where}: baton found it and stored it redacted, but it left this machine: replace it")
+        else:
+            lines.append(f"{where}: redacted on this machine, never sent")
+    unnamed = total - sum(int(entry.get("count") or 1) for entry in named)
+    if named and unnamed > 0:
+        lines.append(f"  {unnamed} more the report does not name")
+    return lines
 
 
 def _lesson_lines(report: Mapping[str, Any], counted: Mapping[str, Any]) -> list[str]:
