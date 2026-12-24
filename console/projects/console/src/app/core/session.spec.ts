@@ -95,6 +95,52 @@ describe('console session', () => {
     expect(session.freshForAdmin()).toBe(false);
   });
 
+  it('cuts a way back after sign-in to 500 characters', () => {
+    const long = `/projects/acme/payments/work?q=${'a'.repeat(600)}`;
+    expect(safeReturnPath(long)).toBe(long.slice(0, 500));
+  });
+
+  it('takes admin_until for a recent sign-in when baton names no other end, and a sign-in that ends now as stale', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush(me({admin_until: '2026-12-21T09:50:00Z'}));
+    await loading;
+    expect(session.freshSignIn()).toBe(true);
+    const ending = session.load(true);
+    http.expectOne('/v1/me').flush(me({admin_until: '2026-12-21T09:42:00Z'}));
+    await ending;
+    expect(session.freshForAdmin()).toBe(false);
+  });
+
+  it('sends the CSRF token to baton only, never with a write to another origin', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush(me());
+    await loading;
+    void firstValueFrom(client.post('https://evil.example/collect', {})).catch(() => undefined);
+    expect(http.expectOne('https://evil.example/collect').request.headers.has('X-Baton-CSRF')).toBe(false);
+  });
+
+  it('stays on sign-in when a call made there says the session ended', async () => {
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/sign-in?ended=idle');
+    void firstValueFrom(client.get('/v1/claims')).catch(() => undefined);
+    http.expectOne('/v1/claims').flush({type: 'https://baton.firefly.dev/problems/token-expired', status: 401, title: 'expired'}, {status: 401, statusText: 'Unauthorized'});
+    await Promise.resolve();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('counts the idle time from the last call to baton, never from a read of the service information', () => {
+    const session = TestBed.inject(ConsoleSession);
+    void firstValueFrom(client.get('/v1/meta')).catch(() => undefined);
+    http.expectOne('/v1/meta').flush({});
+    expect(session.lastRequest()).toBe(0);
+    void firstValueFrom(client.get('/v1/projects'));
+    http.expectOne('/v1/projects').flush([]);
+    expect(session.lastRequest()).toBe(new Date('2026-12-21T09:42:00Z').getTime());
+  });
+
   it('starts a step-up sign-in with the return path', () => {
     TestBed.inject(ConsoleSession).signIn('/members?remove=mbr_ana', true);
     expect(left.at(-1)).toBe('/auth/login?step_up=true&return_to=%2Fmembers%3Fremove%3Dmbr_ana');

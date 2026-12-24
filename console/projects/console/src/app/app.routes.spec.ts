@@ -1,9 +1,9 @@
 import {provideHttpClient, withInterceptors} from '@angular/common/http';
 import {HttpTestingController, provideHttpClientTesting} from '@angular/common/http/testing';
 import {TestBed} from '@angular/core/testing';
-import {provideRouter, type ActivatedRouteSnapshot, type RouterStateSnapshot} from '@angular/router';
+import {provideRouter, type ActivatedRouteSnapshot, type Route, type RouterStateSnapshot} from '@angular/router';
 import type {Me, Meta} from 'baton-ui';
-import {signedIn} from './app.routes';
+import {routes, signedIn} from './app.routes';
 import {ConsoleSession, sessionEndedInterceptor} from './core/session';
 
 describe('signedIn', () => {
@@ -31,5 +31,19 @@ describe('signedIn', () => {
     await new Promise((resolve) => setTimeout(resolve));
     http.expectOne('/v1/me').flush({member: {display_name: 'Lea Park'}, principal: {kind: 'console', scopes: ['read']}, csrf_token: 'c'} as unknown as Me);
     expect(await guard).toBe(true);
+  });
+});
+
+describe('the leave guards', () => {
+  const guarded = (list: readonly Route[]): Route[] => list.flatMap((route) => [...(route.canDeactivate ? [route] : []), ...guarded(route.children ?? [])]);
+  type Leave = (page: {confirmLeave?: () => Promise<boolean> | boolean}) => Promise<boolean> | boolean;
+
+  it('let the reader leave a page with nothing to confirm, and ask the page that has', () => {
+    const guards = guarded(routes).map((route) => route.canDeactivate![0] as Leave);
+    expect(guards.length).toBeGreaterThan(0);
+    for (const leave of guards) {
+      expect(leave({})).toBe(true);
+      expect(leave({confirmLeave: () => false})).toBe(false);
+    }
   });
 });

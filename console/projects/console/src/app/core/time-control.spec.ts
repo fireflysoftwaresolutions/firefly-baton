@@ -11,6 +11,7 @@ describe('parseAsOf', () => {
     expect(parseAsOf('1204330')).toEqual({kind: 'position', position: 1204330});
     expect(parseAsOf('yesterday')).toBeNull();
     expect(parseAsOf('2026-13-45T99:00:00Z')).toBeNull();
+    expect(parseAsOf('2026-12-20')).toBeNull(); // a day is no moment
     expect(parseAsOf('')).toBeNull();
     expect(parseAsOf(undefined)).toBeNull();
   });
@@ -30,5 +31,21 @@ describe('TimeControl', () => {
     const page = await harness.navigateByUrl('/projects/acme/eu-fee-launch/live?as_of=2026-12-21T08:00:00Z', Page);
     expect(harness.routeNativeElement?.textContent).toBe('09:00');
     expect(page).toBeTruthy();
+  });
+
+  it('names the moment a page answered for with its journal position, and forgets it when the moment changes', async () => {
+    TestBed.configureTestingModule({providers: [provideRouter([{path: 'projects/:org/:project/live', component: Page}]), provideFixedClock(new Date('2026-12-21T09:42:00Z'))]});
+    const time = TestBed.inject(TimeControl);
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/projects/acme/eu-fee-launch/live?as_of=2026-12-21T08:00:00Z', Page);
+    time.answeredWith('2026-12-21T08:00:00Z', null);
+    expect(time.resolvedMoment()).toBe('09:00');
+    time.answeredWith('2026-12-21T08:00:00Z', 1204330);
+    expect(time.resolvedMoment()).toBe('09:00 (journal position 1,204,330)');
+    // Another page at the same moment keeps what was answered for it; another moment forgets it.
+    await harness.navigateByUrl('/projects/acme/eu-fee-launch/live?as_of=2026-12-21T08:00:00Z&claim=clm_1', Page);
+    expect(time.resolvedMoment()).toBe('09:00 (journal position 1,204,330)');
+    await harness.navigateByUrl('/projects/acme/eu-fee-launch/live?as_of=2026-12-21T07:00:00Z', Page);
+    expect(time.resolvedMoment()).toBe('08:00');
   });
 });
