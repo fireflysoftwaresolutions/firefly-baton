@@ -3,6 +3,9 @@
 - the live secret and a staged secret of its own are sealed again under the active key and still open to the same
   value; staged settings that keep the live secret follow it; the version and what an admin sees stay;
 - each provider sealed again is journaled once, with the fields and the key id, never the secret or its last 4;
+- a staged secret under the old key is sealed again even when the live one is already under the active key;
+- the row the lock answers is the one sealed again and saved against its own version, so an admin's change made
+  between the job's read and its lock is kept;
 - a second run seals nothing (idempotent), and a run writes at most ``per_run`` providers;
 - a secret that does not open is left as stored, logged without its value, and the run goes on;
 - without a key ring, or with every secret under the active key, nothing is read or written.
@@ -43,6 +46,7 @@ SET_AT = dt.datetime(2026, 11, 2, 9, 30, tzinfo=dt.UTC)
 ENDS_ON = dt.date(2027, 6, 30)
 LIVE_SECRET = "acme-live-client-secret-4f1a"  # noqa: S105 - a test value
 STAGED_SECRET = "acme-staged-client-secret-8b2c"  # noqa: S105 - a test value
+ADMIN_SECRET = "acme-admin-client-secret-71d9"  # noqa: S105 - a test value
 ADMIN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000adad")
 
 
@@ -79,12 +83,14 @@ def provider(n: int, store: SecretStore, *, staged: str | None = None) -> Identi
 
 
 class Providers:
-    """``IdentityProviderRepository`` in memory: what ``current``, ``lock`` and ``save`` do, with the version guard."""
+    """``IdentityProviderRepository`` in memory: what ``current``, ``lock`` and ``save`` do, with the version guard.
+    ``saved_before_lock`` is a row an admin saves between the job's read and its lock."""
 
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, IdentityProvider] = {}
         self.saved: list[tuple[uuid.UUID, int]] = []
         self.locked: list[uuid.UUID] = []
+        self.saved_before_lock: IdentityProvider | None = None
 
     def put(self, item: IdentityProvider) -> None:
         self.rows[item.org_id] = item
@@ -98,6 +104,8 @@ class Providers:
 
     async def lock(self, org_id: uuid.UUID, provider_id: uuid.UUID) -> StoredProvider | None:
         self.locked.append(org_id)
+        if self.saved_before_lock is not None:
+            self.put(self.saved_before_lock)
         item = self.rows.get(org_id)
         return self._stored(item) if item is not None and item.id == provider_id else None
 
@@ -171,6 +179,24 @@ async def test_a_staged_secret_of_its_own_is_sealed_again_under_its_own_field() 
     assert (stored.staged.settings.client_id, stored.staged_version) == ("baton-2", 7)
 
 
+async def test_a_stale_staged_secret_is_sealed_again_when_the_live_one_is_under_the_active_key() -> None:
+    """An admin entered a new live secret after the rotation; the staged secret of its own still names the old key."""
+    job = Job()
+    item = provider(1, job.old, staged="own")
+    item.live = Connection(settings(), sealed(job.store, 1, LIVE_SECRET, SecretField.CLIENT_SECRET))
+    job.providers.put(item)
+    live_before = item.live.secret
+
+    written = await job.sweep(org(1))
+
+    stored = job.providers.rows[org(1)]
+    assert stored.live is not None
+    assert stored.staged is not None
+    assert (written, stored.staged.secret.key_id, stored.live.secret) == (1, NEW, live_before)
+    assert job.opens(1, stored.staged.secret) == STAGED_SECRET
+    assert [payload["fields"] for _, _, payload in job.journaled()] == [["staged_client_secret"]]
+
+
 async def test_staged_settings_that_keep_the_live_secret_take_its_new_ciphertext() -> None:
     job = Job()
     job.providers.put(provider(1, job.old, staged="keep"))
@@ -222,6 +248,36 @@ async def test_each_provider_sealed_again_is_journaled_once_without_the_secret()
     assert LIVE_SECRET not in text
     assert STAGED_SECRET not in text
     assert "4f1a" not in text
+
+
+async def test_the_row_an_admin_changed_before_the_lock_is_the_one_sealed_again_and_saved() -> None:
+    """The job read version 7, with both secrets under the old key; before its lock an admin entered a new live
+    secret under the active key (version 8). The job seals the staged secret of the admin's row, saves against 8 and
+    keeps the admin's live secret: it never writes back the row it read first."""
+    job = Job()
+    read_first = provider(1, job.old, staged="own")
+    changed = dataclasses.replace(read_first, version=8)
+    changed.live = Connection(settings(), sealed(job.store, 1, ADMIN_SECRET, SecretField.CLIENT_SECRET))
+    admin_secret = changed.live.secret
+    job.providers.put(read_first)
+    job.providers.saved_before_lock = changed
+
+    written = await job.sweep(org(1))
+
+    stored = job.providers.rows[org(1)]
+    assert stored.live is not None
+    assert stored.staged is not None
+    assert (written, job.providers.saved, stored.version) == (1, [(org(1), 8)], 8)
+    assert stored.live.secret == admin_secret
+    assert job.opens(1, stored.live.secret) == ADMIN_SECRET
+    assert (stored.staged.secret.key_id, job.opens(1, stored.staged.secret)) == (NEW, STAGED_SECRET)
+    assert job.journaled() == [
+        (
+            "identity_provider.secret_resealed",
+            str(provider_of(1)),
+            {"fields": ["staged_client_secret"], "key_id": NEW},
+        )
+    ]
 
 
 async def test_a_second_run_seals_nothing_and_locks_nothing() -> None:
