@@ -340,8 +340,8 @@ AC-341	open	A declined or late confirmation changes nothing
 AC-342	open	A confirmation fits its one request, and agent tokens never reach one
 AC-343	open	Five pending at most, and the page shows baton's own words
 AC-344	open	A person's own actions renew their lock, with an hour's notice before it ends
-AC-345	open	A distribution by capability proposes a person
-AC-346	open	An agent never gets more than its person has free
+AC-345	named	A distribution by capability proposes a person
+AC-346	named	An agent never gets more than its person has free
 AC-347	open	Lanes by plan group the cards and offer no lane move
 AC-348	open	The person answers from their own chat through the confirmed tools
 AC-349	open	The console creates a work item from its template
@@ -359,7 +359,7 @@ AC-360	open	A member is found by email, and an import that maps others needs the
 AC-361	open	An import with a broken audit chain says so and exits 3
 AC-362	open	A server failure says whether to run the command again
 AC-363	named	A team move names every handoff it creates
-AC-364	open	A person in several organizations chooses one
+AC-364	named	A person in several organizations chooses one
 AC-365	open	Waits of a project you may not see stay hidden
 AC-366	open	A run ends when nothing waits, and only a passing close opens the next step
 AC-368	open	The module journeys hold on the prototype before the build
@@ -423,7 +423,7 @@ AC-425	open	A revocation and a handoff proposed at the same instant never leave 
 AC-426	named	A session born offline is checked from its own start in every replay call
 AC-427	named	An approval keeps the inputs the approver wrote as they were (D862)
 AC-428	open	Withdrawing an invitation is journaled without its email
-AC-429	open	A run joins and leaves only a plan it may belong to
+AC-429	named	A run joins and leaves only a plan it may belong to
 AC-430	named	Live names step 6 on the session that runs it, from the step's responsible
 AC-431	open	A session of another project never stands for this project's step
 AC-432	open	A step no live session runs has no line on Live
@@ -435,8 +435,8 @@ AC-437	named	A session of another project cannot start this project's step
 AC-438	named	A session of another project cannot close this project's step
 AC-439	named	A run is carried only into a session of its own project
 AC-440	open	An approver answers a step approval from a session of any project
-AC-441	open	By default the refusal names nobody
-AC-442	open	The setting admins names the active admins by display name
+AC-441	named	By default the refusal names nobody
+AC-442	named	The setting admins names the active admins by display name
 AC-443	open	The setting text names the admins' contact text
 AC-444	named	Only an admin changes the setting, with a reason
 AC-445	named	A contact text that breaks its rules is refused
@@ -483,7 +483,7 @@ AC-485	open	pre-commit tells a session whose claim ended
 AC-486	named	The SDK is typed and covers the contract
 AC-487	named	The served routes are the contract's operations
 AC-488	named	Each token kind has its lifetime
-AC-489	open	A note's generated part comes from the records
+AC-489	named	A note's generated part comes from the records
 AC-490	named	A linked item counts toward its initiative
 AC-491	named	A title has 1 to 200 characters, and an id is never reused
 AC-492	named	A locked item refuses changes but takes comments, links and watchers
@@ -494,7 +494,7 @@ AC-496	named	A member writes a session line by hand
 AC-497	named	A lane records its sub-agent, step, scope and outcome
 AC-498	named	A run message stays shown until it is acknowledged
 AC-499	named	A lesson anchored on a resource is refused in v1
-AC-500	open	The briefing lists the decisions of the last 7 days
+AC-500	named	The briefing lists the decisions of the last 7 days
 AC-501	open	A view comes in four forms
 AC-502	named	devkit states map to baton's
 AC-503	named	An import stores a secret it finds redacted

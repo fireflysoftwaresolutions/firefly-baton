@@ -32,6 +32,7 @@ async function render(list: unknown = ORGANIZATIONS, status = 200) {
 const row = (element: HTMLElement, name: string) => [...element.querySelectorAll<HTMLButtonElement>('button.row-link')].find((one) => one.textContent?.trim() === name)!;
 
 describe('ChooseOrganization', () => {
+  // AC-364: the chooser's sentence over the server's list (test_auth_chooser_three_organizations.py)
   it('lists the person’s organizations as one gate of rows, each row one target', async () => {
     const {fixture, element} = await render();
     expect(visibleText(element.querySelector('h1'))).toBe('Choose an organization');
