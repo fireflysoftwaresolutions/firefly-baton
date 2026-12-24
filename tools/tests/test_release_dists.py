@@ -32,6 +32,7 @@ from tools.release_dists import (
     reference,
     release_base,
     wheel_name,
+    write_references,
 )
 
 VERSION = "26.12.0"
@@ -157,6 +158,31 @@ def test_check_refuses_an_equals_pin_another_url_or_another_hash(dist: Path, cas
         f"firefly_baton_sdk-26.12.0-py3-none-any.whl: requires {requirement!r}; it must be {expected!r} "
         "(tools/release_dists.py build)"
     ]
+
+
+@pytest.mark.parametrize("spelling", ["firefly_baton_protocol", "Firefly-Baton-Protocol", "firefly.baton.protocol"])
+def test_check_refuses_a_pin_in_any_spelling_an_installer_reads_as_batons(dist: Path, spelling: str) -> None:
+    """Installers compare names in their PEP 503 form, so every one of these asks an index for the protocol."""
+    requirement = f"{spelling}=={VERSION}"
+    _wheel(dist, "firefly-baton-sdk", VERSION, (requirement, "httpx>=0.28.1"))
+    _dependents(dist, "firefly-baton-sdk")
+
+    found = problems(dist, VERSION)
+
+    assert len(found) == 1, found
+    assert found[0].startswith(f"firefly_baton_sdk-26.12.0-py3-none-any.whl: requires {requirement!r}; it must be ")
+
+
+@pytest.mark.parametrize("spelling", ["firefly_baton_protocol", "Firefly-Baton-Protocol", "firefly.baton.protocol"])
+def test_the_build_rewrites_a_pin_in_any_spelling(spelling: str) -> None:
+    text = f'dependencies = [\n    "{spelling}==26.12.0",\n    "httpx>=0.28.1",\n]\n'
+    digest = "a" * 64
+
+    rewritten = write_references(text, "26.12.0", BASE, {"firefly-baton-protocol": digest})
+
+    assert rewritten == text.replace(
+        f"{spelling}==26.12.0", reference("firefly-baton-protocol", "26.12.0", BASE, digest)
+    )
 
 
 def test_an_sdist_that_names_the_protocol_by_an_equals_pin_is_refused(dist: Path) -> None:

@@ -62,9 +62,12 @@ NOT_PUBLISHED = {"firefly-baton-server": "it depends on pyfly from a git tag (AD
 LICENSE = "LICENSE"
 # Never copied into a build's folder: caches and the outputs of earlier builds.
 _SKIPPED = shutil.ignore_patterns("__pycache__", ".pytest_cache", ".ruff_cache", ".venv", "dist", "build", "*.pyc")
-# A requirement on one of baton's distributions: its name, its extras, then a version pin or a direct reference.
-_INTERNAL = re.compile(r"^(?P<name>firefly-baton-[a-z-]+)\s*(?P<extras>\[[^\]]*\])?\s*(?P<rest>[^;]*?)\s*(?:;.*)?$")
-_PIN = re.compile(r'"(?P<name>firefly-baton-[a-z-]+)(?P<extras>\[[^\]"]*\])?==(?P<version>[^";\s]+)"')
+# A requirement: its name, its extras, then a version pin or a direct reference. It is baton's when the name's PEP 503
+# form starts with firefly-baton-, whatever its spelling (Firefly_Baton.Protocol): installers compare names so.
+_REQUIREMENT = re.compile(
+    r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?P<extras>\[[^\]]*\])?\s*(?P<rest>[^;]*?)\s*(?:;.*)?$"
+)
+_PIN = re.compile(r'"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?P<extras>\[[^\]"]*\])?==(?P<version>[^";\s]+)"')
 
 
 class BuildError(Exception):
@@ -74,6 +77,15 @@ class BuildError(Exception):
 def _stem(name: str) -> str:
     """The file name stem of a distribution: ``firefly-baton-cli`` → ``firefly_baton_cli``."""
     return re.sub(r"[-_.]+", "_", name).lower()
+
+
+def canonical(name: str) -> str:
+    """A distribution name as installers compare it (PEP 503): ``Firefly_Baton.CLI`` → ``firefly-baton-cli``."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def is_batons(name: str) -> bool:
+    return canonical(name).startswith("firefly-baton-")
 
 
 def folder(name: str) -> str:
@@ -123,7 +135,9 @@ def write_references(text: str, version: str, url_base: str, digests: dict[str, 
     the direct reference to that wheel; ``digests`` holds the SHA-256 of each wheel built so far."""
 
     def replace(found: re.Match[str]) -> str:
-        name, extras, pinned = found["name"], found["extras"] or "", found["version"]
+        if not is_batons(found["name"]):
+            return found[0]
+        name, extras, pinned = canonical(found["name"]), found["extras"] or "", found["version"]
         if name not in PUBLISHED:
             raise BuildError(f"a release ships no {name}, which the package depends on: depend on the four only")
         if pinned != version:
@@ -179,17 +193,17 @@ def build(root: Path, dist: Path, url_base: str | None = None) -> int:
 def _reference_problems(file: str, requirements: list[str], version: str, url_base: str, dist: Path) -> list[str]:
     found: list[str] = []
     for requirement in requirements:
-        internal = _INTERNAL.match(requirement.strip())
-        if internal is None:
+        internal = _REQUIREMENT.match(requirement.strip())
+        if internal is None or not is_batons(internal["name"]):
             continue
-        name = internal["name"]
+        name = canonical(internal["name"])
         if name in NOT_PUBLISHED or name not in PUBLISHED:
             found.append(f"{file}: requires {name}, which no release ships")
             continue
         wheel = dist / wheel_name(name, version)
         digest = _sha256(wheel) if wheel.is_file() else "<the SHA-256 of its wheel>"
         expected = reference(name, version, url_base, digest)
-        if internal["rest"] != expected.removeprefix(name).strip():
+        if internal["name"] != name or internal["rest"] != expected.removeprefix(name).strip():
             found.append(f"{file}: requires {requirement!r}; it must be {expected!r} (tools/release_dists.py build)")
     return found
 
