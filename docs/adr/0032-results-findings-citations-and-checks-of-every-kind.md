@@ -9,7 +9,8 @@
 - **Revised:** 2026-12-22, decisions 5 and 6 for the console's step approval and Run view (D434, D435), with the
   Security engineer's review of their threat rows (M2610); 2026-12-23, decision 5's lists of the inputs the approver
   wrote (`Request.approver_inputs`, `Approval.approver_wrote`) are later and left the v1 contract (D630, OQ-162);
-  the `self-approval` refusal stays
+  the `self-approval` refusal stays; 2026-12-24, both return to v1 (D748): the developer asked for v1 with nothing
+  pending, so what D630 deferred is built, and the approval records its list when it is written (D454)
 - **Amends:** [ADR 0012](0012-traceability-in-prov-terms.md) (new PROV relations), [ADR 0016](0016-personal-data-erasure-and-retention.md)
   (quotes as erasable texts)
 
@@ -72,7 +73,9 @@ Forces:
    the approver reads. Before approving, the step approval request tells its addressee, when read
    (`Request.approver_inputs`, `getRequest` only): how many inputs the step has, those they wrote (up to 20 named,
    all counted), and what the step approves that they produced or checked, which approving would refuse as
-   `self-approval` (D127, D435).
+   `self-approval` (D127, D435). The approval records the inputs the approver wrote when it is written
+   (`Approval.approver_wrote`: the count and the first 20, each by result and version) and never changes them, so a
+   later version of an input or a new input changes no approval already given (D454).
 6. **Staleness propagates through the trace.** When a newer `dataset_version` of the same dataset is recorded, every
    analysis that used an older one, and every result and deliverable derived from it, shows **input changed since
    the analysis** with the newer version and its time (R44.5); when a fact check marks a finding, every deliverable
@@ -119,6 +122,7 @@ Pending the Security engineer's review.
 | `retrieved_at`, `last_modified` | Back-dating evidence | Client times are information only (R50.1); baton's own time is the record's |
 | `ResultMark.result.title` | Prompt injection through a title an author controls | Never a statement; a topic or a question cut to 200 characters; text parts pass titles through `sanitize_inline()` (ADR 0026) |
 | `getRequest` `approver_inputs` | Disclosure of the titles of results the reader may not read | Computed in the run's project, which the addressee may read as an approver; titles only of results the reader may read; omitted in lists and with `as_of` |
+| `Approval.approver_wrote` | Tampering: an approval's list rewritten after the fact to hide a conflict of interest; disclosure of titles to a later reader | Written in the approval's unit, never updated (no operation changes it), and journaled in `approval.recorded` by result id and version; titles read when shown, only of results the reader may read, else the id and kind with a null title |
 
 ## Consequences
 
@@ -127,6 +131,7 @@ Pending the Security engineer's review.
 - New operations `recordFinding`, `listFindings`, `getFinding`, and the fact check through `recordCheck`; MCP tools
   `baton_finding_record` and `baton_citation_check`.
 - `ResultRef`, `ApproverInputs`, `ResultMark.result` and `Request.approver_inputs` join the contract; the mark
-  reader keeps the record each mark comes from (decisions 5 and 6, revised).
+  reader keeps the record each mark comes from (decisions 5 and 6, revised). `Approval.approver_wrote`
+  (`ApproverWrote`) and `approvals.approver_wrote` record the approver's list with the approval (D454, D748).
 - An organization that does not want quotes stored sets `findings.store_quotes: false` in its policy: the quote is
   hashed and discarded, and reviewers see the hash only (the research note's hash-only policy).

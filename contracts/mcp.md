@@ -274,6 +274,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: the approver's inputs and a run's withdrawn version return
+
+- **Added:** `$defs` `Request.approver_inputs`, `ApproverInputs`, `Approval.approver_wrote`, `ApproverWrote` and
+  `Run.playbook_withdrawn_by`, as openapi.yaml. D748 brings back to v1 what D630 left out: the approver's own inputs
+  on a step approval request and on the approval, and the version that fixes a run's withdrawn playbook version.
+
 ### 2026-12-24: a decision's deadline
 
 - **Added:** `$defs` `Decision.due_at`, as openapi.yaml: when the asker needs the answer by, shown and never enforced

@@ -14446,6 +14446,13 @@ components:
           - {type: 'null'}
         approver: {$ref: '#/components/schemas/Attribution'}
         self_approved_single_member: {type: boolean}
+        approver_wrote:
+          anyOf:
+          - {$ref: '#/components/schemas/ApproverWrote'}
+          - {type: 'null'}
+          description: 'An approval of a result or a run step: the inputs of what it approved that the approver wrote,
+            recorded when the approval was written and never changed (D454, R44.7, AC-427); count 0 and no inputs when
+            they wrote none. Null for a rejection and for an approval of a plan or an item'
         created_at: {type: string, format: date-time}
       required: [id, target_kind, target, verdict, evidence, approver, self_approved_single_member, created_at]
       additionalProperties: false
@@ -14470,6 +14477,52 @@ components:
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
       additionalProperties: false
       description: The approver differs from the producing member and session (R33.6); rejections need a reason
+    ApproverInputs:
+      type: object
+      properties:
+        member: {$ref: '#/components/schemas/MemberRef'}
+        inputs:
+          type: integer
+          minimum: 0
+          description: 'The live results the step''s own results were derived from (wasDerivedFrom, up to five hops,
+            in the run''s project), each once: the records whose marks the request shows'
+        wrote_count: {type: integer, minimum: 0, description: 'Of those inputs, how many the member wrote'}
+        wrote:
+          type: array
+          items: {$ref: '#/components/schemas/ResultRef'}
+          maxItems: 20
+          description: The first 20 inputs the member wrote, oldest first; wrote_count counts them all
+        produced:
+          type: array
+          items: {$ref: '#/components/schemas/ResultRef'}
+          maxItems: 20
+          description: 'What the step approves that the member produced, or whose check they ran (R33.6): approving it
+            answers 409 self-approval; empty when they may approve it (D127)'
+      required: [member, inputs, wrote_count, wrote, produced]
+      additionalProperties: false
+      description: 'For the member a step approval request is addressed to (ADR 0032 decision 5); the request shows it
+        between the marks and the evidence (R37.9)'
+    ApproverWrote:
+      type: object
+      properties:
+        count: {type: integer, minimum: 0, description: 'How many inputs of what was approved the approver had written,
+            when the approval was written'}
+        inputs:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            properties:
+              result: {$ref: '#/components/schemas/ResultRef'}
+              version: {type: integer, minimum: 1, description: The version of the result the approval saw}
+            required: [result, version]
+            additionalProperties: false
+          description: 'The first 20 of them, oldest first, each by its result and the version it had then; a later
+            version of an input, or a new input by the approver, changes no approval already given (D454)'
+      required: [count, inputs]
+      additionalProperties: false
+      description: 'The inputs the approver wrote, as recorded with the approval (ADR 0032 decision 5); the inputs are
+        those of ApproverInputs when the approval was written'
     ArchiveReason:
       type: object
       properties:
@@ -21498,6 +21551,13 @@ components:
           examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
           description: 'A step approval request (subject step:<stp_ id>): the run of that step, which getRun reads with
             its steps; null for every other request'
+        approver_inputs:
+          anyOf:
+          - {$ref: '#/components/schemas/ApproverInputs'}
+          - {type: 'null'}
+          description: 'getRequest of a step approval request to a member: what the step uses that the member wrote and
+            what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request;
+            omitted in lists and in a read with as_of'
         from:
           $ref: '#/components/schemas/Attribution'
           description: 'Who asked; for a request baton opens itself (a run step''s approval request), the run''s owner as
@@ -22096,6 +22156,15 @@ components:
           - {$ref: '#/components/schemas/SchemaRef'}
           - {type: 'null'}
           description: The pinned playbook version (R49.2); null for a run without a playbook
+        playbook_withdrawn_by:
+          anyOf:
+          - {$ref: '#/components/schemas/SchemaRef'}
+          - {type: 'null'}
+          description: 'When the pinned playbook version is withdrawn: the version that fixes it
+            (SchemaVersion.withdrawn_by, D82), so the run says that its version was withdrawn and which version fixes
+            it (R49.2, AC-281). The run keeps running on its pinned version and nothing moves it (D114); a new start
+            naming the withdrawn version answers 422 schema-withdrawn. Null while the version is not withdrawn, as of
+            the read''s moment, and for a run without a playbook'
         playbook_digest: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
         item:
           type: [string, 'null']

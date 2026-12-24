@@ -418,7 +418,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `check.recorded` | check | `result: uuid`, `kind: str`, `kind_ref: str`, `command: str` (safe words, or the kind key), `outcome: passed\|partial\|failed`, `output_sha256?: str`, `independent: bool`, `citations?: [{citation: uuid, outcome: unchanged\|changed\|gone\|unreachable, observed_sha256?: str}]` (fact checks; the observed passage is never stored) | `recordCheck`, `baton_citation_check` |
 | `finding.recorded` | result | `confidence?: str`, `topic?: str`, `citations: [{citation: uuid, ordinal: int, target_key: str, quote_sha256: str, retrieved_at: time (client), archive_url?: str}]` (statement and quotes in `texts`, D89; the hash only here) | `recordFinding`, `baton_finding_record` |
 | `result.verification_changed` | result | `from: str`, `to: str`, `check?: uuid` | `recordCheck` |
-| `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `evidence_kind?: check\|result` (`null` reads as `check`; `result` for a step that requires no check, approved against the results it produced, D124), `self_approved_single_member: bool` | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
+| `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `evidence_kind?: check\|result` (`null` reads as `check`; `result` for a step that requires no check, approved against the results it produced, D124), `self_approved_single_member: bool`, `approver_wrote?: {count: int, inputs: [{result: uuid, version: int}]}` (an approval of a result or a step: the inputs the approver wrote, at most 20, as recorded with the approval; D454) | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
 | `trace.linked` | the edge's from-node | `relation: str`, `to_type: str`, `to_id: str` (only for explicit links; implicit edges ride on the fact's own entry) | `createTraceLink` |
 | `accounting.interval_closed` | session | not journaled: intervals are derived state (listed here so nobody adds it) | — |
 
@@ -531,6 +531,12 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: the inputs an approver wrote
+
+- **Added:** `approval.recorded.approver_wrote`, the count and the first 20 inputs the approver wrote of what they
+  approved, each by result id and version, as `Approval.approver_wrote` records them (D454). It returns to v1 (D748
+  reverses D630). No release has written the entry, so `type_version` stays 1.
 
 ### 2026-12-24: a decision's deadline
 

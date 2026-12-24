@@ -1977,6 +1977,10 @@ CREATE TABLE approvals (
   approver_agent_id  uuid,
   approver_session_id uuid,
   self_approved_single_member boolean NOT NULL DEFAULT false,
+  approver_wrote     jsonb CHECK (approver_wrote IS NULL OR jsonb_typeof(approver_wrote) = 'object'),
+                                               -- {"count": n, "inputs": [{"result_id": "...", "version": v}]}, at most
+                                               -- 20 inputs; written with an approval of a result or a step, never
+                                               -- changed (D454); null for a rejection, a plan or an item
   created_at         timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, approver_member_id) REFERENCES members (org_id, id),
@@ -3836,6 +3840,15 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: the inputs an approver wrote, and a run's withdrawn version
+
+- **Added:** `approvals.approver_wrote` (nullable jsonb, so only the catalog changes; in `approvals_history` too): the
+  count and the first 20 inputs the approver wrote, by result id and version, written in the approval's unit and never
+  changed (D454, D748). Result ids, never titles or text, so erasure has nothing to scrub there; titles are read from
+  the results when the approval is read. No index: an approval is read with its target.
+- **No column** for `Run.playbook_withdrawn_by` or `Request.approver_inputs`: the first is the pinned version's
+  `withdrawn_by` in the registry, the second is computed from the trace when `getRequest` reads it.
 
 ### 2026-12-24: a decision's deadline
 
