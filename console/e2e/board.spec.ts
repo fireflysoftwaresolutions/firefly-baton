@@ -251,6 +251,15 @@ test.describe('Live', () => {
     await expect(page.locator('main h1')).toHaveText('Live');
   });
 
+  test('offers one Search or jump to in the header at every width', async ({page, world, isMobile}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    const search = page.getByRole('banner').getByRole('button', {name: 'Search or jump to'});
+    await expect(search.filter({visible: true})).toHaveCount(1);
+    // The field on a wide screen, the icon on a phone.
+    await expect(search.filter({visible: true})).toHaveClass(isMobile ? /find-icon/ : /\bfind\b/);
+  });
+
   test('keeps the header’s person menu where every other page has it', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
