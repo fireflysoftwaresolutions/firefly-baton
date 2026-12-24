@@ -3773,7 +3773,9 @@ ADR 0016.
   `baton_sessions_apply_retention`. Revision 0072 locks `run_steps` and its history in `ACCESS EXCLUSIVE` mode, then
   `texts` in `SHARE ROW EXCLUSIVE` mode, which its new foreign key needs, with the same retries; it adds
   `run_steps.part_text_id` (nullable, in history too, so only the catalog changes) with `run_steps_part_text_id_fk`
-  validated after the commit, and builds no index (see the 0072 entry of the changelog).
+  validated after the commit, and builds no index (see the 0072 entry of the changelog). Revision 0079 takes no
+  table lock: it replaces `baton_partition_bounds`, `baton_journal_ensure_partitions`, and
+  `baton_history_apply_retention` with the same signatures, answers, and owners.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3824,7 +3826,10 @@ ADR 0016.
   caller's time zone, and a month next to an existing one takes that neighbor's bound, so months an earlier job cut
   in another zone leave no gap (an insert would find no partition) and no overlap (`ATTACH` would fail).
   `baton_partition_bounds(partition)` reads a partition's bounds as instants and raises `invalid_table_definition`
-  for bounds that are not one range (`MINVALUE`, `MAXVALUE`, `DEFAULT`, more than one column).
+  for bounds that are not one range (`MINVALUE`, `MAXVALUE`, `DEFAULT`, more than one column), with a hint that names
+  the way out: attach the partition for one month between two instants. Since 0079 every function that needs a
+  partition's bounds reads them through it, and a neighbor month whose bounds do not read holds back only its own
+  table's new month, with a warning that names it, while the other tables still get theirs (D837).
 - RLS policies, grants, triggers and definer functions are part of the migrations that create their tables. A
   migration test asserts: every tenant table has RLS enabled and forced and the `tenant_isolation` policy; every
   journal partition has no grants and its own forced policy; `baton_app` has no `UPDATE`, `DELETE` or `TRUNCATE`
@@ -3871,6 +3876,15 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: partition bounds read in one place
+
+- **Changed:** revision 0079 reads every partition's bounds through `baton_partition_bounds`, whose error names the
+  way out (attach the partition for one month between two instants). `baton_journal_ensure_partitions` holds back
+  only the new month of a table whose neighbor month's bounds do not read, with a warning that names it, instead of
+  stopping the daily run, which left every table without its next months (D837). `baton_history_apply_retention`
+  reads each history partition's bounds through the same function and still stops its batch, before it removes
+  anything, on bounds that do not read.
 
 ### 2026-12-24: no index for an agent's device
 
