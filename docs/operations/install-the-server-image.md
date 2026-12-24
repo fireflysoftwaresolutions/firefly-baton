@@ -60,11 +60,13 @@ shasum -a 256 --check SHA256SUMS
 On Linux, `sha256sum --check --strict SHA256SUMS` does the same as `shasum`. Every file must read `OK`.
 
 Each file that `SHA256SUMS` lists also has a build provenance attestation, which says that baton's release workflow
-built it from the tag's commit. Check them all:
+built it from the tag's commit, on a runner GitHub hosts. Check them all:
 
 ```bash
 awk '{print $2}' SHA256SUMS | while read -r file; do
-  gh attestation verify "$file" --repo fireflysoftwaresolutions/firefly-baton
+  gh attestation verify "$file" --repo fireflysoftwaresolutions/firefly-baton --deny-self-hosted-runners \
+    --signer-workflow fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$VERSION"
 done
 ```
 

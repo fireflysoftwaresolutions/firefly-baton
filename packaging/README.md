@@ -14,7 +14,8 @@ baton's four names, which anyone could register there. Third-party packages come
 | `SHA256SUMS`, `SHA256SUMS.sigstore.json` | The SHA-256 of every file, and its keyless cosign signature by the release workflow | `sha256sum --check`, `cosign verify-blob` |
 
 Every file also has a build provenance attestation: `gh attestation verify <file> --repo
-fireflysoftwaresolutions/firefly-baton`. The server ships as the container image on ghcr.io
+fireflysoftwaresolutions/firefly-baton --deny-self-hosted-runners --signer-workflow
+fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml --source-ref refs/tags/v<version>`. The server ships as the container image on ghcr.io
 ([Operations](../docs/operations.md)), and a Homebrew tap takes baton's wheels from the release once the tap exists.
 
 The release workflow, `.github/workflows/release.yml`, builds all of them from a `v*` tag. The commands below are the

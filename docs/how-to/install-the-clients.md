@@ -136,11 +136,13 @@ written into them:
   on its last line.
 
 To check the script before you run it, download it from the release and verify that baton's release workflow built
-it. Replace `v26.12.0` with the release you install:
+it from the release's tag, on a runner GitHub hosts. Replace `v26.12.0`, in both commands, with the release you
+install:
 
 ```bash
 gh release download v26.12.0 --repo fireflysoftwaresolutions/firefly-baton --pattern install.sh
-gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton
+gh attestation verify install.sh --repo fireflysoftwaresolutions/firefly-baton --deny-self-hosted-runners \
+  --signer-workflow fireflysoftwaresolutions/firefly-baton/.github/workflows/release.yml --source-ref refs/tags/v26.12.0
 sh install.sh
 ```
 
