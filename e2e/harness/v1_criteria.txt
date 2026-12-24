@@ -10,7 +10,7 @@ AC-5	open	An unbound repository is not coordinated
 AC-6	open	Starting an activity starts its work item
 AC-7	open	A transition the state machine forbids is refused
 AC-8	open	Named resources conflict like files
-AC-9	open	Paths are normalized before comparison
+AC-9	named	Paths are normalized before comparison
 AC-10	open	The default branch scope covers every branch
 AC-11	open	Heartbeats renew a lease without changing its token
 AC-12	named	[e2e] An unrenewed lease expires and the next waiter is granted
@@ -36,7 +36,7 @@ AC-31	open	A break without the right or the reason is refused
 AC-32	open	A policy change is versioned and validated
 AC-33	open	A kind that needs no claim is not checked
 AC-34	open	Advise warns, lets the edit through and grants only intent
-AC-35	open	Lockfiles are exempt
+AC-35	named	Lockfiles are exempt
 AC-36	open	Shared-by-default files take shared automatic claims
 AC-37	open	A policy change waits for the next renewal
 AC-38	open	Fail closed pauses covered edits only

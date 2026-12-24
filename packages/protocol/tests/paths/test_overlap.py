@@ -29,6 +29,16 @@ def test_worked_examples_of_the_claims_document(claim_a: str, claim_b: str, expe
     assert keys_overlap(key(claim_b), key(claim_a)) is expected
 
 
+def test_a_check_of_another_spelling_meets_the_claim_on_the_same_file() -> None:
+    """AC-9: Ana claims src/api/Users.py; Ben's check of ./src/api//users.py is the same file once both are normalized
+    (dot segments, repeated separators, case), so it meets her claim; another file does not."""
+    claimed = key("src/api/Users.py")
+
+    assert key("./src/api//users.py") == claimed
+    assert keys_overlap(claimed, key("./src/api//users.py"))
+    assert not keys_overlap(claimed, key("./src/api//users2.py"))
+
+
 def test_case_variants_do_not_overlap_in_a_case_sensitive_project() -> None:
     assert not keys_overlap(key("Src/API/Users.py", case_sensitive=True), key("src/api/users.py", case_sensitive=True))
 

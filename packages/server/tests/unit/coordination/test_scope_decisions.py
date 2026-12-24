@@ -161,6 +161,7 @@ def test_the_queue_of_a_resource_holds_fifty_waiters() -> None:
 
 
 def test_an_automatic_claim_in_an_advise_project_becomes_intent_with_a_warning() -> None:
+    """AC-34: Advise warns and lets the edit through."""
     held = path_claim(BEN, "src/**")
     decision = decide_request(request(ANA, "src/a.py", auto=True), [held], now=START, policy=POLICY, wait=False)
     assert decision.outcome is Outcome.WARN
@@ -265,6 +266,17 @@ def test_check_answers() -> None:
     assert check("docs/a.md", [mine, theirs]).answer is PathAnswer.CONFLICT
     assert check("web/a.ts", [listed]).answer is PathAnswer.LISTED
     assert check("README.md", [mine, theirs]).answer is PathAnswer.OK
+
+
+def test_a_lockfile_under_a_whole_repository_claim_is_exempt_and_its_exact_claim_is_granted() -> None:
+    """AC-35: Ana holds ``**``; Ben's agent editing uv.lock (the default exempt list) meets no claim, and Ben's exact
+    claim on uv.lock is granted beside hers."""
+    everything = path_claim(ANA, "**")
+    assert check("uv.lock", [everything], caller=BEN).answer is PathAnswer.EXEMPT
+    exact = request(BEN, "uv.lock")
+    exact.patterns = (type(exact.patterns[0])(exact.patterns[0].pattern, exempt_exact=True),)
+    assert decide_request(exact, [everything], now=START, policy=POLICY, wait=False).outcome is Outcome.GRANT
+    assert check("pyproject.toml", [everything], caller=BEN).answer is PathAnswer.CONFLICT  # not on the list
 
 
 def test_an_exempt_path_is_exempt_unless_another_holder_claimed_it_exactly() -> None:
